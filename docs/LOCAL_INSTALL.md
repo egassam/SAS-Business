@@ -59,7 +59,8 @@ Your phone must be on the same private Wi-Fi as the computer (never public Wi-Fi
 - Mac: open Terminal in the project folder and run `./scripts/local.sh phone`
 
 On Windows, set your Wi-Fi to **Private** first (Settings → Network & internet → Wi-Fi → your network →
-Network profile type), and if Windows Firewall asks, allow **Private networks** only.
+Network profile type), and if Windows Firewall asks, allow **Private networks** only. (On the first
+Windows laptop tested, no firewall change was needed.)
 
 It prints an address like `http://192.168.1.20:8080`. Open it on your phone.
 To add it to your home screen: Safari → Share → **Add to Home Screen**
