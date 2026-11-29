@@ -1,0 +1,56 @@
+# HIPAA
+
+SAS Business is designed so that a covered entity (a clinic, therapist and so on)
+can use it in a HIPAA-compliant way. Software alone cannot make anyone compliant:
+the business also needs signed agreements, policies and training.
+
+**Until every item in "Before real patient data" is done, use fake data only.**
+
+## Technical safeguards built in (45 CFR 164.312)
+
+| Requirement | Where |
+| --- | --- |
+| Unique user identification | One account per person (`users`); no shared logins |
+| Emergency access procedure | Planned: owner break-glass access, audited |
+| Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning |
+| Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
+| Audit controls | Append-only, hash-chained `audit_events`; Activity screen |
+| Integrity | GCM authentication on every encrypted field; audit hash chain |
+| Person or entity authentication | Argon2id passwords, TOTP two-step sign-in (required for health care), lockout |
+| Transmission security | HTTPS only (HSTS); Secure cookies in production |
+| Minimum necessary | Role permissions; bookkeepers never see PHI |
+
+Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
+
+## Rules for every new feature
+
+1. PHI fields are encrypted, and lookups use a keyed hash.
+2. Every read or change of PHI is audited (ids only, no PHI in metadata).
+3. Every route checks membership and the narrowest permission.
+4. No PHI in logs, URLs, error messages, analytics, push/SMS/email bodies, or AI prompts.
+5. Any new vendor that could receive PHI needs a signed BAA first.
+
+## Before real patient data (go-live checklist)
+
+- [ ] AWS account created; **BAA accepted in AWS Artifact**
+- [ ] Only HIPAA-eligible AWS services used for PHI
+- [ ] Root data key from KMS/Secrets Manager (not an environment file); key rotation plan
+- [ ] Database encrypted at rest, backups encrypted, restore tested
+- [ ] TLS 1.2+ everywhere; `NODE_ENV=production` (Secure cookies)
+- [ ] Bedrock enabled for the AI coach under the BAA (or the coach stays on built-in guidance)
+- [ ] Email/SMS provider covered by a BAA, and messages carry no PHI
+- [ ] Payment processor (Stripe/Square) for POS, so card data never touches our servers (PCI)
+- [ ] Log retention ≥ 6 years for audit and security records
+- [ ] Penetration test and vulnerability scanning
+- [ ] Written risk analysis (164.308(a)(1)), security policies, incident response and breach notification plan
+- [ ] Workforce training; named security and privacy officers
+- [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate)
+- [ ] Legal review by a HIPAA attorney
+
+## Still to build
+
+- Break-glass emergency access
+- Audit export and a scheduled `verifyAuditChain` check with alerting
+- Customer data export and deletion (account closing)
+- Admin view of active sessions with remote sign-out
+- Key rotation (re-encryption job)

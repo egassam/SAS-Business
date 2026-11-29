@@ -1,0 +1,51 @@
+# SAS Business
+
+One app to run any business, from one person to a large company: marketing and
+advertising, scheduling, point of sale, customer retention and accounting, with
+an AI coach throughout. Built to be HIPAA compliant and accessible (WCAG 2.2 AA),
+and to work as well on a phone as on a desktop.
+
+> **Status: foundation.** Accounts, businesses, roles, the audit log, encryption,
+> the setup wizard, two-step sign-in and the AI coach are built and tested.
+> Modules are next, starting with Scheduling. See [docs/ROADMAP.md](docs/ROADMAP.md).
+>
+> **Use fake data only** until the production checklist in
+> [docs/HIPAA.md](docs/HIPAA.md) is complete, including signed BAAs.
+
+## Project layout
+
+| Path | What it is |
+| --- | --- |
+| `packages/core` | Shared rules: modules, business templates, roles and permissions, PHI redaction |
+| `apps/api` | API server (Node, Fastify, PostgreSQL) |
+| `apps/web` | Web app (React, Vite), installable on phones |
+| `docs/` | Architecture, HIPAA, accessibility and roadmap |
+
+## Run it locally
+
+Needs Node 22+, pnpm 10 and PostgreSQL 16.
+
+```bash
+pnpm install
+cp apps/api/.env.example apps/api/.env   # then set DATA_KEY (command in the file)
+createdb sas_business
+pnpm --filter @sas/api dev                # API on http://localhost:3001
+pnpm --filter @sas/web dev                # app on http://localhost:5173
+```
+
+The API loads `apps/api/.env` only if you export it (for example `set -a; . apps/api/.env; set +a`).
+
+## Tests
+
+```bash
+pnpm typecheck
+pnpm test        # core + API tests (API tests need PostgreSQL on localhost:5432)
+pnpm test:a11y   # browser tests: WCAG 2.2 AA checks (axe) on phone and desktop, light and dark
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [HIPAA safeguards and go-live checklist](docs/HIPAA.md)
+- [Accessibility](docs/ACCESSIBILITY.md)
+- [Roadmap](docs/ROADMAP.md)

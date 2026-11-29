@@ -1,0 +1,16 @@
+{
+  "name": "sas-business",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:a11y": "pnpm --filter @sas/web test:a11y"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

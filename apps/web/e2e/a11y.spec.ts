@@ -1,0 +1,124 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { Secret, TOTP } from "otpauth";
+
+const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+async function expectAccessible(page: Page, label: string) {
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const results = await new AxeBuilder({ page }).withTags(WCAG).analyze();
+    const summary = results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+    expect(summary, `${label} (${scheme}) accessibility violations`).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+async function expectNoHorizontalScroll(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+/** Saves screenshots when SCREENSHOT_DIR is set (for reviews; never contains real data). */
+async function snap(page: Page, info: TestInfo, name: string) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (dir) await page.screenshot({ path: `${dir}/${info.project.name}-${name}.png`, fullPage: true });
+}
+
+let n = 0;
+const email = () => `e2e${Date.now()}${++n}@example.com`;
+
+test("sign-in screen is accessible and keyboard-first", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+  await expectAccessible(page, "sign in");
+  await expectNoHorizontalScroll(page);
+  const firstFocusable = await page.evaluate(
+    () => document.querySelector<HTMLElement>("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])")?.textContent,
+  );
+  expect(firstFocusable).toBe("Skip to main content");
+  const skip = page.getByRole("link", { name: "Skip to main content" });
+  await skip.focus();
+  await expect(skip).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main")).toBeFocused();
+});
+
+test("registration shows errors that screen readers can find", async ({ page }) => {
+  await page.goto("/register");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("alert")).toContainText("Please fix the highlighted fields.");
+  const pw = page.getByLabel("Password");
+  await expect(pw).toHaveAttribute("aria-invalid", "true");
+  await expect(pw).toHaveAccessibleDescription(/At least 12 characters.*Use at least 12 characters/);
+  await expectAccessible(page, "register with errors");
+});
+
+test("a healthcare owner signs up, sets up the business, turns on two-step sign-in and uses the coach", async ({ page }, info) => {
+  await page.goto("/register");
+  await page.getByLabel("Your name").fill("Dana Owner");
+  await page.getByLabel("Email").fill(email());
+  await page.getByLabel("Password").fill("a long test password");
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  await expect(page.getByRole("heading", { name: "Set up your business" })).toBeVisible();
+  await expectAccessible(page, "setup step 1");
+  await page.getByLabel("Business name").fill("Sunrise Family Clinic");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("radio", { name: /Medical or dental practice/ }).check();
+  await expectAccessible(page, "setup step 2");
+  await snap(page, info, "1-business-type");
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("checkbox", { name: /Scheduling/ })).toBeChecked();
+  await expectAccessible(page, "setup step 3");
+  await page.getByRole("button", { name: "Finish setup" }).click();
+
+  await expect(page.getByRole("heading", { name: "Turn on two-step sign-in" })).toBeVisible();
+  const secret = (await page.locator("code.secret").innerText()).replace(/\s/g, "");
+  await expectAccessible(page, "two-step");
+  await snap(page, info, "2-two-step");
+  const code = new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+  await page.getByLabel("6-digit code").fill(code);
+  await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Your account is protected" })).toBeVisible();
+  await page.getByRole("link", { name: "Go to your dashboard" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome, Dana" })).toBeVisible();
+  await expectAccessible(page, "dashboard");
+  await expectNoHorizontalScroll(page);
+  if (info.project.name === "phone") {
+    // Phones: the tab bar sits at the bottom of the screen, within thumb reach.
+    const nav = await page.getByRole("navigation", { name: "Main" }).boundingBox();
+    const viewport = page.viewportSize()!;
+    expect(nav!.y + nav!.height).toBeGreaterThan(viewport.height - 2);
+  }
+
+  await page.getByLabel("Your question").fill("How do I set up reminders? Text me at 555-123-4567");
+  await page.getByRole("button", { name: "Ask the coach" }).click();
+  await expect(page.getByRole("log")).toContainText("Turn on reminders");
+  await expect(page.getByText(/personal details .* were removed/)).toBeVisible();
+  await expectAccessible(page, "dashboard with coach reply");
+  await snap(page, info, "3-dashboard");
+
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(page.getByRole("heading", { name: "Activity log" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "AI coach used" })).toBeVisible();
+  await expectAccessible(page, "activity log");
+  await snap(page, info, "4-activity");
+
+  await page.getByRole("link", { name: "Modules" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Modules" })).toBeVisible();
+  await expectAccessible(page, "modules");
+
+  await page.getByRole("link", { name: "Account" }).click();
+  await expect(page.getByText("Two-step sign-in:")).toContainText("On");
+  await expectAccessible(page, "account");
+});
+
+test("text can be zoomed to 200% without losing content", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+});

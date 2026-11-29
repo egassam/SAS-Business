@@ -1,0 +1,58 @@
+import { Navigate, Route, Routes } from "react-router";
+import { Layout } from "./components/Layout";
+import { useSession } from "./lib/session";
+import { Account } from "./pages/Account";
+import { Activity } from "./pages/Activity";
+import { Dashboard } from "./pages/Dashboard";
+import { Modules } from "./pages/Modules";
+import { Register } from "./pages/Register";
+import { Setup } from "./pages/Setup";
+import { SignIn } from "./pages/SignIn";
+import { TwoStep } from "./pages/TwoStep";
+
+export function App() {
+  const { me, loading } = useSession();
+
+  if (loading) {
+    return (
+      <Layout>
+        <p role="status">Loading…</p>
+      </Layout>
+    );
+  }
+
+  if (!me) {
+    return (
+      <Layout>
+        <Routes>
+          <Route path="/register" element={<Register />} />
+          <Route path="*" element={<SignIn />} />
+        </Routes>
+      </Layout>
+    );
+  }
+
+  if (me.businesses.length === 0) {
+    return (
+      <Layout showNav={false}>
+        <Routes>
+          <Route path="*" element={<Setup />} />
+        </Routes>
+      </Layout>
+    );
+  }
+
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/modules" element={<Modules />} />
+        <Route path="/activity" element={<Activity />} />
+        <Route path="/account" element={<Account />} />
+        <Route path="/account/two-step" element={<TwoStep />} />
+        <Route path="/setup" element={<Setup />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
+}

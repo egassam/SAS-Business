@@ -1,0 +1,52 @@
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string, public issues: Array<{ path: string; message: string }> = []) {
+    super(message);
+  }
+}
+
+const activityListeners = new Set<() => void>();
+
+/** Every API call resets the server's idle timer; listeners mirror that on screen. */
+export function onApiActivity(listener: () => void): () => void {
+  activityListeners.add(listener);
+  return () => activityListeners.delete(listener);
+}
+
+/** Calls the SAS Business API. Cookies carry the session; the header blocks cross-site forgery. */
+export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  activityListeners.forEach((l) => l());
+  const res = await fetch(path, {
+    method: options.method ?? (options.body === undefined ? "GET" : "POST"),
+    credentials: "same-origin",
+    headers: {
+      "x-sas-request": "1",
+      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : {};
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? "error", data.message ?? "Something went wrong. Please try again.", data.issues);
+  }
+  return data as T;
+}
+
+export interface BusinessSummary {
+  id: string;
+  name: string;
+  templateId: string;
+  healthcare: boolean;
+  modules: string[];
+  role: string;
+}
+
+export interface Me {
+  user: { id: string; name: string; email: string; mfaEnabled: boolean };
+  businesses: BusinessSummary[];
+  sessionIdleMinutes: number;
+}
+
+export interface BusinessDetail extends BusinessSummary {
+  permissions: string[];
+  mfaRequired: boolean;
+}

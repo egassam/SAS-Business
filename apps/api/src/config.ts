@@ -1,0 +1,28 @@
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z.string().min(1),
+  /** 32-byte base64 key for field encryption. Production: from AWS KMS/Secrets Manager. */
+  DATA_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "DATA_KEY must be 32 bytes, base64"),
+  PORT: z.coerce.number().default(3001),
+  SESSION_IDLE_MINUTES: z.coerce.number().default(15),
+  SESSION_MAX_HOURS: z.coerce.number().default(12),
+  AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
+  BEDROCK_MODEL_ID: z.string().optional(),
+  AWS_REGION: z.string().default("us-east-1"),
+  /** Sign-up and sign-in attempts allowed per IP address per minute. */
+  AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().default(10),
+  AI_DAILY_LIMIT_PER_BUSINESS: z.coerce.number().default(200),
+});
+
+export type Config = z.infer<typeof schema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const config = schema.parse(env);
+  if (config.NODE_ENV === "production" && config.AI_PROVIDER === "mock") {
+    // Allowed, but say so: the coach will only give built-in guidance.
+    console.warn("AI_PROVIDER=mock in production: the AI coach will use built-in guidance only.");
+  }
+  return config;
+}

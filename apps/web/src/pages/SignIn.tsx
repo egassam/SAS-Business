@@ -1,0 +1,66 @@
+import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { api, ApiError } from "../lib/api";
+import { useSession } from "../lib/session";
+
+export function SignIn() {
+  const { refresh, signedOutReason } = useSession();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/auth/login", { body: { email, password, ...(needCode ? { code } : {}) } });
+      await refresh();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "mfa_code_required") {
+        setNeedCode(true);
+      } else {
+        setError(err instanceof ApiError ? err.message : "Could not sign in. Try again.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="narrow">
+      <PageTitle sub="Run your whole business in one place.">Sign in</PageTitle>
+      <form className="card stack" onSubmit={submit} noValidate>
+        {signedOutReason && <Alert kind="info">{signedOutReason}</Alert>}
+        {error && <Alert kind="error">{error}</Alert>}
+        <Field label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        {needCode && (
+          <Field
+            label="6-digit code"
+            hint="Open your authenticator app and enter the current code."
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]*"
+            maxLength={6}
+            autoFocus
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          />
+        )}
+        <button className="btn btn-block" type="submit" disabled={busy}>
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+        <p>
+          New to SAS Business? <Link to="/register">Create an account</Link>
+        </p>
+      </form>
+    </div>
+  );
+}

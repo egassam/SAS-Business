@@ -1,0 +1,308 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import cookie from "@fastify/cookie";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import QRCode from "qrcode";
+import { z } from "zod";
+import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, getTemplate, isModuleId, redactPhi } from "@sas/core";
+import { createAiProvider, type AiProvider } from "./ai/index.js";
+import { recordAudit } from "./audit.js";
+import {
+  HttpError,
+  LOCKOUT_MINUTES,
+  MAX_FAILED_LOGINS,
+  SESSION_COOKIE,
+  checkTotp,
+  clearSessionCookie,
+  createSession,
+  hashPassword,
+  newTotp,
+  requireAuth,
+  requireMembership,
+  resolveSession,
+  verifyPassword,
+} from "./auth.js";
+import type { Config } from "./config.js";
+import { FieldCrypto, randomToken, sha256 } from "./crypto.js";
+import type { Db } from "./db.js";
+
+export interface AppDeps {
+  config: Config;
+  db: Db;
+  ai?: AiProvider;
+}
+
+const email = z.email().max(254);
+const password = z.string().min(12, "Use at least 12 characters.").max(128);
+const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.every(isModuleId), "Unknown module");
+
+
+export async function buildApp({ config, db, ai = createAiProvider(config) }: AppDeps): Promise<FastifyInstance> {
+  const crypto = new FieldCrypto(config.DATA_KEY);
+  // A real hash to check against when the email is unknown, so response time does not reveal which accounts exist.
+  const dummyHash = await hashPassword(randomToken());
+  const app = Fastify({
+    trustProxy: true,
+    logger:
+      config.NODE_ENV === "test"
+        ? false
+        : {
+            level: "info",
+            // Never log credentials or bodies; request logs carry method, path and status only.
+            redact: ["req.headers.cookie", "req.headers.authorization", "res.headers['set-cookie']"],
+          },
+  });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
+  });
+  await app.register(cookie);
+  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+
+  app.decorateRequest("auth", null);
+
+  app.addHook("onRequest", async (req) => {
+    // Cross-site request forgery guard: browsers cannot add this header cross-origin without CORS, which we never enable.
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-sas-request"] !== "1") {
+      throw new HttpError(403, "missing_request_header");
+    }
+    req.auth = await resolveSession(db, config, req.cookies[SESSION_COOKIE]);
+  });
+
+  app.addHook("onSend", async (_req, reply) => {
+    // Responses may contain PHI: never let browsers or proxies cache them.
+    reply.header("Cache-Control", "no-store");
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof z.ZodError) {
+      return reply.status(400).send({ error: "invalid_input", message: err.issues[0]?.message ?? "Invalid input", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return reply.status(status).send({ error: "request_error", message: (err as Error).message });
+    req.log.error({ err: { name: (err as Error).name } }, "unhandled error");
+    return reply.status(500).send({ error: "server_error", message: "Something went wrong." });
+  });
+
+  const ip = (req: FastifyRequest) => req.ip;
+
+  app.get("/api/health", async () => ({ ok: true }));
+
+  app.get("/api/meta", async () => ({ templates: TEMPLATES, modules: Object.values(MODULES), roles: ROLE_PERMISSIONS }));
+
+  // ---- Accounts -----------------------------------------------------------
+
+  app.post("/api/auth/register", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const body = z.object({ name: z.string().trim().min(1).max(120), email, password }).parse(req.body);
+    const lookup = crypto.lookup(body.email);
+    const exists = await db.query("SELECT 1 FROM users WHERE email_lookup = $1", [lookup]);
+    if (exists.rowCount) throw new HttpError(409, "email_taken", "An account with that email already exists.");
+    const { rows } = await db.query<{ id: string }>(
+      "INSERT INTO users (email_lookup, email_enc, name_enc, password_hash) VALUES ($1,$2,$3,$4) RETURNING id",
+      [lookup, crypto.encrypt(body.email.trim().toLowerCase()), crypto.encrypt(body.name), await hashPassword(body.password)],
+    );
+    const userId = rows[0]!.id;
+    await recordAudit(db, { action: "user.register", outcome: "success", actorUserId: userId, ip: ip(req) });
+    const token = await createSession(db, config, userId);
+    setSessionCookie(reply, token, config);
+    return reply.status(201).send({ ok: true });
+  });
+
+  app.post("/api/auth/login", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const body = z.object({ email, password: z.string().max(128), code: z.string().max(10).optional() }).parse(req.body);
+    const { rows } = await db.query<{
+      id: string; password_hash: string; mfa_enabled: boolean; mfa_secret_enc: string | null; locked: boolean;
+    }>(
+      "SELECT id, password_hash, mfa_enabled, mfa_secret_enc, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM users WHERE email_lookup = $1",
+      [crypto.lookup(body.email)],
+    );
+    const user = rows[0];
+    const passwordOk = await verifyPassword(user?.password_hash ?? dummyHash, body.password);
+    if (!user || !passwordOk || user.locked) {
+      if (user && !user.locked) {
+        await db.query(
+          `UPDATE users SET failed_logins = failed_logins + 1,
+             locked_until = CASE WHEN failed_logins + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE locked_until END
+           WHERE id = $1`,
+          [user.id, MAX_FAILED_LOGINS, LOCKOUT_MINUTES],
+        );
+      }
+      await recordAudit(db, { action: "user.login", outcome: "denied", actorUserId: user?.id ?? null, ip: ip(req), metadata: { reason: user?.locked ? "locked" : "bad_credentials" } });
+      if (user?.locked) throw new HttpError(429, "locked", `Too many attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
+      throw new HttpError(401, "invalid_credentials", "That email and password do not match.");
+    }
+    if (user.mfa_enabled) {
+      if (!body.code) return reply.status(401).send({ error: "mfa_code_required", message: "Enter the 6-digit code from your authenticator app." });
+      if (!checkTotp(crypto.decrypt(user.mfa_secret_enc!), body.code)) {
+        await recordAudit(db, { action: "user.login", outcome: "denied", actorUserId: user.id, ip: ip(req), metadata: { reason: "bad_mfa_code" } });
+        throw new HttpError(401, "invalid_mfa_code", "That code did not work. Check the time on your phone and try again.");
+      }
+    }
+    await db.query("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
+    await recordAudit(db, { action: "user.login", outcome: "success", actorUserId: user.id, ip: ip(req), metadata: { mfa: user.mfa_enabled } });
+    setSessionCookie(reply, await createSession(db, config, user.id), config);
+    return { ok: true };
+  });
+
+  app.post("/api/auth/logout", async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    if (token) await db.query("UPDATE sessions SET revoked_at = now() WHERE token_hash = $1", [sha256(token)]);
+    if (req.auth) await recordAudit(db, { action: "user.logout", outcome: "success", actorUserId: req.auth.userId, ip: ip(req) });
+    clearSessionCookie(reply);
+    return { ok: true };
+  });
+
+  app.get("/api/auth/me", async (req) => {
+    const auth = requireAuth(req);
+    const u = (await db.query("SELECT email_enc, name_enc, mfa_enabled FROM users WHERE id = $1", [auth.userId])).rows[0];
+    const businesses = (
+      await db.query(
+        `SELECT b.id, b.name, b.template_id, b.healthcare, b.modules, m.role
+           FROM memberships m JOIN businesses b ON b.id = m.business_id
+          WHERE m.user_id = $1 ORDER BY b.created_at`,
+        [auth.userId],
+      )
+    ).rows.map((b) => ({ id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules, role: b.role }));
+    return {
+      user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled },
+      businesses,
+      sessionIdleMinutes: config.SESSION_IDLE_MINUTES,
+    };
+  });
+
+  app.post("/api/auth/mfa/setup", async (req) => {
+    const auth = requireAuth(req);
+    if (auth.mfaEnabled) throw new HttpError(409, "mfa_already_enabled");
+    // Keep the first pending secret (set atomically), so loading the setup screen
+    // twice, even at the same moment, cannot show a code that no longer matches.
+    const candidate = newTotp("candidate");
+    const u = (
+      await db.query(
+        "UPDATE users SET mfa_secret_enc = COALESCE(mfa_secret_enc, $2) WHERE id = $1 RETURNING email_enc, mfa_secret_enc",
+        [auth.userId, crypto.encrypt(candidate.secret.base32)],
+      )
+    ).rows[0];
+    const totp = newTotp(crypto.decrypt(u.email_enc), crypto.decrypt(u.mfa_secret_enc));
+    const uri = totp.toString();
+    return { secret: totp.secret.base32, otpauthUrl: uri, qrSvg: await QRCode.toString(uri, { type: "svg", margin: 1 }) };
+  });
+
+  app.post("/api/auth/mfa/enable", async (req) => {
+    const auth = requireAuth(req);
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }).parse(req.body);
+    const u = (await db.query("SELECT mfa_secret_enc FROM users WHERE id = $1", [auth.userId])).rows[0];
+    if (!u.mfa_secret_enc || !checkTotp(crypto.decrypt(u.mfa_secret_enc), code)) {
+      await recordAudit(db, { action: "user.mfa_enable", outcome: "denied", actorUserId: auth.userId, ip: ip(req) });
+      throw new HttpError(400, "invalid_mfa_code", "That code did not work. Try the newest code in your app.");
+    }
+    await db.query("UPDATE users SET mfa_enabled = true WHERE id = $1", [auth.userId]);
+    // Other sessions were signed in without the second step: end them.
+    await db.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL", [auth.userId, auth.sessionId]);
+    await recordAudit(db, { action: "user.mfa_enable", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return { ok: true };
+  });
+
+  // ---- Businesses ---------------------------------------------------------
+
+  app.post("/api/businesses", async (req, reply) => {
+    const auth = requireAuth(req);
+    const body = z.object({ name: z.string().trim().min(1).max(160), templateId: z.string(), modules: moduleList.optional() }).parse(req.body);
+    const template = getTemplate(body.templateId);
+    if (!template) throw new HttpError(400, "invalid_input", "Choose a business type.");
+    const modules = body.modules ?? template.defaultModules;
+    const client = await db.connect();
+    let id: string;
+    try {
+      await client.query("BEGIN");
+      id = (
+        await client.query<{ id: string }>(
+          "INSERT INTO businesses (name, template_id, healthcare, modules) VALUES ($1,$2,$3,$4) RETURNING id",
+          [body.name, template.id, template.healthcare, modules],
+        )
+      ).rows[0]!.id;
+      await client.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'owner')", [id, auth.userId]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "business.create", outcome: "success", actorUserId: auth.userId, businessId: id, resourceType: "business", resourceId: id, ip: ip(req), metadata: { template: template.id } });
+    return reply.status(201).send({ id, healthcare: template.healthcare });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
+    const b = (await db.query("SELECT id, name, template_id, healthcare, modules FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    return {
+      id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
+      role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && !m.mfaEnabled,
+    };
+  });
+
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/modules", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { modules } = z.object({ modules: moduleList }).parse(req.body);
+    await db.query("UPDATE businesses SET modules = $2 WHERE id = $1", [m.businessId, modules]);
+    await recordAudit(db, { action: "business.modules_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { modules: modules.join(",") } });
+    return { modules };
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { before?: string } }>("/api/businesses/:id/audit", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "audit:read");
+    const before = z.coerce.number().int().positive().optional().parse(req.query.before);
+    const { rows } = await db.query(
+      `SELECT seq, occurred_at, actor_user_id, action, resource_type, resource_id, outcome
+         FROM audit_events WHERE business_id = $1 AND ($2::bigint IS NULL OR seq < $2)
+        ORDER BY seq DESC LIMIT 50`,
+      [m.businessId, before ?? null],
+    );
+    await recordAudit(db, { action: "audit.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req) });
+    return {
+      events: rows.map((r) => ({
+        seq: Number(r.seq), occurredAt: r.occurred_at, actorUserId: r.actor_user_id, action: r.action,
+        resourceType: r.resource_type, resourceId: r.resource_id, outcome: r.outcome,
+      })),
+    };
+  });
+
+  // ---- AI coach -----------------------------------------------------------
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/ai/coach", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "ai:use", { allowWithoutMfa: true });
+    const body = z.object({ message: z.string().trim().min(1).max(2000), screen: z.string().max(60).optional() }).parse(req.body);
+    const used = await db.query<{ n: string }>(
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action = 'ai.coach' AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      [m.businessId],
+    );
+    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
+      throw new HttpError(429, "ai_limit_reached", "Your business reached today's coach limit. It resets at midnight UTC.");
+    }
+    const b = (await db.query("SELECT name, template_id, modules FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    // Safety net: strip identifiers before anything reaches the AI provider.
+    const { text, redactions } = redactPhi(body.message);
+    const reply = await ai.coach({
+      message: text,
+      businessName: b.name,
+      templateName: getTemplate(b.template_id)?.name ?? "Business",
+      modules: b.modules,
+      screen: body.screen,
+    });
+    await recordAudit(db, { action: "ai.coach", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions } });
+    return { reply: reply.text, provider: reply.provider, redactions };
+  });
+
+  return app;
+}
+
+function setSessionCookie(reply: import("fastify").FastifyReply, token: string, config: Config): void {
+  reply.setCookie(SESSION_COOKIE, token, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "strict",
+    secure: config.NODE_ENV === "production",
+  });
+}

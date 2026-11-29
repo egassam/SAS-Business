@@ -1,0 +1,94 @@
+import type { ModuleId } from "./modules.js";
+
+/**
+ * Business-type templates. A template decides which modules start on and the
+ * words the app uses, so a clinic sees "patients" and a salon sees "clients".
+ */
+export interface Vocabulary {
+  customer: string;
+  customers: string;
+  appointment: string;
+  appointments: string;
+  staff: string;
+}
+
+export interface BusinessTemplate {
+  id: string;
+  name: string;
+  description: string;
+  defaultModules: ModuleId[];
+  vocabulary: Vocabulary;
+  /** Health-care businesses: PHI rules are strictest and MFA is required. */
+  healthcare: boolean;
+}
+
+const base: Vocabulary = {
+  customer: "customer",
+  customers: "customers",
+  appointment: "appointment",
+  appointments: "appointments",
+  staff: "staff",
+};
+
+export const TEMPLATES: BusinessTemplate[] = [
+  {
+    id: "medical",
+    name: "Medical or dental practice",
+    description: "Clinics, dentists, chiropractors, therapists and other providers.",
+    defaultModules: ["scheduling", "retention", "pos", "accounting", "marketing"],
+    vocabulary: { ...base, customer: "patient", customers: "patients", staff: "providers" },
+    healthcare: true,
+  },
+  {
+    id: "wellness",
+    name: "Wellness and fitness",
+    description: "Massage, physical therapy, gyms, trainers and med spas.",
+    defaultModules: ["scheduling", "retention", "pos", "marketing", "accounting"],
+    vocabulary: { ...base, customer: "client", customers: "clients", appointment: "session", appointments: "sessions" },
+    healthcare: true,
+  },
+  {
+    id: "salon",
+    name: "Salon, spa or barber",
+    description: "Hair, nails, beauty and grooming.",
+    defaultModules: ["scheduling", "pos", "retention", "marketing", "accounting"],
+    vocabulary: { ...base, customer: "client", customers: "clients" },
+    healthcare: false,
+  },
+  {
+    id: "restaurant",
+    name: "Restaurant or café",
+    description: "Dine-in, takeout, catering and food trucks.",
+    defaultModules: ["pos", "marketing", "retention", "accounting", "scheduling"],
+    vocabulary: { ...base, appointment: "reservation", appointments: "reservations" },
+    healthcare: false,
+  },
+  {
+    id: "retail",
+    name: "Retail store",
+    description: "Shops selling products in person or online.",
+    defaultModules: ["pos", "marketing", "retention", "accounting"],
+    vocabulary: base,
+    healthcare: false,
+  },
+  {
+    id: "services",
+    name: "Home or professional services",
+    description: "Contractors, cleaners, consultants, agencies and freelancers.",
+    defaultModules: ["scheduling", "accounting", "marketing", "retention"],
+    vocabulary: { ...base, customer: "client", customers: "clients", appointment: "job", appointments: "jobs" },
+    healthcare: false,
+  },
+  {
+    id: "other",
+    name: "Other business",
+    description: "Start with everything and turn off what you do not need.",
+    defaultModules: ["scheduling", "marketing", "pos", "retention", "accounting"],
+    vocabulary: base,
+    healthcare: false,
+  },
+];
+
+export function getTemplate(id: string): BusinessTemplate | undefined {
+  return TEMPLATES.find((t) => t.id === id);
+}
