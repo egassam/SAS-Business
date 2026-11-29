@@ -46,7 +46,21 @@ export interface Me {
   sessionIdleMinutes: number;
 }
 
+export interface BrandPalette {
+  light: { primary: string; onPrimary: string };
+  dark: { primary: string; onPrimary: string };
+  adjusted: boolean;
+}
+
+export interface Branding {
+  displayName: string;
+  brandColor: string | null;
+  palette: BrandPalette;
+  logoUrl: string | null;
+}
+
 export interface BusinessDetail extends BusinessSummary {
   permissions: string[];
   mfaRequired: boolean;
+  branding: Branding;
 }

@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
+import { Branding } from "./pages/Branding";
 import { Dashboard } from "./pages/Dashboard";
 import { Modules } from "./pages/Modules";
 import { Register } from "./pages/Register";
@@ -49,6 +50,7 @@ export function App() {
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/account" element={<Account />} />
+        <Route path="/branding" element={<Branding />} />
         <Route path="/account/two-step" element={<TwoStep />} />
         <Route path="/setup" element={<Setup />} />
         <Route path="*" element={<Navigate to="/" replace />} />

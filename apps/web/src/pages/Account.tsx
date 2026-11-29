@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { PageTitle } from "../components/PageTitle";
+import { PoweredBy } from "../components/SasLogo";
 import { useSession } from "../lib/session";
 
 export function Account() {
@@ -17,6 +18,13 @@ export function Account() {
           <dd>{me.user.email}</dd>
         </dl>
       </section>
+      <section className="card stack" aria-labelledby="business-title">
+        <h2 id="business-title">Your business</h2>
+        <p className="muted">Your logo, the name customers see, and your brand color.</p>
+        <Link className="btn btn-secondary" to="/branding">
+          Branding
+        </Link>
+      </section>
       <section className="card stack" aria-labelledby="security-title">
         <h2 id="security-title">Security</h2>
         <p>
@@ -29,6 +37,7 @@ export function Account() {
         )}
         <p className="muted">For your protection you are signed out after {me.sessionIdleMinutes} minutes without activity.</p>
       </section>
+      <PoweredBy />
     </div>
   );
 }

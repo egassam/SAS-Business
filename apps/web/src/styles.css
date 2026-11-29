@@ -64,9 +64,12 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-/* Keep focused fields clear of the phone tab bar (WCAG 2.4.11 Focus Not Obscured). */
-html { scroll-padding-bottom: 5rem; }
-@media (min-width: 900px) { html { scroll-padding-bottom: 0; } }
+/* Phones: the content scrolls in its own area above the tab bar, so the bar
+   never covers a field or button (WCAG 2.4.11 Focus Not Obscured, 2.5.8 Target Size). */
+@media (max-width: 899.98px) {
+  .shell { height: 100dvh; min-height: 0; }
+  .shell > main { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+}
 body { margin: 0; background: var(--bg); color: var(--text); }
 h1, h2, h3 { line-height: 1.25; margin: 0 0 0.5em; }
 h1 { font-size: 1.75rem; }
@@ -104,7 +107,7 @@ main { grid-area: main; }
 main { padding: var(--space); width: 100%; max-width: 72rem; margin: 0 auto; }
 main:focus { outline: none; }
 
-.nav { grid-area: nav; position: sticky; bottom: 0; z-index: 10; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
+.nav { grid-area: nav; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
 .nav ul { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .nav a {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem;
@@ -142,6 +145,7 @@ main:focus { outline: none; }
 }
 .btn:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn-secondary { background: transparent; color: var(--primary); }
+.topbar .btn { white-space: nowrap; }
 .btn-secondary:hover { background: var(--surface-2); color: var(--primary); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-block { width: 100%; }
@@ -150,7 +154,7 @@ main:focus { outline: none; }
 .field label, .legend { font-weight: 600; }
 .hint { color: var(--muted); font-size: 0.9rem; }
 .error-text { color: var(--danger); font-size: 0.95rem; font-weight: 600; }
-input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {
+input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {
   font: inherit; color: var(--text); background: var(--bg);
   min-height: var(--tap); padding: 0.5rem 0.75rem;
   border: 2px solid var(--border); border-radius: calc(var(--radius) / 1.5); width: 100%;
@@ -205,3 +209,24 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
   .choice:has(input:checked) { outline: 3px solid Highlight; }
   :focus-visible { outline-color: Highlight; }
 }
+
+/* ---- Branding ---- */
+.brand { display: inline-flex; align-items: center; min-height: var(--tap); }
+.sas-logo { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.01em; }
+.sas-logo-text span { font-weight: 500; }
+.business-brand { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 700; }
+.business-logo { height: 2.25rem; width: auto; max-width: 8rem; object-fit: contain; border-radius: 0.4rem; }
+.powered-by { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.8rem; color: var(--muted); }
+.nav-powered { display: none; }
+@media (min-width: 900px) {
+  .nav { display: flex; flex-direction: column; justify-content: space-between; }
+  .nav-powered { display: block; padding: 0.75rem; }
+}
+.brand-preview { border: 2px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.brand-preview-bar { display: flex; align-items: center; gap: 0.6rem; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 700; }
+.brand-preview-body { padding: 1rem; display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.color-row { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
+.color-row input[type="color"] { width: 3.5rem; height: var(--tap); padding: 0.2rem; border: 2px solid var(--border); border-radius: calc(var(--radius) / 1.5); background: var(--bg); }
+.color-row .field { flex: 1 1 10rem; }
+.logo-current { max-height: 5rem; max-width: 12rem; object-fit: contain; background: var(--surface-2); padding: 0.5rem; border-radius: var(--radius); }
+.signin-logo { display: flex; justify-content: center; margin-bottom: 1rem; }

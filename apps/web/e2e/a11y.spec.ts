@@ -2,6 +2,10 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { Secret, TOTP } from "otpauth";
 
+// A small 8x8 PNG used as a fake business logo.
+const LOGO_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGOQ9buBFTEMLQkAXtlQwTWdBQcAAAAASUVORK5CYII=";
+
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 async function expectAccessible(page: Page, label: string) {
@@ -114,6 +118,25 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await page.getByRole("link", { name: "Account" }).click();
   await expect(page.getByText("Two-step sign-in:")).toContainText("On");
   await expectAccessible(page, "account");
+
+  // Branding: logo, name and a hard-to-read color that the app must make readable.
+  await page.getByRole("link", { name: "Branding" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Branding" })).toBeVisible();
+  await expectAccessible(page, "branding");
+  await page.locator('input[type="file"]').setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(LOGO_PNG, "base64") });
+  await expect(page.getByRole("status").filter({ hasText: "Your logo was uploaded." })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Current logo/ })).toBeVisible();
+  await page.getByLabel("Name shown in the app").fill("Sunrise Massage & Wellness");
+  await page.getByLabel("Color code").fill("#ffeb3b");
+  await expect(page.getByText(/This color is light/)).toBeVisible();
+  await page.getByRole("button", { name: "Save branding" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Your branding was saved." })).toBeVisible();
+  await expect(page.getByRole("banner")).toContainText("Sunrise Massage & Wellness");
+  await expectAccessible(page, "branding with custom color");
+  await snap(page, info, "5-branding");
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await expectAccessible(page, "dashboard with custom branding");
+  await snap(page, info, "6-branded-dashboard");
 });
 
 test("text can be zoomed to 200% without losing content", async ({ page }) => {

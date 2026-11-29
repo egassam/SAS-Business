@@ -211,3 +211,62 @@ describe("audit log", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
   });
 });
+
+describe("branding", () => {
+  // 1x1 transparent PNG
+  const PNG =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+  it("lets the owner set a display name and color, made readable automatically", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "wellness", "Calm Hands LLC");
+    await enableMfa(cookie);
+    const res = await app.inject({ method: "PUT", url: `/api/businesses/${id}/branding`, headers: { ...H, cookie }, payload: { displayName: "Calm Hands Massage", brandColor: "#FFEB3B" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().palette.adjusted).toBe(true);
+    const b = (await app.inject({ method: "GET", url: `/api/businesses/${id}`, headers: { cookie } })).json();
+    expect(b.branding.displayName).toBe("Calm Hands Massage");
+    expect(b.branding.brandColor).toBe("#ffeb3b");
+  });
+
+  it("rejects invalid colors", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "retail");
+    const res = await app.inject({ method: "PUT", url: `/api/businesses/${id}/branding`, headers: { ...H, cookie }, payload: { displayName: "X", brandColor: "red" } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("stores a logo and serves it only to members", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "retail");
+    const up = await app.inject({ method: "PUT", url: `/api/businesses/${id}/logo`, headers: { ...H, cookie }, payload: { dataUrl: PNG } });
+    expect(up.statusCode).toBe(200);
+    const url = up.json().logoUrl as string;
+    const got = await app.inject({ method: "GET", url, headers: { cookie } });
+    expect(got.statusCode).toBe(200);
+    expect(got.headers["content-type"]).toBe("image/png");
+    const stranger = await signUp(app);
+    expect((await app.inject({ method: "GET", url, headers: { cookie: stranger.cookie } })).statusCode).toBe(404);
+  });
+
+  it("refuses SVG and files pretending to be images", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "retail");
+    const svg = "data:image/svg+xml;base64," + Buffer.from("<svg onload='alert(1)'/>").toString("base64");
+    const fake = "data:image/png;base64," + Buffer.from("not really a png").toString("base64");
+    for (const dataUrl of [svg, fake]) {
+      const res = await app.inject({ method: "PUT", url: `/api/businesses/${id}/logo`, headers: { ...H, cookie }, payload: { dataUrl } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
+  it("only the owner can change branding", async () => {
+    const owner = await signUp(app);
+    const id = await createBusiness(owner.cookie, "retail");
+    const staff = await signUp(app);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } });
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1, $2, 'staff')", [id, me.json().user.id]);
+    const res = await app.inject({ method: "PUT", url: `/api/businesses/${id}/branding`, headers: { ...H, cookie: staff.cookie }, payload: { displayName: "Hacked", brandColor: null } });
+    expect(res.statusCode).toBe(403);
+  });
+});

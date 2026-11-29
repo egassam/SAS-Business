@@ -1,7 +1,10 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
+import { useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
+import { BrandTheme } from "./BrandTheme";
 import { IdleWarning } from "./IdleWarning";
+import { PoweredBy, SasLogo } from "./SasLogo";
 
 const NAV = [
   { to: "/", label: "Home", icon: "🏠" },
@@ -12,6 +15,8 @@ const NAV = [
 
 export function Layout({ children, showNav = true }: { children: ReactNode; showNav?: boolean }) {
   const { me, signOut } = useSession();
+  const { business } = useCurrentBusiness();
+  const brand = me ? business?.branding : undefined;
   const main = useRef<HTMLElement>(null);
   const location = useLocation();
   const first = useRef(true);
@@ -28,9 +33,19 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
 
   return (
     <div className="shell">
+      <BrandTheme palette={brand?.brandColor ? brand.palette : null} />
       <a className="skip-link" href="#main">Skip to main content</a>
       <header className="topbar">
-        <NavLink to="/" className="brand">SAS Business</NavLink>
+        <NavLink to="/" className="brand">
+          {brand ? (
+            <span className="business-brand">
+              {brand.logoUrl && <img src={brand.logoUrl} alt="" className="business-logo" />}
+              <span>{brand.displayName}</span>
+            </span>
+          ) : (
+            <SasLogo />
+          )}
+        </NavLink>
         {me && (
           <button className="btn btn-secondary" onClick={() => void signOut()}>
             Sign out
@@ -49,6 +64,9 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
               </li>
             ))}
           </ul>
+          <div className="nav-powered">
+            <PoweredBy />
+          </div>
         </nav>
       )}
       <main id="main" ref={main} tabIndex={-1}>

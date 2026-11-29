@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, getTemplate, isModuleId, redactPhi } from "@sas/core";
+import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import {
@@ -236,10 +236,21 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id", async (req) => {
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
-    const b = (await db.query("SELECT id, name, template_id, healthcare, modules FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const b = (
+      await db.query(
+        "SELECT id, name, template_id, healthcare, modules, display_name, brand_color, logo_mime, logo_version FROM businesses WHERE id = $1",
+        [m.businessId],
+      )
+    ).rows[0];
     return {
       id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && !m.mfaEnabled,
+      branding: {
+        displayName: b.display_name ?? b.name,
+        brandColor: b.brand_color,
+        palette: brandPalette(b.brand_color ?? undefined),
+        logoUrl: b.logo_mime ? `/api/businesses/${b.id}/logo?v=${b.logo_version}` : null,
+      },
     };
   });
 
@@ -267,6 +278,51 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
         resourceType: r.resource_type, resourceId: r.resource_id, outcome: r.outcome,
       })),
     };
+  });
+
+  // ---- Branding -----------------------------------------------------------
+
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/branding", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const body = z
+      .object({
+        displayName: z.string().trim().min(1).max(80),
+        brandColor: z.string().toLowerCase().refine(isHexColor, "Choose a color like #1d4ed8.").nullable(),
+      })
+      .parse(req.body);
+    await db.query("UPDATE businesses SET display_name = $2, brand_color = $3 WHERE id = $1", [m.businessId, body.displayName, body.brandColor]);
+    await recordAudit(db, { action: "business.branding_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
+    return { displayName: body.displayName, brandColor: body.brandColor, palette: brandPalette(body.brandColor ?? undefined) };
+  });
+
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/logo", { bodyLimit: 1_000_000 }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { dataUrl } = z.object({ dataUrl: z.string().max(950_000) }).parse(req.body);
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) throw new HttpError(400, "invalid_logo", "Use a PNG, JPG or WebP image.");
+    const bytes = Buffer.from(match[2]!, "base64");
+    if (bytes.length > 512_000) throw new HttpError(400, "invalid_logo", "The logo must be smaller than 500 KB.");
+    if (detectImage(bytes) !== match[1]) throw new HttpError(400, "invalid_logo", "That file is not a valid PNG, JPG or WebP image.");
+    const r = await db.query<{ logo_version: number }>(
+      "UPDATE businesses SET logo = $2, logo_mime = $3, logo_version = logo_version + 1 WHERE id = $1 RETURNING logo_version",
+      [m.businessId, bytes, match[1]],
+    );
+    await recordAudit(db, { action: "business.logo_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
+    return { logoUrl: `/api/businesses/${m.businessId}/logo?v=${r.rows[0]!.logo_version}` };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/businesses/:id/logo", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    await db.query("UPDATE businesses SET logo = NULL, logo_mime = NULL WHERE id = $1", [m.businessId]);
+    await recordAudit(db, { action: "business.logo_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/logo", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
+    const b = (await db.query("SELECT logo, logo_mime FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    if (!b?.logo) throw new HttpError(404, "not_found");
+    return reply.header("Content-Type", b.logo_mime).header("X-Content-Type-Options", "nosniff").send(b.logo);
   });
 
   // ---- AI coach -----------------------------------------------------------
@@ -305,4 +361,12 @@ function setSessionCookie(reply: import("fastify").FastifyReply, token: string, 
     sameSite: "strict",
     secure: config.NODE_ENV === "production",
   });
+}
+
+/** Identifies an image by its first bytes, so a renamed file cannot pose as an image. */
+function detectImage(bytes: Buffer): string | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  return null;
 }

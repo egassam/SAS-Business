@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { SasMark } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -35,6 +36,9 @@ export function SignIn() {
 
   return (
     <div className="narrow">
+      <div className="signin-logo">
+        <SasMark size={72} />
+      </div>
       <PageTitle sub="Run your whole business in one place.">Sign in</PageTitle>
       <form className="card stack" onSubmit={submit} noValidate>
         {signedOutReason && <Alert kind="info">{signedOutReason}</Alert>}
