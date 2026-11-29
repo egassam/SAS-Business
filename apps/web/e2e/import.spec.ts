@@ -86,3 +86,29 @@ test("imports QuickBooks clients and a Google Calendar export, refusing a double
   await page.getByLabel("Go to date").fill(plusDays(start, 7 * 520));
   await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Jamie Rivera/ })).toBeVisible();
 });
+
+test("reads QuickBooks .xls files saved as a web page or Excel 2003 XML, and explains genuine old .xls files", async ({ page }) => {
+  test.setTimeout(90_000);
+  await massagePractice(page);
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /^Import/ }).click();
+  const input = page.getByLabel("Customer list file (CSV or Excel)");
+
+  const html = `<html><body><table><tr><td>Customer Contact List</td></tr><tr><th>Customer</th><th>Phone Numbers</th><th>Email</th></tr>
+    <tr><td>Jamie Rivera</td><td>(555) 010-1234</td><td>jamie@example.com</td></tr><tr><td>Morgan Lee</td><td>555-010-2222</td><td></td></tr></table></body></html>`;
+  await input.setInputFiles({ name: "Customers.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from(html) });
+  await expect(page.getByText(/2\s*new clients found/)).toBeVisible();
+
+  const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Sheet1"><Table>
+    <Row><Cell><Data ss:Type="String">Customer</Data></Cell><Cell><Data ss:Type="String">Phone</Data></Cell><Cell><Data ss:Type="String">Email</Data></Cell></Row>
+    <Row><Cell><Data ss:Type="String">Avery Stone</Data></Cell><Cell ss:Index="3"><Data ss:Type="String">avery@example.com</Data></Cell></Row>
+  </Table></Worksheet></Workbook>`;
+  await input.setInputFiles({ name: "Customers.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from(xml) });
+  await expect(page.getByText(/1\s*new client found/)).toBeVisible();
+  await expect(page.getByText("avery@example.com")).toBeVisible();
+
+  const oldExcel = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]);
+  await input.setInputFiles({ name: "Customers.xls", mimeType: "application/vnd.ms-excel", buffer: oldExcel });
+  await expect(page.getByRole("alert")).toContainText("older Excel file (.xls)");
+  await expectAccessible(page, "old excel message");
+});

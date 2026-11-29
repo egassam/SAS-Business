@@ -55,15 +55,52 @@ const COLUMN_FIELDS: Array<[keyof ClientColumns, string]> = [
   ["email", "Email column"],
 ];
 
+/** Rows of an HTML table (some programs save "Excel" files as a web page). */
+function htmlTableRows(text: string): string[][] {
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  return [...doc.querySelectorAll("tr")].map((tr) => [...tr.querySelectorAll("th,td")].map((c) => (c.textContent ?? "").replace(/\s+/g, " ").trim()));
+}
+
+/** Rows of an Excel 2003 XML spreadsheet (SpreadsheetML). */
+function spreadsheetMlRows(text: string): string[][] {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  const rows: string[][] = [];
+  for (const row of [...doc.getElementsByTagName("*")].filter((e) => e.localName === "Row")) {
+    const out: string[] = [];
+    for (const cell of [...row.children].filter((e) => e.localName === "Cell")) {
+      const index = cell.getAttribute("ss:Index") ?? cell.getAttributeNS("urn:schemas-microsoft-com:office:spreadsheet", "Index");
+      if (index) while (out.length < Number(index) - 1) out.push("");
+      out.push(([...cell.children].find((e) => e.localName === "Data")?.textContent ?? "").trim());
+    }
+    rows.push(out);
+  }
+  return rows;
+}
+
+/**
+ * Reads a customer list. QuickBooks and other programs save lists as CSV,
+ * .xlsx, or ".xls" files that may really be a web page, an Excel 2003 XML
+ * file or a genuine old Excel file, so the content is checked, not the name.
+ */
 async function readSpreadsheet(file: File): Promise<string[][]> {
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith(".csv") || lower.endsWith(".txt")) return parseCsv(await file.text());
-  if (lower.endsWith(".xlsx")) {
+  const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b; // .xlsx (even if named .xls)
+  const isOldExcel = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+  if (isZip) {
     const { readSheet } = await import("read-excel-file/browser");
     const data = await readSheet(file);
     return data.map((row) => row.map((cell) => (cell === null || cell === undefined ? "" : cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell))));
   }
-  throw new Error("Use a CSV or Excel (.xlsx) file. In older Excel files (.xls), choose File, Save As, and pick CSV.");
+  if (isOldExcel) {
+    throw new Error(
+      "This is an older Excel file (.xls) that SAS Business cannot read yet. Open it in Excel and choose File, Save As, CSV; or upload it to Google Sheets and choose File, Download, CSV. Then choose the CSV file here.",
+    );
+  }
+  const text = await file.text();
+  const head = text.slice(0, 2000).toLowerCase();
+  if (head.includes("urn:schemas-microsoft-com:office:spreadsheet")) return spreadsheetMlRows(text);
+  if (head.includes("<table") || head.includes("<html")) return htmlTableRows(text);
+  return parseCsv(text);
 }
 
 function ClientImport({ businessId, existing, onImported }: { businessId: string; existing: Client[]; onImported: () => void }) {
@@ -122,7 +159,7 @@ function ClientImport({ businessId, existing, onImported }: { businessId: string
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       <div className="field">
         <label htmlFor="client-file">Customer list file (CSV or Excel)</label>
-        <input id="client-file" type="file" accept=".csv,.txt,.xlsx" onChange={choose} />
+        <input id="client-file" type="file" accept=".csv,.txt,.xlsx,.xls,.xml,.htm,.html" onChange={choose} />
       </div>
       {rows && columns && (
         <>
