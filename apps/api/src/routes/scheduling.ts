@@ -1,0 +1,389 @@
+import type { FastifyInstance } from "fastify";
+import type { PoolClient } from "pg";
+import { z } from "zod";
+import {
+  MONTHLY_INTERVALS,
+  WEEKLY_INTERVALS,
+  can,
+  describeSchedule,
+  findConflicts,
+  formatMinute,
+  fromDay,
+  occurrenceDays,
+  toDay,
+  validateSchedule,
+  type Recurrence,
+  type Schedule,
+} from "@sas/core";
+import { recordAudit } from "../audit.js";
+import { HttpError, requireMembership } from "../auth.js";
+import type { FieldCrypto } from "../crypto.js";
+import type { Db } from "../db.js";
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
+const uuid = z.uuid();
+
+const recurrenceSchema = z.object({
+  freq: z.enum(["daily", "weekly", "monthly"]),
+  interval: z.number().int().refine((n) => (WEEKLY_INTERVALS as readonly number[]).includes(n) || (MONTHLY_INTERVALS as readonly number[]).includes(n)),
+  weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+  monthlyBy: z.enum(["dayOfMonth", "weekdayOfMonth"]).optional(),
+  end: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("never") }),
+    z.object({ type: z.literal("until"), date }),
+    z.object({ type: z.literal("count"), count: z.number().int() }),
+  ]),
+});
+
+interface AppointmentRow {
+  id: string;
+  staff_user_id: string;
+  client_id: string;
+  service_id: string | null;
+  start_date: string;
+  start_minute: number;
+  duration_minutes: number;
+  recurrence: Recurrence | null;
+  skip_dates: string[];
+}
+
+function toSchedule(r: AppointmentRow): Schedule {
+  return { startDate: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes, recurrence: r.recurrence, skipDates: r.skip_dates };
+}
+
+function checkSchedule(s: Schedule): void {
+  const problem = validateSchedule(s);
+  if (problem) throw new HttpError(400, "invalid_input", problem);
+}
+
+interface ConflictReport {
+  date: string;
+  time: string;
+  with: "staff" | "client";
+  appointmentId: string;
+}
+
+/**
+ * Locks the staff member's and client's calendars for this transaction, then
+ * checks the candidate against every active appointment and series they have,
+ * across all future dates. Two people booking the same slot at the same time
+ * cannot both succeed: the second waits for the first and then sees it.
+ */
+async function conflictsFor(
+  client: PoolClient,
+  businessId: string,
+  staffUserId: string,
+  clientId: string,
+  candidate: Schedule,
+  excludeId?: string,
+): Promise<ConflictReport[]> {
+  for (const key of [`staff:${staffUserId}`, `client:${clientId}`].sort()) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
+  }
+  const { rows } = await client.query<AppointmentRow>(
+    `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
+       FROM appointments
+      WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR client_id = $3)
+        AND ($4::uuid IS NULL OR id <> $4)`,
+    [businessId, staffUserId, clientId, excludeId ?? null],
+  );
+  const reports: ConflictReport[] = [];
+  for (const row of rows) {
+    for (const c of findConflicts(candidate, toSchedule(row), 3)) {
+      reports.push({
+        date: c.date,
+        time: formatMinute(candidate.startMinute),
+        with: row.staff_user_id === staffUserId ? "staff" : "client",
+        appointmentId: row.id,
+      });
+    }
+  }
+  return reports.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
+}
+
+function conflictError(conflicts: ConflictReport[]): HttpError & { conflicts: ConflictReport[] } {
+  const first = conflicts[0]!;
+  const who = first.with === "staff" ? "This staff member is already booked" : "This client already has an appointment";
+  const err = new HttpError(409, "conflict", `${who} at that time on ${first.date}. Choose another time.`) as HttpError & { conflicts: ConflictReport[] };
+  err.conflicts = conflicts;
+  return err;
+}
+
+async function inTransaction<T>(db: Db, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export const DEFAULT_SERVICES: Record<string, Array<{ name: string; duration: number; priceCents: number }>> = {
+  massage: [
+    { name: "30-minute massage", duration: 30, priceCents: 0 },
+    { name: "60-minute massage", duration: 60, priceCents: 0 },
+    { name: "90-minute massage", duration: 90, priceCents: 0 },
+  ],
+};
+
+export async function registerScheduling(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+  const dec = (v: string | null) => (v ? crypto.decrypt(v) : null);
+
+  // ---- Staff ----------------------------------------------------------------
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/staff", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:read");
+    const { rows } = await db.query(
+      `SELECT u.id, u.name_enc, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
+      [m.businessId],
+    );
+    return { staff: rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), role: r.role })) };
+  });
+
+  // ---- Clients (PHI: encrypted, every access audited) -------------------------
+  const clientBody = z.object({
+    name: z.string().trim().min(1, "Enter the client's name.").max(120),
+    phone: z.string().trim().max(40).optional().default(""),
+    email: z.union([z.literal(""), z.email().max(254)]).optional().default(""),
+  });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:read");
+    const { rows } = await db.query("SELECT id, name_enc, phone_enc, email_enc FROM clients WHERE business_id = $1 AND archived_at IS NULL", [m.businessId]);
+    await recordAudit(db, { action: "client.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { count: rows.length } });
+    const clients = rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: dec(r.phone_enc) ?? "", email: dec(r.email_enc) ?? "" }));
+    return { clients: clients.sort((a, b) => a.name.localeCompare(b.name)) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const b = clientBody.parse(req.body);
+    const { rows } = await db.query<{ id: string }>(
+      "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
+      [m.businessId, crypto.encrypt(b.name), b.phone ? crypto.encrypt(b.phone) : null, b.email ? crypto.encrypt(b.email) : null],
+    );
+    await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: rows[0]!.id, ip: req.ip });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const clientId = uuid.parse(req.params.clientId);
+    const b = clientBody.parse(req.body);
+    const r = await db.query(
+      "UPDATE clients SET name_enc = $3, phone_enc = $4, email_enc = $5 WHERE id = $2 AND business_id = $1 AND archived_at IS NULL",
+      [m.businessId, clientId, crypto.encrypt(b.name), b.phone ? crypto.encrypt(b.phone) : null, b.email ? crypto.encrypt(b.email) : null],
+    );
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "client.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip });
+    return { ok: true };
+  });
+
+  // ---- Services ---------------------------------------------------------------
+  const serviceBody = z.object({
+    name: z.string().trim().min(1, "Enter a service name.").max(120),
+    durationMinutes: z.number().int().min(5).max(720),
+    priceCents: z.number().int().min(0).max(10_000_000).default(0),
+  });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:read");
+    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
+    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents })) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/services", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const b = serviceBody.parse(req.body);
+    const { rows } = await db.query<{ id: string }>(
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents) VALUES ($1,$2,$3,$4) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents],
+    );
+    await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  // ---- Appointments ----------------------------------------------------------
+  const appointmentBody = z.object({
+    staffUserId: uuid,
+    clientId: uuid,
+    serviceId: uuid.nullable().optional(),
+    date,
+    startMinute: z.number().int(),
+    durationMinutes: z.number().int(),
+    recurrence: recurrenceSchema.nullable().optional(),
+  });
+
+  async function assertBelongs(businessId: string, staffUserId: string, clientId: string, serviceId: string | null | undefined) {
+    const { rows } = await db.query(
+      `SELECT
+         EXISTS(SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role <> 'bookkeeper') AS staff_ok,
+         EXISTS(SELECT 1 FROM clients WHERE business_id = $1 AND id = $3 AND archived_at IS NULL) AS client_ok,
+         ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM services WHERE business_id = $1 AND id = $4)) AS service_ok`,
+      [businessId, staffUserId, clientId, serviceId ?? null],
+    );
+    const r = rows[0];
+    if (!r.staff_ok) throw new HttpError(400, "invalid_input", "Choose a staff member from this business.");
+    if (!r.client_ok) throw new HttpError(400, "invalid_input", "Choose a client from this business.");
+    if (!r.service_ok) throw new HttpError(400, "invalid_input", "Choose a service from this business.");
+  }
+
+  async function loadAppointment(businessId: string, appointmentId: string): Promise<AppointmentRow> {
+    const id = uuid.safeParse(appointmentId);
+    if (!id.success) throw new HttpError(404, "not_found");
+    const { rows } = await db.query<AppointmentRow>(
+      `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
+         FROM appointments WHERE id = $1 AND business_id = $2 AND cancelled_at IS NULL`,
+      [id.data, businessId],
+    );
+    if (!rows[0]) throw new HttpError(404, "not_found");
+    return rows[0];
+  }
+
+  /** Every visit between two dates, expanded from one-time appointments and never-ending series. */
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/appointments", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:read");
+    const from = date.parse(req.query.from);
+    const to = date.parse(req.query.to);
+    const fromN = toDay(from);
+    const toN = toDay(to);
+    if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
+    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null }>(
+      `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
+              c.name_enc AS client_name_enc, s.name AS service_name
+         FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id
+        WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2`,
+      [m.businessId, to],
+    );
+    const canSeeNames = can(m.role, "phi:read");
+    const visits = rows.flatMap((r) => {
+      const schedule = toSchedule(r);
+      return occurrenceDays(schedule, fromN, toN + 1).map((d) => ({
+        appointmentId: r.id,
+        date: fromDay(d),
+        startMinute: r.start_minute,
+        durationMinutes: r.duration_minutes,
+        staffUserId: r.staff_user_id,
+        clientId: r.client_id,
+        clientName: canSeeNames ? crypto.decrypt(r.client_name_enc) : "Client",
+        serviceName: r.service_name,
+        repeating: r.recurrence !== null,
+        summary: describeSchedule(schedule),
+      }));
+    });
+    visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
+    await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
+    return { visits };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const b = appointmentBody.parse(req.body);
+    const schedule: Schedule = { startDate: b.date, startMinute: b.startMinute, durationMinutes: b.durationMinutes, recurrence: (b.recurrence ?? null) as Recurrence | null };
+    checkSchedule(schedule);
+    await assertBelongs(m.businessId, b.staffUserId, b.clientId, b.serviceId);
+    const id = await inTransaction(db, async (c) => {
+      const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule);
+      if (conflicts.length) throw conflictError(conflicts);
+      const { rows } = await c.query<{ id: string }>(
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, m.userId],
+      );
+      return rows[0]!.id;
+    });
+    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip: req.ip, metadata: { repeating: schedule.recurrence !== null } });
+    return reply.status(201).send({ id, summary: describeSchedule(schedule) });
+  });
+
+  /** Turns a one-time appointment into one that repeats (for example, forever). */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/repeat", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    if (row.recurrence) throw new HttpError(409, "already_repeating", "This appointment already repeats.");
+    const { recurrence } = z.object({ recurrence: recurrenceSchema }).parse(req.body);
+    const schedule: Schedule = { ...toSchedule(row), recurrence: recurrence as Recurrence };
+    checkSchedule(schedule);
+    await inTransaction(db, async (c) => {
+      const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, schedule, row.id);
+      if (conflicts.length) throw conflictError(conflicts);
+      await c.query("UPDATE appointments SET recurrence = $2 WHERE id = $1", [row.id, schedule.recurrence]);
+    });
+    await recordAudit(db, { action: "appointment.repeat", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
+    return { summary: describeSchedule(schedule) };
+  });
+
+  /** Cancels one visit of a series (or a one-time appointment). The rest of the series keeps going. */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const { date: day } = z.object({ date }).parse(req.body);
+    const schedule = toSchedule(row);
+    if (!occurrenceDays(schedule, toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
+    if (!row.recurrence) await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+    else await db.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [row.id, day]);
+    await recordAudit(db, { action: "appointment.cancel_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day } });
+    return { ok: true };
+  });
+
+  /**
+   * Stops a repeating series after a date. This is the ONLY way a series without
+   * an end stops: a person has to choose it.
+   */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/stop", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    if (!row.recurrence) throw new HttpError(400, "invalid_input", "This appointment does not repeat.");
+    const { lastDate } = z.object({ lastDate: date }).parse(req.body);
+    if (toDay(lastDate) < toDay(row.start_date)) {
+      await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+    } else {
+      const recurrence: Recurrence = { ...row.recurrence, end: { type: "until", date: lastDate } };
+      checkSchedule({ ...toSchedule(row), recurrence });
+      await db.query("UPDATE appointments SET recurrence = $2 WHERE id = $1", [row.id, recurrence]);
+    }
+    await recordAudit(db, { action: "appointment.stop_series", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { lastDate } });
+    return { ok: true };
+  });
+
+  /** Moves one visit to another date or time; the series keeps its rhythm. */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/move", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const b = z.object({ date, newDate: date, newStartMinute: z.number().int() }).parse(req.body);
+    const schedule = toSchedule(row);
+    if (!occurrenceDays(schedule, toDay(b.date), toDay(b.date) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
+    const moved: Schedule = { startDate: b.newDate, startMinute: b.newStartMinute, durationMinutes: row.duration_minutes, recurrence: null };
+    checkSchedule(moved);
+    const id = await inTransaction(db, async (c) => {
+      // Free the original slot first, so a small shift within the same visit is allowed.
+      if (row.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [row.id, b.date]);
+      else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+      const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, moved);
+      if (conflicts.length) throw conflictError(conflicts);
+      const { rows } = await c.query<{ id: string }>(
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [m.businessId, row.staff_user_id, row.client_id, row.service_id, b.newDate, b.newStartMinute, row.duration_minutes, m.userId],
+      );
+      return rows[0]!.id;
+    });
+    await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });
+    return reply.status(201).send({ id });
+  });
+
+  /** Cancels a whole series or one-time appointment. */
+  app.delete<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+    await recordAudit(db, { action: "appointment.cancel_all", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
+    return { ok: true };
+  });
+}

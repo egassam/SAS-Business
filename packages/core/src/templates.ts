@@ -40,9 +40,17 @@ export const TEMPLATES: BusinessTemplate[] = [
     healthcare: true,
   },
   {
+    id: "massage",
+    name: "Massage therapy",
+    description: "Massage therapists and bodywork practices, solo or with a team.",
+    defaultModules: ["scheduling", "retention", "pos", "accounting", "marketing"],
+    vocabulary: { ...base, customer: "client", customers: "clients" },
+    healthcare: true,
+  },
+  {
     id: "wellness",
     name: "Wellness and fitness",
-    description: "Massage, physical therapy, gyms, trainers and med spas.",
+    description: "Physical therapy, chiropractic, gyms, trainers and med spas.",
     defaultModules: ["scheduling", "retention", "pos", "marketing", "accounting"],
     vocabulary: { ...base, customer: "client", customers: "clients", appointment: "session", appointments: "sessions" },
     healthcare: true,

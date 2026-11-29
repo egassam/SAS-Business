@@ -1,0 +1,240 @@
+import { Secret, TOTP } from "otpauth";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { Db } from "../src/db.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+
+beforeAll(async () => {
+  ({ app, db } = await setupApp());
+});
+afterAll(async () => {
+  await app.close();
+  await db.end();
+});
+
+const TUE = "2026-12-01"; // a Tuesday
+const plusDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const weekly = (weekdays: number[], interval = 1, end: object = { type: "never" }) => ({ freq: "weekly", interval, weekdays, end });
+
+interface Ctx {
+  cookie: string;
+  businessId: string;
+  ownerId: string;
+  clientId: string;
+}
+
+async function setup(templateId = "salon"): Promise<Ctx> {
+  const { cookie } = await signUp(app);
+  const biz = await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Test Practice", templateId, timezone: "America/Chicago" } });
+  const businessId = biz.json().id as string;
+  if (biz.json().healthcare) {
+    const setupRes = await app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
+    const code = new TOTP({ secret: Secret.fromBase32(setupRes.json().secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+    await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code } });
+  }
+  const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+  const clientId = await addClient({ cookie, businessId } as Ctx, "Jamie Rivera");
+  return { cookie, businessId, ownerId: me.json().user.id, clientId };
+}
+
+async function addClient(ctx: Pick<Ctx, "cookie" | "businessId">, name: string, phone = "555-010-0000") {
+  const res = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/clients`, headers: { ...H, cookie: ctx.cookie }, payload: { name, phone } });
+  expect(res.statusCode).toBe(201);
+  return res.json().id as string;
+}
+
+function book(ctx: Ctx, body: Record<string, unknown>) {
+  return app.inject({
+    method: "POST",
+    url: `/api/businesses/${ctx.businessId}/appointments`,
+    headers: { ...H, cookie: ctx.cookie },
+    payload: { staffUserId: ctx.ownerId, clientId: ctx.clientId, startMinute: 600, durationMinutes: 60, recurrence: null, ...body },
+  });
+}
+
+async function visits(ctx: Ctx, from: string, to: string) {
+  const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/appointments?from=${from}&to=${to}`, headers: { cookie: ctx.cookie } });
+  expect(res.statusCode).toBe(200);
+  return res.json().visits as Array<{ appointmentId: string; date: string; startMinute: number; clientName: string; repeating: boolean; summary: string }>;
+}
+
+describe("massage practice setup", () => {
+  it("starts with 30, 60 and 90 minute services", async () => {
+    const ctx = await setup("massage");
+    const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/services`, headers: { cookie: ctx.cookie } });
+    expect(res.json().services.map((s: { durationMinutes: number }) => s.durationMinutes)).toEqual([30, 60, 90]);
+  });
+});
+
+describe("clients", () => {
+  it("are stored encrypted and listed by name", async () => {
+    const ctx = await setup();
+    await addClient(ctx, "Avery Stone", "555-222-3333");
+    const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/clients`, headers: { cookie: ctx.cookie } });
+    expect(res.json().clients.map((c: { name: string }) => c.name)).toEqual(["Avery Stone", "Jamie Rivera"]);
+    const raw = JSON.stringify((await db.query("SELECT * FROM clients WHERE business_id = $1", [ctx.businessId])).rows);
+    expect(raw).not.toContain("Avery");
+    expect(raw).not.toContain("555-222-3333");
+  });
+});
+
+describe("appointments that repeat forever", () => {
+  it("a weekly series with no end is on the calendar 30 years from now", async () => {
+    const ctx = await setup();
+    const res = await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().summary).toBe("Every week on Tuesday at 10:00 AM, forever");
+    const far = await visits(ctx, "2056-11-27", "2056-12-03");
+    expect(far).toHaveLength(1);
+    expect(far[0]).toMatchObject({ clientName: "Jamie Rivera", repeating: true, startMinute: 600 });
+  });
+
+  it("blocks a one-time booking 20 years later that would double-book the series", async () => {
+    const ctx = await setup();
+    await book(ctx, { date: TUE, recurrence: weekly([2], 2) });
+    const sameRhythm = plusDays(TUE, 14 * 520); // 20 years of every-2-weeks
+    const other = await addClient(ctx, "Morgan Lee");
+    const clash = await book(ctx, { clientId: other, date: sameRhythm, startMinute: 630, durationMinutes: 30 });
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json().conflicts[0]).toMatchObject({ date: sameRhythm, with: "staff" });
+    const offWeek = await book(ctx, { clientId: other, date: plusDays(sameRhythm, 7), startMinute: 630, durationMinutes: 30 });
+    expect(offWeek.statusCode).toBe(201);
+  });
+
+  it("allows alternating every-2-weeks series in the same slot", async () => {
+    const ctx = await setup();
+    expect((await book(ctx, { date: TUE, recurrence: weekly([2], 2) })).statusCode).toBe(201);
+    const other = await addClient(ctx, "Morgan Lee");
+    expect((await book(ctx, { clientId: other, date: plusDays(TUE, 7), recurrence: weekly([2], 2) })).statusCode).toBe(201);
+  });
+
+  it("catches series that only collide months later (every 3 weeks vs every 4 weeks)", async () => {
+    const ctx = await setup();
+    await book(ctx, { date: TUE, recurrence: weekly([2], 3) });
+    const other = await addClient(ctx, "Morgan Lee");
+    const res = await book(ctx, { clientId: other, date: plusDays(TUE, 7), recurrence: weekly([2], 4) });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().conflicts[0].date).toBe(plusDays(TUE, 63));
+  });
+
+  it("a client cannot be booked with two staff members at once", async () => {
+    const ctx = await setup();
+    const { cookie: staffCookie } = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staffCookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [ctx.businessId, staffId]);
+    await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    const res = await book(ctx, { staffUserId: staffId, date: plusDays(TUE, 700), startMinute: 615 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().conflicts[0].with).toBe("client");
+  });
+
+  it("back-to-back appointments are fine", async () => {
+    const ctx = await setup();
+    await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    const other = await addClient(ctx, "Morgan Lee");
+    expect((await book(ctx, { clientId: other, date: TUE, startMinute: 660, recurrence: weekly([2]) })).statusCode).toBe(201);
+  });
+
+  it("two people booking the same slot at the same moment cannot both succeed", async () => {
+    const ctx = await setup();
+    const a = await addClient(ctx, "Client A");
+    const b = await addClient(ctx, "Client B");
+    const results = await Promise.all([
+      book(ctx, { clientId: a, date: TUE, recurrence: weekly([2]) }),
+      book(ctx, { clientId: b, date: plusDays(TUE, 70), recurrence: weekly([2]) }),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+  });
+
+  it("cancelling one visit frees that date only; the series keeps going", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const day = plusDays(TUE, 14);
+    const cancel = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/cancel`, headers: { ...H, cookie: ctx.cookie }, payload: { date: day } });
+    expect(cancel.statusCode).toBe(200);
+    const shown = await visits(ctx, TUE, plusDays(TUE, 28));
+    expect(shown.map((v) => v.date)).toEqual([TUE, plusDays(TUE, 7), plusDays(TUE, 21), plusDays(TUE, 28)]);
+    const other = await addClient(ctx, "Morgan Lee");
+    expect((await book(ctx, { clientId: other, date: day })).statusCode).toBe(201);
+    expect((await book(ctx, { clientId: other, date: plusDays(day, 7) })).statusCode).toBe(409);
+    expect((await visits(ctx, "2040-01-01", "2040-01-31")).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("a series only stops when someone chooses to stop it", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const last = plusDays(TUE, 21);
+    const stop = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/stop`, headers: { ...H, cookie: ctx.cookie }, payload: { lastDate: last } });
+    expect(stop.statusCode).toBe(200);
+    expect((await visits(ctx, TUE, plusDays(TUE, 60))).map((v) => v.date)).toEqual([TUE, plusDays(TUE, 7), plusDays(TUE, 14), last]);
+    const other = await addClient(ctx, "Morgan Lee");
+    expect((await book(ctx, { clientId: other, date: plusDays(last, 7), recurrence: weekly([2]) })).statusCode).toBe(201);
+  });
+
+  it("turns a one-time appointment into one that repeats forever, checking every future date", async () => {
+    const ctx = await setup();
+    const single = (await book(ctx, { date: TUE })).json().id;
+    const other = await addClient(ctx, "Morgan Lee");
+    await book(ctx, { clientId: other, date: plusDays(TUE, 7 * 301) }); // an odd week, about 6 years out
+    const blocked = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${single}/repeat`, headers: { ...H, cookie: ctx.cookie }, payload: { recurrence: weekly([2]) } });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().conflicts[0].date).toBe(plusDays(TUE, 7 * 301));
+    // Every 2 weeks lands on even weeks only, so it misses that booking.
+    const ok = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${single}/repeat`, headers: { ...H, cookie: ctx.cookie }, payload: { recurrence: weekly([2], 2) } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().summary).toBe("Every 2 weeks on Tuesday at 10:00 AM, forever");
+  });
+
+  it("moves one visit without breaking the series", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const day = plusDays(TUE, 7);
+    const moved = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/move`, headers: { ...H, cookie: ctx.cookie }, payload: { date: day, newDate: day, newStartMinute: 840 } });
+    expect(moved.statusCode).toBe(201);
+    const shown = await visits(ctx, TUE, plusDays(TUE, 14));
+    expect(shown.map((v) => `${v.date} ${v.startMinute}`)).toEqual([`${TUE} 600`, `${day} 840`, `${plusDays(TUE, 14)} 600`]);
+    const intoSeries = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/move`, headers: { ...H, cookie: ctx.cookie }, payload: { date: TUE, newDate: plusDays(TUE, 14), newStartMinute: 630 } });
+    expect(intoSeries.statusCode).toBe(409);
+    // A failed move leaves the original visit in place.
+    expect((await visits(ctx, TUE, TUE)).length).toBe(1);
+  });
+});
+
+describe("access and privacy", () => {
+  it("another business cannot see or change appointments", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const other = await setup();
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${other.businessId}/appointments/${id}/stop`, headers: { ...H, cookie: other.cookie }, payload: { lastDate: TUE } });
+    expect(res.statusCode).toBe(404);
+    const cross = await book(other, { clientId: ctx.clientId, date: TUE });
+    expect(cross.statusCode).toBe(400);
+  });
+
+  it("bookkeepers cannot see the schedule", async () => {
+    const ctx = await setup();
+    const { cookie } = await signUp(app);
+    const id = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'bookkeeper')", [ctx.businessId, id]);
+    const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/appointments?from=${TUE}&to=${TUE}`, headers: { cookie } });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("limits calendar requests to about two months", async () => {
+    const ctx = await setup();
+    const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/appointments?from=2026-01-01&to=2026-06-01`, headers: { cookie: ctx.cookie } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("audit entries never contain client names", async () => {
+    const ctx = await setup();
+    await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    await visits(ctx, TUE, TUE);
+    const { rows } = await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1", [ctx.businessId]);
+    expect(rows.map((r) => r.action)).toEqual(expect.arrayContaining(["client.create", "appointment.create", "appointment.list"]));
+    expect(JSON.stringify(rows)).not.toContain("Jamie");
+  });
+});

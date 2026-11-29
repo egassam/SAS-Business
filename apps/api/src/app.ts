@@ -8,6 +8,7 @@ import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
+import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
   HttpError,
   LOCKOUT_MINUTES,
@@ -91,7 +92,10 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   });
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof HttpError) {
+      const extra = "conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {};
+      return reply.status(err.status).send({ error: err.code, message: err.message, ...extra });
+    }
     if (err instanceof z.ZodError) {
       return reply.status(400).send({ error: "invalid_input", message: err.issues[0]?.message ?? "Invalid input", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
     }
@@ -223,7 +227,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
 
   app.post("/api/businesses", async (req, reply) => {
     const auth = requireAuth(req);
-    const body = z.object({ name: z.string().trim().min(1).max(160), templateId: z.string(), modules: moduleList.optional() }).parse(req.body);
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(160),
+        templateId: z.string(),
+        modules: moduleList.optional(),
+        timezone: z.string().max(64).refine(isTimeZone, "Unknown time zone.").optional(),
+      })
+      .parse(req.body);
     const template = getTemplate(body.templateId);
     if (!template) throw new HttpError(400, "invalid_input", "Choose a business type.");
     const modules = body.modules ?? template.defaultModules;
@@ -233,11 +244,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          "INSERT INTO businesses (name, template_id, healthcare, modules) VALUES ($1,$2,$3,$4) RETURNING id",
-          [body.name, template.id, template.healthcare, modules],
+          "INSERT INTO businesses (name, template_id, healthcare, modules, timezone) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC"],
         )
       ).rows[0]!.id;
       await client.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'owner')", [id, auth.userId]);
+      for (const svc of DEFAULT_SERVICES[template.id] ?? []) {
+        await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents) VALUES ($1,$2,$3,$4)", [id, svc.name, svc.duration, svc.priceCents]);
+      }
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -253,13 +267,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, modules, display_name, brand_color, logo_mime, logo_version FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, modules, display_name, brand_color, logo_mime, logo_version, timezone FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
     return {
       id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && !m.mfaEnabled,
+      timezone: b.timezone,
       branding: {
         displayName: b.display_name ?? b.name,
         brandColor: b.brand_color,
@@ -340,6 +355,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     return reply.header("Content-Type", b.logo_mime).header("X-Content-Type-Options", "nosniff").send(b.logo);
   });
 
+  await registerScheduling(app, { db, crypto });
+
   // ---- AI coach -----------------------------------------------------------
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/ai/coach", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
@@ -394,4 +411,13 @@ function detectImage(bytes: Buffer): string | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if (bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
   return null;
+}
+
+function isTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
 }
