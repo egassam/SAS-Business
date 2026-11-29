@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SAS Business local install for Mac and Linux.
+#   ./scripts/local.sh start     start (first run creates your keys)
+#   ./scripts/local.sh phone     start and allow phones on your Wi-Fi
+#   ./scripts/local.sh stop      stop
+#   ./scripts/local.sh backup    save a backup to the backups folder
+#   ./scripts/local.sh restore F replace ALL current data with backup file F
+#   ./scripts/local.sh update    rebuild after pulling new code
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker is not running. Open Docker Desktop, wait until it says it is running, then try again."
+  exit 1
+fi
+
+if [ ! -f .env ]; then
+  echo "First run: creating your private keys in the .env file..."
+  key=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" 2>/dev/null || openssl rand -base64 32)
+  pw=$(openssl rand -hex 24)
+  umask 077
+  printf 'DATA_KEY=%s\nDB_PASSWORD=%s\n' "$key" "$pw" > .env
+  echo
+  echo "IMPORTANT: back up the .env file somewhere safe (for example a password manager)."
+  echo "Your client information is encrypted with the key inside it. Without it, backups cannot be read."
+  echo
+fi
+
+port=$(grep -E '^SAS_PORT=' .env | cut -d= -f2 || true); port=${port:-8080}
+
+case "${1:-start}" in
+  start)
+    SAS_BIND=127.0.0.1 docker compose up -d --build
+    echo "SAS Business is starting at http://localhost:$port"
+    (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
+    ;;
+  phone)
+    SAS_BIND=0.0.0.0 docker compose up -d --build
+    ip=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}')
+    echo "On this computer: http://localhost:$port"
+    echo "On your phone (same Wi-Fi): http://$ip:$port"
+    echo "Only use this on your own private Wi-Fi, never on public Wi-Fi."
+    ;;
+  stop)
+    docker compose stop
+    ;;
+  backup)
+    mkdir -p backups
+    file="backups/sas-business-$(date +%Y-%m-%d-%H%M).sql.gz"
+    docker compose exec -T db pg_dump -U sas sas_business | gzip > "$file"
+    chmod 600 "$file"
+    echo "Backup saved to $file (it needs the key in .env to be read)."
+    ;;
+  restore)
+    file="${2:?Give the backup file, for example: $0 restore backups/sas-business-2026-01-31-0900.sql.gz}"
+    read -r -p "This replaces ALL current data with $file. Type RESTORE to continue: " answer
+    [ "$answer" = "RESTORE" ] || { echo "Cancelled."; exit 1; }
+    docker compose stop app
+    docker compose exec -T db psql -U sas -d postgres -c "DROP DATABASE sas_business WITH (FORCE)" -c "CREATE DATABASE sas_business OWNER sas"
+    gunzip -c "$file" | docker compose exec -T db psql -q -U sas -d sas_business -v ON_ERROR_STOP=1
+    docker compose start app
+    echo "Restored from $file."
+    ;;
+  update)
+    docker compose up -d --build
+    ;;
+  *)
+    echo "Usage: $0 {start|phone|stop|backup|restore FILE|update}"
+    exit 1
+    ;;
+esac

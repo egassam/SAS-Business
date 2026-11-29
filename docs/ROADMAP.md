@@ -1,31 +1,43 @@
 # Roadmap
 
-## Decisions (owner, November 29, 2026)
-- Hosting: **AWS** (BAA accepted in AWS Artifact; no AWS resources yet).
-- First module: **Scheduling**.
-- Development uses fake data only; nothing on AWS without the owner's approval.
+## Decisions (owner)
+- 2026-11-29: Hosting will be **AWS** (BAA accepted in AWS Artifact). No AWS resources yet; nothing on AWS without the owner's approval.
+- 2026-11-29: First module: **Scheduling**.
+- 2026-11-29: SAS Business logo stays in the app ("Powered by SAS Business"); each business customizes its own logo, name and color.
+- 2026-11-29: Medical businesses need **insurance billing with codes** and **SOAP notes**.
+- 2026-11-29: SAS Business is a **monthly subscription priced by number of users and locations**. Prices: placeholders until the owner sets them.
+- 2026-11-29: The owner will test in their **massage therapy practice**, run **on the owner's own computer** (docs/LOCAL_INSTALL.md) before moving to AWS. Real client data never goes into development sessions; development uses fake data only. Whether HIPAA applies to the practice during testing is the owner's determination.
+- 2026-11-29: Insurance: start with printable CMS-1500 claims (works for health, auto/PI and workers' comp), then electronic claims through a clearinghouse with a BAA.
+- Earlier request (not yet confirmed again): import the practice's Google Calendar and QuickBooks clients. Plan: file imports (.ics, CSV/Excel) first, run on the owner's computer.
 
-## Phase 0: Foundation (done, branch `foundation`)
+## Done
+### Phase 0: Foundation (branch `foundation`)
 - Monorepo: `packages/core`, `apps/api`, `apps/web`.
 - Accounts, sessions (15 min idle), lockout, TOTP two-step sign-in (required for health care).
 - Businesses from templates, memberships and roles, module on/off.
 - Encryption of identifying fields, append-only hash-chained audit log, Activity screen.
 - AI coach: built-in guidance now, Bedrock adapter ready; redaction, daily limit, audited.
 - Setup wizard, dashboard, modules, account screens; phone tab bar, desktop side bar.
-- Tests: 8 core, 25 API, 8 browser (axe WCAG 2.2 AA on phone + desktop, light + dark).
 
-## Phase 1: Scheduling (next)
-- Services (length, price), staff and working hours, locations.
-- Customers/patients (encrypted), appointments, calendar views (day/week, phone-friendly).
-- Online booking page, reminders (no PHI in messages), cancellations and no-shows.
-- Staff invitations by email (roles), so teams can join a business.
-- AI: suggested schedules and reminders, plain-language help on each screen.
+### Branding
+- SAS Business mark (sign-in, app icon, "Powered by SAS Business").
+- Per business: logo upload (PNG/JPG/WebP, verified by file signature), display name, brand color.
+- Brand colors adjusted automatically for WCAG AA contrast on every surface, light and dark.
 
-## Later modules
-- Point of Sale (Stripe or Square, out of PCI scope), Customer Retention,
-  Accounting, Marketing & Ads.
-- Larger organizations: multiple locations, departments, SSO.
-- Native app store versions from the same code.
+### Local install
+- One Docker image (API serves the web app), Postgres with a persistent volume.
+- Double-click start files for Mac and Windows; `scripts/local.sh` / `local.ps1`: start, phone, stop, backup, restore, update.
+- Keys generated on first run into `.env` (owner must back it up).
+
+## Next
+1. **Massage therapy business type** and **Scheduling**: services, staff hours, clients (encrypted), appointments, calendar (day/week, phone first), online booking, reminders without health details, staff invitations.
+2. **Imports**: Google Calendar (.ics) and QuickBooks customers (CSV/Excel), with preview, duplicate matching and an audit entry.
+3. **SOAP notes**: per-visit notes (Subjective, Objective, Assessment, Plan), specialty templates (massage body diagram), sign and lock, amendments, intake forms.
+4. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
+5. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
+6. Point of Sale, Customer Retention, Accounting, Marketing & Ads.
+7. AWS production setup (owner approval) and the HIPAA go-live checklist.
 
 ## Session log
-- 2026-11-29: Foundation built and tested locally; pushed to branch `foundation`.
+- 2026-11-29: Foundation built and tested; pushed to `foundation`. Tests: core 8, API 25, browser 8.
+- 2026-11-29: Branding and local install. Tests: core 22, API 30, browser 8 (dev servers, repeated 3x) and 8 against the Docker install; backup, restore and restart tested in Docker here. Windows scripts written but not run (no Windows machine in this session).

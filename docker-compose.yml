@@ -1,0 +1,38 @@
+# Local install: runs SAS Business and its database on your own computer.
+# Start with the start script for your computer (see docs/LOCAL_INSTALL.md).
+name: sas-business
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sas
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run the start script first}
+      POSTGRES_DB: sas_business
+    volumes:
+      - sas-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sas -d sas_business"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build: .
+    image: sas-business:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://sas:${DB_PASSWORD}@db:5432/sas_business
+      DATA_KEY: ${DATA_KEY:?run the start script first}
+      # Plain http on your own computer or Wi-Fi, so cookies cannot require HTTPS.
+      COOKIE_SECURE: "false"
+      AI_PROVIDER: mock
+    ports:
+      # 127.0.0.1 = only this computer. The start script can open it to your Wi-Fi for your phone.
+      - "${SAS_BIND:-127.0.0.1}:${SAS_PORT:-8080}:3001"
+
+volumes:
+  sas-data:

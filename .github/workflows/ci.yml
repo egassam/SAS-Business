@@ -30,3 +30,10 @@ jobs:
       - run: pnpm --filter @sas/web build
       - run: pnpm --filter @sas/web exec playwright install --with-deps chromium
       - run: pnpm test:a11y
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the local-install image
+        run: docker build -t sas-business:ci .

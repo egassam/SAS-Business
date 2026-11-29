@@ -54,3 +54,12 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - Customer data export and deletion (account closing)
 - Admin view of active sessions with remote sign-out
 - Key rotation (re-encryption job)
+
+## Local test install (owner's own computer)
+
+`docs/LOCAL_INSTALL.md` runs SAS Business on the owner's computer for testing in
+their own practice. The app's safeguards (encryption, two-step sign-in, automatic
+logoff, audit log) are the same. Differences: plain http on the computer and
+private Wi-Fi (no TLS), the computer's own security (disk encryption, screen lock),
+and backups kept by the owner. Whether HIPAA applies depends on whether the
+practice is a covered entity; that is the owner's determination.

@@ -21,7 +21,11 @@ and to work as well on a phone as on a desktop.
 | `apps/web` | Web app (React, Vite), installable on phones |
 | `docs/` | Architecture, HIPAA, accessibility and roadmap |
 
-## Run it locally
+## Try it in your business (no programming)
+
+See **[docs/LOCAL_INSTALL.md](docs/LOCAL_INSTALL.md)**: install Docker Desktop, double-click the start file, done.
+
+## Run it for development
 
 Needs Node 22+, pnpm 10 and PostgreSQL 16.
 
@@ -49,3 +53,4 @@ pnpm test:a11y   # browser tests: WCAG 2.2 AA checks (axe) on phone and desktop,
 - [HIPAA safeguards and go-live checklist](docs/HIPAA.md)
 - [Accessibility](docs/ACCESSIBILITY.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Run it on your own computer](docs/LOCAL_INSTALL.md)

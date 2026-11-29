@@ -8,6 +8,10 @@ const schema = z.object({
   PORT: z.coerce.number().default(3001),
   SESSION_IDLE_MINUTES: z.coerce.number().default(15),
   SESSION_MAX_HOURS: z.coerce.number().default(12),
+  /** Send the session cookie only over HTTPS. Defaults to on in production; the local install turns it off (plain http on the owner's computer). */
+  COOKIE_SECURE: z.enum(["true", "false"]).optional(),
+  /** Folder with the built web app. When set, the API also serves the app (local install). */
+  WEB_DIST: z.string().optional(),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
@@ -17,6 +21,10 @@ const schema = z.object({
 });
 
 export type Config = z.infer<typeof schema>;
+
+export function cookieSecure(config: Config): boolean {
+  return config.COOKIE_SECURE ? config.COOKIE_SECURE === "true" : config.NODE_ENV === "production";
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = schema.parse(env);

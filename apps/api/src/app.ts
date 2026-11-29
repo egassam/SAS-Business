@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
@@ -22,7 +23,7 @@ import {
   resolveSession,
   verifyPassword,
 } from "./auth.js";
-import type { Config } from "./config.js";
+import { cookieSecure, type Config } from "./config.js";
 import { FieldCrypto, randomToken, sha256 } from "./crypto.js";
 import type { Db } from "./db.js";
 
@@ -54,7 +55,21 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   });
 
   await app.register(helmet, {
-    contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        // React sets a few inline style attributes (brand colors); no inline scripts are allowed.
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:", "blob:"],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
     hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
   });
   await app.register(cookie);
@@ -351,6 +366,16 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     return { reply: reply.text, provider: reply.provider, redactions };
   });
 
+  // ---- Web app (local install) --------------------------------------------
+  if (config.WEB_DIST) {
+    await app.register(fastifyStatic, { root: config.WEB_DIST, wildcard: false, cacheControl: false });
+    app.setNotFoundHandler((req, reply) => {
+      // Unknown /api paths are errors; every other path is a screen of the single-page app.
+      if (req.method !== "GET" || req.url.startsWith("/api/")) return reply.status(404).send({ error: "not_found", message: "Not found." });
+      return reply.sendFile("index.html");
+    });
+  }
+
   return app;
 }
 
@@ -359,7 +384,7 @@ function setSessionCookie(reply: import("fastify").FastifyReply, token: string, 
     path: "/",
     httpOnly: true,
     sameSite: "strict",
-    secure: config.NODE_ENV === "production",
+    secure: cookieSecure(config),
   });
 }
 
