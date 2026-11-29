@@ -55,8 +55,11 @@ since they contain your clients' information.
 
 Your phone must be on the same private Wi-Fi as the computer (never public Wi-Fi).
 
+- Windows: double-click **Phone mode (Windows).bat** in the project folder.
 - Mac: open Terminal in the project folder and run `./scripts/local.sh phone`
-- Windows: open PowerShell in the project folder and run `.\scripts\local.ps1 phone`
+
+On Windows, set your Wi-Fi to **Private** first (Settings → Network & internet → Wi-Fi → your network →
+Network profile type), and if Windows Firewall asks, allow **Private networks** only.
 
 It prints an address like `http://192.168.1.20:8080`. Open it on your phone.
 To add it to your home screen: Safari → Share → **Add to Home Screen**
@@ -64,16 +67,19 @@ To add it to your home screen: Safari → Share → **Add to Home Screen**
 
 ## Everyday commands
 
-Run these in Terminal (Mac) or PowerShell (Windows) from the project folder.
+Run these in Terminal (Mac) or Terminal/PowerShell (Windows) from the project folder. On Windows, use
+`scripts\local.cmd`: it works even though Windows blocks downloaded PowerShell scripts by default
+(typing `.\scripts\local.ps1` directly shows a "not digitally signed" error). Backups also have a
+double-click file: **Back up (Windows).bat**.
 
 | What | Mac | Windows |
 | --- | --- | --- |
-| Start | `./scripts/local.sh start` | `.\scripts\local.ps1 start` |
-| Allow your phone | `./scripts/local.sh phone` | `.\scripts\local.ps1 phone` |
-| Stop | `./scripts/local.sh stop` | `.\scripts\local.ps1 stop` |
-| Back up | `./scripts/local.sh backup` | `.\scripts\local.ps1 backup` |
-| Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `.\scripts\local.ps1 restore backups\FILE.dump` |
-| Update to the newest version | download the new version, then `./scripts/local.sh update` | download the new version, then `.\scripts\local.ps1 update` |
+| Start | `./scripts/local.sh start` | `scripts\local.cmd start` |
+| Allow your phone | `./scripts/local.sh phone` | `scripts\local.cmd phone` |
+| Stop | `./scripts/local.sh stop` | `scripts\local.cmd stop` |
+| Back up | `./scripts/local.sh backup` | `scripts\local.cmd backup` |
+| Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `scripts\local.cmd restore backups\FILE.dump` |
+| Update to the newest version | download the new version, then `./scripts/local.sh update` | download the new version, then `scripts\local.cmd update` |
 
 When you update by downloading a new ZIP, copy your **.env** file and **backups**
 folder into the new folder first.
