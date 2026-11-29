@@ -203,6 +203,69 @@ describe("appointments that repeat forever", () => {
   });
 });
 
+describe("changing a series from a date forward", () => {
+  const changeFrom = (ctx: Ctx, id: string, body: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/change-from`, headers: { ...H, cookie: ctx.cookie }, payload: body });
+
+  it("moves future visits to a new time, keeps the past, and keeps repeating forever", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const from = plusDays(TUE, 21);
+    const res = await changeFrom(ctx, id, { fromDate: from, startMinute: 840, durationMinutes: 90 });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().summary).toBe("Every week on Tuesday at 2:00 PM, forever");
+    const shown = await visits(ctx, TUE, plusDays(TUE, 35));
+    expect(shown.map((v) => `${v.date} ${v.startMinute}`)).toEqual([
+      `${TUE} 600`, `${plusDays(TUE, 7)} 600`, `${plusDays(TUE, 14)} 600`,
+      `${from} 840`, `${plusDays(TUE, 28)} 840`, `${plusDays(TUE, 35)} 840`,
+    ]);
+    expect((await visits(ctx, "2060-01-01", "2060-01-31")).every((v) => v.startMinute === 840)).toBe(true);
+    // The old 10:00 slot is free again in the future.
+    const other = await addClient(ctx, "Morgan Lee");
+    expect((await book(ctx, { clientId: other, date: plusDays(TUE, 70), recurrence: weekly([2]) })).statusCode).toBe(201);
+  });
+
+  it("changes the pattern too, for example from weekly to every 2 weeks on Thursday", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const thu = plusDays(TUE, 16);
+    const res = await changeFrom(ctx, id, { fromDate: thu, startMinute: 600, durationMinutes: 60, recurrence: weekly([4], 2) });
+    expect(res.json().summary).toBe("Every 2 weeks on Thursday at 10:00 AM, forever");
+    expect((await visits(ctx, plusDays(TUE, 14), plusDays(TUE, 45))).map((v) => v.date)).toEqual([plusDays(TUE, 14), thu, plusDays(thu, 14), plusDays(thu, 28)]);
+  });
+
+  it("a series of N visits keeps only the visits still to come", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2], 1, { type: "count", count: 6 }) })).json().id;
+    await changeFrom(ctx, id, { fromDate: plusDays(TUE, 14), startMinute: 720, durationMinutes: 60 });
+    const shown = await visits(ctx, TUE, plusDays(TUE, 60));
+    expect(shown).toHaveLength(6);
+    expect(shown.filter((v) => v.startMinute === 720)).toHaveLength(4);
+  });
+
+  it("refuses a change that would double-book, and leaves the series untouched", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    const other = await addClient(ctx, "Morgan Lee");
+    await book(ctx, { clientId: other, date: plusDays(TUE, 7 * 200), startMinute: 840 });
+    const res = await changeFrom(ctx, id, { fromDate: plusDays(TUE, 21), startMinute: 840, durationMinutes: 60 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().conflicts[0].date).toBe(plusDays(TUE, 7 * 200));
+    const shown = await visits(ctx, plusDays(TUE, 21), plusDays(TUE, 35));
+    expect(shown.every((v) => v.startMinute === 600)).toBe(true);
+    expect(shown).toHaveLength(3);
+  });
+
+  it("changing from the first visit replaces the whole series and keeps cancelled visits cancelled", async () => {
+    const ctx = await setup();
+    const id = (await book(ctx, { date: TUE, recurrence: weekly([2]) })).json().id;
+    await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/appointments/${id}/cancel`, headers: { ...H, cookie: ctx.cookie }, payload: { date: plusDays(TUE, 7) } });
+    const res = await changeFrom(ctx, id, { fromDate: TUE, startMinute: 660, durationMinutes: 60 });
+    expect(res.statusCode).toBe(201);
+    expect((await visits(ctx, TUE, plusDays(TUE, 14))).map((v) => `${v.date} ${v.startMinute}`)).toEqual([`${TUE} 660`, `${plusDays(TUE, 14)} 660`]);
+  });
+});
+
 describe("access and privacy", () => {
   it("another business cannot see or change appointments", async () => {
     const ctx = await setup();

@@ -1,5 +1,7 @@
 import { api } from "./api";
 
+import type { Recurrence } from "@sas/core";
+
 export interface Visit {
   appointmentId: string;
   date: string;
@@ -10,6 +12,8 @@ export interface Visit {
   clientName: string;
   serviceName: string | null;
   repeating: boolean;
+  recurrence: Recurrence | null;
+  serviceId: string | null;
   summary: string;
 }
 

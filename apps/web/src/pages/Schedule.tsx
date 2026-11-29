@@ -7,11 +7,11 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
+import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
 import { scheduling, type ConflictInfo, type Visit } from "../lib/scheduling";
 
 type View = "day" | "week";
-type Action = "cancel" | "move" | "stop" | "repeat" | null;
+type Action = "cancel" | "move" | "stop" | "repeat" | "change" | null;
 
 export function Schedule() {
   const { business } = useCurrentBusiness();
@@ -150,6 +150,12 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   const [newTime, setNewTime] = useState(minuteToTime(visit.startMinute));
   const [lastDate, setLastDate] = useState(visit.date);
   const [weeks, setWeeks] = useState(1);
+  const weeklyRule = visit.recurrence?.freq === "weekly" ? visit.recurrence : null;
+  const [changeTime, setChangeTime] = useState(minuteToTime(visit.startMinute));
+  const [changeLength, setChangeLength] = useState(visit.durationMinutes);
+  const [changeWeeks, setChangeWeeks] = useState(weeklyRule?.interval ?? 1);
+  const singleDay = weeklyRule?.weekdays?.length === 1 ? weeklyRule.weekdays[0]! : null;
+  const [changeDay, setChangeDay] = useState<number>(singleDay ?? weekdayIndex(visit.date));
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
   const base = `/api/businesses/${businessId}/appointments/${visit.appointmentId}`;
@@ -179,9 +185,14 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
             Cancel this visit
           </button>
           {visit.repeating ? (
-            <button className="btn btn-secondary" aria-pressed={action === "stop"} onClick={() => setAction("stop")}>
-              Stop repeating
-            </button>
+            <>
+              <button className="btn btn-secondary" aria-pressed={action === "change"} onClick={() => setAction("change")}>
+                Change from this visit on
+              </button>
+              <button className="btn btn-secondary" aria-pressed={action === "stop"} onClick={() => setAction("stop")}>
+                Stop repeating
+              </button>
+            </>
           ) : (
             <button className="btn btn-secondary" aria-pressed={action === "repeat"} onClick={() => setAction("repeat")}>
               Repeat forever
@@ -207,6 +218,66 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
           <Field label="New start time" type="time" step={300} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
           <button className="btn" type="submit">
             Move visit
+          </button>
+        </form>
+      )}
+
+      {action === "change" && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            const patternChanged = weeklyRule && (changeWeeks !== weeklyRule.interval || (singleDay !== null && changeDay !== singleDay));
+            const recurrence = patternChanged
+              ? { ...weeklyRule, interval: changeWeeks, weekdays: singleDay !== null ? [changeDay as Weekday] : weeklyRule!.weekdays }
+              : undefined;
+            return run(
+              e,
+              () =>
+                api(`${base}/change-from`, {
+                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, ...(recurrence ? { recurrence } : {}) },
+                }),
+              `Visits from ${shortDate(visit.date)} on were changed. Earlier visits are unchanged.`,
+            );
+          }}
+        >
+          <Alert kind="info">Changes this visit and every later one. Earlier visits stay as they are. Every future date is checked for double-booking.</Alert>
+          <Field label="New start time" type="time" step={300} value={changeTime} onChange={(e) => setChangeTime(e.target.value)} />
+          <div className="field">
+            <label htmlFor={`len-${visit.appointmentId}`}>Length</label>
+            <select id={`len-${visit.appointmentId}`} value={changeLength} onChange={(e) => setChangeLength(Number(e.target.value))}>
+              {[15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240].map((m) => (
+                <option key={m} value={m}>
+                  {m} minutes
+                </option>
+              ))}
+            </select>
+          </div>
+          {weeklyRule && (
+            <div className="field">
+              <label htmlFor={`often-${visit.appointmentId}`}>How often</label>
+              <select id={`often-${visit.appointmentId}`} value={changeWeeks} onChange={(e) => setChangeWeeks(Number(e.target.value))}>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n === 1 ? "Every week" : `Every ${n} weeks`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {singleDay !== null && (
+            <div className="field">
+              <label htmlFor={`day-${visit.appointmentId}`}>Day of the week</label>
+              <select id={`day-${visit.appointmentId}`} value={changeDay} onChange={(e) => setChangeDay(Number(e.target.value))}>
+                {DAY_NAMES.map((d, i) => (
+                  <option key={d} value={i}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <button className="btn" type="submit">
+            Change from {shortDate(visit.date)} on
           </button>
         </form>
       )}

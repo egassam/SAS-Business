@@ -9,6 +9,7 @@ import {
   findConflicts,
   formatMinute,
   fromDay,
+  lastDay,
   occurrenceDays,
   toDay,
   validateSchedule,
@@ -274,6 +275,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         clientName: canSeeNames ? crypto.decrypt(r.client_name_enc) : "Client",
         serviceName: r.service_name,
         repeating: r.recurrence !== null,
+        recurrence: r.recurrence,
+        serviceId: r.service_id,
         summary: describeSchedule(schedule),
       }));
     });
@@ -376,6 +379,76 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     });
     await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });
     return reply.status(201).send({ id });
+  });
+
+  /**
+   * Changes a repeating series from a date forward (time, length, pattern, staff
+   * or service). Visits before that date stay exactly as they were; the series
+   * keeps going forever unless it already had an end. Every future date of the
+   * new rule is checked for double-booking, and both steps succeed or neither does.
+   */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/change-from", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    if (!row.recurrence) throw new HttpError(400, "invalid_input", "This appointment does not repeat. Move it instead.");
+    const b = z
+      .object({
+        fromDate: date,
+        startMinute: z.number().int(),
+        durationMinutes: z.number().int(),
+        staffUserId: uuid.optional(),
+        serviceId: uuid.nullable().optional(),
+        recurrence: recurrenceSchema.optional(),
+      })
+      .parse(req.body);
+    const old = toSchedule(row);
+    const fromN = toDay(b.fromDate);
+    const startN = toDay(row.start_date);
+    if (fromN < startN) throw new HttpError(400, "invalid_input", "Choose a date on or after the first visit.");
+    const oldLast = lastDay(old);
+    if (oldLast !== null && fromN > oldLast) throw new HttpError(400, "invalid_input", "This series has already ended by that date.");
+
+    // Keep the original end. A count of visits carries over as the visits still to come.
+    let end: Recurrence["end"] = row.recurrence.end;
+    if (end.type === "count") {
+      const before = occurrenceDays({ ...old, skipDates: [] }, startN, fromN).length;
+      end = { type: "count", count: Math.max(1, end.count - before) };
+    }
+    const recurrence = (b.recurrence ?? { ...row.recurrence, end }) as Recurrence;
+    const staffUserId = b.staffUserId ?? row.staff_user_id;
+    const serviceId = b.serviceId === undefined ? row.service_id : b.serviceId;
+    const next: Schedule = {
+      startDate: b.fromDate,
+      startMinute: b.startMinute,
+      durationMinutes: b.durationMinutes,
+      recurrence,
+      skipDates: row.skip_dates.filter((d) => toDay(d) >= fromN),
+    };
+    checkSchedule(next);
+    await assertBelongs(m.businessId, staffUserId, row.client_id, serviceId);
+
+    const id = await inTransaction(db, async (c) => {
+      if (fromN === startN) {
+        await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+      } else {
+        const keptSkips = row.skip_dates.filter((d) => toDay(d) < fromN);
+        await c.query("UPDATE appointments SET recurrence = $2, skip_dates = $3 WHERE id = $1", [
+          row.id,
+          { ...row.recurrence, end: { type: "until", date: fromDay(fromN - 1) } },
+          keptSkips,
+        ]);
+      }
+      const conflicts = await conflictsFor(c, m.businessId, staffUserId, row.client_id, next);
+      if (conflicts.length) throw conflictError(conflicts);
+      const { rows } = await c.query<{ id: string }>(
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [m.businessId, staffUserId, row.client_id, serviceId, b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates, m.userId],
+      );
+      return rows[0]!.id;
+    });
+    await recordAudit(db, { action: "appointment.change_series", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id, fromDate: b.fromDate } });
+    return reply.status(201).send({ id, summary: describeSchedule(next) });
   });
 
   /** Cancels a whole series or one-time appointment. */
