@@ -10,6 +10,8 @@ import {
   formatMinute,
   fromDay,
   lastDay,
+  outsideHours,
+  type HoursRange,
   occurrenceDays,
   toDay,
   validateSchedule,
@@ -108,6 +110,35 @@ function conflictError(conflicts: ConflictReport[]): HttpError & { conflicts: Co
   const err = new HttpError(409, "conflict", `${who} at that time on ${first.date}. Choose another time.`) as HttpError & { conflicts: ConflictReport[] };
   err.conflicts = conflicts;
   return err;
+}
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * Working hours and time off. Returns a refusal unless the person chose to book
+ * anyway (allowed for anyone who can book, and recorded in the audit log).
+ */
+async function availabilityProblem(c: PoolClient, businessId: string, staffUserId: string, schedule: Schedule): Promise<HttpError | null> {
+  const hours = (
+    await c.query<{ weekday: number; start_minute: number; end_minute: number }>(
+      "SELECT weekday, start_minute, end_minute FROM staff_hours WHERE business_id = $1 AND user_id = $2",
+      [businessId, staffUserId],
+    )
+  ).rows.map((h): HoursRange => ({ weekday: h.weekday as HoursRange["weekday"], startMinute: h.start_minute, endMinute: h.end_minute }));
+  const day = outsideHours(schedule, hours);
+  if (day !== null) {
+    const ranges = hours.filter((h) => h.weekday === day).map((h) => `${formatMinute(h.startMinute)} – ${formatMinute(h.endMinute)}`);
+    const when = ranges.length ? `works ${ranges.join(" and ")} on ${DAY_NAMES[day]}s` : `does not work on ${DAY_NAMES[day]}s`;
+    return new HttpError(409, "outside_hours", `This staff member ${when}.`);
+  }
+  if (!schedule.recurrence) {
+    const off = await c.query<{ start_date: string; end_date: string }>(
+      "SELECT start_date, end_date FROM staff_time_off WHERE business_id = $1 AND user_id = $2 AND start_date <= $3 AND end_date >= $3 LIMIT 1",
+      [businessId, staffUserId, schedule.startDate],
+    );
+    if (off.rows[0]) return new HttpError(409, "time_off", `This staff member is off from ${off.rows[0].start_date} to ${off.rows[0].end_date}.`);
+  }
+  return null;
 }
 
 async function inTransaction<T>(db: Db, fn: (c: PoolClient) => Promise<T>): Promise<T> {
@@ -219,6 +250,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     startMinute: z.number().int(),
     durationMinutes: z.number().int(),
     recurrence: recurrenceSchema.nullable().optional(),
+    /** Book even outside working hours or during time off (never past a double-booking). */
+    allowOutsideHours: z.boolean().optional(),
   });
 
   async function assertBelongs(businessId: string, staffUserId: string, clientId: string, serviceId: string | null | undefined) {
@@ -280,9 +313,18 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         summary: describeSchedule(schedule),
       }));
     });
+    const timeOff = (
+      await db.query<{ id: string; user_id: string; start_date: string; end_date: string; label: string }>(
+        "SELECT id, user_id, start_date, end_date, label FROM staff_time_off WHERE business_id = $1 AND start_date <= $3 AND end_date >= $2 ORDER BY start_date",
+        [m.businessId, from, to],
+      )
+    ).rows.map((t) => ({ id: t.id, userId: t.user_id, startDate: t.start_date, endDate: t.end_date, label: t.label }));
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean }>) {
+      v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
+    }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
     await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
-    return { visits };
+    return { visits, timeOff };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
@@ -294,6 +336,10 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     const id = await inTransaction(db, async (c) => {
       const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule);
       if (conflicts.length) throw conflictError(conflicts);
+      if (!b.allowOutsideHours) {
+        const problem = await availabilityProblem(c, m.businessId, b.staffUserId, schedule);
+        if (problem) throw problem;
+      }
       const { rows } = await c.query<{ id: string }>(
         `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
@@ -301,7 +347,7 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
       );
       return rows[0]!.id;
     });
-    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip: req.ip, metadata: { repeating: schedule.recurrence !== null } });
+    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip: req.ip, metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true } });
     return reply.status(201).send({ id, summary: describeSchedule(schedule) });
   });
 
@@ -310,12 +356,16 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m.businessId, req.params.appointmentId);
     if (row.recurrence) throw new HttpError(409, "already_repeating", "This appointment already repeats.");
-    const { recurrence } = z.object({ recurrence: recurrenceSchema }).parse(req.body);
+    const { recurrence, allowOutsideHours } = z.object({ recurrence: recurrenceSchema, allowOutsideHours: z.boolean().optional() }).parse(req.body);
     const schedule: Schedule = { ...toSchedule(row), recurrence: recurrence as Recurrence };
     checkSchedule(schedule);
     await inTransaction(db, async (c) => {
       const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, schedule, row.id);
       if (conflicts.length) throw conflictError(conflicts);
+      if (!allowOutsideHours) {
+        const problem = await availabilityProblem(c, m.businessId, row.staff_user_id, schedule);
+        if (problem) throw problem;
+      }
       await c.query("UPDATE appointments SET recurrence = $2 WHERE id = $1", [row.id, schedule.recurrence]);
     });
     await recordAudit(db, { action: "appointment.repeat", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
@@ -359,7 +409,7 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/move", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m.businessId, req.params.appointmentId);
-    const b = z.object({ date, newDate: date, newStartMinute: z.number().int() }).parse(req.body);
+    const b = z.object({ date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional() }).parse(req.body);
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(b.date), toDay(b.date) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
     const moved: Schedule = { startDate: b.newDate, startMinute: b.newStartMinute, durationMinutes: row.duration_minutes, recurrence: null };
@@ -370,6 +420,10 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
       else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
       const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, moved);
       if (conflicts.length) throw conflictError(conflicts);
+      if (!b.allowOutsideHours) {
+        const problem = await availabilityProblem(c, m.businessId, row.staff_user_id, moved);
+        if (problem) throw problem;
+      }
       const { rows } = await c.query<{ id: string }>(
         `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -399,6 +453,7 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         staffUserId: uuid.optional(),
         serviceId: uuid.nullable().optional(),
         recurrence: recurrenceSchema.optional(),
+        allowOutsideHours: z.boolean().optional(),
       })
       .parse(req.body);
     const old = toSchedule(row);
@@ -440,6 +495,10 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
       }
       const conflicts = await conflictsFor(c, m.businessId, staffUserId, row.client_id, next);
       if (conflicts.length) throw conflictError(conflicts);
+      if (!b.allowOutsideHours) {
+        const problem = await availabilityProblem(c, m.businessId, staffUserId, next);
+        if (problem) throw problem;
+      }
       const { rows } = await c.query<{ id: string }>(
         `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,

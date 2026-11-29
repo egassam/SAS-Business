@@ -251,3 +251,7 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 }
 .focus-target:focus { outline: none; }
 .focus-target:focus-visible > .alert { outline: 3px solid var(--focus); outline-offset: 2px; }
+.time-off-note { margin: 0; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: var(--info-bg); border: 1px solid var(--border); }
+.warn-text { color: var(--danger); }
+.hours-day { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.hours-day .row > .field { flex: 1 1 8rem; }

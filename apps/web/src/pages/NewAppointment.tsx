@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { describeSchedule, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { BookAnyway } from "../components/BookAnyway";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -50,6 +51,7 @@ export function NewAppointment() {
   const [services, setServices] = useState<Service[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const [clientId, setClientId] = useState("");
   const [newClient, setNewClient] = useState(false);
@@ -72,6 +74,7 @@ export function NewAppointment() {
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [availability, setAvailability] = useState<string | null>(null);
 
   useEffect(() => {
     if (!business) return;
@@ -83,6 +86,7 @@ export function NewAppointment() {
         setStaff(st.staff);
         setStaffId((cur) => cur || st.staff.find((x) => x.id === me?.user.id)?.id || st.staff[0]?.id || "");
         if (c.clients.length === 0) setNewClient(true);
+        setLoaded(true);
       })
       .catch((e) => setLoadError(e instanceof ApiError ? e.message : "Could not load the form."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -103,16 +107,17 @@ export function NewAppointment() {
   if (schedule && !validateSchedule(schedule)) summary = describeSchedule(schedule);
 
   if (loadError) return <Alert kind="error">{loadError}</Alert>;
-  if (!business) return <p role="status">Loading…</p>;
+  if (!business || !loaded) return <p role="status">Loading…</p>;
 
   const dayOfMonth = date ? Number(date.slice(8, 10)) : 1;
   const nth = ORDINAL[Math.min(Math.ceil(dayOfMonth / 7), 5) - 1];
   const dayName = date ? DAY_NAMES[weekdayIndex(date)] : "";
 
-  async function submit(e: FormEvent) {
+  async function submit(e: FormEvent, allowOutsideHours = false) {
     e.preventDefault();
     setError(null);
     setConflict(null);
+    setAvailability(null);
     const next: Record<string, string> = {};
     if (newClient ? !newClientName.trim() : !clientId) next.client = newClient ? "Enter the client's name." : "Choose a client.";
     if (!staffId) next.staff = "Choose who the appointment is with.";
@@ -134,11 +139,13 @@ export function NewAppointment() {
         setNewClient(false);
       }
       await api(`/api/businesses/${business!.id}/appointments`, {
-        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence },
+        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours },
       });
       navigate(`/schedule?date=${date}&saved=1`);
     } catch (err) {
-      if (err instanceof ApiError && err.code === "conflict") {
+      if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off")) {
+        setAvailability(err.message);
+      } else if (err instanceof ApiError && err.code === "conflict") {
         setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [] });
       } else setError(err instanceof ApiError ? err.message : "Could not save the appointment.");
     } finally {
@@ -152,6 +159,7 @@ export function NewAppointment() {
       <form className="stack" onSubmit={submit} noValidate>
         {error && <Alert kind="error">{error}</Alert>}
         {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
+        {availability && <BookAnyway message={availability} onConfirm={(e) => submit(e, true)} />}
 
         <fieldset className="card stack">
           <legend className="legend">Who</legend>

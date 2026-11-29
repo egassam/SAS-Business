@@ -4,6 +4,7 @@ import { PoweredBy } from "../components/SasLogo";
 
 const ITEMS = [
   { to: "/services", label: "Services", hint: "What clients can book and how long it takes." },
+  { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
   { to: "/branding", label: "Branding", hint: "Your logo, name and color." },
   { to: "/activity", label: "Activity log", hint: "Who did what, and when." },

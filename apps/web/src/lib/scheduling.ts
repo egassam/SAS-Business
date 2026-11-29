@@ -15,6 +15,7 @@ export interface Visit {
   recurrence: Recurrence | null;
   serviceId: string | null;
   summary: string;
+  duringTimeOff?: boolean;
 }
 
 export interface Client {
@@ -44,7 +45,7 @@ export interface ConflictInfo {
 }
 
 export const scheduling = {
-  visits: (b: string, from: string, to: string) => api<{ visits: Visit[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
+  visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }> }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
   clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
   services: (b: string) => api<{ services: Service[] }>(`/api/businesses/${b}/services`),
   staff: (b: string) => api<{ staff: StaffMember[] }>(`/api/businesses/${b}/staff`),

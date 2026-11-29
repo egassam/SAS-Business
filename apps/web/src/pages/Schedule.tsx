@@ -8,7 +8,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { scheduling, type ConflictInfo, type Visit } from "../lib/scheduling";
+import { scheduling, type ConflictInfo, type StaffMember, type Visit } from "../lib/scheduling";
 
 type View = "day" | "week";
 type Action = "cancel" | "move" | "stop" | "repeat" | "change" | null;
@@ -20,6 +20,7 @@ export function Schedule() {
   const date = params.get("date") ?? today;
   const view: View = params.get("view") === "week" ? "week" : "day";
   const [visits, setVisits] = useState<Visit[] | null>(null);
+  const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(params.get("saved") ? "Appointment booked." : null);
   const [open, setOpen] = useState<string | null>(null);
@@ -33,14 +34,20 @@ export function Schedule() {
       .visits(business.id, from, to)
       .then((r) => {
         setVisits(r.visits);
+        setTimeOff(r.timeOff ?? []);
         setError(null);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the schedule."));
   }, [business, from, to]);
 
   useEffect(load, [load]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  useEffect(() => {
+    if (business) scheduling.staff(business.id).then((r) => setStaff(r.staff)).catch(() => {});
+  }, [business]);
 
   if (!business) return <p role="status">Loading…</p>;
+  const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? "A staff member";
 
   const go = (next: Partial<{ date: string; view: View }>) => {
     setNotice(null);
@@ -100,6 +107,14 @@ export function Schedule() {
                 {longDate(day)}
                 {day === today && <span className="badge" style={{ marginLeft: "0.5rem" }}>Today</span>}
               </h2>
+              {timeOff
+                .filter((t) => t.startDate <= day && day <= t.endDate)
+                .map((t) => (
+                  <p key={t.id} className="time-off-note">
+                    <span aria-hidden="true">🌴 </span>
+                    {staffName(t.userId)} is off{t.label ? `: ${t.label}` : ""}
+                  </p>
+                ))}
               {list.length === 0 ? (
                 <p className="muted">No appointments.</p>
               ) : (
@@ -116,6 +131,7 @@ export function Schedule() {
                           <span className="hint">
                             {v.serviceName ?? `${v.durationMinutes} minutes`}
                             {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
+                            {v.duringTimeOff && <> · <strong className="warn-text">During time off</strong></>}
                           </span>
                         </button>
                         {open === key && (
@@ -156,6 +172,7 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   const [changeWeeks, setChangeWeeks] = useState(weeklyRule?.interval ?? 1);
   const singleDay = weeklyRule?.weekdays?.length === 1 ? weeklyRule.weekdays[0]! : null;
   const [changeDay, setChangeDay] = useState<number>(singleDay ?? weekdayIndex(visit.date));
+  const [anyway, setAnyway] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
   const base = `/api/businesses/${businessId}/appointments/${visit.appointmentId}`;
@@ -213,9 +230,13 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
       )}
 
       {action === "move" && (
-        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime) } }), "Visit moved.")}>
+        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime), allowOutsideHours: anyway } }), "Visit moved.")}>
           <Field label="New date" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} />
           <Field label="New start time" type="time" step={300} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
+          <label className="choice">
+            <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
+            <span>Allow outside working hours or time off</span>
+          </label>
           <button className="btn" type="submit">
             Move visit
           </button>
@@ -234,7 +255,7 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
               e,
               () =>
                 api(`${base}/change-from`, {
-                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, ...(recurrence ? { recurrence } : {}) },
+                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, allowOutsideHours: anyway, ...(recurrence ? { recurrence } : {}) },
                 }),
               `Visits from ${shortDate(visit.date)} on were changed. Earlier visits are unchanged.`,
             );
@@ -276,6 +297,10 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
               </select>
             </div>
           )}
+          <label className="choice">
+            <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
+            <span>Allow outside working hours or time off</span>
+          </label>
           <button className="btn" type="submit">
             Change from {shortDate(visit.date)} on
           </button>

@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
+import { Availability } from "./pages/Availability";
 import { Branding } from "./pages/Branding";
 import { Dashboard } from "./pages/Dashboard";
 import { Clients } from "./pages/Clients";
@@ -56,6 +57,7 @@ export function App() {
         <Route path="/schedule/new" element={<NewAppointment />} />
         <Route path="/clients" element={<Clients />} />
         <Route path="/services" element={<Services />} />
+        <Route path="/availability" element={<Availability />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

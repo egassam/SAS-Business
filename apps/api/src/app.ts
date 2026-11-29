@@ -8,6 +8,7 @@ import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
+import { registerAvailability } from "./routes/availability.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
   HttpError,
@@ -356,6 +357,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   });
 
   await registerScheduling(app, { db, crypto });
+  await registerAvailability(app, { db, crypto });
 
   // ---- AI coach -----------------------------------------------------------
 
