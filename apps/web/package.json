@@ -12,9 +12,11 @@
   },
   "dependencies": {
     "@sas/core": "workspace:*",
+    "fflate": "0.8.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-router": "7.18.7"
+    "react-router": "7.18.7",
+    "read-excel-file": "9.3.14"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

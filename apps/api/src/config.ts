@@ -15,6 +15,8 @@ const schema = z.object({
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
+  /** All requests allowed per IP address per minute. */
+  RATE_LIMIT_PER_MINUTE: z.coerce.number().default(300),
   /** Sign-up and sign-in attempts allowed per IP address per minute. */
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().default(10),
   AI_DAILY_LIMIT_PER_BUSINESS: z.coerce.number().default(200),

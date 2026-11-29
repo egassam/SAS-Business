@@ -75,7 +75,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
   });
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, { max: config.RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" });
 
   app.decorateRequest("auth", null);
 

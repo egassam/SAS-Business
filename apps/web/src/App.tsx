@@ -7,6 +7,7 @@ import { Availability } from "./pages/Availability";
 import { Branding } from "./pages/Branding";
 import { Dashboard } from "./pages/Dashboard";
 import { Clients } from "./pages/Clients";
+import { Import } from "./pages/Import";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
@@ -58,6 +59,7 @@ export function App() {
         <Route path="/clients" element={<Clients />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
+        <Route path="/import" element={<Import />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

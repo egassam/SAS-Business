@@ -301,3 +301,65 @@ describe("access and privacy", () => {
     expect(JSON.stringify(rows)).not.toContain("Jamie");
   });
 });
+
+describe("importing clients", () => {
+  it("adds a list at once, skipping names that already exist or repeat", async () => {
+    const ctx = await setup(); // already has Jamie Rivera
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/businesses/${ctx.businessId}/clients/import`,
+      headers: { ...H, cookie: ctx.cookie },
+      payload: { clients: [{ name: "jamie  rivera" }, { name: "Avery Stone", phone: "555-010-3333", email: "avery@example.com" }, { name: "Avery Stone" }] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().created.map((c: { name: string }) => c.name)).toEqual(["Avery Stone"]);
+    expect(res.json().skipped).toEqual(["jamie  rivera", "Avery Stone"]);
+    const { rows } = await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action = 'client.import'", [ctx.businessId]);
+    expect(rows[0].metadata).toEqual({ created: 1, skipped: 2 });
+    expect(JSON.stringify(rows)).not.toContain("Avery");
+  });
+
+  it("rejects bad emails in the list", async () => {
+    const ctx = await setup();
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}/clients/import`, headers: { ...H, cookie: ctx.cookie }, payload: { clients: [{ name: "X", email: "not-an-email" }] } });
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("booking a series with dates already skipped (imports)", () => {
+  it("does not count skipped dates as taken", async () => {
+    const ctx = await setup();
+    const other = await addClient(ctx, "Morgan Lee");
+    await book(ctx, { clientId: other, date: plusDays(TUE, 7) });
+    expect((await book(ctx, { date: TUE, recurrence: weekly([2]) })).statusCode).toBe(409);
+    const res = await book(ctx, { date: TUE, recurrence: weekly([2]), skipDates: [plusDays(TUE, 7)] });
+    expect(res.statusCode).toBe(201);
+    expect((await visits(ctx, TUE, plusDays(TUE, 14))).filter((v) => v.clientName === "Jamie Rivera").map((v) => v.date)).toEqual([TUE, plusDays(TUE, 14)]);
+  });
+});
+
+describe("calendar import in one request", () => {
+  it("books each appointment with the usual checks and reports each result", async () => {
+    const ctx = await setup();
+    const other = await addClient(ctx, "Morgan Lee");
+    const base = { staffUserId: ctx.ownerId, startMinute: 600, durationMinutes: 60, allowOutsideHours: true };
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/businesses/${ctx.businessId}/appointments/import`,
+      headers: { ...H, cookie: ctx.cookie },
+      payload: {
+        items: [
+          { ...base, clientId: ctx.clientId, date: TUE, recurrence: weekly([2]) },
+          { ...base, clientId: other, date: plusDays(TUE, 70), startMinute: 630 },
+          { ...base, clientId: other, date: "not a date" },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const r = res.json().results;
+    expect(r[0].ok).toBe(true);
+    expect(r[1]).toMatchObject({ ok: false, error: "conflict" });
+    expect(r[1].conflicts[0].date).toBe(plusDays(TUE, 70));
+    expect(r[2]).toMatchObject({ ok: false, error: "invalid_input" });
+  });
+});

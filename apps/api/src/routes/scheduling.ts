@@ -204,6 +204,33 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     return reply.status(201).send({ id: rows[0]!.id });
   });
 
+  /** Adds many clients at once (for example from QuickBooks), skipping names that already exist. */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/clients/import", { bodyLimit: 5_000_000 }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const { clients } = z.object({ clients: z.array(clientBody).min(1).max(5000) }).parse(req.body);
+    const key = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const existing = await db.query("SELECT name_enc FROM clients WHERE business_id = $1 AND archived_at IS NULL", [m.businessId]);
+    const seen = new Set(existing.rows.map((r) => key(crypto.decrypt(r.name_enc))));
+    const created: Array<{ id: string; name: string }> = [];
+    const skipped: string[] = [];
+    await inTransaction(db, async (c) => {
+      for (const cl of clients) {
+        if (seen.has(key(cl.name))) {
+          skipped.push(cl.name);
+          continue;
+        }
+        seen.add(key(cl.name));
+        const { rows } = await c.query<{ id: string }>(
+          "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
+          [m.businessId, crypto.encrypt(cl.name), cl.phone ? crypto.encrypt(cl.phone) : null, cl.email ? crypto.encrypt(cl.email) : null],
+        );
+        created.push({ id: rows[0]!.id, name: cl.name });
+      }
+    });
+    await recordAudit(db, { action: "client.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { created: created.length, skipped: skipped.length } });
+    return { created, skipped };
+  });
+
   app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     const clientId = uuid.parse(req.params.clientId);
@@ -252,6 +279,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     recurrence: recurrenceSchema.nullable().optional(),
     /** Book even outside working hours or during time off (never past a double-booking). */
     allowOutsideHours: z.boolean().optional(),
+    /** Dates already skipped in a repeating series (used by imports). */
+    skipDates: z.array(date).max(1000).optional(),
   });
 
   async function assertBelongs(businessId: string, staffUserId: string, clientId: string, serviceId: string | null | undefined) {
@@ -327,10 +356,15 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     return { visits, timeOff };
   });
 
-  app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
-    const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const b = appointmentBody.parse(req.body);
-    const schedule: Schedule = { startDate: b.date, startMinute: b.startMinute, durationMinutes: b.durationMinutes, recurrence: (b.recurrence ?? null) as Recurrence | null };
+  /** Books one appointment: validates, then checks double-booking (always) and hours (unless booked anyway). */
+  async function createAppointment(m: { businessId: string; userId: string }, b: z.infer<typeof appointmentBody>, ip: string) {
+    const schedule: Schedule = {
+      startDate: b.date,
+      startMinute: b.startMinute,
+      durationMinutes: b.durationMinutes,
+      recurrence: (b.recurrence ?? null) as Recurrence | null,
+      skipDates: b.recurrence ? [...new Set(b.skipDates ?? [])].sort() : [],
+    };
     checkSchedule(schedule);
     await assertBelongs(m.businessId, b.staffUserId, b.clientId, b.serviceId);
     const id = await inTransaction(db, async (c) => {
@@ -341,14 +375,43 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         if (problem) throw problem;
       }
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, m.userId],
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, schedule.skipDates, m.userId],
       );
       return rows[0]!.id;
     });
-    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip: req.ip, metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true } });
-    return reply.status(201).send({ id, summary: describeSchedule(schedule) });
+    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip, metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true } });
+    return { id, summary: describeSchedule(schedule) };
+  }
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const result = await createAppointment(m, appointmentBody.parse(req.body), req.ip);
+    return reply.status(201).send(result);
+  });
+
+  /**
+   * Books many appointments in one request (calendar imports). Each one gets the
+   * same checks as a normal booking; results are reported one by one.
+   */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments/import", { bodyLimit: 5_000_000 }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const { items } = z.object({ items: z.array(z.unknown()).min(1).max(2000) }).parse(req.body);
+    const results: Array<{ ok: true; id: string } | { ok: false; error: string; message: string; conflicts?: unknown }> = [];
+    for (const raw of items) {
+      try {
+        const r = await createAppointment(m, appointmentBody.parse(raw), req.ip);
+        results.push({ ok: true, id: r.id });
+      } catch (err) {
+        if (err instanceof HttpError) {
+          results.push({ ok: false, error: err.code, message: err.message, ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}) });
+        } else if (err instanceof z.ZodError) {
+          results.push({ ok: false, error: "invalid_input", message: err.issues[0]?.message ?? "Invalid appointment." });
+        } else throw err;
+      }
+    }
+    return { results };
   });
 
   /** Turns a one-time appointment into one that repeats (for example, forever). */

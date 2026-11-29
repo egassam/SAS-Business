@@ -34,6 +34,23 @@ The first start creates a file named **.env** in the folder. It holds the key th
 encrypts your client information. **Copy it somewhere safe right away**, such as a
 password manager. Without it, your data and backups cannot be read.
 
+## Bring in your clients and calendar
+
+In SAS Business, open **More → Import**. Do clients first, so calendar events can be matched to them.
+
+1. **QuickBooks clients.** QuickBooks Online: Sales → Customers → the export button above the list (Export to Excel).
+   QuickBooks Desktop: Customer Center → Excel → Export Customer List (save as CSV).
+   Choose the file; check the preview (names already in SAS Business are skipped); choose **Import**.
+2. **Google Calendar.** On a computer: Google Calendar → Settings (gear) → Import & export → **Export**.
+   A .zip file downloads; choose it directly (no need to unzip). Pick the calendar, the date to start from,
+   and check the list: events whose title contains a client's name are matched for you. Choose a client for
+   the others or leave them out (for example personal events). Choose **Import**.
+   - Repeating events with no end keep repeating forever in SAS Business.
+   - Anything that would double-book is not imported, and the list says which date collides.
+
+The files are read in your browser on your computer. Delete the downloaded files when you are done,
+since they contain your clients' information.
+
 ## Use it on your phone
 
 Your phone must be on the same private Wi-Fi as the computer (never public Wi-Fi).

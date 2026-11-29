@@ -10,9 +10,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: "list",
-  use: { baseURL: external ?? "http://localhost:5174", launchOptions: executablePath ? { executablePath } : {} },
+  // A practice in Chicago: the browser's time zone becomes the business's time zone at setup.
+  use: { baseURL: external ?? "http://localhost:5174", timezoneId: "America/Chicago", launchOptions: executablePath ? { executablePath } : {} },
   projects: [
-    { name: "phone", use: { ...devices["Pixel 7"], launchOptions: executablePath ? { executablePath } : {} } },
+    { name: "phone", use: { ...devices["Pixel 7"], timezoneId: "America/Chicago", launchOptions: executablePath ? { executablePath } : {} } },
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
   ],
   webServer: external ? [] : [

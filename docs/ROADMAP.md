@@ -37,16 +37,21 @@
 - Massage therapy business type with 30/60/90-minute services; encrypted clients; services; day/week agenda; new appointment with repeat options (weekly every 1-8 weeks on chosen days, monthly by date or weekday, daily; ends never/date/count) and a plain-language summary; cancel one visit, move one visit, stop repeating, make a one-time appointment repeat forever.
 - Navigation: Home, Schedule, Clients, More.
 
+### Scheduling (second part) and imports
+- Change a repeating series from a date forward (time, length, how often, day, staff, service); earlier visits unchanged; all future dates re-checked.
+- Working hours (optional, split shifts) with "book anyway"; time off blocks one-time bookings and lists affected repeating visits.
+- Import: QuickBooks customer lists (CSV or .xlsx, header row found below report titles, columns detected and adjustable, duplicates skipped) and Google Calendar exports (.zip or .ics, time zones converted, repeating rules mapped: no end = forever, end dates, counts, skipped and moved visits; unsupported rules explained). Files are read in the browser; appointments are booked in one request with full double-booking checks.
+
 ## Next
-1. **Scheduling, continued**: staff working hours and time off, staff invitations, online booking page, reminders without health details, editing a series' time from a date forward, rooms.
-2. **Imports**: Google Calendar (.ics) and QuickBooks customers (CSV/Excel), with preview, duplicate matching and an audit entry.
-3. **SOAP notes**: per-visit notes (Subjective, Objective, Assessment, Plan), specialty templates (massage body diagram), sign and lock, amendments, intake forms.
-4. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
-5. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
-6. Point of Sale, Customer Retention, Accounting, Marketing & Ads.
-7. AWS production setup (owner approval) and the HIPAA go-live checklist.
+1. **Scheduling, continued**: staff invitations, online booking page, reminders without health details, rooms.
+2. **SOAP notes**: per-visit notes (Subjective, Objective, Assessment, Plan), specialty templates (massage body diagram), sign and lock, amendments, intake forms.
+3. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
+4. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
+5. Point of Sale, Customer Retention, Accounting, Marketing & Ads.
+6. AWS production setup (owner approval) and the HIPAA go-live checklist.
 
 ## Session log
 - 2026-11-29: Foundation built and tested; pushed to `foundation`. Tests: core 8, API 25, browser 8.
 - 2026-11-29: Branding and local install. Tests: core 22, API 30, browser 8 (dev servers, repeated 3x) and 8 against the Docker install; backup, restore and restart tested in Docker here. Windows scripts written but not run (no Windows machine in this session).
 - 2026-11-29: Recurrence engine and Scheduling. Tests: core 46 (including brute-force comparisons over 3,200+ years), API 47, browser 10 (phone + desktop, axe WCAG 2.2 AA, repeated 3x). Upgrade from the earlier install applied 003_scheduling to a copy of installed data with accounts kept. Rebuilding the Docker image here was blocked by Docker Hub rate limits (429), so the scheduling screens were not re-run inside Docker. Windows scripts still not run on Windows (PowerShell download not permitted in this session).
+- 2026-11-29: Series changes from a date, working hours and time off, QuickBooks and Google Calendar imports. Tests: core 68, API 64, browser 14 (x3, Chicago time zone). Found and fixed: the general request limit would have blocked large imports (imports now use one request); an empty client list flicker on the booking form.
