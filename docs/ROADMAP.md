@@ -8,6 +8,8 @@
 - 2026-11-29: SAS Business is a **monthly subscription priced by number of users and locations**. Prices: placeholders until the owner sets them.
 - 2026-11-29: The owner will test in their **massage therapy practice**, run **on the owner's own computer** (docs/LOCAL_INSTALL.md) before moving to AWS. Real client data never goes into development sessions; development uses fake data only. Whether HIPAA applies to the practice during testing is the owner's determination.
 - 2026-11-29: Insurance: start with printable CMS-1500 claims (works for health, auto/PI and workers' comp), then electronic claims through a clearinghouse with a BAA.
+- 2026-11-29: The owner's test computer is **Windows**.
+- 2026-11-29: Repeating appointments must keep scheduling forever (no silent end), so future double-booking is impossible.
 - Earlier request (not yet confirmed again): import the practice's Google Calendar and QuickBooks clients. Plan: file imports (.ics, CSV/Excel) first, run on the owner's computer.
 
 ## Done
@@ -43,8 +45,6 @@
 5. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
 6. Point of Sale, Customer Retention, Accounting, Marketing & Ads.
 7. AWS production setup (owner approval) and the HIPAA go-live checklist.
-
-- 2026-11-29: The owner's test computer is **Windows**.
 
 ## Session log
 - 2026-11-29: Foundation built and tested; pushed to `foundation`. Tests: core 8, API 25, browser 8.
