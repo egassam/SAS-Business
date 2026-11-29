@@ -230,3 +230,24 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .color-row .field { flex: 1 1 10rem; }
 .logo-current { max-height: 5rem; max-width: 12rem; object-fit: contain; background: var(--surface-2); padding: 0.5rem; border-radius: var(--radius); }
 .signin-logo { display: flex; justify-content: center; margin-bottom: 1rem; }
+
+/* ---- Scheduling ---- */
+.visit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.visit { padding: 0; }
+.visit > div { padding: 0 var(--space) var(--space); }
+.visit-summary {
+  display: grid; gap: 0.15rem; width: 100%; text-align: left; padding: var(--space); min-height: var(--tap);
+  background: none; border: 0; color: inherit; font: inherit; cursor: pointer; border-radius: var(--radius);
+}
+.visit-time { font-weight: 700; }
+.visit-client { font-size: 1.1rem; }
+.btn[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); }
+.more-link { display: grid; gap: 0.2rem; color: var(--text); text-decoration: none; min-height: var(--tap); }
+.more-link:hover strong { text-decoration: underline; }
+.summary { margin: 0; }
+input[type="date"], input[type="time"], input[type="number"], input[type="tel"] {
+  font: inherit; color: var(--text); background: var(--bg); min-height: var(--tap); padding: 0.5rem 0.75rem;
+  border: 2px solid var(--border); border-radius: calc(var(--radius) / 1.5); width: 100%;
+}
+.focus-target:focus { outline: none; }
+.focus-target:focus-visible > .alert { outline: 3px solid var(--focus); outline-offset: 2px; }

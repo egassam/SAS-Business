@@ -1,5 +1,12 @@
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public issues: Array<{ path: string; message: string }> = []) {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public issues: Array<{ path: string; message: string }> = [],
+    /** The whole error reply, for extra details such as scheduling conflicts. */
+    public data: Record<string, unknown> = {},
+  ) {
     super(message);
   }
 }
@@ -26,7 +33,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   });
   const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : {};
   if (!res.ok) {
-    throw new ApiError(res.status, data.error ?? "error", data.message ?? "Something went wrong. Please try again.", data.issues);
+    throw new ApiError(res.status, data.error ?? "error", data.message ?? "Something went wrong. Please try again.", data.issues, data);
   }
   return data as T;
 }
@@ -62,5 +69,6 @@ export interface Branding {
 export interface BusinessDetail extends BusinessSummary {
   permissions: string[];
   mfaRequired: boolean;
+  timezone: string;
   branding: Branding;
 }

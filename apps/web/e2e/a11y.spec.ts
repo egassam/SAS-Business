@@ -105,22 +105,26 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await expectAccessible(page, "dashboard with coach reply");
   await snap(page, info, "3-dashboard");
 
-  await page.getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await expectAccessible(page, "more");
+  await page.getByRole("link", { name: /Activity log/ }).click();
   await expect(page.getByRole("heading", { name: "Activity log" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "AI coach used" })).toBeVisible();
   await expectAccessible(page, "activity log");
   await snap(page, info, "4-activity");
 
-  await page.getByRole("link", { name: "Modules" }).click();
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /^Modules/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Modules" })).toBeVisible();
   await expectAccessible(page, "modules");
 
-  await page.getByRole("link", { name: "Account" }).click();
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Account and security/ }).click();
   await expect(page.getByText("Two-step sign-in:")).toContainText("On");
   await expectAccessible(page, "account");
 
   // Branding: logo, name and a hard-to-read color that the app must make readable.
-  await page.getByRole("link", { name: "Branding" }).click();
+  await page.getByRole("link", { name: "Branding", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Branding" })).toBeVisible();
   await expectAccessible(page, "branding");
   await page.locator('input[type="file"]').setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(LOGO_PNG, "base64") });

@@ -29,8 +29,14 @@
 - Double-click start files for Mac and Windows; `scripts/local.sh` / `local.ps1`: start, phone, stop, backup, restore, update.
 - Keys generated on first run into `.env` (owner must back it up).
 
+### Scheduling (first part)
+- **Repeating appointments never run out (owner requirement, 2026-11-29):** a series is stored as a rule and expanded for any dates; it only ends when a person stops it, or sets an end when booking.
+- Double-booking checks cover all future dates (`findConflicts` in `packages/core/src/recurrence.ts`: one lcm period of the 400-year calendar cycle proves two never-ending series can never collide), for the staff member and the client; simultaneous bookings are serialized with per-calendar locks.
+- Massage therapy business type with 30/60/90-minute services; encrypted clients; services; day/week agenda; new appointment with repeat options (weekly every 1-8 weeks on chosen days, monthly by date or weekday, daily; ends never/date/count) and a plain-language summary; cancel one visit, move one visit, stop repeating, make a one-time appointment repeat forever.
+- Navigation: Home, Schedule, Clients, More.
+
 ## Next
-1. **Massage therapy business type** and **Scheduling**: services, staff hours, clients (encrypted), appointments, calendar (day/week, phone first), online booking, reminders without health details, staff invitations.
+1. **Scheduling, continued**: staff working hours and time off, staff invitations, online booking page, reminders without health details, editing a series' time from a date forward, rooms.
 2. **Imports**: Google Calendar (.ics) and QuickBooks customers (CSV/Excel), with preview, duplicate matching and an audit entry.
 3. **SOAP notes**: per-visit notes (Subjective, Objective, Assessment, Plan), specialty templates (massage body diagram), sign and lock, amendments, intake forms.
 4. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
@@ -38,6 +44,9 @@
 6. Point of Sale, Customer Retention, Accounting, Marketing & Ads.
 7. AWS production setup (owner approval) and the HIPAA go-live checklist.
 
+- 2026-11-29: The owner's test computer is **Windows**.
+
 ## Session log
 - 2026-11-29: Foundation built and tested; pushed to `foundation`. Tests: core 8, API 25, browser 8.
 - 2026-11-29: Branding and local install. Tests: core 22, API 30, browser 8 (dev servers, repeated 3x) and 8 against the Docker install; backup, restore and restart tested in Docker here. Windows scripts written but not run (no Windows machine in this session).
+- 2026-11-29: Recurrence engine and Scheduling. Tests: core 46 (including brute-force comparisons over 3,200+ years), API 47, browser 10 (phone + desktop, axe WCAG 2.2 AA, repeated 3x). Upgrade from the earlier install applied 003_scheduling to a copy of installed data with accounts kept. Rebuilding the Docker image here was blocked by Docker Hub rate limits (429), so the scheduling screens were not re-run inside Docker. Windows scripts still not run on Windows (PowerShell download not permitted in this session).

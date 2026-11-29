@@ -1,0 +1,47 @@
+import { api } from "./api";
+
+export interface Visit {
+  appointmentId: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  staffUserId: string;
+  clientId: string;
+  clientName: string;
+  serviceName: string | null;
+  repeating: boolean;
+  summary: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+}
+
+export interface Service {
+  id: string;
+  name: string;
+  durationMinutes: number;
+  priceCents: number;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: string;
+}
+
+export interface ConflictInfo {
+  date: string;
+  time: string;
+  with: "staff" | "client";
+}
+
+export const scheduling = {
+  visits: (b: string, from: string, to: string) => api<{ visits: Visit[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
+  clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
+  services: (b: string) => api<{ services: Service[] }>(`/api/businesses/${b}/services`),
+  staff: (b: string) => api<{ staff: StaffMember[] }>(`/api/businesses/${b}/staff`),
+};

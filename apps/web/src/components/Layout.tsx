@@ -8,9 +8,9 @@ import { PoweredBy, SasLogo } from "./SasLogo";
 
 const NAV = [
   { to: "/", label: "Home", icon: "🏠" },
-  { to: "/modules", label: "Modules", icon: "🧩" },
-  { to: "/activity", label: "Activity", icon: "🛡️" },
-  { to: "/account", label: "Account", icon: "👤" },
+  { to: "/schedule", label: "Schedule", icon: "📅" },
+  { to: "/clients", label: "Clients", icon: "👥" },
+  { to: "/more", label: "More", icon: "☰" },
 ];
 
 export function Layout({ children, showNav = true }: { children: ReactNode; showNav?: boolean }) {

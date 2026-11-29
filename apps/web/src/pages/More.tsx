@@ -1,0 +1,30 @@
+import { Link } from "react-router";
+import { PageTitle } from "../components/PageTitle";
+import { PoweredBy } from "../components/SasLogo";
+
+const ITEMS = [
+  { to: "/services", label: "Services", hint: "What clients can book and how long it takes." },
+  { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
+  { to: "/branding", label: "Branding", hint: "Your logo, name and color." },
+  { to: "/activity", label: "Activity log", hint: "Who did what, and when." },
+  { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
+];
+
+export function More() {
+  return (
+    <div className="stack">
+      <PageTitle>More</PageTitle>
+      <ul className="visit-list">
+        {ITEMS.map((i) => (
+          <li key={i.to}>
+            <Link className="card more-link" to={i.to}>
+              <strong>{i.label}</strong>
+              <span className="hint">{i.hint}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <PoweredBy />
+    </div>
+  );
+}

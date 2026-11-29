@@ -5,7 +5,12 @@ import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Branding } from "./pages/Branding";
 import { Dashboard } from "./pages/Dashboard";
+import { Clients } from "./pages/Clients";
 import { Modules } from "./pages/Modules";
+import { More } from "./pages/More";
+import { NewAppointment } from "./pages/NewAppointment";
+import { Schedule } from "./pages/Schedule";
+import { Services } from "./pages/Services";
 import { Register } from "./pages/Register";
 import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
@@ -47,6 +52,11 @@ export function App() {
     <Layout>
       <Routes>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/schedule" element={<Schedule />} />
+        <Route path="/schedule/new" element={<NewAppointment />} />
+        <Route path="/clients" element={<Clients />} />
+        <Route path="/services" element={<Services />} />
+        <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/account" element={<Account />} />

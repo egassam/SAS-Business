@@ -40,7 +40,13 @@ export function Dashboard() {
                     {m.name}
                   </h3>
                   <p className="muted">{m.summary}</p>
-                  <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
+                  {m.id === "scheduling" ? (
+                    <Link className="btn btn-secondary" to="/schedule">
+                      Open schedule
+                    </Link>
+                  ) : (
+                    <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
+                  )}
                 </li>
               );
             })}

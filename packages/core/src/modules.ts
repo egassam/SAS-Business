@@ -25,7 +25,7 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
     id: "scheduling",
     name: "Scheduling",
     summary: "Appointments, staff calendars, online booking and reminders.",
-    status: "planned",
+    status: "in-development",
     handlesPhi: true,
   },
   marketing: {

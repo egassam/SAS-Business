@@ -1,0 +1,337 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import { describeSchedule, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { ConflictAlert } from "../components/ConflictAlert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { api, ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
+import { scheduling, type Client, type ConflictInfo, type Service, type StaffMember } from "../lib/scheduling";
+import { useSession } from "../lib/session";
+
+type RepeatChoice = "none" | "weekly" | "monthlyDate" | "monthlyWeekday" | "daily";
+type EndChoice = "never" | "until" | "count";
+
+const ORDINAL = ["first", "second", "third", "fourth", "last"];
+
+/** Builds the repeat rule from the form's choices. */
+export function buildRecurrence(
+  choice: RepeatChoice,
+  weeks: number,
+  weekdays: Weekday[],
+  months: number,
+  end: EndChoice,
+  until: string,
+  count: number,
+): Recurrence | null {
+  const endRule: Recurrence["end"] = end === "never" ? { type: "never" } : end === "until" ? { type: "until", date: until } : { type: "count", count };
+  switch (choice) {
+    case "none":
+      return null;
+    case "daily":
+      return { freq: "daily", interval: 1, end: endRule };
+    case "weekly":
+      return { freq: "weekly", interval: weeks, weekdays, end: endRule };
+    case "monthlyDate":
+      return { freq: "monthly", interval: months, monthlyBy: "dayOfMonth", end: endRule };
+    case "monthlyWeekday":
+      return { freq: "monthly", interval: months, monthlyBy: "weekdayOfMonth", end: endRule };
+  }
+}
+
+export function NewAppointment() {
+  const { business } = useCurrentBusiness();
+  const { me } = useSession();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [clients, setClients] = useState<Client[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [clientId, setClientId] = useState("");
+  const [newClient, setNewClient] = useState(false);
+  const [newClientName, setNewClientName] = useState("");
+  const [newClientPhone, setNewClientPhone] = useState("");
+  const [serviceId, setServiceId] = useState("");
+  const [staffId, setStaffId] = useState("");
+  const [date, setDate] = useState(params.get("date") ?? "");
+  const [time, setTime] = useState("10:00");
+  const [duration, setDuration] = useState(60);
+  const [repeat, setRepeat] = useState<RepeatChoice>("none");
+  const [weeks, setWeeks] = useState(1);
+  const [months, setMonths] = useState(1);
+  const [weekdays, setWeekdays] = useState<Weekday[]>([]);
+  const [end, setEnd] = useState<EndChoice>("never");
+  const [until, setUntil] = useState("");
+  const [count, setCount] = useState(10);
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!business) return;
+    if (!date) setDate(todayIn(business.timezone));
+    Promise.all([scheduling.clients(business.id), scheduling.services(business.id), scheduling.staff(business.id)])
+      .then(([c, s, st]) => {
+        setClients(c.clients);
+        setServices(s.services);
+        setStaff(st.staff);
+        setStaffId((cur) => cur || st.staff.find((x) => x.id === me?.user.id)?.id || st.staff[0]?.id || "");
+        if (c.clients.length === 0) setNewClient(true);
+      })
+      .catch((e) => setLoadError(e instanceof ApiError ? e.message : "Could not load the form."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.id]);
+
+  // When repeating weekly, start with the chosen date's weekday.
+  useEffect(() => {
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) setWeekdays([weekdayIndex(date) as Weekday]);
+  }, [date]);
+
+  const startMinute = timeToMinute(time);
+  const recurrence = buildRecurrence(repeat, weeks, weekdays, months, end, until, count);
+  const schedule = useMemo(
+    () => (startMinute === null || !date ? null : { startDate: date, startMinute, durationMinutes: duration, recurrence }),
+    [date, startMinute, duration, recurrence],
+  );
+  let summary = "";
+  if (schedule && !validateSchedule(schedule)) summary = describeSchedule(schedule);
+
+  if (loadError) return <Alert kind="error">{loadError}</Alert>;
+  if (!business) return <p role="status">Loading…</p>;
+
+  const dayOfMonth = date ? Number(date.slice(8, 10)) : 1;
+  const nth = ORDINAL[Math.min(Math.ceil(dayOfMonth / 7), 5) - 1];
+  const dayName = date ? DAY_NAMES[weekdayIndex(date)] : "";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setConflict(null);
+    const next: Record<string, string> = {};
+    if (newClient ? !newClientName.trim() : !clientId) next.client = newClient ? "Enter the client's name." : "Choose a client.";
+    if (!staffId) next.staff = "Choose who the appointment is with.";
+    const problem = schedule ? validateSchedule(schedule) : "Choose a date and time.";
+    if (problem) next.schedule = problem;
+    setErrors(next);
+    if (Object.keys(next).length) {
+      setError("Please fix the highlighted fields.");
+      return;
+    }
+    setBusy(true);
+    try {
+      let cid = clientId;
+      if (newClient) {
+        const created = await api<{ id: string }>(`/api/businesses/${business!.id}/clients`, { body: { name: newClientName, phone: newClientPhone } });
+        cid = created.id;
+        setClients((cs) => [...cs, { id: cid, name: newClientName, phone: newClientPhone, email: "" }]);
+        setClientId(cid);
+        setNewClient(false);
+      }
+      await api(`/api/businesses/${business!.id}/appointments`, {
+        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence },
+      });
+      navigate(`/schedule?date=${date}&saved=1`);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "conflict") {
+        setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [] });
+      } else setError(err instanceof ApiError ? err.message : "Could not save the appointment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack" style={{ maxWidth: "40rem" }}>
+      <PageTitle>New appointment</PageTitle>
+      <form className="stack" onSubmit={submit} noValidate>
+        {error && <Alert kind="error">{error}</Alert>}
+        {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
+
+        <fieldset className="card stack">
+          <legend className="legend">Who</legend>
+          {!newClient ? (
+            <div className="field">
+              <label htmlFor="client">Client</label>
+              <select id="client" value={clientId} onChange={(e) => setClientId(e.target.value)} aria-invalid={errors.client ? true : undefined} aria-describedby={errors.client ? "client-error" : undefined}>
+                <option value="">Choose a client…</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {errors.client && <span id="client-error" className="error-text">{errors.client}</span>}
+            </div>
+          ) : (
+            <>
+              <Field label="New client's name" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} error={errors.client} autoComplete="off" />
+              <Field label="Phone (optional)" type="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} autoComplete="off" />
+            </>
+          )}
+          {clients.length > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={() => setNewClient(!newClient)}>
+              {newClient ? "Choose an existing client" : "Add a new client"}
+            </button>
+          )}
+          <div className="field">
+            <label htmlFor="staff">With</label>
+            <select id="staff" value={staffId} onChange={(e) => setStaffId(e.target.value)} aria-invalid={errors.staff ? true : undefined}>
+              {staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            {errors.staff && <span className="error-text">{errors.staff}</span>}
+          </div>
+          <div className="field">
+            <label htmlFor="service">Service</label>
+            <select
+              id="service"
+              value={serviceId}
+              onChange={(e) => {
+                setServiceId(e.target.value);
+                const svc = services.find((s) => s.id === e.target.value);
+                if (svc) setDuration(svc.durationMinutes);
+              }}
+            >
+              <option value="">No service</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </fieldset>
+
+        <fieldset className="card stack">
+          <legend className="legend">When</legend>
+          <Field label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <Field label="Start time" type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} />
+          <div className="field">
+            <label htmlFor="duration">Length</label>
+            <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
+              {[15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240].map((m) => (
+                <option key={m} value={m}>
+                  {m < 60 ? `${m} minutes` : `${Math.floor(m / 60)} hour${m >= 120 ? "s" : ""}${m % 60 ? ` ${m % 60} minutes` : ""}`}
+                </option>
+              ))}
+            </select>
+          </div>
+        </fieldset>
+
+        <fieldset className="card stack">
+          <legend className="legend">Repeat</legend>
+          <div className="field">
+            <label htmlFor="repeat">Repeats</label>
+            <select id="repeat" value={repeat} onChange={(e) => setRepeat(e.target.value as RepeatChoice)}>
+              <option value="none">Does not repeat</option>
+              <option value="weekly">Weekly or every few weeks</option>
+              <option value="monthlyDate">Monthly on day {dayOfMonth}</option>
+              <option value="monthlyWeekday">
+                Monthly on the {nth} {dayName}
+              </option>
+              <option value="daily">Every day</option>
+            </select>
+          </div>
+
+          {repeat === "weekly" && (
+            <>
+              <div className="field">
+                <label htmlFor="weeks">How often</label>
+                <select id="weeks" value={weeks} onChange={(e) => setWeeks(Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <option key={n} value={n}>
+                      {n === 1 ? "Every week" : `Every ${n} weeks`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <fieldset>
+                <legend className="legend">On these days</legend>
+                <div className="choice-list" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(9rem, 1fr))" }}>
+                  {DAY_NAMES.map((name, i) => (
+                    <label key={name} className="choice">
+                      <input
+                        type="checkbox"
+                        checked={weekdays.includes(i as Weekday)}
+                        onChange={(e) => setWeekdays(e.target.checked ? [...weekdays, i as Weekday] : weekdays.filter((d) => d !== i))}
+                      />
+                      <span>{name}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </>
+          )}
+
+          {(repeat === "monthlyDate" || repeat === "monthlyWeekday") && (
+            <div className="field">
+              <label htmlFor="months">How often</label>
+              <select id="months" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+                {[1, 2, 3, 4, 6, 12].map((n) => (
+                  <option key={n} value={n}>
+                    {n === 1 ? "Every month" : n === 12 ? "Every year" : `Every ${n} months`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {repeat !== "none" && (
+            <fieldset className="stack">
+              <legend className="legend">Ends</legend>
+              <label className="choice">
+                <input type="radio" name="end" checked={end === "never"} onChange={() => setEnd("never")} />
+                <span>
+                  <strong>Never</strong>
+                  <span className="hint">Keeps repeating forever until you stop it.</span>
+                </span>
+              </label>
+              <label className="choice">
+                <input type="radio" name="end" checked={end === "until"} onChange={() => setEnd("until")} />
+                <span>
+                  <strong>On a date</strong>
+                </span>
+              </label>
+              {end === "until" && <Field label="Last date" type="date" value={until} onChange={(e) => setUntil(e.target.value)} />}
+              <label className="choice">
+                <input type="radio" name="end" checked={end === "count"} onChange={() => setEnd("count")} />
+                <span>
+                  <strong>After a number of visits</strong>
+                </span>
+              </label>
+              {end === "count" && <Field label="Number of visits" type="number" min={1} max={5000} value={count} onChange={(e) => setCount(Number(e.target.value))} />}
+            </fieldset>
+          )}
+
+          {errors.schedule && <p className="error-text">{errors.schedule}</p>}
+          <p className="summary" aria-live="polite">
+            {summary && (
+              <>
+                <span className="muted">Summary: </span>
+                <strong>{summary}</strong>
+              </>
+            )}
+          </p>
+        </fieldset>
+
+        <div className="row">
+          <button className="btn" type="submit" disabled={busy}>
+            {busy ? "Checking every date…" : "Book appointment"}
+          </button>
+          <button className="btn btn-secondary" type="button" onClick={() => navigate(-1)}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

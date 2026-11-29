@@ -37,7 +37,7 @@ export function Setup() {
   async function finish() {
     setBusy(true);
     try {
-      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules } });
+      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
       rememberBusiness(res.id);
       // Navigate first: refreshing swaps this wizard out for the full app.
       navigate(res.healthcare ? "/account/two-step?setup=1" : "/");
