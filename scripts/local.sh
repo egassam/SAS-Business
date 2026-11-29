@@ -5,8 +5,10 @@
 #   ./scripts/local.sh stop      stop
 #   ./scripts/local.sh backup    save a backup to the backups folder
 #   ./scripts/local.sh restore F replace ALL current data with backup file F
-#   ./scripts/local.sh update    rebuild after pulling new code
+#   ./scripts/local.sh update    download the newest version and rebuild (keeps data, .env, backups)
 set -euo pipefail
+REPO="egassam/SAS-Business"
+BRANCH="foundation"
 cd "$(dirname "$0")/.."
 
 if ! docker info >/dev/null 2>&1; then
@@ -30,11 +32,13 @@ port=$(grep -E '^SAS_PORT=' .env | cut -d= -f2 || true); port=${port:-8080}
 
 case "${1:-start}" in
   start)
+    grep -v '^SAS_BIND=' .env > .env.tmp; echo "SAS_BIND=127.0.0.1" >> .env.tmp; mv .env.tmp .env; chmod 600 .env
     SAS_BIND=127.0.0.1 docker compose up -d --build
     echo "SAS Business is starting at http://localhost:$port"
     (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
     ;;
   phone)
+    grep -v '^SAS_BIND=' .env > .env.tmp; echo "SAS_BIND=0.0.0.0" >> .env.tmp; mv .env.tmp .env; chmod 600 .env
     SAS_BIND=0.0.0.0 docker compose up -d --build
     ip=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}')
     echo "On this computer: http://localhost:$port"
@@ -67,7 +71,17 @@ case "${1:-start}" in
     echo "Restored from $file."
     ;;
   update)
+    "$0" backup
+    tmp=$(mktemp -d)
+    curl -fsSL "https://github.com/$REPO/archive/refs/heads/$BRANCH.zip" -o "$tmp/sas.zip"
+    unzip -q "$tmp/sas.zip" -d "$tmp"
+    src=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)
+    [ -f "$src/docker-compose.yml" ] || { echo "The download did not look right. Nothing was changed."; exit 1; }
+    rm -rf "$src/backups" "$src/.env"
+    cp -R "$src/." .
+    rm -rf "$tmp"
     docker compose up -d --build
+    echo "SAS Business is up to date."
     ;;
   *)
     echo "Usage: $0 {start|phone|stop|backup|restore FILE|update}"

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import { expectAccessible, massagePractice, plusDays } from "./helpers";
@@ -87,7 +89,7 @@ test("imports QuickBooks clients and a Google Calendar export, refusing a double
   await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Jamie Rivera/ })).toBeVisible();
 });
 
-test("reads QuickBooks .xls files saved as a web page or Excel 2003 XML, and explains genuine old .xls files", async ({ page }) => {
+test("reads every kind of QuickBooks .xls file: web page, Excel 2003 XML and genuine old Excel", async ({ page }) => {
   test.setTimeout(90_000);
   await massagePractice(page);
   await page.getByRole("link", { name: "More", exact: true }).click();
@@ -107,8 +109,15 @@ test("reads QuickBooks .xls files saved as a web page or Excel 2003 XML, and exp
   await expect(page.getByText(/1\s*new client found/)).toBeVisible();
   await expect(page.getByText("avery@example.com")).toBeVisible();
 
-  const oldExcel = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]);
-  await input.setInputFiles({ name: "Customers.xls", mimeType: "application/vnd.ms-excel", buffer: oldExcel });
-  await expect(page.getByRole("alert")).toContainText("older Excel file (.xls)");
-  await expectAccessible(page, "old excel message");
+  // A genuine old-format Excel file (made with a real .xls writer, fake people).
+  const realXls = readFileSync(fileURLToPath(new URL("../../../packages/core/test/fixtures/quickbooks-customers.xls", import.meta.url)));
+  await input.setInputFiles({ name: "Customers.xls", mimeType: "application/vnd.ms-excel", buffer: realXls });
+  await expect(page.getByText(/3\s*new clients found/)).toBeVisible();
+  await expect(page.getByText("Zoë Müller")).toBeVisible();
+  await expectAccessible(page, "old excel preview");
+
+  // A damaged one explains what to do instead of failing silently.
+  await input.setInputFiles({ name: "Broken.xls", mimeType: "application/vnd.ms-excel", buffer: realXls.subarray(0, 1500) });
+  await expect(page.getByRole("alert")).toContainText("Google Sheets");
+  await expectAccessible(page, "damaged excel message");
 });

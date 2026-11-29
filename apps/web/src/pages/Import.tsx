@@ -7,8 +7,10 @@ import {
   matchClientByTitle,
   parseCsv,
   parseIcs,
+  readXls,
   rowsToClients,
   sameClientName,
+  XlsError,
   type ClientColumns,
   type ImportedClient,
   type ImportedEvent,
@@ -92,9 +94,13 @@ async function readSpreadsheet(file: File): Promise<string[][]> {
     return data.map((row) => row.map((cell) => (cell === null || cell === undefined ? "" : cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell))));
   }
   if (isOldExcel) {
-    throw new Error(
-      "This is an older Excel file (.xls) that SAS Business cannot read yet. Open it in Excel and choose File, Save As, CSV; or upload it to Google Sheets and choose File, Download, CSV. Then choose the CSV file here.",
-    );
+    try {
+      return readXls(new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      throw new Error(
+        `${err instanceof XlsError ? err.message : "This Excel file could not be read."} If it keeps happening, upload the file to Google Sheets and choose File, Download, CSV, then choose the CSV file here.`,
+      );
+    }
   }
   const text = await file.text();
   const head = text.slice(0, 2000).toLowerCase();

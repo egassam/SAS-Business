@@ -1,6 +1,10 @@
 # SAS Business local install for Windows (PowerShell).
-#   .\scripts\local.ps1 start | phone | stop | backup | restore FILE | update
+#   .\scripts\local.ps1 start | phone | stop | backup | restore FILE | update | rebuild
+#   (If Windows blocks the script, use scripts\local.cmd with the same words, or the double-click files.)
 param([string]$Action = "start", [string]$File = "")
+# Where updates come from (the public SAS Business repository and branch).
+$Repo = "egassam/SAS-Business"
+$Branch = "foundation"
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
@@ -24,20 +28,36 @@ if (-not (Test-Path .env)) {
   Write-Host ""
 }
 
+# Saves a setting in .env, which Docker reads on every start (so updates keep phone mode on or off).
+function Set-EnvValue([string]$Name, [string]$Value) {
+  $lines = @(Get-Content .env | Where-Object { $_ -notmatch "^$Name=" })
+  $lines += "$Name=$Value"
+  Set-Content -Path .env -Value ($lines -join "`n") -Encoding ascii
+}
+
+function Show-PhoneAddress {
+  $all = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch "Loopback|vEthernet|WSL|Docker" -and $_.IPAddress -notmatch "^169" }
+  $wifi = $all | Where-Object { $_.InterfaceAlias -match "Wi-?Fi|Wireless|WLAN" } | Select-Object -First 1
+  $ip = if ($wifi) { $wifi.IPAddress } else { ($all | Select-Object -First 1).IPAddress }
+  Write-Host "On this computer: http://localhost:$port"
+  Write-Host "On your phone (same Wi-Fi): http://${ip}:$port"
+  Write-Host "Only use this on your own private Wi-Fi, never on public Wi-Fi."
+}
+
 $port = 8080
 switch ($Action) {
   "start" {
+    Set-EnvValue "SAS_BIND" "127.0.0.1"
     $env:SAS_BIND = "127.0.0.1"; docker compose up -d --build
     if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
     Write-Host "SAS Business is starting at http://localhost:$port"
     Start-Sleep 3; Start-Process "http://localhost:$port"
   }
   "phone" {
+    Set-EnvValue "SAS_BIND" "0.0.0.0"
     $env:SAS_BIND = "0.0.0.0"; docker compose up -d --build
-    $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notmatch "Loopback|vEthernet" -and $_.IPAddress -notmatch "^169" } | Select-Object -First 1).IPAddress
-    Write-Host "On this computer: http://localhost:$port"
-    Write-Host "On your phone (same Wi-Fi): http://${ip}:$port"
-    Write-Host "Only use this on your own private Wi-Fi, never on public Wi-Fi."
+    if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
+    Show-PhoneAddress
   }
   "stop" { docker compose stop }
   "backup" {
@@ -62,6 +82,36 @@ switch ($Action) {
     docker compose start app
     Write-Host "Restored from $File."
   }
-  "update" { docker compose up -d --build }
-  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|stop|backup|restore FILE|update"; exit 1 }
+  "update" {
+    # Downloads the newest SAS Business and rebuilds it. Your data (in Docker), your .env key
+    # and your backups folder are kept. Phone mode stays as it was.
+    Write-Host "Making a backup first..."
+    & $PSCommandPath backup
+    Write-Host "Downloading the newest version of SAS Business..."
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $tmp = Join-Path $env:TEMP ("sas-update-" + [Guid]::NewGuid())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $zip = Join-Path $tmp "sas.zip"
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$Repo/archive/refs/heads/$Branch.zip" -OutFile $zip
+    Expand-Archive -Path $zip -DestinationPath $tmp
+    $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
+    if (-not (Test-Path (Join-Path $src.FullName "docker-compose.yml"))) { Write-Host "The download did not look right. Nothing was changed."; exit 1 }
+    # robocopy (built into Windows) merges folders; it never touches .env or backups.
+    robocopy $src.FullName (Get-Location).Path /E /XF .env /XD backups /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { Write-Host "Copying the new version failed. Your data is safe."; exit 1 }
+    Remove-Item $tmp -Recurse -Force
+    Write-Host "Rebuilding (this can take a few minutes)..."
+    $bind = (Get-Content .env | Where-Object { $_ -match "^SAS_BIND=" } | Select-Object -First 1) -replace "^SAS_BIND=", ""
+    if (-not $bind) { $bind = "127.0.0.1" }
+    $env:SAS_BIND = $bind; docker compose up -d --build
+    if ($LASTEXITCODE -ne 0) { Write-Host "Rebuilding failed. See the messages above. Your data is safe."; exit 1 }
+    Write-Host "SAS Business is up to date."
+    if ($bind -eq "0.0.0.0") { Show-PhoneAddress } else { Write-Host "Open http://localhost:$port" }
+  }
+  "rebuild" {
+    $bind = (Get-Content .env | Where-Object { $_ -match "^SAS_BIND=" } | Select-Object -First 1) -replace "^SAS_BIND=", ""
+    if (-not $bind) { $bind = "127.0.0.1" }
+    $env:SAS_BIND = $bind; docker compose up -d --build
+  }
+  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|stop|backup|restore FILE|update|rebuild"; exit 1 }
 }

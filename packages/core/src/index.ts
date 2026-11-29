@@ -6,3 +6,4 @@ export * from "./brand.js";
 export * from "./recurrence.js";
 export * from "./availability.js";
 export * from "./imports.js";
+export * from "./xls.js";

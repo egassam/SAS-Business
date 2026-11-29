@@ -80,10 +80,15 @@ double-click file: **Back up (Windows).bat**.
 | Stop | `./scripts/local.sh stop` | `scripts\local.cmd stop` |
 | Back up | `./scripts/local.sh backup` | `scripts\local.cmd backup` |
 | Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `scripts\local.cmd restore backups\FILE.dump` |
-| Update to the newest version | download the new version, then `./scripts/local.sh update` | download the new version, then `scripts\local.cmd update` |
+| Update to the newest version | `./scripts/local.sh update` | double-click **Update (Windows).bat** (or `scripts\local.cmd update`) |
 
-When you update by downloading a new ZIP, copy your **.env** file and **backups**
-folder into the new folder first.
+**Updating** makes a backup, downloads the newest SAS Business from GitHub, keeps your **.env** key,
+your **backups** folder and all your data, rebuilds, and keeps phone mode on or off as it was.
+
+If your copy is older than the Update file: download the new ZIP, choose **Extract All**, click
+**Browse** and pick the folder you extracted into the first time, then choose **Replace the files in the
+destination**. Your .env key and backups stay. Then double-click **Phone mode (Windows).bat** (or the
+Start file).
 
 ## Backups
 
