@@ -28,6 +28,7 @@ $port = 8080
 switch ($Action) {
   "start" {
     $env:SAS_BIND = "127.0.0.1"; docker compose up -d --build
+    if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
     Write-Host "SAS Business is starting at http://localhost:$port"
     Start-Sleep 3; Start-Process "http://localhost:$port"
   }
@@ -41,17 +42,23 @@ switch ($Action) {
   "stop" { docker compose stop }
   "backup" {
     New-Item -ItemType Directory -Force -Path backups | Out-Null
-    $file = "backups\sas-business-$(Get-Date -Format yyyy-MM-dd-HHmm).sql"
-    docker compose exec -T db pg_dump -U sas sas_business | Out-File -Encoding utf8 $file
+    $file = "backups\sas-business-$(Get-Date -Format yyyy-MM-dd-HHmm).dump"
+    # Custom-format dump made inside the database container, then copied out byte for byte.
+    docker compose exec -T db pg_dump -U sas -Fc -f /tmp/sas-backup.dump sas_business
+    docker compose cp db:/tmp/sas-backup.dump $file
+    docker compose exec -T db rm -f /tmp/sas-backup.dump
     Write-Host "Backup saved to $file (it needs the key in .env to be read)."
   }
   "restore" {
-    if (-not $File) { Write-Host "Give the backup file, for example: .\scripts\local.ps1 restore backups\sas-business-2026-01-31-0900.sql"; exit 1 }
+    if (-not $File) { Write-Host "Give the backup file, for example: .\scripts\local.ps1 restore backups\sas-business-2026-01-31-0900.dump"; exit 1 }
+    if (-not (Test-Path $File)) { Write-Host "No such file: $File"; exit 1 }
     $answer = Read-Host "This replaces ALL current data with $File. Type RESTORE to continue"
     if ($answer -ne "RESTORE") { Write-Host "Cancelled."; exit 1 }
     docker compose stop app
+    docker compose cp $File db:/tmp/sas-restore.dump
     docker compose exec -T db psql -U sas -d postgres -c "DROP DATABASE sas_business WITH (FORCE)" -c "CREATE DATABASE sas_business OWNER sas"
-    Get-Content -Raw $File | docker compose exec -T db psql -q -U sas -d sas_business -v ON_ERROR_STOP=1
+    docker compose exec -T db pg_restore -U sas -d sas_business --no-owner --exit-on-error /tmp/sas-restore.dump
+    docker compose exec -T db rm -f /tmp/sas-restore.dump
     docker compose start app
     Write-Host "Restored from $File."
   }

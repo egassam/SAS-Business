@@ -46,18 +46,23 @@ case "${1:-start}" in
     ;;
   backup)
     mkdir -p backups
-    file="backups/sas-business-$(date +%Y-%m-%d-%H%M).sql.gz"
-    docker compose exec -T db pg_dump -U sas sas_business | gzip > "$file"
+    file="backups/sas-business-$(date +%Y-%m-%d-%H%M).dump"
+    docker compose exec -T db pg_dump -U sas -Fc -f /tmp/sas-backup.dump sas_business
+    docker compose cp db:/tmp/sas-backup.dump "$file"
+    docker compose exec -T db rm -f /tmp/sas-backup.dump
     chmod 600 "$file"
     echo "Backup saved to $file (it needs the key in .env to be read)."
     ;;
   restore)
-    file="${2:?Give the backup file, for example: $0 restore backups/sas-business-2026-01-31-0900.sql.gz}"
+    file="${2:?Give the backup file, for example: $0 restore backups/sas-business-2026-01-31-0900.dump}"
+    [ -f "$file" ] || { echo "No such file: $file"; exit 1; }
     read -r -p "This replaces ALL current data with $file. Type RESTORE to continue: " answer
     [ "$answer" = "RESTORE" ] || { echo "Cancelled."; exit 1; }
     docker compose stop app
+    docker compose cp "$file" db:/tmp/sas-restore.dump
     docker compose exec -T db psql -U sas -d postgres -c "DROP DATABASE sas_business WITH (FORCE)" -c "CREATE DATABASE sas_business OWNER sas"
-    gunzip -c "$file" | docker compose exec -T db psql -q -U sas -d sas_business -v ON_ERROR_STOP=1
+    docker compose exec -T db pg_restore -U sas -d sas_business --no-owner --exit-on-error /tmp/sas-restore.dump
+    docker compose exec -T db rm -f /tmp/sas-restore.dump
     docker compose start app
     echo "Restored from $file."
     ;;

@@ -5,8 +5,9 @@ Everything (the app and your data) stays on your computer.
 
 ## What you need
 
-- A Mac or a Windows PC that stays on while you work (8 GB of memory or more).
+- A Windows 10/11 PC (or a Mac) that stays on while you work (8 GB of memory or more).
 - **Docker Desktop**, which is free for small businesses: https://www.docker.com/products/docker-desktop/
+  On Windows, the installer asks to turn on **WSL 2**; say yes and restart when asked.
 - This project folder: on GitHub, open the repository, click **Code → Download ZIP**, and unzip it
   (or `git clone` it if you use Git).
 
@@ -54,7 +55,7 @@ Run these in Terminal (Mac) or PowerShell (Windows) from the project folder.
 | Allow your phone | `./scripts/local.sh phone` | `.\scripts\local.ps1 phone` |
 | Stop | `./scripts/local.sh stop` | `.\scripts\local.ps1 stop` |
 | Back up | `./scripts/local.sh backup` | `.\scripts\local.ps1 backup` |
-| Restore a backup | `./scripts/local.sh restore backups/FILE` | `.\scripts\local.ps1 restore backups\FILE` |
+| Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `.\scripts\local.ps1 restore backups\FILE.dump` |
 | Update to the newest version | download the new version, then `./scripts/local.sh update` | download the new version, then `.\scripts\local.ps1 update` |
 
 When you update by downloading a new ZIP, copy your **.env** file and **backups**
