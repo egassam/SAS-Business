@@ -1,0 +1,175 @@
+/**
+ * Point of sale money math. Every amount is a whole number of cents, so totals
+ * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
+ */
+
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  cash: "Cash",
+  check: "Check",
+  venmo: "Venmo",
+  cashapp: "Cash App",
+  card_external: "Card (other device)",
+  other: "Other",
+};
+
+export interface SaleLine {
+  kind: "service" | "product" | "custom";
+  name: string;
+  unitCents: number;
+  quantity: number;
+  taxable: boolean;
+  /** Discount on this line, in cents. */
+  discountCents?: number;
+}
+
+export interface SaleInput {
+  lines: SaleLine[];
+  /** Discount on the whole sale, in cents (shared across lines before tax). */
+  orderDiscountCents?: number;
+  tipCents?: number;
+  taxRateBps?: number;
+}
+
+export interface SaleTotals {
+  subtotalCents: number;
+  discountCents: number;
+  taxCents: number;
+  tipCents: number;
+  totalCents: number;
+}
+
+const isCents = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 100_000_000;
+
+/** Returns a plain-language problem, or null when the sale makes sense. */
+export function validateSale(input: SaleInput): string | null {
+  if (input.lines.length === 0) return "Add at least one item.";
+  if (input.lines.length > 100) return "A sale can have at most 100 items.";
+  for (const l of input.lines) {
+    if (!l.name.trim()) return "Every item needs a name.";
+    if (!isCents(l.unitCents)) return "Prices must be zero or more.";
+    if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 999) return "Quantities must be between 1 and 999.";
+    if (l.discountCents !== undefined && (!isCents(l.discountCents) || l.discountCents > l.unitCents * l.quantity)) {
+      return `The discount on ${l.name} is more than its price.`;
+    }
+  }
+  const lineTotal = input.lines.reduce((s, l) => s + l.unitCents * l.quantity - (l.discountCents ?? 0), 0);
+  if (input.orderDiscountCents !== undefined && (!isCents(input.orderDiscountCents) || input.orderDiscountCents > lineTotal)) {
+    return "The discount is more than the sale.";
+  }
+  if (input.tipCents !== undefined && !isCents(input.tipCents)) return "The tip must be zero or more.";
+  if (input.taxRateBps !== undefined && (!Number.isInteger(input.taxRateBps) || input.taxRateBps < 0 || input.taxRateBps > 3000)) {
+    return "The tax rate must be between 0% and 30%.";
+  }
+  return null;
+}
+
+/** Rounds half up (the usual rule for sales tax). */
+const roundHalfUp = (numerator: number, denominator: number) => Math.floor((numerator * 2 + denominator) / (denominator * 2));
+
+export function computeTotals(input: SaleInput): SaleTotals {
+  const nets = input.lines.map((l) => l.unitCents * l.quantity - (l.discountCents ?? 0));
+  const lineDiscounts = input.lines.reduce((s, l) => s + (l.discountCents ?? 0), 0);
+  const gross = input.lines.reduce((s, l) => s + l.unitCents * l.quantity, 0);
+  const afterLines = nets.reduce((a, b) => a + b, 0);
+  const order = input.orderDiscountCents ?? 0;
+
+  // Share the order discount across lines in proportion to their price, so tax
+  // applies only to what taxable items really cost. The last line takes any
+  // leftover cent so the shares add up exactly.
+  let taxableBase = 0;
+  let shared = 0;
+  nets.forEach((net, i) => {
+    const share = i === nets.length - 1 ? order - shared : afterLines === 0 ? 0 : Math.floor((order * net) / afterLines);
+    shared += share;
+    if (input.lines[i]!.taxable) taxableBase += net - share;
+  });
+  const taxCents = roundHalfUp(Math.max(0, taxableBase) * (input.taxRateBps ?? 0), 10000);
+  const tipCents = input.tipCents ?? 0;
+  return {
+    subtotalCents: gross,
+    discountCents: lineDiscounts + order,
+    taxCents,
+    tipCents,
+    totalCents: afterLines - order + taxCents + tipCents,
+  };
+}
+
+export interface Tender {
+  method: PaymentMethod;
+  amountCents: number;
+  /** Cash only: how much the client handed over. */
+  tenderedCents?: number;
+  /** Check number, or a short reference for Venmo/Cash App. Never health details. */
+  reference?: string;
+}
+
+/** Checks the payments cover the sale exactly, and works out change for cash. */
+export function checkPayments(totalCents: number, tenders: Tender[]): { problem: string | null; changeCents: number } {
+  if (tenders.length > 10) return { problem: "Use at most 10 payments for one sale.", changeCents: 0 };
+  let change = 0;
+  for (const t of tenders) {
+    if (!PAYMENT_METHODS.includes(t.method)) return { problem: "Choose a payment method.", changeCents: 0 };
+    if (!isCents(t.amountCents) || t.amountCents === 0) return { problem: "Each payment must be more than $0.00.", changeCents: 0 };
+    if (t.tenderedCents !== undefined) {
+      if (t.method !== "cash") return { problem: "Only cash can have change.", changeCents: 0 };
+      if (!isCents(t.tenderedCents) || t.tenderedCents < t.amountCents) return { problem: "The cash given is less than the amount paid in cash.", changeCents: 0 };
+      change += t.tenderedCents - t.amountCents;
+    }
+    if (t.reference !== undefined && t.reference.length > 60) return { problem: "Keep references to 60 characters.", changeCents: 0 };
+  }
+  const paid = tenders.reduce((s, t) => s + t.amountCents, 0);
+  if (paid !== totalCents) {
+    return {
+      problem: paid < totalCents ? `${formatCents(totalCents - paid)} is still to be paid.` : `The payments are ${formatCents(paid - totalCents)} more than the total.`,
+      changeCents: 0,
+    };
+  }
+  return { problem: null, changeCents: change };
+}
+
+export function formatCents(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}$${Math.floor(abs / 100).toLocaleString("en-US")}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+/** "12", "12.5", "$1,234.56" -> cents; null when it is not an amount. */
+export function parseDollars(text: string): number | null {
+  const t = text.replace(/[$,\s]/g, "");
+  if (!/^\d{1,7}(\.\d{0,2})?$/.test(t)) return null;
+  const [whole, frac = ""] = t.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+}
+
+/** Percent text ("8.25") -> basis points (825). */
+export function parsePercentBps(text: string): number | null {
+  const t = text.replace(/[%\s]/g, "");
+  if (!/^\d{1,2}(\.\d{0,2})?$/.test(t)) return null;
+  const [whole, frac = ""] = t.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+}
+
+// ---- Venmo and Cash App ----------------------------------------------------------
+
+export function isVenmoUsername(v: string): boolean {
+  return /^[A-Za-z0-9_-]{5,30}$/.test(v);
+}
+
+export function isCashtag(v: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9]{0,19}$/.test(v);
+}
+
+/**
+ * Pay links with the amount filled in. No note is added on purpose: Venmo notes
+ * can be public, and must never mention a service or anything about health.
+ */
+export function venmoPayLink(username: string, cents: number): string {
+  return `https://venmo.com/${encodeURIComponent(username)}?txn=pay&amount=${(cents / 100).toFixed(2)}`;
+}
+
+export function cashAppPayLink(cashtag: string, cents: number): string {
+  return `https://cash.app/$${encodeURIComponent(cashtag)}/${(cents / 100).toFixed(2)}`;
+}

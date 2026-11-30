@@ -9,6 +9,7 @@ import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemp
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import { registerAvailability } from "./routes/availability.js";
+import { registerPos } from "./routes/pos.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
   HttpError,
@@ -397,6 +398,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
 
   await registerScheduling(app, { db, crypto });
   await registerAvailability(app, { db, crypto });
+  await registerPos(app, { db, crypto });
 
   // ---- AI coach -----------------------------------------------------------
 

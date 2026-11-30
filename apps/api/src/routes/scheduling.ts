@@ -253,8 +253,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
-    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
-    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents })) };
+    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents, taxable FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
+    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable })) };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/services", async (req, reply) => {
@@ -317,9 +317,9 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     const fromN = toDay(from);
     const toN = toDay(to);
     if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
-    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null }>(
+    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
-              c.name_enc AS client_name_enc, s.name AS service_name
+              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id
         WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2`,
       [m.businessId, to],
@@ -339,6 +339,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         repeating: r.recurrence !== null,
         recurrence: r.recurrence,
         serviceId: r.service_id,
+        servicePriceCents: r.service_price_cents ?? 0,
+        serviceTaxable: r.service_taxable ?? false,
         summary: describeSchedule(schedule),
       }));
     });
@@ -348,8 +350,20 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         [m.businessId, from, to],
       )
     ).rows.map((t) => ({ id: t.id, userId: t.user_id, startDate: t.start_date, endDate: t.end_date, label: t.label }));
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean }>) {
+    // A visit links to its first sale (its checkout); later extra purchases do not replace it.
+    const sales = new Map<string, string>();
+    for (const r of (
+      await db.query<{ id: string; appointment_id: string; visit_date: string }>(
+        "SELECT id, appointment_id, visit_date FROM sales WHERE business_id = $1 AND appointment_id IS NOT NULL AND visit_date BETWEEN $2 AND $3 ORDER BY created_at",
+        [m.businessId, from, to],
+      )
+    ).rows) {
+      const key = `${r.appointment_id}:${r.visit_date}`;
+      if (!sales.has(key)) sales.set(key, r.id);
+    }
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null }>) {
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
+      v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
     }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
     await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
