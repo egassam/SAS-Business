@@ -46,7 +46,9 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
     api<BusinessDetail>(`/api/businesses/${id}`)
       .then((b) => {
         if (!current) return;
-        setBusiness(b);
+        // Keep the same object when nothing changed, so screens that load data for
+        // this business don't reload it (and never overwrite what is being typed).
+        setBusiness((prev) => (prev && JSON.stringify(prev) === JSON.stringify(b) ? prev : b));
         setError(null);
       })
       .catch((e: Error) => current && setError(e.message));

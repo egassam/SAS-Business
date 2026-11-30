@@ -30,17 +30,20 @@ export function Note() {
   const [addendum, setAddendum] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Depends on the business id only (not the business object), so a refresh of the
+  // business never reloads the note over what is being typed.
+  const businessId = business?.id;
   const load = useCallback(() => {
-    if (!business || !noteId) return;
+    if (!businessId || !noteId) return;
     notes
-      .get(business.id, noteId)
+      .get(businessId, noteId)
       .then((n) => {
         setNote(n);
         setContent(n.content);
         setDirty(false);
       })
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open the note." }));
-  }, [business, noteId]);
+  }, [businessId, noteId]);
   useEffect(load, [load]);
 
   if (message?.kind === "error" && !note) return <Alert kind="error">{message.text}</Alert>;

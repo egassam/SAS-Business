@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { formatMinute, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -10,23 +10,79 @@ import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
 import { scheduling, type ConflictInfo, type StaffMember, type Visit } from "../lib/scheduling";
 
-type View = "day" | "week";
+type View = "day" | "week" | "month";
 type Action = "cancel" | "move" | "stop" | "repeat" | "change" | null;
+
+const HOUR_REM = 3; // height of one hour in the day and week grids (rem, so it grows with text size)
+const MIN_EVENT_MINUTES = 30; // short visits are drawn at least this tall, and laid out so they never overlap
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const dayNumber = (d: string) => Number(d.slice(8, 10));
+const monthName = (d: string) => MONTHS[Number(d.slice(5, 7)) - 1]!;
+const hourLabel = (h: number) => (h === 0 || h === 24 ? "12 AM" : h === 12 ? "12 PM" : h < 12 ? `${h} AM` : `${h - 12} PM`);
+
+/** A stable color for each service, so the same kind of visit always looks the same. */
+function colorFor(v: Visit): number {
+  const key = v.serviceId ?? v.serviceName ?? String(v.durationMinutes);
+  let h = 0;
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h % 6;
+}
+
+/** Places overlapping visits side by side: each gets a lane and the number of lanes in its group. */
+function layout(list: Visit[]): Array<{ v: Visit; lane: number; lanes: number }> {
+  const sorted = [...list].sort((a, b) => a.startMinute - b.startMinute || b.durationMinutes - a.durationMinutes);
+  const out: Array<{ v: Visit; lane: number; lanes: number }> = [];
+  let group: typeof out = [];
+  let laneEnds: number[] = [];
+  let groupEnd = -1;
+  const flush = () => {
+    for (const g of group) g.lanes = laneEnds.length;
+    out.push(...group);
+    group = [];
+    laneEnds = [];
+  };
+  for (const v of sorted) {
+    const end = v.startMinute + Math.max(v.durationMinutes, MIN_EVENT_MINUTES);
+    if (v.startMinute >= groupEnd) flush();
+    let lane = laneEnds.findIndex((e) => e <= v.startMinute);
+    if (lane === -1) lane = laneEnds.push(end) - 1;
+    else laneEnds[lane] = end;
+    group.push({ v, lane, lanes: 0 });
+    groupEnd = Math.max(groupEnd, end);
+  }
+  flush();
+  return out;
+}
+
+/** Minutes since midnight now, in the business's time zone. */
+function nowMinute(timeZone: string | undefined): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: timeZone || undefined, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return get("hour") * 60 + get("minute");
+}
 
 export function Schedule() {
   const { business } = useCurrentBusiness();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const today = todayIn(business?.timezone);
   const date = params.get("date") ?? today;
-  const view: View = params.get("view") === "week" ? "week" : "day";
+  const viewParam = params.get("view");
+  const view: View = viewParam === "week" || viewParam === "month" ? viewParam : "day";
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(params.get("saved") ? "Appointment booked." : null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<Visit | null>(null);
+  const [now, setNow] = useState(() => nowMinute(business?.timezone));
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
 
-  const from = view === "week" ? startOfWeek(date) : date;
-  const to = view === "week" ? addDays(from, 6) : date;
+  const monthStart = `${date.slice(0, 8)}01`;
+  const from = view === "week" ? startOfWeek(date) : view === "month" ? startOfWeek(monthStart) : date;
+  const to = view === "week" ? addDays(from, 6) : view === "month" ? addDays(from, 41) : date;
 
   const load = useCallback(() => {
     if (!business) return;
@@ -45,119 +101,306 @@ export function Schedule() {
   useEffect(() => {
     if (business) scheduling.staff(business.id).then((r) => setStaff(r.staff)).catch(() => {});
   }, [business]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(nowMinute(business?.timezone)), 60_000);
+    setNow(nowMinute(business?.timezone));
+    return () => clearInterval(t);
+  }, [business?.timezone]);
+  useEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+  }, [open]);
 
   if (!business) return <p role="status">Loading…</p>;
   const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? "A staff member";
 
   const go = (next: Partial<{ date: string; view: View }>) => {
     setNotice(null);
-    setOpen(null);
+    closeVisit();
     setParams({ date: next.date ?? date, view: next.view ?? view });
   };
-  const step = view === "week" ? 7 : 1;
-  const days = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [date];
+  function openVisit(v: Visit, el: HTMLElement) {
+    opener.current = el;
+    setOpen(v);
+  }
+  function closeVisit() {
+    if (dialog.current?.open) dialog.current.close();
+    setOpen(null);
+  }
+  const shift = (n: number) => {
+    if (view === "day") return addDays(date, n);
+    if (view === "week") return addDays(date, 7 * n);
+    const y = Number(date.slice(0, 4));
+    const m = Number(date.slice(5, 7)) - 1 + n;
+    const ny = y + Math.floor(m / 12);
+    const nm = ((m % 12) + 12) % 12;
+    return `${String(ny).padStart(4, "0")}-${String(nm + 1).padStart(2, "0")}-01`;
+  };
   const canWrite = business.permissions.includes("schedule:write");
+  const days = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [date];
+
+  const title =
+    view === "month"
+      ? `${monthName(date)} ${date.slice(0, 4)}`
+      : view === "week"
+        ? from.slice(0, 7) === to.slice(0, 7)
+          ? `${monthName(from)} ${dayNumber(from)} – ${dayNumber(to)}, ${to.slice(0, 4)}`
+          : `${monthName(from).slice(0, 3)} ${dayNumber(from)} – ${monthName(to).slice(0, 3)} ${dayNumber(to)}, ${to.slice(0, 4)}`
+        : longDate(date);
+
+  // Hours shown: 8 AM to 8 PM, widened to fit every visit in view.
+  const shown = (visits ?? []).filter((v) => days.includes(v.date));
+  const firstHour = Math.min(8, ...shown.map((v) => Math.floor(v.startMinute / 60)));
+  const lastHour = Math.max(20, ...shown.map((v) => Math.ceil(Math.min(24 * 60, v.startMinute + Math.max(v.durationMinutes, MIN_EVENT_MINUTES)) / 60)));
+  const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
+  const rem = (minutes: number) => `${(minutes / 60) * HOUR_REM}rem`;
+  const offIn = (day: string) => timeOff.filter((t) => t.startDate <= day && day <= t.endDate);
+  const offInView = timeOff.filter((t) => t.startDate <= to && from <= t.endDate);
+
+  function bookAt(e: React.MouseEvent<HTMLDivElement>, day: string) {
+    if (!canWrite || e.target !== e.currentTarget) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const minute = firstHour * 60 + Math.floor((((e.clientY - box.top) / box.height) * hours.length * 60) / 15) * 15;
+    navigate(`/schedule/new?date=${day}&time=${minuteToTime(Math.max(0, Math.min(minute, 23 * 60 + 45)))}`);
+  }
+
+  const eventLabel = (v: Visit) => (
+    <>
+      <span className="visit-time">
+        {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
+      </span>{" "}
+      <span className="visit-client">{v.clientName}</span>{" "}
+      <span className="cal-event-meta">
+        {v.serviceName ?? `${v.durationMinutes} minutes`}
+        {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
+        {v.duringTimeOff && <> · <strong>During time off</strong></>}
+        {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
+        {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
+      </span>
+    </>
+  );
 
   return (
-    <div className="stack">
-      <PageTitle sub={view === "week" ? `Week of ${shortDate(from)}` : longDate(date)}>Schedule</PageTitle>
+    <div className="stack schedule">
+      <PageTitle>Schedule</PageTitle>
 
-      <div className="row" role="group" aria-label="Choose dates">
-        <button className="btn btn-secondary" onClick={() => go({ date: addDays(date, -step) })}>
-          <span aria-hidden="true">‹ </span>Previous {view}
-        </button>
-        <button className="btn btn-secondary" onClick={() => go({ date: today })} aria-current={date === today ? "date" : undefined}>
-          Today
-        </button>
-        <button className="btn btn-secondary" onClick={() => go({ date: addDays(date, step) })}>
-          Next {view}
-          <span aria-hidden="true"> ›</span>
-        </button>
-      </div>
-      <div className="row">
-        <div className="row" role="group" aria-label="View">
-          <button className="btn btn-secondary" aria-pressed={view === "day"} onClick={() => go({ view: "day" })}>
-            Day
+      <div className="cal-toolbar">
+        <div className="cal-nav" role="group" aria-label="Choose dates">
+          <button className="btn btn-secondary cal-arrow" onClick={() => go({ date: shift(-1) })}>
+            <span aria-hidden="true">‹</span>
+            <span className="visually-hidden">Previous {view}</span>
           </button>
-          <button className="btn btn-secondary" aria-pressed={view === "week"} onClick={() => go({ view: "week" })}>
-            Week
+          <button className="btn btn-secondary" onClick={() => go({ date: today })} aria-current={date === today ? "date" : undefined}>
+            Today
+          </button>
+          <button className="btn btn-secondary cal-arrow" onClick={() => go({ date: shift(1) })}>
+            <span aria-hidden="true">›</span>
+            <span className="visually-hidden">Next {view}</span>
           </button>
         </div>
+        <h2 className="cal-title" aria-live="polite">
+          {title}
+        </h2>
+        <div className="segmented" role="group" aria-label="View">
+          {(["day", "week", "month"] as const).map((v) => (
+            <button key={v} aria-pressed={view === v} onClick={() => go({ view: v })}>
+              {v[0]!.toUpperCase() + v.slice(1)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="row cal-actions">
         <div className="field" style={{ flex: "1 1 10rem" }}>
           <label htmlFor="goto">Go to date</label>
           <input id="goto" type="date" value={date} onChange={(e) => e.target.value && go({ date: e.target.value })} />
         </div>
+        {canWrite && (
+          <Link className="btn" to={`/schedule/new?date=${view === "month" && date.slice(0, 7) !== today.slice(0, 7) ? monthStart : date}`}>
+            New appointment
+          </Link>
+        )}
       </div>
 
-      {canWrite && (
-        <Link className="btn" to={`/schedule/new?date=${date}`}>
-          New appointment
-        </Link>
-      )}
       {notice && <Alert kind="success">{notice}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {!visits && !error && <p role="status">Loading…</p>}
 
-      {visits &&
-        days.map((day) => {
-          const list = visits.filter((v) => v.date === day);
-          return (
-            <section key={day} aria-labelledby={`day-${day}`} className="stack">
-              <h2 id={`day-${day}`}>
-                {longDate(day)}
-                {day === today && <span className="badge" style={{ marginLeft: "0.5rem" }}>Today</span>}
-              </h2>
-              {timeOff
-                .filter((t) => t.startDate <= day && day <= t.endDate)
-                .map((t) => (
-                  <p key={t.id} className="time-off-note">
-                    <span aria-hidden="true">🌴 </span>
-                    {staffName(t.userId)} is off{t.label ? `: ${t.label}` : ""}
-                  </p>
-                ))}
-              {list.length === 0 ? (
-                <p className="muted">No appointments.</p>
-              ) : (
-                <ul className="visit-list">
-                  {list.map((v) => {
-                    const key = `${v.appointmentId}:${v.date}`;
-                    return (
-                      <li key={key} className="card visit">
-                        <button className="visit-summary" aria-expanded={open === key} aria-controls={`visit-${key}`} onClick={() => setOpen(open === key ? null : key)}>
-                          <span className="visit-time">
-                            {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
-                          </span>
-                          <span className="visit-client">{v.clientName}</span>
-                          <span className="hint">
-                            {v.serviceName ?? `${v.durationMinutes} minutes`}
-                            {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
-                            {v.duringTimeOff && <> · <strong className="warn-text">During time off</strong></>}
-                            {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
-                            {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
-                          </span>
-                        </button>
-                        {open === key && (
-                          <div id={`visit-${key}`}>
-                            <VisitActions
-                              businessId={business.id}
-                              visit={v}
-                              canWrite={canWrite}
-                              onDone={(msg) => {
-                                setOpen(null);
-                                setNotice(msg);
-                                load();
-                              }}
-                            />
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+      {visits && offInView.length > 0 && (
+        <div className="stack" style={{ gap: "0.5rem" }}>
+          {offInView.map((t) => (
+            <p key={t.id} className="time-off-note">
+              <span aria-hidden="true">🌴 </span>
+              {staffName(t.userId)} is off{t.label ? `: ${t.label}` : ""}
+              {(t.startDate !== from || t.endDate !== to || view !== "day") && (
+                <span className="hint"> ({t.startDate === t.endDate ? shortDate(t.startDate) : `${shortDate(t.startDate)} – ${shortDate(t.endDate)}`})</span>
               )}
-            </section>
-          );
-        })}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {visits && view !== "month" && (
+        <>
+          {shown.length === 0 && <p className="muted">{view === "day" ? "No appointments." : "No appointments this week."}</p>}
+          {canWrite && <p className="hint cal-tip">Tap an empty time to book it.</p>}
+          <div className={`cal-grid cal-${view}`} style={{ ["--cols" as string]: days.length, ["--hour" as string]: `${HOUR_REM}rem` }}>
+            <div className="cal-head" aria-hidden={view === "day" ? true : undefined}>
+              <div className="cal-gutter" />
+              {days.map((d) => {
+                const label = (
+                  <>
+                    <span className="cal-dow">{SHORT_DAYS[weekdayIndex(d)]}</span>
+                    <span className="cal-dnum">{dayNumber(d)}</span>
+                  </>
+                );
+                return (
+                  <div key={d} className={`cal-dayhead${d === today ? " is-today" : ""}${offIn(d).length ? " is-off" : ""}`}>
+                    {view === "week" ? (
+                      <button onClick={() => go({ date: d, view: "day" })} aria-current={d === today ? "date" : undefined}>
+                        <span className="visually-hidden">{`${longDate(d)}. Open day`}</span>
+                        <span aria-hidden="true" className="cal-dayhead-label">
+                          {label}
+                        </span>
+                      </button>
+                    ) : (
+                      label
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="cal-body" style={{ height: rem(hours.length * 60) }}>
+              <div className="cal-times" aria-hidden="true">
+                {hours.map((h, i) => (
+                  <span key={h} style={{ top: rem(i * 60) }}>
+                    {i === 0 ? "" : hourLabel(h)}
+                  </span>
+                ))}
+              </div>
+              {days.map((d) => (
+                <div key={d} className={`cal-col${offIn(d).length ? " is-off" : ""}`} role="group" aria-label={longDate(d)} onClick={(e) => bookAt(e, d)}>
+                  {d === today && now >= firstHour * 60 && now <= lastHour * 60 && <div className="cal-now" style={{ top: rem(now - firstHour * 60) }} aria-hidden="true" />}
+                  <ul className="cal-events">
+                    {layout(visits.filter((v) => v.date === d)).map(({ v, lane, lanes }) => (
+                      <li
+                        key={`${v.appointmentId}:${v.date}`}
+                        style={{
+                          top: rem(v.startMinute - firstHour * 60),
+                          height: rem(Math.max(v.durationMinutes, MIN_EVENT_MINUTES)),
+                          left: `${(lane / lanes) * 100}%`,
+                          width: `${100 / lanes}%`,
+                        }}
+                      >
+                        <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
+                          {eventLabel(v)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {visits && view === "month" && (
+        <table className="cal-month">
+          <caption className="visually-hidden">{title}. Choose a day to see its appointments.</caption>
+          <thead>
+            <tr>
+              {SHORT_DAYS.map((d, i) => (
+                <th key={d} scope="col">
+                  <span aria-hidden="true">{d.slice(0, 1)}</span>
+                  <span className="cal-dow-wide" aria-hidden="true">
+                    {d.slice(1)}
+                  </span>
+                  <span className="visually-hidden">{DAY_NAMES[i]}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: 6 }, (_, w) => (
+              <tr key={w}>
+                {Array.from({ length: 7 }, (_, i) => {
+                  const d = addDays(from, w * 7 + i);
+                  const list = visits.filter((v) => v.date === d);
+                  const outside = d.slice(0, 7) !== date.slice(0, 7);
+                  return (
+                    <td key={d} className={`${outside ? "is-outside" : ""}${d === today ? " is-today" : ""}${offIn(d).length ? " is-off" : ""}`}>
+                      <button className="cal-mday" onClick={() => go({ date: d, view: "day" })} aria-current={d === today ? "date" : undefined}>
+                        <span className="visually-hidden">
+                          {`${longDate(d)}, ${list.length === 0 ? "no appointments" : `${list.length} ${list.length === 1 ? "appointment" : "appointments"}`}${offIn(d).length ? ", time off" : ""}`}
+                        </span>
+                        <span className="cal-dnum" aria-hidden="true">
+                          {dayNumber(d)}
+                        </span>
+                        {list.length > 0 && (
+                          <span className="cal-mcount" aria-hidden="true">
+                            {list.length}
+                          </span>
+                        )}
+                        <span className="cal-chips" aria-hidden="true">
+                          {list.slice(0, 3).map((v) => (
+                            <span key={v.appointmentId} className={`cal-chip tone-${colorFor(v)}`}>
+                              <b>{formatMinute(v.startMinute).replace(":00", "").replace(" AM", "a").replace(" PM", "p")}</b> {v.clientName}
+                            </span>
+                          ))}
+                          {list.length > 3 && <span className="cal-more">+{list.length - 3} more</span>}
+                        </span>
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <dialog
+        ref={dialog}
+        className="visit-dialog"
+        aria-labelledby="visit-dialog-title"
+        onClose={() => {
+          setOpen(null);
+          opener.current?.focus();
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) closeVisit();
+        }}
+      >
+        {open && (
+          <div className="stack">
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "start", flexWrap: "nowrap" }}>
+              <div>
+                <h2 id="visit-dialog-title" style={{ marginBottom: "0.25rem" }}>
+                  {open.clientName}
+                </h2>
+                <p className="muted" style={{ margin: 0 }}>
+                  {shortDate(open.date)}, {formatMinute(open.startMinute)} – {formatMinute(open.startMinute + open.durationMinutes)}
+                  {open.serviceName && ` · ${open.serviceName}`}
+                </p>
+              </div>
+              <button className="btn btn-secondary cal-arrow" onClick={closeVisit}>
+                <span aria-hidden="true">✕</span>
+                <span className="visually-hidden">Close</span>
+              </button>
+            </div>
+            <VisitActions
+              key={`${open.appointmentId}:${open.date}`}
+              businessId={business.id}
+              visit={open}
+              canWrite={canWrite}
+              onDone={(msg) => {
+                closeVisit();
+                setNotice(msg);
+                load();
+              }}
+            />
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }
@@ -206,8 +449,8 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   }
 
   return (
-    <div className="stack" style={{ marginTop: "0.75rem" }}>
-      <p>{visit.summary}</p>
+    <div className="stack">
+      <p style={{ margin: 0 }}>{visit.summary}</p>
       <div className="row">
         {visit.note ? (
           <Link className="btn btn-secondary" to={`/notes/${visit.note.id}`}>

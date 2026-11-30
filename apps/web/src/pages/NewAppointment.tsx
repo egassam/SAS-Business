@@ -60,7 +60,7 @@ export function NewAppointment() {
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [date, setDate] = useState(params.get("date") ?? "");
-  const [time, setTime] = useState("10:00");
+  const [time, setTime] = useState(() => (/^\d{2}:\d{2}$/.test(params.get("time") ?? "") ? params.get("time")! : "10:00"));
   const [duration, setDuration] = useState(60);
   const [repeat, setRepeat] = useState<RepeatChoice>("none");
   const [weeks, setWeeks] = useState(1);
