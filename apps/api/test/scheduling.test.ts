@@ -426,3 +426,37 @@ describe("no-shows, late cancellations and client contact from a visit", () => {
     expect((await app.inject({ method: "GET", url: `/api/businesses/${other.businessId}/clients/${t.clientId}/contact`, headers: { cookie: other.cookie } })).statusCode).toBe(404);
   });
 });
+
+describe("loading only appointments that can fall in the dates asked for", () => {
+  it("skips finished appointments but keeps every visit that can still happen, including past midnight", async () => {
+    const t = await setup();
+    const ids = {
+      oldOneTime: (await book(t, { date: "2020-03-03" })).json().id,
+      endedSeries: (await book(t, { date: "2020-03-04", startMinute: 720, recurrence: weekly([3], 1, { type: "until", date: "2021-06-30" }) })).json().id,
+      countSeries: (await book(t, { date: "2020-03-05", startMinute: 780, recurrence: weekly([4], 1, { type: "count", count: 3 }) })).json().id,
+      forever: (await book(t, { date: "2020-03-06", startMinute: 840, recurrence: weekly([5]) })).json().id,
+      lateEvening: (await book(t, { date: "2026-12-31", startMinute: 1380, durationMinutes: 120 })).json().id,
+    };
+    for (const id of Object.values(ids)) expect(id).toBeTruthy();
+
+    // The SQL filter itself: rows that can have a visit on or after 2026-12-01 (from the day before).
+    const { mayOccurOnOrAfter } = await import("../src/appointment-range.js");
+    const kept = (await db.query(`SELECT id FROM appointments WHERE business_id = $1 AND ${mayOccurOnOrAfter("", 2)}`, [t.businessId, "2026-11-30"])).rows.map((r) => r.id);
+    expect(kept.sort()).toEqual([ids.countSeries, ids.forever, ids.lateEvening].sort());
+
+    // The schedule still shows the never-ending series years later, and nothing that ended.
+    const week = await visits(t, "2026-12-01", "2026-12-07");
+    expect(week.map((v: { appointmentId: string }) => v.appointmentId)).toEqual([ids.forever]);
+    // Old dates still show old visits.
+    const old = await visits(t, "2020-03-01", "2020-03-07");
+    expect(old.map((v: { appointmentId: string }) => v.appointmentId).sort()).toEqual([ids.oldOneTime, ids.endedSeries, ids.countSeries, ids.forever].sort());
+
+    // A visit that starts the evening before still blocks the early hours of the next day.
+    const res = await book(t, { date: "2027-01-01", startMinute: 30, durationMinutes: 30 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().conflicts[0].date).toBe("2027-01-01");
+    // The never-ending series still blocks double-booking decades later.
+    const later = await book(t, { date: "2056-12-01", startMinute: 840 }); // a Friday
+    expect(later.statusCode).toBe(409);
+  });
+});

@@ -31,7 +31,7 @@ apps/web  ──HTTPS (same origin, /api)──▶  apps/api  ──▶  Postgre
 | Permissions | Role → permission map (`packages/core/src/roles.ts`), minimum necessary |
 | Encryption at rest | AES-256-GCM per field with keys derived from a root key (KMS in production), plus encrypted database storage |
 | Lookups on encrypted data | Keyed HMAC column (e.g. `email_lookup`) |
-| Audit | Append-only table (database triggers block edits/deletes), SHA-256 hash chain, `verifyAuditChain` |
+| Audit | Append-only table (database triggers block edits/deletes), SHA-256 hash chain per business (plus one account chain for sign-in and other events with no business; events from before 2026-11-30 stay in the original single chain), `verifyAuditChain` checks them all |
 | Caching | `Cache-Control: no-store` on every API response |
 | Headers | Helmet: HSTS, CSP, frame blocking, no-sniff |
 | AI | Redaction before the provider; per-business daily limit; each use audited |

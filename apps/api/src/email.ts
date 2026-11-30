@@ -2,6 +2,7 @@ import nodemailer from "nodemailer";
 import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, formatMinute, type Recurrence } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
+import { mayOccurOnOrAfter } from "./appointment-range.js";
 
 /**
  * Sends email through the business's own mailbox (SMTP). Messages carry only
@@ -101,8 +102,9 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
       }>(
         `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders
            FROM appointments a JOIN clients c ON c.id = a.client_id
-          WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND c.email_enc IS NOT NULL AND c.email_reminders AND a.start_date <= $2`,
-        [b.id, fromDay(today + 4)],
+          WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND c.email_enc IS NOT NULL AND c.email_reminders AND a.start_date <= $2
+            AND ${mayOccurOnOrAfter("a", 3)}`,
+        [b.id, fromDay(today + 4), fromDay(today - 1)],
       )
     ).rows;
     for (const a of appts) {

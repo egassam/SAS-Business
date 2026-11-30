@@ -14,7 +14,7 @@ the business also needs signed agreements, policies and training.
 | Emergency access procedure | Planned: owner break-glass access, audited |
 | Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning |
 | Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
-| Audit controls | Append-only, hash-chained `audit_events`; Activity screen |
+| Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
 | Person or entity authentication | Argon2id passwords, TOTP two-step sign-in (required for health care), lockout |
 | Transmission security | HTTPS only (HSTS); Secure cookies in production |

@@ -24,6 +24,7 @@ import { registerBooking } from "./booking.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
+import { mayOccurOnOrAfter } from "../appointment-range.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuid = z.uuid();
@@ -89,8 +90,10 @@ async function conflictsFor(
     `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
        FROM appointments
       WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR client_id = $3)
-        AND ($4::uuid IS NULL OR id <> $4)`,
-    [businessId, staffUserId, clientId, excludeId ?? null],
+        AND ($4::uuid IS NULL OR id <> $4)
+        AND ${mayOccurOnOrAfter("", 5)}`,
+    // Appointments that ended before the new one starts can never collide with it.
+    [businessId, staffUserId, clientId, excludeId ?? null, fromDay(toDay(candidate.startDate) - 1)],
   );
   const reports: ConflictReport[] = [];
   for (const row of rows) {
@@ -334,8 +337,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
               c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id
-        WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2`,
-      [m.businessId, to],
+        WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2 AND ${mayOccurOnOrAfter("a", 3)}`,
+      [m.businessId, to, fromDay(fromN - 1)],
     );
     const canSeeNames = can(m.role, "phi:read");
     const visits = rows.flatMap((r) => {

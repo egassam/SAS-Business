@@ -1,7 +1,9 @@
 import { TOTP, Secret } from "otpauth";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { verifyAuditChain } from "../src/audit.js";
+import { canonical, recordAudit, verifyAuditChain } from "../src/audit.js";
+import { sha256 } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
 import { H, RecordingAi, setupApp, signUp, uniqueEmail } from "./helpers.js";
 
@@ -201,6 +203,57 @@ describe("AI coach", () => {
 describe("audit log", () => {
   it("is hash-chained and intact", async () => {
     expect(await verifyAuditChain(db)).toBeNull();
+  });
+  it("keeps one chain per business, so businesses do not wait for each other", async () => {
+    const a = randomUUID();
+    const b = randomUUID();
+    // Many writes at once, in two businesses: each chain stays in order and intact.
+    await Promise.all(Array.from({ length: 20 }, (_, i) => recordAudit(db, { action: "test.event", outcome: "success", businessId: i % 2 ? a : b, metadata: { i } })));
+    const rows = (await db.query("SELECT business_id, chain_key, prev_hash, hash FROM audit_events WHERE business_id = ANY($1) ORDER BY seq", [[a, b]])).rows;
+    expect(rows).toHaveLength(20);
+    for (const id of [a, b]) {
+      const chain = rows.filter((r) => r.business_id === id);
+      expect(chain.every((r) => r.chain_key === `b:${id}`)).toBe(true);
+      expect(chain[0].prev_hash).toBe("0".repeat(64));
+      for (let i = 1; i < chain.length; i++) expect(chain[i].prev_hash).toBe(chain[i - 1].hash);
+    }
+    expect(await verifyAuditChain(db)).toBeNull();
+  });
+  it("still checks events written before per-business chains, and catches tampering", async () => {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      // Two events in the original single chain (chain_key NULL), linked as the old code did.
+      const legacyLast = (await c.query("SELECT hash FROM audit_events WHERE chain_key IS NULL ORDER BY seq DESC LIMIT 1")).rows[0]?.hash ?? "0".repeat(64);
+      let prev = legacyLast;
+      for (const action of ["old.one", "old.two"]) {
+        const occurredAt = new Date().toISOString();
+        const body = { occurredAt, actorUserId: null, businessId: null, action, resourceType: null, resourceId: null, outcome: "success", ip: null, metadata: {} };
+        const hash = sha256(prev + canonical(body));
+        await c.query("INSERT INTO audit_events (occurred_at, action, outcome, prev_hash, hash) VALUES ($1,$2,'success',$3,$4)", [occurredAt, action, prev, hash]);
+        prev = hash;
+      }
+      expect(await verifyAuditChain(c as never)).toBeNull();
+      // A forged event (right link, wrong hash) in a business chain is caught.
+      const id = randomUUID();
+      await c.query("INSERT INTO audit_events (business_id, action, outcome, prev_hash, hash, chain_key) VALUES ($1,'forged','success',$2,$3,$4)", [id, "0".repeat(64), "f".repeat(64), `b:${id}`]);
+      const seq = Number((await c.query("SELECT max(seq) AS s FROM audit_events")).rows[0].s);
+      expect(await verifyAuditChain(c as never)).toBe(seq);
+    } finally {
+      await c.query("ROLLBACK");
+      c.release();
+    }
+    // An event filed under another business's chain is caught too.
+    const c2 = await db.connect();
+    try {
+      await c2.query("BEGIN");
+      const id = randomUUID();
+      await c2.query("INSERT INTO audit_events (business_id, action, outcome, prev_hash, hash, chain_key) VALUES ($1,'moved','success',$2,$3,'account')", [id, "0".repeat(64), "0".repeat(64)]);
+      expect(await verifyAuditChain(c2 as never)).not.toBeNull();
+    } finally {
+      await c2.query("ROLLBACK");
+      c2.release();
+    }
   });
   it("cannot be edited or deleted", async () => {
     await expect(db.query("UPDATE audit_events SET action = 'x'")).rejects.toThrow(/append-only/);

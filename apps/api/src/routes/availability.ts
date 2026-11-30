@@ -5,6 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
+import { mayOccurOnOrAfter } from "../appointment-range.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 
@@ -86,8 +87,9 @@ export async function registerAvailability(app: FastifyInstance, { db, crypto }:
     }>(
       `SELECT a.id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc AS client_name_enc
          FROM appointments a JOIN clients c ON c.id = a.client_id
-        WHERE a.business_id = $1 AND a.staff_user_id = $2 AND a.cancelled_at IS NULL AND a.start_date <= $3`,
-      [m.businessId, b.userId, b.endDate],
+        WHERE a.business_id = $1 AND a.staff_user_id = $2 AND a.cancelled_at IS NULL AND a.start_date <= $3
+          AND ${mayOccurOnOrAfter("a", 4)}`,
+      [m.businessId, b.userId, b.endDate, fromDay(toDay(b.startDate) - 1)],
     );
     const showNames = can(m.role, "phi:read");
     const affected = appts.rows

@@ -19,6 +19,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { appointmentEmail, mailSettings, sendMail } from "../email.js";
+import { mayOccurOnOrAfter } from "../appointment-range.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -126,8 +127,9 @@ export function registerBooking(
     const earliestMinute = earliest.date === day ? earliest.minute : null;
     const booked = (
       await db.query<{ start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }>(
-        "SELECT start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments WHERE business_id = $1 AND staff_user_id = $2 AND cancelled_at IS NULL AND start_date <= $3",
-        [b.id, staff.id, fromDay(toDay(day) + 1)],
+        `SELECT start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments
+          WHERE business_id = $1 AND staff_user_id = $2 AND cancelled_at IS NULL AND start_date <= $3 AND ${mayOccurOnOrAfter("", 4)}`,
+        [b.id, staff.id, fromDay(toDay(day) + 1), fromDay(toDay(day) - 1)],
       )
     ).rows.map((a): Schedule => ({ startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates }));
     const timeOff = (
