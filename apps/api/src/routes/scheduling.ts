@@ -19,6 +19,7 @@ import {
   type Schedule,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { registerBooking } from "./booking.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -253,8 +254,8 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
-    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents, taxable FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
-    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable })) };
+    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents, taxable, bookable FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
+    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable })) };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/services", async (req, reply) => {
@@ -380,7 +381,7 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
   });
 
   /** Books one appointment: validates, then checks double-booking (always) and hours (unless booked anyway). */
-  async function createAppointment(m: { businessId: string; userId: string }, b: z.infer<typeof appointmentBody>, ip: string) {
+  async function createAppointment(m: { businessId: string; userId: string }, b: z.infer<typeof appointmentBody>, ip: string, source: "staff" | "online" = "staff") {
     const schedule: Schedule = {
       startDate: b.date,
       startMinute: b.startMinute,
@@ -398,13 +399,16 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         if (problem) throw problem;
       }
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, schedule.skipDates, m.userId],
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by, source)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, schedule.skipDates, m.userId, source],
       );
       return rows[0]!.id;
     });
-    await recordAudit(db, { action: "appointment.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip, metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true } });
+    await recordAudit(db, {
+      action: "appointment.create", outcome: "success", actorUserId: source === "online" ? null : m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip,
+      metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true, source },
+    });
     return { id, summary: describeSchedule(schedule) };
   }
 
@@ -604,4 +608,7 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     await recordAudit(db, { action: "appointment.cancel_all", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
     return { ok: true };
   });
+
+  // ---- Online booking ----------------------------------------------------------------
+  registerBooking(app, { db, crypto, createAppointment, conflictsFor, inTransaction });
 }

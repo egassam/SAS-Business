@@ -296,3 +296,9 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .note-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
 .note-details dt { font-weight: 600; }
 .note-details dd { margin: 0; }
+
+/* ---- Public booking page ---- */
+.booking { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 2rem; min-height: 100dvh; }
+.booking-head { display: grid; justify-items: center; gap: 0.5rem; text-align: center; padding-top: 0.5rem; }
+.day-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
+.time-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }

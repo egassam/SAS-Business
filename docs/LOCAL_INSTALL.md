@@ -59,6 +59,13 @@ password", which the screen explains how to make. Send yourself a test email, th
 on and choose when they go out (for example 1 day before). Reminders are only sent while the
 computer is on and Docker Desktop is running.
 
+## Online booking
+
+**More → Online booking**: set your working hours first, choose which services clients can book,
+then turn it on. The screen shows the page's address and a QR code. While SAS Business runs on your
+computer, the page only opens on your own Wi-Fi (for example on a tablet at the front desk); clients
+can book from home once SAS Business is online.
+
 ## Use it on your phone
 
 Your phone must be on the same private Wi-Fi as the computer (never public Wi-Fi).

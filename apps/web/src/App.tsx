@@ -1,9 +1,11 @@
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Availability } from "./pages/Availability";
+import { BookingPage } from "./pages/BookingPage";
+import { BookingSettings } from "./pages/BookingSettings";
 import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
@@ -27,6 +29,16 @@ import { TwoStep } from "./pages/TwoStep";
 
 export function App() {
   const { me, loading } = useSession();
+  const location = useLocation();
+
+  // The public booking page needs no sign-in and has no app menus.
+  if (location.pathname.startsWith("/book/")) {
+    return (
+      <Routes>
+        <Route path="/book/:slug" element={<BookingPage />} />
+      </Routes>
+    );
+  }
 
   if (loading) {
     return (
@@ -74,6 +86,7 @@ export function App() {
         <Route path="/sales/:saleId" element={<Receipt />} />
         <Route path="/payments" element={<PaymentSettings />} />
         <Route path="/email" element={<EmailSettings />} />
+        <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

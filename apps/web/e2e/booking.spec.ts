@@ -1,0 +1,63 @@
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expectAccessible, massagePractice, plusDays } from "./helpers";
+
+async function snap(page: Page, info: TestInfo, name: string) {
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-${name}.png` });
+}
+
+test("a client books online without signing in, and it lands on the schedule", async ({ page, browser }, info) => {
+  test.setTimeout(120_000);
+  await massagePractice(page);
+
+  // Working hours every day, 9 to 5.
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Working hours and time off/ }).click();
+  for (const d of ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]) await page.getByRole("checkbox", { name: d }).check();
+  await page.getByRole("button", { name: "Save working hours" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Working hours saved." })).toBeVisible();
+
+  // Turn on online booking.
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /^Online booking/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Online booking" })).toBeVisible();
+  const slug = `healing-${info.project.name}-${Date.now() % 1_000_000}`;
+  await page.getByLabel("Booking page name").fill(slug);
+  await page.getByLabel("Minimum notice in hours").fill("0");
+  await page.getByRole("checkbox", { name: /Turn on online booking/ }).check();
+  await page.getByRole("button", { name: "Save online booking" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Online booking is on." })).toBeVisible();
+  await expect(page.getByRole("img", { name: "QR code for your booking page" })).toBeVisible();
+  await expectAccessible(page, "booking settings");
+
+  // A client, not signed in, books in their own browser.
+  const clientContext = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });
+  const client = await clientContext.newPage();
+  await client.goto(`/book/${slug}`);
+  await expect(client.getByRole("heading", { level: 1, name: "Book with Healing Hands Massage" })).toBeVisible();
+  await client.getByRole("radio", { name: /60-minute massage/ }).check();
+  const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+  await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
+  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByLabel("Your name").fill("Riley Booker");
+  await client.getByLabel("Email").fill("riley@example.com");
+  await client.getByLabel("Phone").fill("555-010-7777");
+  await expectAccessible(client, "public booking page");
+  await snap(client, info, "14-booking-page");
+  await client.getByRole("button", { name: /^Book 60-minute massage at 10:00 AM/ }).click();
+  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  await expectAccessible(client, "booking confirmation");
+
+  // The same time is no longer offered.
+  await client.goto(`/book/${slug}`);
+  await client.getByRole("radio", { name: /60-minute massage/ }).check();
+  await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
+  await expect(client.getByRole("radio", { name: "11:15 AM" })).toBeVisible(); // after the 15-minute buffer
+  await expect(client.getByRole("radio", { name: "9:00 AM" })).toHaveCount(0); // would run into the buffer
+  await expect(client.getByRole("radio", { name: "10:00 AM" })).toHaveCount(0);
+  await clientContext.close();
+
+  // It is on the owner's schedule, with the new client.
+  await page.getByRole("link", { name: "Schedule", exact: true }).click();
+  await page.getByLabel("Go to date").fill(plusDays(today, 2));
+  await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Riley Booker/ })).toBeVisible();
+});

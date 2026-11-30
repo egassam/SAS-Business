@@ -1,0 +1,206 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useParams } from "react-router";
+import { formatCents, formatMinute } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { BrandTheme } from "../components/BrandTheme";
+import { Field } from "../components/Field";
+import { PoweredBy } from "../components/SasLogo";
+import { api, ApiError, type BrandPalette } from "../lib/api";
+import { addDays, longDate } from "../lib/dates";
+
+interface PageInfo {
+  name: string;
+  palette: BrandPalette | null;
+  logoUrl: string | null;
+  phone: string;
+  today: string;
+  daysAhead: number;
+  services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number }>;
+  staff: Array<{ id: string; name: string }>;
+}
+
+const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
+
+/** The public booking page clients use. No sign-in. */
+export function BookingPage() {
+  const { slug } = useParams();
+  const [info, setInfo] = useState<PageInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [serviceId, setServiceId] = useState("");
+  const [date, setDate] = useState("");
+  const [times, setTimes] = useState<number[] | null>(null);
+  const [minute, setMinute] = useState<number | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [website, setWebsite] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean } | null>(null);
+  const doneRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    document.title = "Book an appointment";
+    api<PageInfo>(`/api/book/${slug}`)
+      .then((r) => {
+        setInfo(r);
+        setDate(addDays(r.today, 1));
+        if (r.services.length === 1) setServiceId(r.services[0]!.id);
+        document.title = `Book with ${r.name}`;
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "This booking page is not available."));
+  }, [slug]);
+
+  useEffect(() => {
+    if (!serviceId || !date) return;
+    setTimes(null);
+    setMinute(null);
+    api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}`)
+      .then((r) => setTimes(r.times))
+      .catch(() => setTimes([]));
+  }, [slug, serviceId, date]);
+
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
+
+  if (error) {
+    return (
+      <main className="booking" id="main">
+        <Alert kind="error">{error}</Alert>
+      </main>
+    );
+  }
+  if (!info) {
+    return (
+      <main className="booking" id="main">
+        <p role="status">Loading…</p>
+      </main>
+    );
+  }
+
+  const days = Array.from({ length: Math.min(14, info.daysAhead + 1) }, (_, i) => addDays(info.today, i));
+  const service = info.services.find((s) => s.id === serviceId);
+
+  async function book(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (minute === null) return;
+    setBusy(true);
+    try {
+      const r = await api<{ date: string; startMinute: number; emailed: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website } });
+      setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "slot_taken") {
+        setMinute(null);
+        const r = await api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}`).catch(() => ({ times: [] }));
+        setTimes(r.times);
+      }
+      setError(err instanceof ApiError ? err.message : "The booking did not go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="booking stack" id="main">
+      <BrandTheme palette={info.palette} />
+      <header className="booking-head">
+        {info.logoUrl && <img src={info.logoUrl} alt="" className="business-logo" />}
+        <h1>Book with {info.name}</h1>
+      </header>
+
+      {done ? (
+        <section className="card stack" aria-labelledby="done-title">
+          <h2 id="done-title" ref={doneRef} tabIndex={-1}>
+            You're booked!
+          </h2>
+          <p>
+            <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
+          </p>
+          <p>{done.emailed ? `A confirmation was sent to ${email}.` : "Please keep a note of this time."}</p>
+          {info.phone && <p>To change or cancel, call {info.phone}.</p>}
+        </section>
+      ) : (
+        <form className="stack" onSubmit={book} noValidate>
+          {error && <Alert kind="error">{error}</Alert>}
+          <fieldset className="card stack">
+            <legend className="legend">1. What would you like to book?</legend>
+            {info.services.length === 0 ? (
+              <p>Online booking is not available right now{info.phone ? `. Please call ${info.phone}.` : "."}</p>
+            ) : (
+              <div className="choice-list">
+                {info.services.map((s) => (
+                  <label key={s.id} className="choice">
+                    <input type="radio" name="service" checked={serviceId === s.id} onChange={() => setServiceId(s.id)} />
+                    <span>
+                      <strong>{s.name}</strong>
+                      <span className="hint">
+                        {s.durationMinutes} minutes{s.priceCents ? ` · ${formatCents(s.priceCents)}` : ""}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+
+          {serviceId && (
+            <fieldset className="card stack">
+              <legend className="legend">2. Choose a day</legend>
+              <div className="day-grid">
+                {days.map((d) => (
+                  <label key={d} className="choice compact">
+                    <input type="radio" name="day" checked={date === d} onChange={() => setDate(d)} />
+                    <span>{d === info.today ? "Today" : shortDay(d)}</span>
+                  </label>
+                ))}
+              </div>
+              <Field label="Or pick another date" type="date" min={info.today} max={addDays(info.today, info.daysAhead)} value={date} onChange={(e) => e.target.value && setDate(e.target.value)} />
+            </fieldset>
+          )}
+
+          {serviceId && date && (
+            <fieldset className="card stack">
+              <legend className="legend">3. Choose a time on {longDate(date)}</legend>
+              {times === null ? (
+                <p role="status">Finding open times…</p>
+              ) : times.length === 0 ? (
+                <p role="status">No open times this day. Please try another day.</p>
+              ) : (
+                <div className="time-grid">
+                  {times.map((t) => (
+                    <label key={t} className="choice compact">
+                      <input type="radio" name="time" checked={minute === t} onChange={() => setMinute(t)} />
+                      <span>{formatMinute(t)}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+          )}
+
+          {minute !== null && (
+            <fieldset className="card stack">
+              <legend className="legend">4. Your details</legend>
+              <Field label="Your name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Field label="Email" type="email" autoComplete="email" hint="Your confirmation is sent here." value={email} onChange={(e) => setEmail(e.target.value)} />
+              <Field label="Phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              {/* Hidden from people; spam robots fill it in. */}
+              <div className="visually-hidden" aria-hidden="true">
+                <label>
+                  Website
+                  <input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+                </label>
+              </div>
+              <p className="hint">Please do not include health details here. You can share those at your appointment.</p>
+              <button className="btn btn-block" type="submit" disabled={busy || !name || !email || !phone}>
+                {busy ? "Booking…" : `Book ${service?.name ?? ""} at ${formatMinute(minute)}`}
+              </button>
+            </fieldset>
+          )}
+        </form>
+      )}
+      <PoweredBy />
+    </main>
+  );
+}

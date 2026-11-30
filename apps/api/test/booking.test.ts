@@ -1,0 +1,136 @@
+import type { AddressInfo } from "node:net";
+import { SMTPServer } from "smtp-server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { Db } from "../src/db.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+let smtp: SMTPServer;
+let port = 0;
+const inbox: Array<{ to: string; raw: string }> = [];
+
+beforeAll(async () => {
+  ({ app, db } = await setupApp());
+  smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ["STARTTLS"],
+    onAuth: (_a, _s, cb) => cb(null, { user: "t" }),
+    onData(stream, session, cb) {
+      let raw = "";
+      stream.on("data", (c: Buffer) => (raw += c.toString()));
+      stream.on("end", () => {
+        inbox.push({ to: session.envelope.rcptTo.map((r) => r.address).join(","), raw });
+        cb();
+      });
+    },
+  });
+  await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  port = (smtp.server.address() as AddressInfo).port;
+});
+afterAll(async () => {
+  await new Promise<void>((r) => smtp.close(r));
+  await app.close();
+  await db.end();
+});
+
+const utcToday = () => new Date().toISOString().slice(0, 10);
+const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+let n = 0;
+
+async function setup(enable = true) {
+  const { cookie } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
+  const base = `/api/businesses/${businessId}`;
+  const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
+  const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
+    app.inject({ method, url: `${base}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+  const svc = (await req("POST", "/services", { name: "60-minute massage", durationMinutes: 60 })).json().id;
+  const hidden = (await req("POST", "/services", { name: "Couples massage", durationMinutes: 90 })).json().id;
+  // Every day 9:00-12:00.
+  await req("PUT", `/staff/${ownerId}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 720 })) });
+  const slug = `healing-hands-${++n}-${Date.now() % 100000}`;
+  await req("PUT", "/booking/settings", { enabled: enable, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 15, bookableServiceIds: [svc] });
+  await req("PUT", "/email/settings", { host: "127.0.0.1", port, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "owner@example.com", contactPhone: "(555) 010-0000", remindersEnabled: false, reminderHours: 24 });
+  const pub = (method: "GET" | "POST", url: string, payload?: object) =>
+    app.inject({ method, url: `/api/book/${slug}${url}`, headers: method === "GET" ? {} : H, ...(payload ? { payload } : {}) });
+  return { cookie, businessId, base, ownerId, req, svc, hidden, slug, pub };
+}
+
+const day = () => plusDays(utcToday(), 7);
+const person = { name: "Jamie Rivera", email: "Jamie@Example.com", phone: "(555) 010-1234" };
+
+describe("online booking", () => {
+  it("shows the business and only bookable services", async () => {
+    const t = await setup();
+    const page = (await t.pub("GET", "")).json();
+    expect(page).toMatchObject({ name: "Healing Hands", phone: "(555) 010-0000", daysAhead: 30 });
+    expect(page.services.map((s: { name: string }) => s.name)).toEqual(["60-minute massage"]);
+    expect(page.staff).toHaveLength(1);
+  });
+
+  it("offers open times, books one, creates the client and emails a confirmation", async () => {
+    const t = await setup();
+    const slots = (await t.pub("GET", `/slots?serviceId=${t.svc}&date=${day()}`)).json().times;
+    expect(slots[0]).toBe(540);
+    expect(slots.at(-1)).toBe(660);
+    const before = inbox.length;
+    const res = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 600, ...person });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().emailed).toBe(true);
+    expect(inbox.length).toBe(before + 1);
+    expect(inbox.at(-1)!.to).toBe("jamie@example.com");
+    expect(inbox.at(-1)!.raw).toContain("Your appointment is booked");
+    // The time (and the 15-minute buffer around it) is gone now.
+    const after = (await t.pub("GET", `/slots?serviceId=${t.svc}&date=${day()}`)).json().times;
+    expect(after).toEqual([]); // 9:00 ends at 10:00 (buffer to 10:15 overlaps 9:45); 11:15 would end after noon
+    const clients = (await t.req("GET", "/clients")).json().clients;
+    expect(clients).toEqual([expect.objectContaining({ name: "Jamie Rivera", email: "jamie@example.com" })]);
+    const visits = (await t.req("GET", `/appointments?from=${day()}&to=${day()}`)).json().visits;
+    expect(visits[0]).toMatchObject({ startMinute: 600, clientName: "Jamie Rivera", serviceName: "60-minute massage" });
+  });
+
+  it("matches a returning client by email instead of adding them twice", async () => {
+    const t = await setup();
+    await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com" });
+    await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person });
+    expect((await t.req("GET", "/clients")).json().clients).toHaveLength(1);
+  });
+
+  it("refuses a time that was just taken, including by a never-ending series", async () => {
+    const t = await setup();
+    const client = (await t.req("POST", "/clients", { name: "Morgan Lee" })).json().id;
+    const d = plusDays(utcToday(), 14);
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: utcToday(), startMinute: 600, durationMinutes: 60, recurrence: { freq: "weekly", interval: 1, weekdays: [weekday(d)], end: { type: "never" } }, allowOutsideHours: true });
+    expect((await t.pub("GET", `/slots?serviceId=${t.svc}&date=${d}`)).json().times).not.toContain(600);
+    const res = await t.pub("POST", "", { serviceId: t.svc, date: d, startMinute: 600, ...person });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("slot_taken");
+  });
+
+  it("refuses services that are not bookable, dates too far ahead, robots, and closed pages", async () => {
+    const t = await setup();
+    expect((await t.pub("GET", `/slots?serviceId=${t.hidden}&date=${day()}`)).statusCode).toBe(404);
+    expect((await t.pub("GET", `/slots?serviceId=${t.svc}&date=${plusDays(utcToday(), 45)}`)).json().times).toEqual([]);
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person, website: "http://spam" })).statusCode).toBe(400);
+    const closed = await setup(false);
+    expect((await closed.pub("GET", "")).statusCode).toBe(404);
+  });
+
+  it("keeps booking page names unique", async () => {
+    const a = await setup();
+    const b = await setup();
+    const res = await b.req("PUT", "/booking/settings", { enabled: true, slug: a.slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 15 });
+    expect(res.statusCode).toBe(409);
+  });
+
+  it("records online bookings in the audit log without names", async () => {
+    const t = await setup();
+    await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person });
+    const rows = (await db.query("SELECT action, actor_user_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'appointment.create'", [t.businessId])).rows;
+    expect(rows[0]).toMatchObject({ actor_user_id: null, metadata: expect.objectContaining({ source: "online" }) });
+    expect(JSON.stringify(rows)).not.toContain("Jamie");
+  });
+});
