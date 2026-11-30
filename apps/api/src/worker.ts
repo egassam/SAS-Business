@@ -3,6 +3,7 @@
 // RUN_JOBS=false on the app copies. Start: node --import tsx src/worker.ts
 import { loadConfig } from "./config.js";
 import { FieldCrypto } from "./crypto.js";
+import { archiveStoreFromConfig } from "./audit-archive.js";
 import { createDb } from "./db.js";
 import { startJobs } from "./jobs.js";
 
@@ -12,7 +13,14 @@ const log = {
   info: (obj: object, msg: string) => console.log(JSON.stringify({ level: "info", msg, ...obj })),
   error: (obj: object, msg: string) => console.error(JSON.stringify({ level: "error", msg, ...obj })),
 };
-const stop = startJobs({ db, crypto: new FieldCrypto(config.DATA_KEY), log, intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300 });
+const store = config.AUDIT_ARCHIVE_AFTER_MONTHS > 0 ? await archiveStoreFromConfig(config) : null;
+const stop = startJobs({
+  db,
+  crypto: new FieldCrypto(config.DATA_KEY),
+  log,
+  intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
+  ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
+});
 log.info({}, "background worker started");
 
 // Keeps the process alive (the job timers do not).

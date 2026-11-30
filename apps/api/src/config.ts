@@ -22,6 +22,15 @@ const schema = z.object({
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   /** A direct database address for migrations, when DATABASE_URL goes through a pooler (RDS Proxy, PgBouncer). */
   DIRECT_DATABASE_URL: z.string().optional(),
+  /**
+   * Archive activity log months older than this many months (0 = off, the default; at least 3 when on).
+   * Archives go to AUDIT_ARCHIVE_S3_BUCKET (hosted) or AUDIT_ARCHIVE_DIR, and must be kept 6 years.
+   */
+  AUDIT_ARCHIVE_AFTER_MONTHS: z.coerce.number().int().min(0).default(0),
+  AUDIT_ARCHIVE_S3_BUCKET: z.string().optional(),
+  AUDIT_ARCHIVE_S3_PREFIX: z.string().optional(),
+  AUDIT_ARCHIVE_KMS_KEY_ID: z.string().optional(),
+  AUDIT_ARCHIVE_DIR: z.string().optional(),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
@@ -40,6 +49,10 @@ export function cookieSecure(config: Config): boolean {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = schema.parse(env);
+  if (config.AUDIT_ARCHIVE_AFTER_MONTHS > 0) {
+    if (config.AUDIT_ARCHIVE_AFTER_MONTHS < 3) throw new Error("AUDIT_ARCHIVE_AFTER_MONTHS must be at least 3 (or 0 for off).");
+    if (!config.AUDIT_ARCHIVE_S3_BUCKET && !config.AUDIT_ARCHIVE_DIR) throw new Error("Archiving is on: set AUDIT_ARCHIVE_S3_BUCKET or AUDIT_ARCHIVE_DIR.");
+  }
   if (config.NODE_ENV === "production" && config.AI_PROVIDER === "mock") {
     // Allowed, but say so: the coach will only give built-in guidance.
     console.warn("AI_PROVIDER=mock in production: the AI coach will use built-in guidance only.");

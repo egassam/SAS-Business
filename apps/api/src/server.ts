@@ -2,6 +2,7 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { FieldCrypto } from "./crypto.js";
 import { createDb, migrate } from "./db.js";
+import { archiveStoreFromConfig } from "./audit-archive.js";
 import { startJobs } from "./jobs.js";
 
 const config = loadConfig();
@@ -19,9 +20,16 @@ await app.listen({ port: config.PORT, host: "0.0.0.0" });
 // Appointment reminders, scheduled gift certificates and upkeep. On one computer they run here.
 // With several copies of the app, set RUN_JOBS=false on them and run one worker (src/worker.ts);
 // even if several copies run jobs, only the one holding the lease does the work.
+const store = config.AUDIT_ARCHIVE_AFTER_MONTHS > 0 ? await archiveStoreFromConfig(config) : null;
 const stopJobs =
   config.RUN_JOBS === "true" && config.REMINDER_INTERVAL_SECONDS > 0
-    ? startJobs({ db, crypto: new FieldCrypto(config.DATA_KEY), log: app.log, intervalSeconds: config.REMINDER_INTERVAL_SECONDS })
+    ? startJobs({
+        db,
+        crypto: new FieldCrypto(config.DATA_KEY),
+        log: app.log,
+        intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
+        ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
+      })
     : () => {};
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

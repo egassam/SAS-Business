@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import { ArchiveError, archiveOldMonths, type ArchiveStore } from "./audit-archive.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders } from "./email.js";
@@ -40,8 +41,15 @@ export async function auditUpkeep(db: Db): Promise<void> {
  * Each email is also claimed in email_log before it is sent, so even an overlap
  * during a hand-over never sends twice.
  */
-export function startJobs(opts: { db: Db; crypto: FieldCrypto; log: JobLog; intervalSeconds: number }): () => void {
-  const { db, crypto, log, intervalSeconds } = opts;
+export function startJobs(opts: {
+  db: Db;
+  crypto: FieldCrypto;
+  log: JobLog;
+  intervalSeconds: number;
+  /** Archive activity log months older than keepMonths (hosted). */
+  archive?: { store: ArchiveStore; keepMonths: number };
+}): () => void {
+  const { db, crypto, log, intervalSeconds, archive } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -54,6 +62,16 @@ export function startJobs(opts: { db: Db; crypto: FieldCrypto; log: JobLog; inte
       if (Date.now() - lastUpkeep > UPKEEP_EVERY_MS) {
         await auditUpkeep(db);
         lastUpkeep = Date.now();
+        if (archive) {
+          try {
+            for (const a of await archiveOldMonths(db, crypto, archive.store, archive.keepMonths)) {
+              log.info({ month: a.month, events: a.events }, "activity log month archived");
+            }
+          } catch (err) {
+            // Messages name a month and event number only.
+            log.error({ err: { name: (err as Error).name, message: err instanceof ArchiveError ? err.message : undefined } }, "activity log archiving stopped");
+          }
+        }
       }
       const r = await sendDueReminders(db, crypto);
       if (r.sent || r.failed) log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");

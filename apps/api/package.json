@@ -8,10 +8,12 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "worker": "tsx src/worker.ts"
+    "worker": "tsx src/worker.ts",
+    "archive": "tsx src/audit-archive-cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "3.1179.0",
+    "@aws-sdk/client-s3": "3.1179.0",
     "@fastify/cookie": "11.1.5",
     "@fastify/helmet": "13.2.0",
     "@fastify/rate-limit": "11.3.0",

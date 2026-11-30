@@ -40,7 +40,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [ ] Bedrock enabled for the AI coach under the BAA (or the coach stays on built-in guidance)
 - [ ] Email/SMS provider covered by a BAA, and messages carry no PHI
 - [ ] Payment processor (Stripe/Square) for POS, so card data never touches our servers (PCI)
-- [ ] Log retention ≥ 6 years for audit and security records
+- [ ] Log retention ≥ 6 years for audit and security records (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
 - [ ] Penetration test and vulnerability scanning
 - [ ] Written risk analysis (164.308(a)(1)), security policies, incident response and breach notification plan
 - [ ] Workforce training; named security and privacy officers
