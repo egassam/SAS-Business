@@ -26,7 +26,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   await page.getByRole("button", { name: "Save payment settings" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Payment settings saved." })).toBeVisible();
   await page.getByLabel("Product name").fill("Massage oil");
-  await page.getByLabel("Price in dollars").fill("15.99");
+  await page.getByLabel("Price in dollars", { exact: true }).fill("15.99");
   await page.getByRole("button", { name: "Add product" }).click();
   await expect(page.getByText(/Massage oil · \$15\.99 · taxable/)).toBeVisible();
   await expectAccessible(page, "payments and products");
