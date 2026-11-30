@@ -17,6 +17,7 @@ import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
+import { PackagesReport } from "./pages/PackagesReport";
 import { PaymentSettings } from "./pages/PaymentSettings";
 import { Receipt } from "./pages/Receipt";
 import { Sales } from "./pages/Sales";
@@ -85,6 +86,7 @@ export function App() {
         <Route path="/sales" element={<Sales />} />
         <Route path="/sales/:saleId" element={<Receipt />} />
         <Route path="/payments" element={<PaymentSettings />} />
+        <Route path="/packages" element={<PackagesReport />} />
         <Route path="/email" element={<EmailSettings />} />
         <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/more" element={<More />} />

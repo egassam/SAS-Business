@@ -102,3 +102,26 @@ describe("amounts and handles", () => {
     expect(isCashtag("$HealingHands")).toBe(false);
   });
 });
+
+import { nextSessionValue } from "../src/pos.js";
+
+describe("package session values", () => {
+  it("splits evenly when it can", () => {
+    expect(nextSessionValue(80000, 10, 0, 0)).toBe(8000);
+    expect(nextSessionValue(80000, 10, 9, 72000)).toBe(8000);
+  });
+  it("gives the leftover cents to the last session so the total is exact", () => {
+    let used = 0;
+    const values: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const v = nextSessionValue(10000, 3, i, used);
+      values.push(v);
+      used += v;
+    }
+    expect(values).toEqual([3333, 3333, 3334]);
+    expect(used).toBe(10000);
+  });
+  it("is zero when nothing is left", () => {
+    expect(nextSessionValue(10000, 5, 5, 10000)).toBe(0);
+  });
+});

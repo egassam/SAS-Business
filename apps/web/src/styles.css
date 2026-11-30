@@ -302,3 +302,5 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .booking-head { display: grid; justify-items: center; gap: 0.5rem; text-align: center; padding-top: 0.5rem; }
 .day-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
 .time-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+.link-button { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; font: inherit; cursor: pointer; min-height: 24px; }
+.table-wrap .num, td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }

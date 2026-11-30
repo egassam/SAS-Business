@@ -6,7 +6,8 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { pos, type Product } from "../lib/pos";
+import { packages as packagesApi, pos, type PackageType, type Product } from "../lib/pos";
+import { scheduling, type Service } from "../lib/scheduling";
 
 /** Sales tax, Venmo and Cash App names, and products for sale. */
 export function PaymentSettings() {
@@ -20,9 +21,18 @@ export function PaymentSettings() {
   const [pTaxable, setPTaxable] = useState(true);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [types, setTypes] = useState<PackageType[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [tName, setTName] = useState("");
+  const [tSessions, setTSessions] = useState("10");
+  const [tPrice, setTPrice] = useState("");
+  const [tServices, setTServices] = useState<string[]>([]);
 
   const loadProducts = useCallback(() => {
-    if (business) pos.products(business.id).then((r) => setProducts(r.products));
+    if (!business) return;
+    pos.products(business.id).then((r) => setProducts(r.products));
+    packagesApi.types(business.id).then((r) => setTypes(r.packageTypes));
+    scheduling.services(business.id).then((r) => setServices(r.services));
   }, [business]);
 
   // Load saved settings once, before showing the form, so a late reply can never overwrite typing.
@@ -69,6 +79,32 @@ export function PaymentSettings() {
     }
   }
 
+  async function addType(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    const priceCents = parseDollars(tPrice);
+    const sessions = Number(tSessions);
+    if (!tName.trim() || priceCents === null || !Number.isInteger(sessions) || sessions < 1) {
+      return setMessage({ kind: "error", text: "Enter the package's name, number of sessions and price." });
+    }
+    try {
+      await api(`/api/businesses/${business!.id}/package-types`, { body: { name: tName, sessions, priceCents, serviceIds: tServices } });
+      setMessage({ kind: "success", text: `${tName} was added.` });
+      setTName("");
+      setTPrice("");
+      setTServices([]);
+      loadProducts();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
+    }
+  }
+
+  async function removeType(t: PackageType) {
+    await api(`/api/businesses/${business!.id}/package-types/${t.id}`, { method: "PUT", body: { name: t.name, sessions: t.sessions, priceCents: t.priceCents, serviceIds: t.serviceIds, active: false } });
+    setMessage({ kind: "success", text: `${t.name} is no longer sold. Packages clients already have still work.` });
+    loadProducts();
+  }
+
   async function removeProduct(p: Product) {
     await api(`/api/businesses/${business!.id}/products/${p.id}`, { method: "PUT", body: { name: p.name, priceCents: p.priceCents, taxable: p.taxable, active: false } });
     setMessage({ kind: "success", text: `${p.name} was removed.` });
@@ -77,7 +113,7 @@ export function PaymentSettings() {
 
   return (
     <div className="stack">
-      <PageTitle sub="How you get paid, and what you sell besides services.">Payments and products</PageTitle>
+      <PageTitle sub="How you get paid, and what you sell besides services.">Payments, packages and products</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {!canManage && <Alert kind="info">Only the owner can change these.</Alert>}
 
@@ -96,6 +132,53 @@ export function PaymentSettings() {
           </button>
         )}
       </form>
+
+      <section className="card stack" aria-labelledby="packages-title">
+        <h2 id="packages-title">Packages</h2>
+        <p className="hint">Prepaid sessions, like a 10-pack. Money for a package is owed to the client until they use their sessions.</p>
+        {types.length === 0 ? (
+          <p className="muted">No packages yet.</p>
+        ) : (
+          <ul className="visit-list">
+            {types.map((t) => (
+              <li key={t.id} className="row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  <strong>{t.name}</strong> · {t.sessions} sessions · {formatCents(t.priceCents)} ({formatCents(Math.floor(t.priceCents / t.sessions))} each)
+                  {t.serviceIds.length > 0 && ` · for ${services.filter((s) => t.serviceIds.includes(s.id)).map((s) => s.name).join(", ")}`}
+                </span>
+                {canManage && (
+                  <button className="btn btn-secondary" onClick={() => removeType(t)}>
+                    Stop selling<span className="visually-hidden"> {t.name}</span>
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canManage && (
+          <form className="stack" onSubmit={addType} noValidate>
+            <Field label="Package name" hint="For example 10-pack, 60-minute massage." value={tName} onChange={(e) => setTName(e.target.value)} />
+            <div className="row">
+              <Field label="Number of sessions" inputMode="numeric" value={tSessions} onChange={(e) => setTSessions(e.target.value.replace(/\D/g, ""))} />
+              <Field label="Package price in dollars" inputMode="decimal" value={tPrice} onChange={(e) => setTPrice(e.target.value)} />
+            </div>
+            <fieldset>
+              <legend className="legend">Can be used for (leave all unticked for any service)</legend>
+              <div className="area-grid">
+                {services.map((svc) => (
+                  <label key={svc.id} className="choice compact">
+                    <input type="checkbox" checked={tServices.includes(svc.id)} onChange={(e) => setTServices(e.target.checked ? [...tServices, svc.id] : tServices.filter((x) => x !== svc.id))} />
+                    <span>{svc.name}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <button className="btn" type="submit">
+              Add package
+            </button>
+          </form>
+        )}
+      </section>
 
       <section className="card stack" aria-labelledby="products-title">
         <h2 id="products-title">Products and add-ons</h2>

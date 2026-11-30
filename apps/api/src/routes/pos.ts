@@ -13,6 +13,9 @@ import {
   toDay,
   utcToZoned,
   validateSale,
+  formatCents,
+  nextSessionValue,
+  MONEY_METHODS,
   type PaymentMethod,
   type Recurrence,
   type SaleLine,
@@ -141,7 +144,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     lines: z
       .array(
         z.object({
-          kind: z.enum(["service", "product", "custom"]),
+          kind: z.enum(["service", "product", "custom", "package"]),
           name: z.string().trim().min(1).max(120),
           unitCents: cents,
           quantity: z.number().int(),
@@ -149,13 +152,23 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           discountCents: cents.optional(),
           serviceId: z.uuid().nullable().optional(),
           productId: z.uuid().nullable().optional(),
+          packageTypeId: z.uuid().nullable().optional(),
         }),
       )
       .max(100),
     orderDiscountCents: cents.optional(),
     tipCents: cents.optional(),
     payments: z
-      .array(z.object({ method, amountCents: cents, tenderedCents: cents.optional(), reference: z.string().trim().max(60).optional() }))
+      .array(
+        z.object({
+          method,
+          amountCents: cents,
+          tenderedCents: cents.optional(),
+          reference: z.string().trim().max(60).optional(),
+          /** For method "package": which of the client's packages pays one session. */
+          clientPackageId: z.uuid().optional(),
+        }),
+      )
       .max(10),
     /** Check out a visit that already has a sale (for example a second purchase). */
     allowAnother: z.boolean().optional(),
@@ -165,6 +178,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const m = await member(req, req.params.id, "sell");
     const b = saleBody.parse(req.body);
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
+    // Packages are prepaid services: never taxed when sold.
+    for (const l of b.lines) if (l.kind === "package") l.taxable = false;
     const input = { lines: b.lines as SaleLine[], orderDiscountCents: b.orderDiscountCents ?? 0, tipCents: b.tipCents ?? 0, taxRateBps };
     const problem = validateSale(input);
     if (problem) throw new HttpError(400, "invalid_input", problem);
@@ -191,6 +206,19 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       }
       clientId = clientId ?? a.client_id;
     }
+    const packageLines = b.lines.filter((l) => l.kind === "package");
+    const packagePayments = b.payments.filter((p) => p.method === "package");
+    if ((packageLines.length || packagePayments.length) && !clientId) throw new HttpError(400, "invalid_input", "Choose the client for packages.");
+    if (packageLines.length && (b.orderDiscountCents ?? 0) > 0) {
+      throw new HttpError(400, "invalid_input", "Put discounts on the package itself, not on the whole sale, so its value is exact.");
+    }
+    const types = new Map<string, { name: string; sessions: number; service_ids: string[] }>();
+    for (const l of packageLines) {
+      const t = l.packageTypeId ? (await db.query("SELECT name, sessions, service_ids FROM package_types WHERE id = $1 AND business_id = $2", [l.packageTypeId, m.businessId])).rows[0] : null;
+      if (!t) throw new HttpError(400, "invalid_input", "Unknown package.");
+      types.set(l.packageTypeId!, t);
+    }
+    if (packagePayments.some((p) => !p.clientPackageId)) throw new HttpError(400, "invalid_input", "Choose which package pays.");
     for (const l of b.lines) {
       if (l.serviceId && !(await db.query("SELECT 1 FROM services WHERE id = $1 AND business_id = $2", [l.serviceId, m.businessId])).rowCount) {
         throw new HttpError(400, "invalid_input", "Unknown service.");
@@ -231,8 +259,44 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         );
       }
       for (const p of b.payments) {
-        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc) VALUES ($1,$2,$3,$4,$5)", [
-          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null,
+        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc, client_package_id) VALUES ($1,$2,$3,$4,$5,$6)", [
+          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null,
+        ]);
+      }
+      // Packages sold: each becomes the client's prepaid balance (a liability).
+      for (const l of packageLines) {
+        const t = types.get(l.packageTypeId!)!;
+        const net = l.unitCents * l.quantity - (l.discountCents ?? 0);
+        for (let q = 0; q < l.quantity; q++) {
+          const price = q === l.quantity - 1 ? net - Math.floor(net / l.quantity) * (l.quantity - 1) : Math.floor(net / l.quantity);
+          await client.query(
+            `INSERT INTO client_packages (business_id, client_id, package_type_id, name, sessions_total, price_cents, service_ids, source, sale_id, created_by, created_date)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'sale',$8,$9,$10)`,
+            [m.businessId, clientId, l.packageTypeId, l.name, t.sessions, price, t.service_ids, saleId, m.userId, saleDate],
+          );
+        }
+      }
+      // Sessions used as payment: each moves exactly one session's value from the liability to earned revenue.
+      for (const p of packagePayments) {
+        const pk = (
+          await client.query(
+            `SELECT cp.id, cp.client_id, cp.sessions_total, cp.price_cents, cp.service_ids, cp.closed_at,
+                    COALESCE(SUM(r.sessions), 0)::int AS used, COALESCE(SUM(r.value_cents), 0)::int AS used_value
+               FROM client_packages cp LEFT JOIN package_redemptions r ON r.client_package_id = cp.id
+              WHERE cp.id = $1 AND cp.business_id = $2 GROUP BY cp.id`,
+            [p.clientPackageId, m.businessId],
+          )
+        ).rows[0];
+        if (!pk || pk.client_id !== clientId) throw new HttpError(400, "invalid_input", "That package belongs to another client.");
+        await client.query("SELECT 1 FROM client_packages WHERE id = $1 FOR UPDATE", [pk.id]);
+        if (pk.closed_at || pk.used >= pk.sessions_total) throw new HttpError(400, "package_empty", "That package has no sessions left.");
+        if (pk.service_ids.length && !b.lines.some((l) => l.kind === "service" && l.serviceId && pk.service_ids.includes(l.serviceId))) {
+          throw new HttpError(400, "invalid_input", "That package cannot be used for this service.");
+        }
+        const value = nextSessionValue(pk.price_cents, pk.sessions_total, pk.used, pk.used_value);
+        if (p.amountCents !== value) throw new HttpError(400, "invalid_input", `One session of that package is worth ${formatCents(value)}.`);
+        await client.query("INSERT INTO package_redemptions (client_package_id, sale_id, sessions, value_cents, redeemed_date, created_by) VALUES ($1,$2,1,$3,$4,$5)", [
+          pk.id, saleId, value, saleDate, m.userId,
         ]);
       }
       await client.query("COMMIT");
@@ -262,7 +326,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     ).rows[0];
     if (!s) throw new HttpError(404, "not_found");
     const lines = (await db.query("SELECT kind, name, unit_cents, quantity, taxable, discount_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [s.id])).rows;
-    const payments = (await db.query("SELECT method, amount_cents, tendered_cents, reference_enc FROM sale_payments WHERE sale_id = $1", [s.id])).rows;
+    const payments = (
+      await db.query("SELECT p.method, p.amount_cents, p.tendered_cents, p.reference_enc, cp.name AS package_name FROM sale_payments p LEFT JOIN client_packages cp ON cp.id = p.client_package_id WHERE p.sale_id = $1 ORDER BY p.seq", [s.id])
+    ).rows;
     const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const showNames = can(m.role, "phi:read");
     await recordAudit(db, { action: "sale.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: s.id, ip: req.ip });
@@ -283,7 +349,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       changeCents: s.change_cents,
       refundedCents,
       lines: lines.map((l) => ({ kind: l.kind, name: l.name, unitCents: l.unit_cents, quantity: l.quantity, taxable: l.taxable, discountCents: l.discount_cents })),
-      payments: payments.map((p) => ({ method: p.method, amountCents: p.amount_cents, tenderedCents: p.tendered_cents, reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "" })),
+      payments: payments.map((p) => ({
+        method: p.method, amountCents: p.amount_cents, tenderedCents: p.tendered_cents,
+        reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "", packageName: p.package_name ?? null,
+      })),
       refunds: refunds.map((r) => ({ method: r.method, amountCents: r.amount_cents, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", date: r.refund_date })),
     };
   });
@@ -301,6 +370,23 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       const done = (await client.query<{ t: string }>("SELECT COALESCE(SUM(amount_cents), 0) AS t FROM sale_refunds WHERE sale_id = $1", [saleId])).rows[0]!.t;
       const left = s.total_cents - Number(done);
       if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${(left / 100).toFixed(2)} can still be refunded.`);
+      if (b.method === "package") {
+        // Put a session back on the package it came from.
+        const r = (
+          await client.query(
+            `SELECT r.client_package_id, r.value_cents FROM package_redemptions r
+              WHERE r.sale_id = $1 AND r.sessions = 1 AND r.value_cents = $2
+                AND (SELECT COUNT(*) FROM package_redemptions x WHERE x.sale_id = $1 AND x.client_package_id = r.client_package_id AND x.sessions = -1)
+                    < (SELECT COUNT(*) FROM package_redemptions y WHERE y.sale_id = $1 AND y.client_package_id = r.client_package_id AND y.sessions = 1)
+              LIMIT 1`,
+            [saleId, b.amountCents],
+          )
+        ).rows[0];
+        if (!r) throw new HttpError(400, "invalid_input", "Refund a package session for exactly the value it paid.");
+        await client.query("INSERT INTO package_redemptions (client_package_id, sale_id, sessions, value_cents, redeemed_date, created_by) VALUES ($1,$2,-1,$3,$4,$5)", [
+          r.client_package_id, saleId, -r.value_cents, await businessToday(m.businessId), m.userId,
+        ]);
+      }
       await client.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,$2,$3,$4,$5,$6)", [
         saleId, b.method, b.amountCents, b.reason ? crypto.encrypt(b.reason) : null, await businessToday(m.businessId), m.userId,
       ]);
@@ -352,6 +438,27 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       byMethod[r.method] -= Number(r.amount);
       refundedCents += Number(r.amount);
     }
+    // Money paid back for unused package sessions.
+    const pkgRefunds = await db.query<{ method: PaymentMethod; amount: string }>(
+      `SELECT f.method, SUM(f.amount_cents) AS amount FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id
+        WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3 GROUP BY f.method`,
+      [m.businessId, from, to],
+    );
+    for (const r of pkgRefunds.rows) {
+      byMethod[r.method] -= Number(r.amount);
+      refundedCents += Number(r.amount);
+    }
+    const packagesSold = await db.query<{ t: string }>(
+      `SELECT COALESCE(SUM(l.unit_cents * l.quantity - l.discount_cents), 0) AS t FROM sale_lines l JOIN sales s ON s.id = l.sale_id
+        WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND l.kind = 'package'`,
+      [m.businessId, from, to],
+    );
+    const sessionsUsed = await db.query<{ t: string }>(
+      `SELECT COALESCE(SUM(r.value_cents), 0) AS t FROM package_redemptions r JOIN client_packages cp ON cp.id = r.client_package_id
+        WHERE cp.business_id = $1 AND r.redeemed_date BETWEEN $2 AND $3`,
+      [m.businessId, from, to],
+    );
+    const prepaidOwedCents = await outstandingPackagesCents(m.businessId);
     const showNames = can(m.role, "phi:read");
     await recordAudit(db, { action: "sale.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", ip: req.ip, metadata: { from, to } });
     return {
@@ -371,9 +478,165 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         taxCents: sales.reduce((t, s) => t + s.tax_cents, 0),
         tipCents: sales.reduce((t, s) => t + s.tip_cents, 0),
         refundedCents,
-        netCents: sales.reduce((t, s) => t + s.total_cents, 0) - refundedCents,
+        // Money actually taken in (package sessions are paid from money received earlier).
+        netCents: MONEY_METHODS.reduce((t, k) => t + byMethod[k], 0),
         byMethod,
+        packagesSoldCents: Number(packagesSold.rows[0]!.t),
+        packageSessionsUsedCents: Number(sessionsUsed.rows[0]!.t),
+        prepaidOwedCents,
       },
+    };
+  });
+
+  // ---- Packages ------------------------------------------------------------------
+
+  /** What the business owes clients in unused package sessions right now (the liability). */
+  async function outstandingPackagesCents(businessId: string): Promise<number> {
+    const r = await db.query<{ t: string }>(
+      `SELECT COALESCE(SUM(cp.price_cents - COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)), 0) AS t
+         FROM client_packages cp WHERE cp.business_id = $1 AND cp.closed_at IS NULL`,
+      [businessId],
+    );
+    return Number(r.rows[0]!.t);
+  }
+
+  async function packagesOf(businessId: string, clientId?: string) {
+    const rows = (
+      await db.query(
+        `SELECT cp.*, c.name_enc AS client_name_enc,
+                COALESCE((SELECT SUM(sessions) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used,
+                COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used_value
+           FROM client_packages cp JOIN clients c ON c.id = cp.client_id
+          WHERE cp.business_id = $1 AND ($2::uuid IS NULL OR cp.client_id = $2)
+          ORDER BY cp.closed_at IS NOT NULL, cp.created_at DESC`,
+        [businessId, clientId ?? null],
+      )
+    ).rows;
+    return rows.map((p) => ({
+      id: p.id,
+      clientId: p.client_id,
+      clientName: crypto.decrypt(p.client_name_enc),
+      name: p.name,
+      sessionsTotal: p.sessions_total,
+      sessionsLeft: p.sessions_total - p.used,
+      priceCents: p.price_cents,
+      valueLeftCents: p.closed_at ? 0 : p.price_cents - p.used_value,
+      nextSessionCents: p.closed_at ? 0 : nextSessionValue(p.price_cents, p.sessions_total, p.used, p.used_value),
+      serviceIds: p.service_ids,
+      source: p.source,
+      createdDate: p.created_date,
+      closed: p.closed_at !== null,
+      refundedCents: p.refunded_cents,
+    }));
+  }
+
+  const typeBody = z.object({
+    name: z.string().trim().min(1, "Enter a name.").max(80),
+    sessions: z.number().int().min(1).max(100),
+    priceCents: cents,
+    serviceIds: z.array(z.uuid()).max(50).default([]),
+    active: z.boolean().default(true),
+  });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/package-types", async (req) => {
+    const m = await member(req, req.params.id, "report");
+    const { rows } = await db.query("SELECT id, name, sessions, price_cents, service_ids FROM package_types WHERE business_id = $1 AND active ORDER BY sessions", [m.businessId]);
+    return { packageTypes: rows.map((r) => ({ id: r.id, name: r.name, sessions: r.sessions, priceCents: r.price_cents, serviceIds: r.service_ids })) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/package-types", async (req, reply) => {
+    const m = await member(req, req.params.id, "manage");
+    const b = typeBody.parse(req.body);
+    const { rows } = await db.query<{ id: string }>("INSERT INTO package_types (business_id, name, sessions, price_cents, service_ids) VALUES ($1,$2,$3,$4,$5) RETURNING id", [
+      m.businessId, b.name, b.sessions, b.priceCents, b.serviceIds,
+    ]);
+    await recordAudit(db, { action: "package_type.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "package_type", resourceId: rows[0]!.id, ip: req.ip });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  app.put<{ Params: { id: string; typeId: string } }>("/api/businesses/:id/package-types/:typeId", async (req) => {
+    const m = await member(req, req.params.id, "manage");
+    const b = typeBody.parse(req.body);
+    // Packages already sold keep the terms they were sold with.
+    const r = await db.query("UPDATE package_types SET name = $3, sessions = $4, price_cents = $5, service_ids = $6, active = $7 WHERE id = $2 AND business_id = $1", [
+      m.businessId, z.uuid().parse(req.params.typeId), b.name, b.sessions, b.priceCents, b.serviceIds, b.active,
+    ]);
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/packages", async (req) => {
+    const m = await member(req, req.params.id, "report");
+    if (!can(m.role, "phi:read")) throw new HttpError(403, "forbidden");
+    return { packages: await packagesOf(m.businessId, z.uuid().parse(req.params.clientId)) };
+  });
+
+  /** Adds a package a client bought before SAS Business (sessions left and what they are worth). */
+  app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/packages", async (req, reply) => {
+    const m = await member(req, req.params.id, "manage");
+    const clientId = z.uuid().parse(req.params.clientId);
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80), sessionsLeft: z.number().int().min(1).max(1000), valueLeftCents: cents, packageTypeId: z.uuid().optional() })
+      .parse(req.body);
+    if (!(await db.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2", [clientId, m.businessId])).rowCount) throw new HttpError(404, "not_found");
+    const serviceIds = b.packageTypeId
+      ? ((await db.query("SELECT service_ids FROM package_types WHERE id = $1 AND business_id = $2", [b.packageTypeId, m.businessId])).rows[0]?.service_ids ?? [])
+      : [];
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO client_packages (business_id, client_id, package_type_id, name, sessions_total, price_cents, service_ids, source, created_by, created_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9) RETURNING id`,
+      [m.businessId, clientId, b.packageTypeId ?? null, b.name, b.sessionsLeft, b.valueLeftCents, serviceIds, m.userId, await businessToday(m.businessId)],
+    );
+    await recordAudit(db, { action: "package.opening_balance", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client_package", resourceId: rows[0]!.id, ip: req.ip, metadata: { valueCents: b.valueLeftCents } });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  /**
+   * Closes a package by paying back unused sessions. Any value not paid back
+   * (for example a cancellation fee) becomes earned revenue.
+   */
+  app.post<{ Params: { id: string; packageId: string } }>("/api/businesses/:id/client-packages/:packageId/refund", async (req, reply) => {
+    const m = await member(req, req.params.id, "sell");
+    const b = z.object({ method: z.enum(MONEY_METHODS), amountCents: cents }).parse(req.body);
+    const id = z.uuid().parse(req.params.packageId);
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const p = (
+        await client.query(
+          `SELECT cp.id, cp.price_cents, cp.closed_at, COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used_value
+             FROM client_packages cp WHERE cp.id = $1 AND cp.business_id = $2 FOR UPDATE`,
+          [id, m.businessId],
+        )
+      ).rows[0];
+      if (!p) throw new HttpError(404, "not_found");
+      if (p.closed_at) throw new HttpError(409, "closed", "This package is already closed.");
+      const left = p.price_cents - p.used_value;
+      if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${formatCents(left)} is left on this package.`);
+      const today = await businessToday(m.businessId);
+      await client.query("INSERT INTO package_refunds (client_package_id, method, amount_cents, refund_date, created_by) VALUES ($1,$2,$3,$4,$5)", [id, b.method, b.amountCents, today, m.userId]);
+      await client.query("UPDATE client_packages SET closed_at = now(), closed_date = $2, refunded_cents = $3, kept_cents = $4 WHERE id = $1", [id, today, b.amountCents, left - b.amountCents]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "package.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client_package", resourceId: id, ip: req.ip, metadata: { amountCents: b.amountCents, method: b.method } });
+    return reply.status(201).send({ ok: true });
+  });
+
+  /** Every open package and the total owed: the liability report. */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/packages/outstanding", async (req) => {
+    const m = await member(req, req.params.id, "report");
+    const all = (await packagesOf(m.businessId)).filter((p) => !p.closed);
+    const names = can(m.role, "phi:read");
+    await recordAudit(db, { action: "package.report", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
+    return {
+      totalCents: all.reduce((t, p) => t + p.valueLeftCents, 0),
+      sessionsLeft: all.reduce((t, p) => t + p.sessionsLeft, 0),
+      packages: all.map((p) => ({ ...p, clientName: names ? p.clientName : "Client" })),
     };
   });
 }

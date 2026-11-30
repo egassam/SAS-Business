@@ -16,7 +16,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
-import { pos, type PosSettings, type Product } from "../lib/pos";
+import { packages as packagesApi, pos, type ClientPackage, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
 interface Line extends SaleLine {
@@ -24,6 +24,10 @@ interface Line extends SaleLine {
   priceText: string;
   serviceId?: string | null;
   productId?: string | null;
+  packageTypeId?: string | null;
+  /** Set when one session of this client package pays for this line. */
+  coveredBy?: string | null;
+  originalCents?: number;
 }
 
 interface PaymentRow {
@@ -48,6 +52,8 @@ export function Checkout() {
   const [settings, setSettings] = useState<PosSettings | null>(null);
   const [services, setServices] = useState<Service[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [packageTypes, setPackageTypes] = useState<PackageType[]>([]);
+  const [clientPackages, setClientPackages] = useState<ClientPackage[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [clientId, setClientId] = useState("");
@@ -69,6 +75,7 @@ export function Checkout() {
         setSettings(st);
         setServices(sv.services);
         setProducts(pr.products);
+        packagesApi.types(b).then((r) => setPackageTypes(r.packageTypes)).catch(() => {});
         setClients(cl.clients);
         const v = vs?.visits.find((x) => x.appointmentId === appointmentId) ?? null;
         setVisit(v);
@@ -93,6 +100,14 @@ export function Checkout() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
   }, [business, appointmentId, visitDate]);
 
+  useEffect(() => {
+    if (!business || !clientId) return setClientPackages([]);
+    packagesApi
+      .ofClient(business.id, clientId)
+      .then((r) => setClientPackages(r.packages.filter((p) => !p.closed && p.sessionsLeft > 0)))
+      .catch(() => setClientPackages([]));
+  }, [business, clientId]);
+
   const discountCents = parseDollars(discountText || "0") ?? 0;
   const tipCents = parseDollars(tipText || "0") ?? 0;
   const saleInput = useMemo(
@@ -100,14 +115,37 @@ export function Checkout() {
     [lines, discountCents, tipCents, settings],
   );
   const totals = computeTotals(saleInput);
-  const tenders = payments.map((p) => ({
+  // Package sessions pay for the lines they cover; the rest is paid the usual ways.
+  const packageTenders = lines
+    .filter((l) => l.coveredBy)
+    .map((l) => ({ method: "package" as PaymentMethod, amountCents: l.unitCents, clientPackageId: l.coveredBy! }));
+  const packagePaid = packageTenders.reduce((t, p) => t + p.amountCents, 0);
+  const toPay = totals.totalCents - packagePaid;
+  const moneyTenders = payments.map((p) => ({
     method: p.method,
-    amountCents: parseDollars(p.amountText || (payments.length === 1 ? (totals.totalCents / 100).toFixed(2) : "0")) ?? -1,
+    amountCents: parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
   }));
+  const tenders = [...packageTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
   const paidSoFar = tenders.reduce((s, t) => s + Math.max(0, t.amountCents), 0);
+
+  /** Uses one session of a client package for the first service it covers. */
+  function usePackage(pk: ClientPackage) {
+    setError(null);
+    const used = lines.filter((l) => l.coveredBy === pk.id).length;
+    if (used >= pk.sessionsLeft) return setError(`${pk.name} has no more sessions left.`);
+    const line = lines.find((l) => l.kind === "service" && !l.coveredBy && (pk.serviceIds.length === 0 || (l.serviceId && pk.serviceIds.includes(l.serviceId))));
+    if (!line) return setError(`Add a service that ${pk.name} covers first.`);
+    // Every session after the first in one sale is worth the same, except a package's final session (which the server checks).
+    const value = used === 0 ? pk.nextSessionCents : Math.floor(pk.priceCents / pk.sessionsTotal);
+    setLines(lines.map((l) => (l.key === line.key ? { ...l, coveredBy: pk.id, originalCents: l.unitCents, unitCents: value, priceText: (value / 100).toFixed(2) } : l)));
+  }
+
+  function stopUsingPackage(key: number) {
+    setLines(lines.map((l) => (l.key === key ? { ...l, coveredBy: null, unitCents: l.originalCents ?? l.unitCents, priceText: ((l.originalCents ?? l.unitCents) / 100).toFixed(2) } : l)));
+  }
 
   if (!business || (!loaded && !error)) return <p role="status">Loading…</p>;
 
@@ -128,7 +166,9 @@ export function Checkout() {
           clientId: clientId || null,
           appointmentId: visit ? visit.appointmentId : null,
           visitDate: visit ? visit.date : null,
-          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId }) => ({ kind, name, unitCents, quantity, taxable, serviceId: serviceId ?? null, productId: productId ?? null })),
+          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId }) => ({
+            kind, name, unitCents, quantity, taxable, serviceId: serviceId ?? null, productId: productId ?? null, packageTypeId: packageTypeId ?? null,
+          })),
           orderDiscountCents: discountCents,
           tipCents,
           payments: tenders,
@@ -168,12 +208,24 @@ export function Checkout() {
           <ul className="visit-list" aria-label="Items in this sale">
             {lines.map((l) => (
               <li key={l.key} className="sale-line">
-                <strong>{l.name}</strong>
+                <strong>
+                  {l.name}
+                  {l.kind === "package" && " (prepaid package)"}
+                </strong>
+                {l.coveredBy && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    Paid with 1 session of {clientPackages.find((p) => p.id === l.coveredBy)?.name ?? "a package"}.{" "}
+                    <button type="button" className="link-button" onClick={() => stopUsingPackage(l.key)}>
+                      Don't use the package
+                    </button>
+                  </p>
+                )}
                 <div className="row">
                   <Field
                     label={`Price for ${l.name}`}
                     inputMode="decimal"
                     value={l.priceText}
+                    readOnly={!!l.coveredBy}
                     onChange={(e) => updateLine(l.key, { priceText: e.target.value, unitCents: parseDollars(e.target.value) ?? l.unitCents })}
                   />
                   <div className="field">
@@ -235,6 +287,28 @@ export function Checkout() {
               </div>
             )}
           </div>
+          {packageTypes.length > 0 && (
+            <div className="field">
+              <label htmlFor="add-package">Sell a package</label>
+              <select
+                id="add-package"
+                value=""
+                onChange={(e) => {
+                  const t = packageTypes.find((x) => x.id === e.target.value);
+                  if (!t) return;
+                  if (!clientId) return setError("Choose the client first: packages belong to a client.");
+                  addLine({ kind: "package", name: t.name, unitCents: t.priceCents, quantity: 1, taxable: false, packageTypeId: t.id });
+                }}
+              >
+                <option value="">Choose…</option>
+                {packageTypes.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}: {t.sessions} sessions ({formatCents(t.priceCents)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <details>
             <summary>Add something else</summary>
             <div className="row" style={{ marginTop: "0.5rem" }}>
@@ -306,10 +380,33 @@ export function Checkout() {
           </dl>
         </section>
 
+        {clientPackages.length > 0 && (
+          <section className="card stack" aria-labelledby="use-pkg-title">
+            <h2 id="use-pkg-title">Packages this client has</h2>
+            <ul className="visit-list">
+              {clientPackages.map((pk) => (
+                <li key={pk.id} className="row" style={{ justifyContent: "space-between" }}>
+                  <span>
+                    <strong>{pk.name}</strong>: {pk.sessionsLeft} session{pk.sessionsLeft === 1 ? "" : "s"} left ({formatCents(pk.valueLeftCents)})
+                  </span>
+                  <button type="button" className="btn btn-secondary" onClick={() => usePackage(pk)}>
+                    Use 1 session<span className="visually-hidden"> of {pk.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <fieldset className="card stack">
           <legend className="legend">Payment</legend>
-          {payments.map((p, i) => {
-            const amount = tenders[i]!.amountCents;
+          {packagePaid > 0 && (
+            <p role="status" style={{ margin: 0 }}>
+              Package sessions pay {formatCents(packagePaid)}. {toPay > 0 ? `${formatCents(toPay)} is left to pay.` : "Nothing else to pay."}
+            </p>
+          )}
+          {(toPay > 0 || payments.length > 1) && payments.map((p, i) => {
+            const amount = moneyTenders[i]!.amountCents;
             return (
               <div key={p.key} className="stack payment-row">
                 <fieldset>

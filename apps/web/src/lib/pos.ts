@@ -21,6 +21,9 @@ export interface SaleSummary {
   refundedCents: number;
   netCents: number;
   byMethod: Record<string, number>;
+  packagesSoldCents: number;
+  packageSessionsUsedCents: number;
+  prepaidOwedCents: number;
 }
 
 export interface SaleRow {
@@ -50,7 +53,7 @@ export interface Receipt {
   changeCents: number;
   refundedCents: number;
   lines: Array<{ kind: string; name: string; unitCents: number; quantity: number; taxable: boolean; discountCents: number }>;
-  payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string }>;
+  payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null }>;
   refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
 }
 
@@ -60,4 +63,35 @@ export const pos = {
   payQr: (b: string, method: "venmo" | "cashapp", cents: number) => api<{ url: string; svg: string }>(`/api/businesses/${b}/pos/pay-qr?method=${method}&cents=${cents}`),
   sales: (b: string, from: string, to: string) => api<{ sales: SaleRow[]; summary: SaleSummary }>(`/api/businesses/${b}/sales?from=${from}&to=${to}`),
   receipt: (b: string, id: string) => api<Receipt>(`/api/businesses/${b}/sales/${id}`),
+};
+
+export interface PackageType {
+  id: string;
+  name: string;
+  sessions: number;
+  priceCents: number;
+  serviceIds: string[];
+}
+
+export interface ClientPackage {
+  id: string;
+  clientId: string;
+  clientName: string;
+  name: string;
+  sessionsTotal: number;
+  sessionsLeft: number;
+  priceCents: number;
+  valueLeftCents: number;
+  nextSessionCents: number;
+  serviceIds: string[];
+  source: "sale" | "opening";
+  createdDate: string;
+  closed: boolean;
+  refundedCents: number;
+}
+
+export const packages = {
+  types: (b: string) => api<{ packageTypes: PackageType[] }>(`/api/businesses/${b}/package-types`),
+  ofClient: (b: string, clientId: string) => api<{ packages: ClientPackage[] }>(`/api/businesses/${b}/clients/${clientId}/packages`),
+  outstanding: (b: string) => api<{ totalCents: number; sessionsLeft: number; packages: ClientPackage[] }>(`/api/businesses/${b}/packages/outstanding`),
 };

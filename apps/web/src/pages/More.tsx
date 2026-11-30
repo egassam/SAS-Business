@@ -4,7 +4,8 @@ import { PoweredBy } from "../components/SasLogo";
 
 const ITEMS = [
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
-  { to: "/payments", label: "Payments and products", hint: "Venmo, Cash App, sales tax, and products you sell." },
+  { to: "/payments", label: "Payments, packages and products", hint: "Venmo, Cash App, sales tax, packages and products you sell." },
+  { to: "/packages", label: "Packages report", hint: "Sessions clients have left, and the prepaid balance you owe." },
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },

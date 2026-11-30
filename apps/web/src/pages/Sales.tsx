@@ -71,7 +71,7 @@ export function Sales() {
             <h2 id="summary-title">{range === "day" ? "End of day" : "Summary"}</h2>
             <dl className="totals">
               {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[])
-                .filter((m) => data.summary.byMethod[m] !== 0)
+                .filter((m) => m !== "package" && data.summary.byMethod[m] !== 0)
                 .map((m) => (
                   <div key={m} style={{ display: "contents" }}>
                     <dt>{PAYMENT_METHOD_LABELS[m]}</dt>
@@ -99,6 +99,18 @@ export function Sales() {
               <dt className="total">Total taken in</dt>
               <dd className="total">{formatCents(data.summary.netCents)}</dd>
             </dl>
+            {(data.summary.packagesSoldCents > 0 || data.summary.packageSessionsUsedCents > 0 || data.summary.prepaidOwedCents > 0) && (
+              <dl className="totals">
+                <dt>Packages sold (prepaid, not yet earned)</dt>
+                <dd>{formatCents(data.summary.packagesSoldCents)}</dd>
+                <dt>Package sessions used (earned)</dt>
+                <dd>{formatCents(data.summary.packageSessionsUsedCents)}</dd>
+                <dt>
+                  <Link to="/packages">Prepaid balance owed to clients now</Link>
+                </dt>
+                <dd>{formatCents(data.summary.prepaidOwedCents)}</dd>
+              </dl>
+            )}
             <p className="muted" style={{ margin: 0 }}>
               {data.summary.count} sale{data.summary.count === 1 ? "" : "s"}. Cash shows what should be in the drawer, after change and refunds.
             </p>

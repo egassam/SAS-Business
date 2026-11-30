@@ -3,7 +3,9 @@
  * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
  */
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package"] as const;
+/** Methods that bring in money (a package session pays from money already received). */
+export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -13,10 +15,11 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cashapp: "Cash App",
   card_external: "Card (other device)",
   other: "Other",
+  package: "Package session",
 };
 
 export interface SaleLine {
-  kind: "service" | "product" | "custom";
+  kind: "service" | "product" | "custom" | "package";
   name: string;
   unitCents: number;
   quantity: number;
@@ -172,4 +175,19 @@ export function venmoPayLink(username: string, cents: number): string {
 
 export function cashAppPayLink(cashtag: string, cents: number): string {
   return `https://cash.app/$${encodeURIComponent(cashtag)}/${(cents / 100).toFixed(2)}`;
+}
+
+// ---- Packages (prepaid sessions) --------------------------------------------------------
+
+/**
+ * What one more session of a package is worth, so revenue is recognized in
+ * exact cents: every session is price / sessions rounded down, and the last
+ * session takes whatever is left (an $800 10-pack: nine at $80.00, one at $80.00;
+ * a $100 3-pack: $33.33, $33.33, $33.34).
+ */
+export function nextSessionValue(priceCents: number, sessionsTotal: number, sessionsUsed: number, valueUsedCents: number): number {
+  const left = sessionsTotal - sessionsUsed;
+  if (left <= 0) return 0;
+  if (left === 1) return priceCents - valueUsedCents;
+  return Math.floor(priceCents / sessionsTotal);
 }

@@ -93,6 +93,7 @@ export function Receipt() {
               <tr key={i}>
                 <td>
                   {l.name}
+                  {l.kind === "package" && " (prepaid package)"}
                   {l.quantity > 1 && ` × ${l.quantity}`}
                 </td>
                 <td className="num">{formatCents(l.unitCents * l.quantity - l.discountCents)}</td>
@@ -126,7 +127,7 @@ export function Receipt() {
           {r.payments.map((p, i) => (
             <div key={i} style={{ display: "contents" }}>
               <dt>
-                Paid by {label(p.method)}
+                {p.method === "package" ? `Paid with 1 session of ${p.packageName ?? "a package"}` : `Paid by ${label(p.method)}`}
                 {p.method === "check" && p.reference && ` #${p.reference}`}
               </dt>
               <dd>{formatCents(p.amountCents)}</dd>

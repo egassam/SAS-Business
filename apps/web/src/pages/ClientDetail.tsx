@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
+import { Field } from "../components/Field";
+import { packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -21,6 +24,7 @@ export function ClientDetail() {
 
   if (error) return <Alert kind="error">{error}</Alert>;
   if (!business || !client) return <p role="status">Loading…</p>;
+  const canSeeMoney = business.permissions.includes("sales:write") || business.permissions.includes("finance:read");
   const canWrite = business.permissions.includes("notes:write");
 
   async function newNote() {
@@ -52,6 +56,7 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>
         {canWrite && (
@@ -77,5 +82,165 @@ export function ClientDetail() {
         )}
       </section>
     </div>
+  );
+}
+
+function ClientPackages({ businessId, clientId, canManage, canSell }: { businessId: string; clientId: string; canManage: boolean; canSell: boolean }) {
+  const [list, setList] = useState<ClientPackage[]>([]);
+  const [types, setTypes] = useState<PackageType[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [typeId, setTypeId] = useState("");
+  const [name, setName] = useState("");
+  const [left, setLeft] = useState("");
+  const [value, setValue] = useState("");
+  const [refunding, setRefunding] = useState<string | null>(null);
+  const [refundMethod, setRefundMethod] = useState<(typeof MONEY_METHODS)[number]>("cash");
+  const [refundText, setRefundText] = useState("");
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  const load = useCallback(() => {
+    packagesApi.ofClient(businessId, clientId).then((r) => setList(r.packages)).catch(() => {});
+    packagesApi.types(businessId).then((r) => setTypes(r.packageTypes)).catch(() => {});
+  }, [businessId, clientId]);
+  useEffect(load, [load]);
+
+  async function addExisting(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    const cents = parseDollars(value);
+    const sessions = Number(left);
+    if (!name.trim() || !Number.isInteger(sessions) || sessions < 1 || cents === null) return setMessage({ kind: "error", text: "Enter the package name, sessions left and what they are worth." });
+    try {
+      await api(`/api/businesses/${businessId}/clients/${clientId}/packages`, { body: { name, sessionsLeft: sessions, valueLeftCents: cents, ...(typeId ? { packageTypeId: typeId } : {}) } });
+      setMessage({ kind: "success", text: `${name} added with ${sessions} sessions left.` });
+      setAdding(false);
+      setName("");
+      setLeft("");
+      setValue("");
+      setTypeId("");
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
+    }
+  }
+
+  async function refund(e: FormEvent, pk: ClientPackage) {
+    e.preventDefault();
+    const cents = parseDollars(refundText);
+    if (cents === null) return setMessage({ kind: "error", text: "Enter the amount to refund." });
+    try {
+      await api(`/api/businesses/${businessId}/client-packages/${pk.id}/refund`, { body: { method: refundMethod, amountCents: cents } });
+      setMessage({ kind: "success", text: `${formatCents(cents)} refunded. ${pk.name} is closed.` });
+      setRefunding(null);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not refund." });
+    }
+  }
+
+  const open = list.filter((p) => !p.closed);
+  return (
+    <section className="card stack" aria-labelledby="pk-title">
+      <h2 id="pk-title">Packages</h2>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {open.length === 0 ? (
+        <p className="muted">No packages with sessions left.</p>
+      ) : (
+        <ul className="visit-list">
+          {open.map((pk) => (
+            <li key={pk.id} className="stack">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  <strong>{pk.name}</strong>: {pk.sessionsLeft} of {pk.sessionsTotal} sessions left · {formatCents(pk.valueLeftCents)} prepaid
+                </span>
+                {canSell && refunding !== pk.id && (
+                  <button className="btn btn-secondary" onClick={() => { setRefunding(pk.id); setRefundText((pk.valueLeftCents / 100).toFixed(2)); }}>
+                    Refund unused<span className="visually-hidden"> sessions of {pk.name}</span>
+                  </button>
+                )}
+              </div>
+              {refunding === pk.id && (
+                <form className="stack" onSubmit={(e) => refund(e, pk)} noValidate>
+                  <fieldset>
+                    <legend className="legend">Refund how?</legend>
+                    <div className="method-grid">
+                      {MONEY_METHODS.map((m) => (
+                        <label key={m} className="choice compact">
+                          <input type="radio" name={`refund-${pk.id}`} checked={refundMethod === m} onChange={() => setRefundMethod(m)} />
+                          <span>{PAYMENT_METHOD_LABELS[m]}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <Field label="Amount to refund in dollars" hint={`Up to ${formatCents(pk.valueLeftCents)}. Anything not refunded counts as earned. The package is then closed.`} inputMode="decimal" value={refundText} onChange={(e) => setRefundText(e.target.value)} />
+                  <div className="row">
+                    <button className="btn" type="submit">
+                      Refund and close
+                    </button>
+                    <button className="btn btn-secondary" type="button" onClick={() => setRefunding(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage && !adding && (
+        <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setAdding(true)}>
+          Add a package bought before SAS Business
+        </button>
+      )}
+      {adding && (
+        <form className="stack" onSubmit={addExisting} noValidate>
+          {types.length > 0 && (
+            <div className="field">
+              <label htmlFor="ex-type">Which package</label>
+              <select
+                id="ex-type"
+                value={typeId}
+                onChange={(e) => {
+                  setTypeId(e.target.value);
+                  const t = types.find((x) => x.id === e.target.value);
+                  if (t) {
+                    setName(t.name);
+                    if (left) setValue(((Math.floor(t.priceCents / t.sessions) * Number(left)) / 100).toFixed(2));
+                  }
+                }}
+              >
+                <option value="">Other</option>
+                {types.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <Field label="Package name" value={name} onChange={(e) => setName(e.target.value)} />
+          <Field
+            label="Sessions left"
+            inputMode="numeric"
+            value={left}
+            onChange={(e) => {
+              const v = e.target.value.replace(/\D/g, "");
+              setLeft(v);
+              const t = types.find((x) => x.id === typeId);
+              if (t && v) setValue(((Math.floor(t.priceCents / t.sessions) * Number(v)) / 100).toFixed(2));
+            }}
+          />
+          <Field label="What those sessions are worth, in dollars" hint="Usually sessions left × what the client paid per session. This is the prepaid balance you owe them." inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+          <div className="row">
+            <button className="btn" type="submit">
+              Add package
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }
