@@ -1,5 +1,6 @@
 # SAS Business local install for Windows (PowerShell).
-#   .\scripts\local.ps1 start | phone | stop | backup | restore FILE | update | rebuild
+#   .\scripts\local.ps1 start | phone | computer | stop | backup | restore FILE | update | rebuild
+#   start keeps phone mode on or off as it was last set; phone turns it on; computer turns it off.
 #   (If Windows blocks the script, use scripts\local.cmd with the same words, or the double-click files.)
 param([string]$Action = "start", [string]$File = "")
 # Where updates come from (the public SAS Business repository and branch).
@@ -44,13 +45,34 @@ function Show-PhoneAddress {
   Write-Host "Only use this on your own private Wi-Fi, never on public Wi-Fi."
 }
 
+# Phone mode as last set in .env (0.0.0.0 = phones on your Wi-Fi allowed; 127.0.0.1 = this computer only).
+function Get-SavedBind {
+  $bind = (Get-Content .env | Where-Object { $_ -match "^SAS_BIND=" } | Select-Object -First 1) -replace "^SAS_BIND=", ""
+  if ($bind -ne "0.0.0.0") { $bind = "127.0.0.1" }
+  return $bind
+}
+
 $port = 8080
 switch ($Action) {
   "start" {
+    # Keeps phone mode as it was last set (Phone mode turns it on, Computer only turns it off).
+    $bind = Get-SavedBind
+    $env:SAS_BIND = $bind; docker compose up -d --build
+    if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
+    if ($bind -eq "0.0.0.0") {
+      Show-PhoneAddress
+      Write-Host "Phone mode is on. To use SAS Business on this computer only, double-click Computer only (Windows).bat."
+    } else {
+      Write-Host "SAS Business is starting at http://localhost:$port (this computer only)."
+      Write-Host "To use it on your phone too, double-click Phone mode (Windows).bat."
+    }
+    Start-Sleep 3; Start-Process "http://localhost:$port"
+  }
+  "computer" {
     Set-EnvValue "SAS_BIND" "127.0.0.1"
     $env:SAS_BIND = "127.0.0.1"; docker compose up -d --build
     if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
-    Write-Host "SAS Business is starting at http://localhost:$port"
+    Write-Host "Phone mode is off. SAS Business opens only on this computer: http://localhost:$port"
     Start-Sleep 3; Start-Process "http://localhost:$port"
   }
   "phone" {
@@ -101,17 +123,15 @@ switch ($Action) {
     if ($LASTEXITCODE -ge 8) { Write-Host "Copying the new version failed. Your data is safe."; exit 1 }
     Remove-Item $tmp -Recurse -Force
     Write-Host "Rebuilding (this can take a few minutes)..."
-    $bind = (Get-Content .env | Where-Object { $_ -match "^SAS_BIND=" } | Select-Object -First 1) -replace "^SAS_BIND=", ""
-    if (-not $bind) { $bind = "127.0.0.1" }
+    $bind = Get-SavedBind
     $env:SAS_BIND = $bind; docker compose up -d --build
     if ($LASTEXITCODE -ne 0) { Write-Host "Rebuilding failed. See the messages above. Your data is safe."; exit 1 }
     Write-Host "SAS Business is up to date."
     if ($bind -eq "0.0.0.0") { Show-PhoneAddress } else { Write-Host "Open http://localhost:$port" }
   }
   "rebuild" {
-    $bind = (Get-Content .env | Where-Object { $_ -match "^SAS_BIND=" } | Select-Object -First 1) -replace "^SAS_BIND=", ""
-    if (-not $bind) { $bind = "127.0.0.1" }
+    $bind = Get-SavedBind
     $env:SAS_BIND = $bind; docker compose up -d --build
   }
-  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|stop|backup|restore FILE|update|rebuild"; exit 1 }
+  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|computer|stop|backup|restore FILE|update|rebuild"; exit 1 }
 }

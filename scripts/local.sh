@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SAS Business local install for Mac and Linux.
-#   ./scripts/local.sh start     start (first run creates your keys)
-#   ./scripts/local.sh phone     start and allow phones on your Wi-Fi
+#   ./scripts/local.sh start     start (first run creates your keys); keeps phone mode as last set
+#   ./scripts/local.sh phone     start and allow phones on your Wi-Fi (stays on for later starts)
+#   ./scripts/local.sh computer  start for this computer only (turns phone mode off)
 #   ./scripts/local.sh stop      stop
 #   ./scripts/local.sh backup    save a backup to the backups folder
 #   ./scripts/local.sh restore F replace ALL current data with backup file F
@@ -30,20 +31,44 @@ fi
 
 port=$(grep -E '^SAS_PORT=' .env | cut -d= -f2 || true); port=${port:-8080}
 
+# Phone mode as last set in .env (0.0.0.0 = phones on your Wi-Fi allowed; 127.0.0.1 = this computer only).
+saved_bind() {
+  if grep -qx 'SAS_BIND=0.0.0.0' .env; then echo 0.0.0.0; else echo 127.0.0.1; fi
+}
+set_bind() {
+  grep -v '^SAS_BIND=' .env > .env.tmp || true; echo "SAS_BIND=$1" >> .env.tmp; mv .env.tmp .env; chmod 600 .env
+}
+show_phone_address() {
+  ip=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}')
+  echo "On this computer: http://localhost:$port"
+  echo "On your phone (same Wi-Fi): http://$ip:$port"
+  echo "Only use this on your own private Wi-Fi, never on public Wi-Fi."
+}
+
 case "${1:-start}" in
   start)
-    grep -v '^SAS_BIND=' .env > .env.tmp; echo "SAS_BIND=127.0.0.1" >> .env.tmp; mv .env.tmp .env; chmod 600 .env
-    SAS_BIND=127.0.0.1 docker compose up -d --build
-    echo "SAS Business is starting at http://localhost:$port"
+    # Keeps phone mode as it was last set ("phone" turns it on, "computer" turns it off).
+    bind=$(saved_bind)
+    SAS_BIND=$bind docker compose up -d --build
+    if [ "$bind" = "0.0.0.0" ]; then
+      show_phone_address
+      echo "Phone mode is on. To use SAS Business on this computer only: ./scripts/local.sh computer"
+    else
+      echo "SAS Business is starting at http://localhost:$port (this computer only)."
+      echo "To use it on your phone too: ./scripts/local.sh phone"
+    fi
     (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
     ;;
   phone)
-    grep -v '^SAS_BIND=' .env > .env.tmp; echo "SAS_BIND=0.0.0.0" >> .env.tmp; mv .env.tmp .env; chmod 600 .env
+    set_bind 0.0.0.0
     SAS_BIND=0.0.0.0 docker compose up -d --build
-    ip=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}')
-    echo "On this computer: http://localhost:$port"
-    echo "On your phone (same Wi-Fi): http://$ip:$port"
-    echo "Only use this on your own private Wi-Fi, never on public Wi-Fi."
+    show_phone_address
+    ;;
+  computer)
+    set_bind 127.0.0.1
+    SAS_BIND=127.0.0.1 docker compose up -d --build
+    echo "Phone mode is off. SAS Business opens only on this computer: http://localhost:$port"
+    (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
     ;;
   stop)
     docker compose stop
@@ -84,7 +109,7 @@ case "${1:-start}" in
     echo "SAS Business is up to date."
     ;;
   *)
-    echo "Usage: $0 {start|phone|stop|backup|restore FILE|update}"
+    echo "Usage: $0 {start|phone|computer|stop|backup|restore FILE|update}"
     exit 1
     ;;
 esac

@@ -78,6 +78,11 @@ Network profile type), and if Windows Firewall asks, allow **Private networks** 
 Windows laptop tested, no firewall change was needed.)
 
 It prints an address like `http://192.168.1.20:8080`. Open it on your phone.
+
+Phone mode **stays on** after that: the Start file, restarting the computer and updates all keep it.
+To turn it off (this computer only), double-click **Computer only (Windows).bat** (Mac:
+`./scripts/local.sh computer`). Your laptop's Wi-Fi address can change after a restart; the Start
+file and Phone mode both print the current one, so check it if the phone stops connecting.
 To add it to your home screen: Safari → Share → **Add to Home Screen**
 (Android Chrome: menu → **Add to Home screen**).
 
@@ -90,8 +95,9 @@ double-click file: **Back up (Windows).bat**.
 
 | What | Mac | Windows |
 | --- | --- | --- |
-| Start | `./scripts/local.sh start` | `scripts\local.cmd start` |
-| Allow your phone | `./scripts/local.sh phone` | `scripts\local.cmd phone` |
+| Start (keeps phone mode as it was) | `./scripts/local.sh start` | `scripts\local.cmd start` |
+| Allow your phone (stays on) | `./scripts/local.sh phone` | `scripts\local.cmd phone` |
+| This computer only (phone off) | `./scripts/local.sh computer` | `scripts\local.cmd computer` |
 | Stop | `./scripts/local.sh stop` | `scripts\local.cmd stop` |
 | Back up | `./scripts/local.sh backup` | `scripts\local.cmd backup` |
 | Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `scripts\local.cmd restore backups\FILE.dump` |
