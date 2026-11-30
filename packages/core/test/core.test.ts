@@ -53,3 +53,27 @@ describe("redactPhi", () => {
     expect(redactPhi(q)).toEqual({ text: q, redactions: 0 });
   });
 });
+
+import { BODY_REGIONS, EMPTY_SOAP, readyToSign, validateSoap } from "../src/soap.js";
+
+describe("SOAP notes", () => {
+  it("accept a normal massage note", () => {
+    expect(validateSoap({ ...EMPTY_SOAP, subjective: "Tight shoulders from desk work.", areas: ["shoulder_l", "upper_back"], pressure: "Firm", techniques: ["Deep tissue"], painBefore: 6, painAfter: 3 })).toBeNull();
+  });
+  it("reject unknown areas, pressures and pain outside 0-10", () => {
+    expect(validateSoap({ ...EMPTY_SOAP, areas: ["tail"] })).toMatch(/body area/);
+    expect(validateSoap({ ...EMPTY_SOAP, pressure: "Crushing" as never })).toMatch(/pressure/);
+    expect(validateSoap({ ...EMPTY_SOAP, painBefore: 11 })).toMatch(/0 to 10/);
+  });
+  it("need something written before signing", () => {
+    expect(readyToSign(EMPTY_SOAP)).toMatch(/at least one section/);
+    expect(readyToSign({ ...EMPTY_SOAP, plan: "Rebook in 2 weeks." })).toBeNull();
+  });
+  it("body areas have unique ids", () => {
+    expect(new Set(BODY_REGIONS.map((r) => r.id)).size).toBe(BODY_REGIONS.length);
+  });
+  it("staff can write notes; bookkeepers cannot", () => {
+    expect(can("staff", "notes:write")).toBe(true);
+    expect(can("bookkeeper", "notes:write")).toBe(false);
+  });
+});

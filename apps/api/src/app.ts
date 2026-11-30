@@ -9,6 +9,7 @@ import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemp
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import { registerAvailability } from "./routes/availability.js";
+import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
@@ -95,7 +96,10 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) {
-      const extra = "conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {};
+      const extra = {
+        ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}),
+        ...("noteId" in err ? { noteId: (err as HttpError & { noteId: unknown }).noteId } : {}),
+      };
       return reply.status(err.status).send({ error: err.code, message: err.message, ...extra });
     }
     if (err instanceof z.ZodError) {
@@ -399,6 +403,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerScheduling(app, { db, crypto });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto });
+  await registerNotes(app, { db, crypto });
 
   // ---- AI coach -----------------------------------------------------------
 

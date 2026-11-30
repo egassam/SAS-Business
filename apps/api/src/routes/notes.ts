@@ -1,0 +1,175 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { EMPTY_SOAP, can, occurrenceDays, readyToSign, toDay, validateSoap, type Recurrence, type SoapContent } from "@sas/core";
+import { recordAudit } from "../audit.js";
+import { HttpError, requireMembership } from "../auth.js";
+import type { FieldCrypto } from "../crypto.js";
+import type { Db } from "../db.js";
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+const contentSchema = z.object({
+  subjective: z.string().max(10_000).default(""),
+  objective: z.string().max(10_000).default(""),
+  assessment: z.string().max(10_000).default(""),
+  plan: z.string().max(10_000).default(""),
+  areas: z.array(z.string()).max(60).default([]),
+  pressure: z.string().default(""),
+  techniques: z.array(z.string().max(60)).max(30).default([]),
+  painBefore: z.number().int().nullable().default(null),
+  painAfter: z.number().int().nullable().default(null),
+});
+
+export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+  async function writer(req: FastifyRequest, businessId: string) {
+    const m = await requireMembership(db, req, businessId, "phi:read");
+    if (!can(m.role, "notes:write")) throw new HttpError(403, "forbidden");
+    return m;
+  }
+
+  function parseContent(raw: unknown): SoapContent {
+    const c = contentSchema.parse(raw) as SoapContent;
+    const problem = validateSoap(c);
+    if (problem) throw new HttpError(400, "invalid_input", problem);
+    return c;
+  }
+
+  async function names(ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const { rows } = await db.query("SELECT id, name_enc FROM users WHERE id = ANY($1)", [ids]);
+    return new Map(rows.map((r) => [r.id, crypto.decrypt(r.name_enc)]));
+  }
+
+  async function loadNote(businessId: string, noteId: string) {
+    const id = z.uuid().safeParse(noteId);
+    if (!id.success) throw new HttpError(404, "not_found");
+    const n = (await db.query("SELECT * FROM soap_notes WHERE id = $1 AND business_id = $2", [id.data, businessId])).rows[0];
+    if (!n) throw new HttpError(404, "not_found");
+    return n;
+  }
+
+  /** Starts a note, for a visit or on its own. One note per visit. */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/notes", async (req, reply) => {
+    const m = await writer(req, req.params.id);
+    const b = z.object({ clientId: z.uuid(), appointmentId: z.uuid().nullable().optional(), visitDate: date.nullable().optional(), content: z.unknown().optional() }).parse(req.body);
+    if (!(await db.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2", [b.clientId, m.businessId])).rowCount) {
+      throw new HttpError(400, "invalid_input", "Choose a client from this business.");
+    }
+    if (b.appointmentId) {
+      const a = (
+        await db.query<{ client_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }>(
+          "SELECT client_id, start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments WHERE id = $1 AND business_id = $2",
+          [b.appointmentId, m.businessId],
+        )
+      ).rows[0];
+      const d = b.visitDate ? toDay(b.visitDate) : NaN;
+      if (!a || a.client_id !== b.clientId || !b.visitDate || !occurrenceDays({ startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates }, d, d + 1).length) {
+        throw new HttpError(400, "invalid_input", "There is no such visit for this client.");
+      }
+      const existing = await db.query("SELECT id FROM soap_notes WHERE appointment_id = $1 AND visit_date = $2", [b.appointmentId, b.visitDate]);
+      if (existing.rowCount) throw Object.assign(new HttpError(409, "note_exists", "This visit already has a note."), { noteId: existing.rows[0].id });
+    }
+    const content = parseContent(b.content ?? EMPTY_SOAP);
+    const { rows } = await db.query<{ id: string }>(
+      "INSERT INTO soap_notes (business_id, client_id, appointment_id, visit_date, author_user_id, content_enc) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [m.businessId, b.clientId, b.appointmentId ?? null, b.appointmentId ? b.visitDate : null, m.userId, crypto.encrypt(JSON.stringify(content))],
+    );
+    await recordAudit(db, { action: "note.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: rows[0]!.id, ip: req.ip });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  app.get<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:read");
+    const n = await loadNote(m.businessId, req.params.noteId);
+    const addenda = (await db.query("SELECT author_user_id, text_enc, created_at FROM soap_addenda WHERE note_id = $1 ORDER BY created_at", [n.id])).rows;
+    const who = await names([n.author_user_id, n.signed_by, ...addenda.map((a) => a.author_user_id)].filter(Boolean));
+    const client = (await db.query("SELECT name_enc FROM clients WHERE id = $1", [n.client_id])).rows[0];
+    await recordAudit(db, { action: "note.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    return {
+      id: n.id,
+      clientId: n.client_id,
+      clientName: crypto.decrypt(client.name_enc),
+      appointmentId: n.appointment_id,
+      visitDate: n.visit_date,
+      createdAt: n.created_at,
+      updatedAt: n.updated_at,
+      author: who.get(n.author_user_id) ?? "",
+      signedAt: n.signed_at,
+      signedBy: n.signed_by ? who.get(n.signed_by) ?? "" : null,
+      content: JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent,
+      addenda: addenda.map((a) => ({ author: who.get(a.author_user_id) ?? "", text: crypto.decrypt(a.text_enc), createdAt: a.created_at })),
+      canWrite: can(m.role, "notes:write"),
+    };
+  });
+
+  /** Saves a draft. Signed notes cannot be changed (the database refuses too). */
+  app.put<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
+    const m = await writer(req, req.params.id);
+    const n = await loadNote(m.businessId, req.params.noteId);
+    if (n.signed_at) throw new HttpError(409, "note_signed", "This note is signed and cannot be changed. Add an addendum instead.");
+    const content = parseContent((req.body as { content?: unknown })?.content);
+    await db.query("UPDATE soap_notes SET content_enc = $2, updated_at = now() WHERE id = $1", [n.id, crypto.encrypt(JSON.stringify(content))]);
+    await recordAudit(db, { action: "note.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/sign", async (req) => {
+    const m = await writer(req, req.params.id);
+    const n = await loadNote(m.businessId, req.params.noteId);
+    if (n.signed_at) throw new HttpError(409, "note_signed", "This note is already signed.");
+    const problem = readyToSign(JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent);
+    if (problem) throw new HttpError(400, "invalid_input", problem);
+    await db.query("UPDATE soap_notes SET signed_at = now(), signed_by = $2 WHERE id = $1", [n.id, m.userId]);
+    await recordAudit(db, { action: "note.sign", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/addenda", async (req, reply) => {
+    const m = await writer(req, req.params.id);
+    const n = await loadNote(m.businessId, req.params.noteId);
+    if (!n.signed_at) throw new HttpError(409, "note_not_signed", "Edit the draft instead; addenda are for signed notes.");
+    const { text } = z.object({ text: z.string().trim().min(1, "Write the addendum.").max(5000) }).parse(req.body);
+    await db.query("INSERT INTO soap_addenda (note_id, author_user_id, text_enc) VALUES ($1,$2,$3)", [n.id, m.userId, crypto.encrypt(text)]);
+    await recordAudit(db, { action: "note.addendum", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    return reply.status(201).send({ ok: true });
+  });
+
+  /** Deletes an unsigned draft (signed notes are kept forever). */
+  app.delete<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
+    const m = await writer(req, req.params.id);
+    const n = await loadNote(m.businessId, req.params.noteId);
+    if (n.signed_at) throw new HttpError(409, "note_signed", "Signed notes cannot be deleted.");
+    await db.query("DELETE FROM soap_notes WHERE id = $1", [n.id]);
+    await recordAudit(db, { action: "note.delete_draft", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    return { ok: true };
+  });
+
+  /** A client's details and their notes, newest first. */
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:read");
+    const clientId = z.uuid().safeParse(req.params.clientId);
+    if (!clientId.success) throw new HttpError(404, "not_found");
+    const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
+    if (!c) throw new HttpError(404, "not_found");
+    const notes = (
+      await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
+    ).rows;
+    await recordAudit(db, { action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
+    const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
+    return {
+      id: c.id,
+      name: dec(c.name_enc),
+      phone: dec(c.phone_enc),
+      email: dec(c.email_enc),
+      notes: notes.map((n) => {
+        const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
+        return {
+          id: n.id,
+          date: n.visit_date ?? new Date(n.created_at).toISOString().slice(0, 10),
+          signed: n.signed_at !== null,
+          preview: (content.subjective || content.assessment || content.plan || content.objective).slice(0, 120),
+        };
+      }),
+    };
+  });
+}

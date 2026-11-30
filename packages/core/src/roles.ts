@@ -16,23 +16,25 @@ export type Permission =
   | "finance:read"
   | "finance:write"
   | "marketing:write"
-  | "ai:use";
+  | "ai:use"
+  /** Write and sign clinical (SOAP) notes. */
+  | "notes:write";
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   owner: [
     "business:manage", "members:manage", "audit:read", "phi:read", "phi:write",
     "schedule:read", "schedule:write", "sales:write", "finance:read", "finance:write",
-    "marketing:write", "ai:use",
+    "marketing:write", "ai:use", "notes:write",
   ],
   admin: [
     "members:manage", "audit:read", "phi:read", "phi:write", "schedule:read",
-    "schedule:write", "sales:write", "finance:read", "marketing:write", "ai:use",
+    "schedule:write", "sales:write", "finance:read", "marketing:write", "ai:use", "notes:write",
   ],
   manager: [
     "phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write",
-    "finance:read", "marketing:write", "ai:use",
+    "finance:read", "marketing:write", "ai:use", "notes:write",
   ],
-  staff: ["phi:read", "schedule:read", "schedule:write", "sales:write", "ai:use"],
+  staff: ["phi:read", "schedule:read", "schedule:write", "sales:write", "ai:use", "notes:write"],
   bookkeeper: ["finance:read", "finance:write", "ai:use"],
 };
 

@@ -278,3 +278,21 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
   body, .card { background: #fff !important; color: #000 !important; }
   .card { border: 0; }
 }
+
+/* ---- SOAP notes ---- */
+.body-diagram { display: grid; gap: 1rem; }
+@media (min-width: 700px) {
+  .body-diagram { grid-template-columns: minmax(14rem, 22rem) 1fr; align-items: start; }
+  .diagram-svg { position: sticky; top: 1rem; }
+}
+.diagram-svg { width: 100%; max-width: 22rem; height: auto; }
+.diagram-body { fill: var(--surface-2); stroke: var(--border); stroke-width: 0.8; }
+.diagram-area { fill: transparent; stroke: var(--muted); stroke-width: 0.6; stroke-dasharray: 2 1.5; cursor: pointer; }
+.diagram-area.selected { fill: var(--primary); fill-opacity: 0.55; stroke: var(--primary); stroke-dasharray: none; }
+.diagram-label { font-size: 9px; fill: var(--text); }
+.area-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); margin-top: 0.5rem; }
+.choice.compact { padding: 0.55rem 0.7rem; align-items: center; }
+.note-text { white-space: pre-wrap; margin: 0 0 1rem; }
+.note-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
+.note-details dt { font-weight: 600; }
+.note-details dd { margin: 0; }

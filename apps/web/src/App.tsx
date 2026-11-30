@@ -7,11 +7,13 @@ import { Availability } from "./pages/Availability";
 import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
+import { ClientDetail } from "./pages/ClientDetail";
 import { Clients } from "./pages/Clients";
 import { Import } from "./pages/Import";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
+import { Note } from "./pages/Note";
 import { PaymentSettings } from "./pages/PaymentSettings";
 import { Receipt } from "./pages/Receipt";
 import { Sales } from "./pages/Sales";
@@ -61,6 +63,8 @@ export function App() {
         <Route path="/schedule" element={<Schedule />} />
         <Route path="/schedule/new" element={<NewAppointment />} />
         <Route path="/clients" element={<Clients />} />
+        <Route path="/clients/:clientId" element={<ClientDetail />} />
+        <Route path="/notes/:noteId" element={<Note />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
         <Route path="/import" element={<Import />} />

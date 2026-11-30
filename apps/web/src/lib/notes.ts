@@ -1,0 +1,31 @@
+import type { SoapContent } from "@sas/core";
+import { api } from "./api";
+
+export interface Note {
+  id: string;
+  clientId: string;
+  clientName: string;
+  appointmentId: string | null;
+  visitDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+  author: string;
+  signedAt: string | null;
+  signedBy: string | null;
+  content: SoapContent;
+  addenda: Array<{ author: string; text: string; createdAt: string }>;
+  canWrite: boolean;
+}
+
+export interface ClientDetail {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  notes: Array<{ id: string; date: string; signed: boolean; preview: string }>;
+}
+
+export const notes = {
+  get: (b: string, id: string) => api<Note>(`/api/businesses/${b}/notes/${id}`),
+  client: (b: string, id: string) => api<ClientDetail>(`/api/businesses/${b}/clients/${id}`),
+};

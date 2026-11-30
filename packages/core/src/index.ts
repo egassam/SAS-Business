@@ -8,3 +8,4 @@ export * from "./availability.js";
 export * from "./imports.js";
 export * from "./xls.js";
 export * from "./pos.js";
+export * from "./soap.js";

@@ -361,7 +361,16 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
       const key = `${r.appointment_id}:${r.visit_date}`;
       if (!sales.has(key)) sales.set(key, r.id);
     }
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null }>) {
+    const notes = new Map(
+      (
+        await db.query<{ id: string; appointment_id: string; visit_date: string; signed_at: string | null }>(
+          "SELECT id, appointment_id, visit_date, signed_at FROM soap_notes WHERE business_id = $1 AND appointment_id IS NOT NULL AND visit_date BETWEEN $2 AND $3",
+          [m.businessId, from, to],
+        )
+      ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, signed: r.signed_at !== null }]),
+    );
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null }>) {
+      v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
       v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { formatMinute, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
@@ -133,6 +133,7 @@ export function Schedule() {
                             {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
                             {v.duringTimeOff && <> · <strong className="warn-text">During time off</strong></>}
                             {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
+                            {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
                           </span>
                         </button>
                         {open === key && (
@@ -177,6 +178,19 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
   const base = `/api/businesses/${businessId}/appointments/${visit.appointmentId}`;
+  const navigate = useNavigate();
+  const { business: currentBusiness } = useCurrentBusiness();
+  const canWriteNotes = currentBusiness?.permissions.includes("notes:write") ?? false;
+
+  async function startNote() {
+    try {
+      const r = await api<{ id: string }>(`/api/businesses/${businessId}/notes`, { body: { clientId: visit.clientId, appointmentId: visit.appointmentId, visitDate: visit.date } });
+      navigate(`/notes/${r.id}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "note_exists") navigate(`/notes/${err.data.noteId as string}`);
+      else setError(err instanceof ApiError ? err.message : "Could not start the note.");
+    }
+  }
 
   async function run(e: FormEvent, call: () => Promise<unknown>, message: string) {
     e.preventDefault();
@@ -194,6 +208,19 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   return (
     <div className="stack" style={{ marginTop: "0.75rem" }}>
       <p>{visit.summary}</p>
+      <div className="row">
+        {visit.note ? (
+          <Link className="btn btn-secondary" to={`/notes/${visit.note.id}`}>
+            {visit.note.signed ? "View SOAP note" : "Continue SOAP note"}
+          </Link>
+        ) : (
+          canWriteNotes && (
+            <button className="btn btn-secondary" onClick={startNote}>
+              Write SOAP note
+            </button>
+          )
+        )}
+      </div>
       {visit.saleId ? (
         <Link className="btn btn-secondary" to={`/sales/${visit.saleId}`}>
           View receipt

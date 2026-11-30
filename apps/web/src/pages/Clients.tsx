@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -74,9 +75,11 @@ export function Clients() {
             </p>
             <ul className="visit-list">
               {shown.map((c) => (
-                <li key={c.id} className="card">
-                  <strong>{c.name}</strong>
-                  {(c.phone || c.email) && <p className="hint" style={{ margin: 0 }}>{[c.phone, c.email].filter(Boolean).join(" · ")}</p>}
+                <li key={c.id}>
+                  <Link className="card more-link" to={`/clients/${c.id}`}>
+                    <strong>{c.name}</strong>
+                    {(c.phone || c.email) && <span className="hint">{[c.phone, c.email].filter(Boolean).join(" · ")}</span>}
+                  </Link>
                 </li>
               ))}
             </ul>
