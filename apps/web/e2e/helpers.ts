@@ -22,9 +22,10 @@ let n = 0;
 
 /** A massage therapist signs up, sets up the practice and turns on two-step sign-in. */
 export async function massagePractice(page: Page, name = "Casey Therapist") {
+  const email = `e2e${Date.now()}${++n}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill(name);
-  await page.getByLabel("Email").fill(`e2e${Date.now()}${++n}@example.com`);
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("a long test password");
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByLabel("Business name").fill("Healing Hands Massage");
@@ -37,6 +38,7 @@ export async function massagePractice(page: Page, name = "Casey Therapist") {
   await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
   await page.getByRole("link", { name: "Go to your dashboard" }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
+  return { email, password: "a long test password" };
 }
 
 /** Books an appointment from the New appointment screen. */

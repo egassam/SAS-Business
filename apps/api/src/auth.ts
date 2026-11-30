@@ -101,8 +101,8 @@ export async function requireMembership(
 ): Promise<MembershipContext> {
   const auth = requireAuth(req);
   if (!/^[0-9a-f-]{36}$/i.test(businessId)) throw new HttpError(404, "not_found");
-  const { rows } = await db.query<{ role: string; healthcare: boolean }>(
-    `SELECT m.role, b.healthcare FROM memberships m JOIN businesses b ON b.id = m.business_id
+  const { rows } = await db.query<{ role: string; healthcare: boolean; require_mfa: boolean }>(
+    `SELECT m.role, b.healthcare, b.require_mfa FROM memberships m JOIN businesses b ON b.id = m.business_id
       WHERE m.business_id = $1 AND m.user_id = $2`,
     [businessId, auth.userId],
   );
@@ -110,7 +110,7 @@ export async function requireMembership(
   // Same answer for "no such business" and "not yours", so ids cannot be probed.
   if (!row || !isRole(row.role)) throw new HttpError(404, "not_found");
   if (permission && !can(row.role, permission)) throw new HttpError(403, "forbidden");
-  if (row.healthcare && !auth.mfaEnabled && !opts.allowWithoutMfa) {
+  if (row.healthcare && row.require_mfa && !auth.mfaEnabled && !opts.allowWithoutMfa) {
     throw new HttpError(403, "mfa_required", "This business handles health information. Turn on two-step sign-in first.");
   }
   return { ...auth, businessId, role: row.role, healthcare: row.healthcare };

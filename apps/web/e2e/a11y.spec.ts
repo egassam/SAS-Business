@@ -120,7 +120,7 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
 
   await page.getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Account and security/ }).click();
-  await expect(page.getByText("Two-step sign-in:")).toContainText("On");
+  await expect(page.getByText(/For your account:\s*On/)).toBeVisible();
   await expectAccessible(page, "account");
 
   // Branding: logo, name and a hard-to-read color that the app must make readable.

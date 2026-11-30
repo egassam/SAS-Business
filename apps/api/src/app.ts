@@ -209,6 +209,35 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     return { secret: totp.secret.base32, otpauthUrl: uri, qrSvg: await QRCode.toString(uri, { type: "svg", margin: 1 }) };
   });
 
+  /** Turns off two-step sign-in for your own account (needs your password). */
+  app.post("/api/auth/mfa/disable", async (req) => {
+    const auth = requireAuth(req);
+    const { password, stopRequiringFor } = z.object({ password: z.string().max(128), stopRequiringFor: z.uuid().optional() }).parse(req.body);
+    const u = (await db.query("SELECT password_hash, mfa_enabled FROM users WHERE id = $1", [auth.userId])).rows[0];
+    if (!u.mfa_enabled) return { ok: true };
+    if (!(await verifyPassword(u.password_hash, password))) {
+      await recordAudit(db, { action: "user.mfa_disable", outcome: "denied", actorUserId: auth.userId, ip: ip(req) });
+      throw new HttpError(400, "invalid_password", "That password is not right.");
+    }
+    // An owner can stop their business requiring it in the same step (only after the password checks out).
+    if (stopRequiringFor) {
+      const m = await requireMembership(db, req, stopRequiringFor, "business:manage", { allowWithoutMfa: true });
+      await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [m.businessId]);
+      await recordAudit(db, { action: "business.mfa_required_off", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
+    }
+    const required = await db.query(
+      `SELECT 1 FROM memberships m JOIN businesses b ON b.id = m.business_id
+        WHERE m.user_id = $1 AND b.healthcare AND b.require_mfa LIMIT 1`,
+      [auth.userId],
+    );
+    if (required.rowCount) {
+      throw new HttpError(409, "mfa_required_by_business", "Your business requires two-step sign-in. The owner can turn that off under More, Account and security.");
+    }
+    await db.query("UPDATE users SET mfa_enabled = false, mfa_secret_enc = NULL WHERE id = $1", [auth.userId]);
+    await recordAudit(db, { action: "user.mfa_disable", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return { ok: true };
+  });
+
   app.post("/api/auth/mfa/enable", async (req) => {
     const auth = requireAuth(req);
     const { code } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }).parse(req.body);
@@ -268,13 +297,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, modules, display_name, brand_color, logo_mime, logo_version, timezone FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
     return {
       id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
-      role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && !m.mfaEnabled,
+      role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && b.require_mfa && !m.mfaEnabled,
+      requireMfa: b.healthcare && b.require_mfa,
       timezone: b.timezone,
       branding: {
         displayName: b.display_name ?? b.name,
@@ -309,6 +339,15 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
         resourceType: r.resource_type, resourceId: r.resource_id, outcome: r.outcome,
       })),
     };
+  });
+
+  /** Owners choose whether two-step sign-in is required in a health-care business. */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/security", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
+    const { requireMfa } = z.object({ requireMfa: z.boolean() }).parse(req.body);
+    await db.query("UPDATE businesses SET require_mfa = $2 WHERE id = $1", [m.businessId, requireMfa]);
+    await recordAudit(db, { action: requireMfa ? "business.mfa_required_on" : "business.mfa_required_off", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
+    return { requireMfa };
   });
 
   // ---- Branding -----------------------------------------------------------

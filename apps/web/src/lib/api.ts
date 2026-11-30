@@ -69,6 +69,7 @@ export interface Branding {
 export interface BusinessDetail extends BusinessSummary {
   permissions: string[];
   mfaRequired: boolean;
+  requireMfa: boolean;
   timezone: string;
   branding: Branding;
 }

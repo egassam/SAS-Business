@@ -270,3 +270,65 @@ describe("branding", () => {
     expect(res.statusCode).toBe(403);
   });
 });
+
+describe("choosing whether two-step sign-in is required", () => {
+  it("the owner can stop requiring it, then turn it off for their own account with their password", async () => {
+    const { cookie, email, password } = await signUp(app);
+    const id = await createBusiness(cookie, "massage");
+    await enableMfa(cookie);
+    // Still required by the business: cannot be turned off yet.
+    const blocked = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie }, payload: { password } });
+    expect(blocked.json().error).toBe("mfa_required_by_business");
+    // Stop requiring it.
+    const setting = await app.inject({ method: "PUT", url: `/api/businesses/${id}/security`, headers: { ...H, cookie }, payload: { requireMfa: false } });
+    expect(setting.statusCode).toBe(200);
+    const wrong = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie }, payload: { password: "not my password" } });
+    expect(wrong.statusCode).toBe(400);
+    const off = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie }, payload: { password } });
+    expect(off.statusCode).toBe(200);
+    // Sign in with just the password, and use the business.
+    const login = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password } });
+    expect(login.statusCode).toBe(200);
+    const fresh = `sas_sid=${login.cookies.find((c) => c.name === "sas_sid")!.value}`;
+    const info = await app.inject({ method: "GET", url: `/api/businesses/${id}`, headers: { cookie: fresh } });
+    expect(info.json()).toMatchObject({ mfaRequired: false, requireMfa: false });
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${id}/audit`, headers: { cookie: fresh } })).json().events.map((e: { action: string }) => e.action)).toEqual(
+      expect.arrayContaining(["business.mfa_required_off"]),
+    );
+  });
+
+  it("turning the requirement back on blocks accounts without it", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "massage");
+    await app.inject({ method: "PUT", url: `/api/businesses/${id}/security`, headers: { ...H, cookie }, payload: { requireMfa: false } });
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${id}/audit`, headers: { cookie } })).statusCode).toBe(200);
+    await app.inject({ method: "PUT", url: `/api/businesses/${id}/security`, headers: { ...H, cookie }, payload: { requireMfa: true } });
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${id}/audit`, headers: { cookie } })).json().error).toBe("mfa_required");
+  });
+
+  it("only the owner can change the requirement", async () => {
+    const owner = await signUp(app);
+    const id = await createBusiness(owner.cookie, "salon");
+    const staff = await signUp(app);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } });
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1, $2, 'staff')", [id, me.json().user.id]);
+    const res = await app.inject({ method: "PUT", url: `/api/businesses/${id}/security`, headers: { ...H, cookie: staff.cookie }, payload: { requireMfa: false } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe("turning off two-step sign-in in one step as the owner", () => {
+  it("a wrong password changes nothing; the right one turns off both", async () => {
+    const { cookie, password } = await signUp(app);
+    const id = await createBusiness(cookie, "massage");
+    await enableMfa(cookie);
+    const wrong = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie }, payload: { password: "wrong password!", stopRequiringFor: id } });
+    expect(wrong.statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${id}`, headers: { cookie } })).json().requireMfa).toBe(true);
+    const ok = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie }, payload: { password, stopRequiringFor: id } });
+    expect(ok.statusCode).toBe(200);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+    expect(me.json().user.mfaEnabled).toBe(false);
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${id}`, headers: { cookie } })).json()).toMatchObject({ requireMfa: false, mfaRequired: false });
+  });
+});
