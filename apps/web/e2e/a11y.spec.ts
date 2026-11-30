@@ -105,7 +105,7 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await expectAccessible(page, "dashboard with coach reply");
   await snap(page, info, "3-dashboard");
 
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await expectAccessible(page, "more");
   await page.getByRole("link", { name: /Activity log/ }).click();
   await expect(page.getByRole("heading", { name: "Activity log" })).toBeVisible();
@@ -113,12 +113,12 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await expectAccessible(page, "activity log");
   await snap(page, info, "4-activity");
 
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Modules/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Modules" })).toBeVisible();
   await expectAccessible(page, "modules");
 
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Account and security/ }).click();
   await expect(page.getByText(/For your account:\s*On/)).toBeVisible();
   await expectAccessible(page, "account");
@@ -138,7 +138,7 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await expect(page.getByRole("banner")).toContainText("Sunrise Massage & Wellness");
   await expectAccessible(page, "branding with custom color");
   await snap(page, info, "5-branding");
-  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true }).click();
   await expectAccessible(page, "dashboard with custom branding");
   await snap(page, info, "6-branded-dashboard");
 });

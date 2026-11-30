@@ -7,13 +7,13 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
 
   // Price and package set-up.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Services/ }).click();
   await page.getByRole("button", { name: "Change price of 60-minute massage" }).click();
   await page.getByLabel("Price of 60-minute massage in dollars").fill("90");
   await page.getByRole("button", { name: "Save price" }).click();
   await expect(page.getByRole("status").filter({ hasText: "now costs $90.00" })).toBeVisible();
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Payments, packages and products/ }).click();
   await page.getByLabel("Package name").fill("10-pack");
   await page.getByLabel("Number of sessions").fill("10");
@@ -28,7 +28,7 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
   // Sell the 10-pack (a separate sale).
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   await page.getByRole("link", { name: "New sale" }).click();
   await page.getByLabel("Client (optional)").selectOption({ label: "Jamie Rivera" });
   await page.getByLabel("Sell a package").selectOption({ label: "10-pack: 10 sessions ($800.00)" });
@@ -54,7 +54,7 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expect(receipt).toContainText("Paid by Cash");
 
   // Sales: money in $815, packages sold $800, session used $80, owed $720.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   const summary = page.getByRole("region", { name: "End of day" });
   await expect(summary).toContainText("Total taken in$815.00");
   await expect(summary).toContainText("Packages sold (prepaid, not yet earned)$800.00");
@@ -63,7 +63,7 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expectAccessible(page, "sales with packages");
 
   // A client who bought a package before SAS Business.
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await page.getByLabel("Name").fill("Morgan Lee");
   await page.getByRole("button", { name: "Add client" }).click();
   await page.getByRole("link", { name: /Morgan Lee/ }).click();
@@ -87,14 +87,14 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expect(page.getByRole("list", { name: "Corrections to 10-pack" })).toContainText("4 → 5 sessions left, $320.00 → $375.00");
 
   // The report adds them up.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Packages report/ }).click();
   await expect(page.getByRole("region", { name: "Total" })).toContainText("Prepaid balance owed to clients$1,095.00");
   await expect(page.getByRole("row", { name: /Jamie Rivera.*9 of 10.*\$720\.00/ })).toBeVisible();
   await expectAccessible(page, "packages report");
 
   // Edit the package for sale: new price from now on.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Payments, packages and products/ }).click();
   await page.getByRole("button", { name: "Edit 10-pack" }).click();
   await expect(page.getByRole("heading", { name: "Edit 10-pack" })).toBeFocused();

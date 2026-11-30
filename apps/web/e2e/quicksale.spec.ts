@@ -10,7 +10,7 @@ test("quick sale: tap products and a package, charge, and pay", async ({ page },
   await massagePractice(page);
 
   // Things to sell.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Payments, packages and products/ }).click();
   for (const [name, price] of [["Massage oil", "15.99"], ["Hot stone add-on", "20"]] as const) {
     await page.getByLabel("Product name").fill(name);
@@ -23,14 +23,14 @@ test("quick sale: tap products and a package, charge, and pay", async ({ page },
   await page.getByLabel("Package price in dollars").fill("425");
   await page.getByRole("button", { name: "Add package" }).click();
   await expect(page.getByText(/5-pack · 5 sessions/)).toBeVisible();
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Clients" })).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("Jamie Rivera");
   await page.getByRole("button", { name: "Add client" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Jamie Rivera was added." })).toBeVisible();
 
   // Quick sale: two oils and the 5-pack.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   await page.getByRole("link", { name: "Quick sale" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Quick sale" })).toBeVisible();
   await page.getByRole("button", { name: /^Add Massage oil \$15\.99/ }).click();
@@ -56,7 +56,7 @@ test("quick sale: tap products and a package, charge, and pay", async ({ page },
   await expect(receipt).toContainText("For Jamie Rivera");
 
   // A gift certificate tile opens the gift details with the amount filled in.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   await page.getByRole("link", { name: "Quick sale" }).click();
   await page.getByRole("button", { name: "Sell a Gift certificate $75.00" }).click();
   await expect(page.getByLabel("Amount in dollars")).toHaveValue("75");

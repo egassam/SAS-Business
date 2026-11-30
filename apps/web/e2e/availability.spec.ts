@@ -12,7 +12,7 @@ test("working hours refuse a Saturday booking unless booked anyway; time off lis
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
   // Set Monday to Friday, 9 to 5.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Working hours and time off/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Working hours and time off" })).toBeVisible();
   for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) await page.getByRole("checkbox", { name: day }).check();
@@ -30,7 +30,7 @@ test("working hours refuse a Saturday booking unless booked anyway; time off lis
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
   // Time off over two Tuesdays lists the weekly client's visits; nothing is cancelled.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Working hours and time off/ }).click();
   await page.getByLabel("First day off").fill(plusDays(TUE, 13));
   await page.getByLabel("Last day off").fill(plusDays(TUE, 22));

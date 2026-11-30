@@ -4,7 +4,7 @@ import { expectAccessible, massagePractice } from "./helpers";
 test("the owner turns off two-step sign-in and then signs in with just a password", async ({ page }) => {
   test.setTimeout(90_000);
   const { email, password } = await massagePractice(page);
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Account and security/ }).click();
   await expect(page.getByText(/For your account:\s*On/)).toBeVisible();
   await page.getByRole("button", { name: "Turn off two-step sign-in" }).click();

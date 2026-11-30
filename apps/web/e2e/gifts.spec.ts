@@ -21,7 +21,7 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   const avery = `avery.${info.project.name}.${Date.now()}@example.com`;
 
   // Email set up against the local test mail server.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Email and reminders/ }).click();
   await page.getByRole("radio", { name: /Other/ }).check();
   await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
@@ -34,7 +34,7 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
 
   // Sell a $100 gift certificate, emailed on a chosen morning.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   await page.getByRole("link", { name: "New sale" }).click();
   await page.getByRole("button", { name: "Sell a gift certificate" }).click();
   await page.getByRole("button", { name: "$100" }).click();
@@ -86,13 +86,13 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   await expect(page.getByRole("article")).toContainText(`Paid by gift certificate …${code.slice(-4)}`);
 
   // Totals: $100 sold and owed, $90 used (earned), $10 still owed.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   const summary = page.getByRole("region", { name: "End of day" });
   await expect(summary).toContainText("Total taken in$100.00");
   await expect(summary).toContainText("Gift certificates sold (not yet earned)$100.00");
   await expect(summary).toContainText("Gift certificates used (earned)$90.00");
   await expect(summary).toContainText("Owed on gift certificates now$10.00");
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Gift certificates/ }).click();
   await expect(page.getByRole("link", { name: /Avery Stone · \$10\.00 left of \$100\.00/ })).toBeVisible();
   await expectAccessible(page, "gift certificate list");

@@ -38,8 +38,32 @@ test("schedule: client page, call/text/email, no-shows, late cancellations and h
   await bookAppointment(page, { client: "Jamie Rivera", date: PAST, time: "10:00", weekly: true, service: "60-minute massage" });
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
+  // Quick links: every other part of the app is one tap from the schedule.
+  const quick = page.getByRole("navigation", { name: "Quick links" });
+  await expect(quick).toBeVisible();
+  for (const name of ["Quick sale", "New sale", "Sales", "Clients", "Accounting", "Add expense", "Gift certificates", "Packages", "Hours and time off", "Online booking", "Email reminders", "Everything else"]) {
+    await expect(quick.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  await expectAccessible(page, "schedule with quick links");
+  await noHorizontalScroll(page);
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${test.info().project.name}-quick-links.png`, fullPage: true });
+  await quick.getByRole("link", { name: "Accounting", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Accounting" })).toBeVisible();
+  await page.goBack();
+  await quick.getByRole("link", { name: "Quick sale", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Quick sale" })).toBeVisible();
+  await page.goBack();
+  // Hiding them is remembered on this device.
+  await page.getByText("Quick links", { exact: true }).click();
+  await expect(quick).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Jamie Rivera/ })).toBeVisible(); // loaded
+  await expect(page.getByRole("navigation", { name: "Quick links" })).toBeHidden();
+  await page.getByText("Quick links", { exact: true }).click();
+  await expect(quick).toBeVisible();
+
   // Hours and time off are one tap from the schedule.
-  await page.getByRole("link", { name: "Hours and time off" }).click();
+  await quick.getByRole("link", { name: "Hours and time off" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Working hours and time off" })).toBeVisible();
 
   // The visit shows the client's page link and call, text and email buttons.

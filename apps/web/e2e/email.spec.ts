@@ -16,7 +16,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   const clientEmail = `jamie.${info.project.name}.${Date.now()}@example.com`;
 
   // A client with an email, booked tomorrow.
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await page.getByLabel("Name").fill("Jamie Rivera");
   await page.getByLabel("Email (optional)").fill(clientEmail);
   await page.getByRole("button", { name: "Add client" }).click();
@@ -26,7 +26,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
   // Email setup with the "Other" choice pointing at the local test mail server.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Email and reminders/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Email and reminders" })).toBeVisible();
   await expect(page.getByText(/App passwords/)).toBeVisible(); // Gmail steps shown first

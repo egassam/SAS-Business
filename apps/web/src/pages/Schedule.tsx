@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
@@ -183,6 +184,7 @@ export function Schedule() {
   return (
     <div className="stack schedule">
       <PageTitle>Schedule</PageTitle>
+      <QuickLinks permissions={business.permissions} />
 
       <div className="cal-toolbar">
         <div className="cal-nav" role="group" aria-label="Choose dates">
@@ -219,9 +221,6 @@ export function Schedule() {
             New appointment
           </Link>
         )}
-        <Link className="btn btn-secondary" to="/availability">
-          Hours and time off
-        </Link>
       </div>
 
       {notice && <Alert kind="success">{notice}</Alert>}

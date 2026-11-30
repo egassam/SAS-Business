@@ -48,7 +48,7 @@ function googleExportZip(from: string): Buffer {
 test("imports QuickBooks clients and a Google Calendar export, refusing a double-booking", async ({ page }) => {
   test.setTimeout(120_000);
   await massagePractice(page);
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Import/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Import" })).toBeVisible();
   await expectAccessible(page, "import (empty)");
@@ -92,7 +92,7 @@ test("imports QuickBooks clients and a Google Calendar export, refusing a double
 test("reads every kind of QuickBooks .xls file: web page, Excel 2003 XML and genuine old Excel", async ({ page }) => {
   test.setTimeout(90_000);
   await massagePractice(page);
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Import/ }).click();
   const input = page.getByLabel("Customer list file (CSV or Excel)");
 

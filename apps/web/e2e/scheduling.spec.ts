@@ -136,11 +136,11 @@ test("books an every-2-weeks appointment that repeats forever and blocks double-
   await expect(page.getByRole("button", { name: /2:00 PM – 3:00 PM\s*Jamie Rivera/ })).toBeVisible();
 
   // Clients and More screens.
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await expect(page.getByText("Jamie Rivera")).toBeVisible();
   await expect(page.getByText("Morgan Lee")).toBeVisible();
   await expectAccessible(page, "clients");
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Services/ }).click();
   await expect(page.getByText("90-minute massage", { exact: true })).toBeVisible();
   await expectAccessible(page, "services");

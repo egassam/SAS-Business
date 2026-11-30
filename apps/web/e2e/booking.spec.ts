@@ -10,14 +10,14 @@ test("a client books online without signing in, and it lands on the schedule", a
   await massagePractice(page);
 
   // Working hours every day, 9 to 5.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Working hours and time off/ }).click();
   for (const d of ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]) await page.getByRole("checkbox", { name: d }).check();
   await page.getByRole("button", { name: "Save working hours" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Working hours saved." })).toBeVisible();
 
   // Turn on online booking.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Online booking/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Online booking" })).toBeVisible();
   const slug = `healing-${info.project.name}-${Date.now() % 1_000_000}`;

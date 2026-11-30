@@ -11,7 +11,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
 
   // Price the 60-minute massage.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Services/ }).click();
   await page.getByRole("button", { name: "Change price of 60-minute massage" }).click();
   await page.getByLabel("Price of 60-minute massage in dollars").fill("90");
@@ -19,7 +19,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   await expect(page.getByRole("status").filter({ hasText: "now costs $90.00" })).toBeVisible();
 
   // Venmo, sales tax, and a product.
-  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Payments, packages and products/ }).click();
   await page.getByLabel("Venmo username (optional)").fill("@Healing-Hands");
   await page.getByLabel("Sales tax rate in percent").fill("8.25");
@@ -76,7 +76,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   await expect(receipt).toContainText("Refunded by Cash");
 
   // End of day: cash 50 - 10 = 40, Venmo 75.31, net 115.31.
-  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
   const summary = page.getByRole("region", { name: "End of day" });
   await expect(summary).toContainText("Cash$40.00");
   await expect(summary).toContainText("Venmo$75.31");
