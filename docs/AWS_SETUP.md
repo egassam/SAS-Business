@@ -1,0 +1,325 @@
+# AWS setup plan (lean start)
+
+Step-by-step plan to put SAS Business online on AWS for the owner's practice and the first customers,
+at about **$40–50 a month**. Nothing here is created until the owner approves it (CLAUDE.md).
+Prices are estimates from AWS list prices (US East); check them in the AWS Pricing Calculator.
+
+**What it builds:** one small server running the same Docker image as the local install, with Caddy
+for HTTPS, a private encrypted PostgreSQL database, encrypted secrets and keys, an S3 bucket for
+activity log archives (locked for 6 years), backups, logs, alarms and a budget alert.
+
+**Covered by the BAA:** every service used here that touches health information (EC2, EBS, RDS, S3,
+KMS, Secrets Manager, CloudWatch, Systems Manager) is on AWS's HIPAA eligible list. Check the list again
+on the day you build, since it changes: https://aws.amazon.com/compliance/hipaa-eligible-services-reference/
+
+**Time:** about one day for someone comfortable with the AWS console, plus waiting for DNS.
+
+---
+
+## 0. Decide first
+
+| Decision | Recommendation |
+| --- | --- |
+| Region | The one closest to most customers, e.g. `us-east-1` (N. Virginia) or `us-east-2` (Ohio). Use one region for everything. |
+| Web address | A domain you own, e.g. `app.yourbusiness.com` (Route 53 can register one, about $12–15 a year). |
+| Who gets AWS access | The owner, plus anyone who maintains it. Everyone signs in as a named person with two-step sign-in. |
+| Data to start with | **Fresh** (new key, empty database) or **move the practice's data from the laptop** (step 14; keeps the laptop's `DATA_KEY`). |
+| Archive age | Keep 12 months of activity log in the database, archive older months (`AUDIT_ARCHIVE_AFTER_MONTHS=12`). |
+
+Names used below (change the `sas-` prefix if you like): VPC `sas-vpc`, key `alias/sas-business`,
+database `sas-db`, buckets `sas-<account-id>-archive`, `sas-<account-id>-backups`, `sas-<account-id>-trail`.
+
+---
+
+## 1. Lock down the AWS account
+
+1. **Root user**: turn on MFA; create no access keys for it; use it only for billing and account settings.
+2. **IAM Identity Center** → enable → create a user for each person (for example the owner) with MFA required,
+   in a group with the `AdministratorAccess` permission set. Do the rest of this plan signed in as that user.
+3. **BAA**: confirm it shows as accepted in **AWS Artifact → Agreements** (accepted 2026-11-29).
+4. **Billing → Budgets**: a monthly cost budget of **$60** with email alerts at 80% and 100% (free).
+5. **Billing → Cost Anomaly Detection**: turn on with an email alert (free).
+6. **Billing preferences**: turn on free-tier usage alerts.
+
+## 2. Keys and secrets
+
+1. **KMS → Customer managed keys → Create**: symmetric, alias `alias/sas-business`, **automatic yearly
+   rotation on**. Key administrators: your Identity Center admin role. (about $1/month)
+2. **Secrets Manager → Store a new secret** (other type of secret, plaintext), encrypted with `alias/sas-business`:
+   - `sas/data-key`: the 32-byte base64 `DATA_KEY`.
+     - **Fresh start:** generate one on your computer: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
+     - **Moving the laptop's data:** copy `DATA_KEY` exactly from the laptop's `.env` (without it, the
+       moved client data, notes and archives cannot be read).
+   - `sas/db-password`: a long random password (Secrets Manager can generate one; avoid `@ : / ?` characters).
+   (about $0.80/month for two)
+3. Keep an offline copy of `DATA_KEY` too (for example in a password manager). Losing it means losing the data.
+
+## 3. Network
+
+1. **VPC → Create VPC → "VPC and more"**: name `sas`, 2 Availability Zones, **2 public and 2 private subnets,
+   NAT gateways: None**, VPC endpoints: **S3 gateway** (free). DNS hostnames and resolution on.
+2. **Security groups**:
+   - `sas-web`: inbound **TCP 443 and 80 from anywhere** (80 only for the HTTPS certificate and redirect). No SSH.
+   - `sas-db`: inbound **TCP 5432 from `sas-web` only**.
+3. No NAT gateway is needed: the server sits in a public subnet behind `sas-web`; the database sits in the
+   private subnets with no internet access.
+
+## 4. Database (RDS PostgreSQL)
+
+1. **RDS → Subnet groups → Create** `sas-db-subnets` with the two **private** subnets.
+2. **Parameter groups → Create** `sas-pg16` (family postgres16) and set **`rds.force_ssl = 1`** (connections must be encrypted).
+3. **Create database**: Standard create, **PostgreSQL 16**, template Production (then change the items below):
+   - Instance `db.t4g.micro`, **Single-AZ** (Multi-AZ later, step 17), storage **20 GB gp3**, storage autoscaling up to 100 GB.
+   - DB identifier `sas-db`, master user `sas`, password: the one in `sas/db-password`
+     (or let RDS manage it in Secrets Manager and use that secret instead).
+   - VPC `sas`, subnet group `sas-db-subnets`, **public access: No**, security group `sas-db`.
+   - Initial database name `sas_business`, parameter group `sas-pg16`.
+   - **Encryption on with `alias/sas-business`**; backups **14 days**; **deletion protection on**;
+     auto minor version upgrades on; maintenance and backup windows at night; Performance Insights free tier (7 days).
+   (about $15–18/month)
+4. Note the endpoint, e.g. `sas-db.xxxxxx.us-east-1.rds.amazonaws.com`.
+
+## 5. S3 buckets
+
+All three: **Block all public access on**, default encryption **SSE-KMS with `alias/sas-business`**, bucket key on,
+ACLs disabled.
+
+1. `sas-<account-id>-archive` (activity log archives):
+   - **Object Lock on** at creation (this also turns on versioning), default retention **Compliance mode, 6 years**.
+     Compliance mode means nobody, including the owner, can delete an archive before 6 years. That is the point.
+   - Lifecycle rule: move objects to **Glacier Deep Archive after 30 days** (about $1 per TB per month).
+2. `sas-<account-id>-backups` (extra database backups, step 11): versioning on; lifecycle: Glacier Flexible
+   Retrieval after 30 days, delete after 400 days (RDS keeps its own 14-day backups).
+3. `sas-<account-id>-trail` (CloudTrail logs): lifecycle to Glacier Deep Archive after 90 days, keep 6 years.
+
+## 6. Account activity record (CloudTrail)
+
+**CloudTrail → Create trail** `sas-trail`: all regions, management events (read and write), log file validation on,
+bucket `sas-<account-id>-trail`, encrypted with `alias/sas-business`. (First trail is free; S3 storage is pennies.)
+
+## 7. Server permissions (IAM role)
+
+Create role `sas-server` for EC2 with:
+- AWS managed `AmazonSSMManagedInstanceCore` (sign in to the server through Session Manager; no SSH keys or open SSH port).
+- AWS managed `CloudWatchAgentServerPolicy` (send logs).
+- An inline policy (replace the account id, region and names):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+      "Resource": ["arn:aws:secretsmanager:REGION:ACCOUNT:secret:sas/data-key-*", "arn:aws:secretsmanager:REGION:ACCOUNT:secret:sas/db-password-*"] },
+    { "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "arn:aws:kms:REGION:ACCOUNT:key/KEY-ID" },
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": ["arn:aws:s3:::sas-ACCOUNT-archive/activity-log/*", "arn:aws:s3:::sas-ACCOUNT-backups/*"] }
+  ]
+}
+```
+
+No delete permissions anywhere. For KMS, use the key's full ARN (KMS → the key → ARN); permissions do not accept the alias.
+
+## 8. The server (EC2)
+
+**EC2 → Launch instance** `sas-app`:
+- **Amazon Linux 2023, 64-bit (Arm)**, instance type **`t4g.small`** (2 vCPU, 2 GB).
+- Key pair: **none** (Session Manager instead). Subnet: a **public** subnet of `sas`, auto-assign public IP on,
+  security group `sas-web`, IAM instance profile `sas-server`.
+- Storage: **20 GB gp3, encrypted with `alias/sas-business`**.
+- Advanced: **metadata version V2 only** (IMDSv2) with **metadata response hop limit 2** (the app runs in Docker and
+  needs one extra hop to get the server's AWS permissions for S3; with 1 it cannot); termination protection on.
+- Then **Elastic IPs → Allocate → Associate** with `sas-app` (fixed address; about $3.60/month).
+(about $12 + $2 disk per month)
+
+Connect: **EC2 → sas-app → Connect → Session Manager**, then:
+
+```bash
+sudo dnf install -y docker git jq amazon-cloudwatch-agent
+sudo systemctl enable --now docker
+sudo mkdir -p /usr/local/lib/docker/cli-plugins
+sudo curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+  https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-aarch64
+sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+sudo git clone --branch foundation https://github.com/egassam/SAS-Business.git /opt/sas
+```
+
+(Check the Docker Compose release you download is a current one.)
+
+## 9. Web address and HTTPS
+
+1. **Route 53**: register the domain or create a hosted zone for it; add an **A record** `app.yourbusiness.com` →
+   the Elastic IP. (about $0.50/month per zone)
+2. On the server, create `/opt/sas-config/Caddyfile` (Caddy gets and renews a free HTTPS certificate):
+
+```
+app.yourbusiness.com {
+  encode zstd gzip
+  reverse_proxy app:3001
+}
+```
+
+3. Create `/opt/sas-config/docker-compose.aws.yml` (the app is only reachable through Caddy, never directly,
+   because the app trusts Caddy's forwarded client address for rate limits):
+
+```yaml
+name: sas-business
+services:
+  app:
+    build: /opt/sas
+    image: sas-business:aws
+    restart: unless-stopped
+    env_file: /run/sas/app.env
+    volumes:
+      - /opt/sas-config/rds-ca.pem:/etc/rds-ca.pem:ro
+    logging: { driver: awslogs, options: { awslogs-region: us-east-1, awslogs-group: /sas/app, awslogs-create-group: "true" } }
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - /opt/sas-config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    logging: { driver: awslogs, options: { awslogs-region: us-east-1, awslogs-group: /sas/caddy, awslogs-create-group: "true" } }
+volumes:
+  caddy-data:
+```
+
+4. Download the RDS certificate bundle so the database connection is verified:
+   `sudo curl -fsSL -o /opt/sas-config/rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`
+
+## 10. App settings and start-up
+
+Create `/opt/sas-config/start.sh`. It reads the secrets into a file that lives only in memory (`/run`), then starts:
+
+```bash
+#!/bin/bash
+set -euo pipefail
+REGION=us-east-1
+DB_HOST=sas-db.xxxxxx.us-east-1.rds.amazonaws.com
+ARCHIVE_BUCKET=sas-ACCOUNT-archive
+secret() { aws secretsmanager get-secret-value --region "$REGION" --secret-id "$1" --query SecretString --output text; }
+DB_PASSWORD=$(secret sas/db-password)   # if RDS manages the password, add: | jq -r .password
+install -d -m 700 /run/sas
+umask 077
+cat > /run/sas/app.env <<EOF
+NODE_ENV=production
+DATABASE_URL=postgres://sas:${DB_PASSWORD}@${DB_HOST}:5432/sas_business?sslmode=verify-full&sslrootcert=/etc/rds-ca.pem
+DATA_KEY=$(secret sas/data-key)
+AWS_REGION=${REGION}
+AI_PROVIDER=mock
+RUN_JOBS=true
+DB_POOL_MAX=10
+AUDIT_ARCHIVE_AFTER_MONTHS=12
+AUDIT_ARCHIVE_S3_BUCKET=${ARCHIVE_BUCKET}
+AUDIT_ARCHIVE_S3_PREFIX=activity-log
+AUDIT_ARCHIVE_KMS_KEY_ID=alias/sas-business
+EOF
+docker compose -f /opt/sas-config/docker-compose.aws.yml up -d --build
+```
+
+Then `sudo chmod 700 /opt/sas-config/start.sh` and a boot service `/etc/systemd/system/sas.service`:
+
+```ini
+[Unit]
+Description=SAS Business
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/sas-config/start.sh
+[Install]
+WantedBy=multi-user.target
+```
+
+`sudo systemctl daemon-reload && sudo systemctl enable --now sas`. The first start builds the image (a few minutes)
+and creates the database tables. Open `https://app.yourbusiness.com`: it should show the sign-in page with a padlock.
+
+Notes:
+- `COOKIE_SECURE` is not set: production turns secure cookies on by itself.
+- `AI_PROVIDER=mock` keeps the coach on built-in guidance. Bedrock comes later (step 17), after enabling the model in the console.
+- Email reminders use each business's own mailbox, sent over ports 587/465, which AWS allows. (AWS blocks port 25 by default; it isn't needed.)
+
+## 11. Backups
+
+1. **RDS automated backups** (14 days, point-in-time restore) are on from step 4.
+2. **AWS Backup → Create backup plan** `sas-monthly`: monthly snapshot of `sas-db`, keep 12 months, in a vault
+   encrypted with `alias/sas-business`. (Storage about $0.095 per GB-month.)
+3. **Test a restore before going live**, and then every 3 months: RDS → Snapshots → Restore to a new instance `sas-db-restore-test`
+   (private, `sas-db` security group) → point a second copy of the app at it, sign in, open a client and a SOAP note,
+   then delete the test instance. Write the date in `docs/ROADMAP.md`.
+
+## 12. Logs, alarms and health
+
+1. **CloudWatch → Log groups** `/sas/app` and `/sas/caddy` (created by Docker): retention **90 days**.
+   (Activity log archives cover the 6-year record. App logs carry no health information by design.)
+2. **SNS topic** `sas-alerts` with the owner's email (confirm the email).
+3. **Alarms** to `sas-alerts`:
+   - EC2 `StatusCheckFailed` ≥ 1 for 2 minutes (also add the EC2 **recover** action).
+   - EC2 `CPUUtilization` > 80% for 15 minutes.
+   - RDS `FreeStorageSpace` < 3 GB; RDS `CPUUtilization` > 80% for 15 minutes; RDS `DatabaseConnections` > 60.
+   - **Route 53 health check** on `https://app.yourbusiness.com/api/health` (every 30 s) with an alarm. (about $0.50–1/month)
+4. Server disk: install the CloudWatch agent's disk metric, or check `df -h` monthly.
+
+## 13. Security checks before real data
+
+- [ ] Security groups: only 80/443 open to the world on `sas-web`; 5432 only from `sas-web`; no 22.
+- [ ] RDS not public; `rds.force_ssl = 1`; encrypted; deletion protection on.
+- [ ] EBS, RDS, S3, Secrets Manager all use `alias/sas-business`; key rotation on.
+- [ ] Archive bucket: Object Lock compliance 6 years; public access blocked.
+- [ ] HTTPS works and `http://` redirects to `https://`; a scan at ssllabs.com rates A.
+- [ ] Two-step sign-in **required again** for the business (owner turned it off for local testing; roadmap 2026-11-30).
+- [ ] `docs/HIPAA.md` go-live checklist done (risk analysis, policies, workforce training, incident plan).
+- [ ] Budget alert and alarm emails received (send a test from SNS).
+
+## 14. Moving the practice's data from the laptop (if chosen in step 0)
+
+1. On the laptop: double-click **Back up (Windows).bat**. That makes `backups\sas-business-<date>.dump`.
+2. Upload it to `sas-<account-id>-backups` (S3 console upload; it stays encrypted in S3).
+3. Make sure `sas/data-key` holds the **laptop's** `DATA_KEY` (step 2).
+4. On the server, before the first start (or after `docker compose ... stop app`), restore it into RDS with a
+   one-time container (replace the names; the password comes from the secret):
+   ```bash
+   aws s3 cp s3://sas-ACCOUNT-backups/sas-business-DATE.dump /tmp/restore.dump
+   docker run --rm -v /tmp/restore.dump:/restore.dump:ro -v /opt/sas-config/rds-ca.pem:/ca.pem:ro postgres:16 \
+     pg_restore --no-owner --exit-on-error \
+     -d "postgres://sas:PASSWORD@DB_HOST:5432/sas_business?sslmode=verify-full&sslrootcert=/ca.pem" /restore.dump
+   rm /tmp/restore.dump
+   ```
+5. Start the app (`sudo systemctl restart sas`); sign in, check clients, appointments, notes, sales and the Activity screen.
+6. Stop using the laptop copy for real work from then on (or keep it only as a read-only reference).
+
+## 15. Updating to a new version
+
+On the server (Session Manager):
+1. **RDS → sas-db → Actions → Take snapshot** (`sas-db-before-update-<date>`).
+2. `cd /opt/sas && sudo git pull` (branch `foundation`).
+3. `sudo /opt/sas-config/start.sh` (rebuilds; new database changes apply automatically at start).
+4. Open the site, sign in, check the Activity screen. If something is wrong: `git checkout` the previous commit and
+   run `start.sh` again; if the database was changed, restore the snapshot.
+
+## 16. Monthly cost (lean start)
+
+| Item | About per month |
+| --- | --- |
+| EC2 `t4g.small` + 20 GB disk + Elastic IP | $18 |
+| RDS `db.t4g.micro` + 20 GB + backups | $15–18 |
+| KMS key, two secrets | $2 |
+| S3 (archives, backups, trail) | $1–2 |
+| CloudWatch logs, alarms, health check | $3–6 |
+| Route 53 zone (+ domain ~$1/month spread over the year) | $1–2 |
+| **Total** | **about $40–50** |
+
+After the first months, a 1-year Savings Plan (EC2) and reserved instance (RDS) cut the server and database lines by about 30–40%.
+
+## 17. Growing later (each step on its own, when needed)
+
+| When | Change | About + per month |
+| --- | --- | --- |
+| Customers depend on it daily | RDS **Multi-AZ** (modify `sas-db`, a few minutes of downtime) | +$15 |
+| Need no downtime on updates or a server failure | **ALB** + 2 servers or **ECS Fargate** tasks across 2 zones; app copies `RUN_JOBS=false` + one worker (`src/worker.ts`); `RUN_MIGRATIONS` once per release; certificate from ACM instead of Caddy | +$30–60 |
+| Many app copies | **RDS Proxy** (`DATABASE_URL` → proxy, `DIRECT_DATABASE_URL` → database for migrations) | +$20–45 |
+| AI coach | **Bedrock**: enable the Claude model in the console, `AI_PROVIDER=bedrock`, `BEDROCK_MODEL_ID`, allow `bedrock:InvokeModel` in `sas-server` | pay per use |
+| Hundreds to thousands of businesses | Bigger RDS (or Aurora PostgreSQL), read copy for reports, CloudFront, SES for email | see the 10k-business estimate in the session log |
+
+See `docs/ARCHITECTURE.md` → "Running many copies (scaling)" for the app settings each step uses.
