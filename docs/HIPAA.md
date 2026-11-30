@@ -63,3 +63,11 @@ logoff, audit log) are the same. Differences: plain http on the computer and
 private Wi-Fi (no TLS), the computer's own security (disk encryption, screen lock),
 and backups kept by the owner. Whether HIPAA applies depends on whether the
 practice is a covered entity; that is the owner's determination.
+
+## Email reminders
+
+Reminders are sent from the business's own mailbox (SMTP) and say only the business name, the date
+and time, and a phone number: never the service, notes or anything about health. The client's name
+and email still pass through the email provider, so for a covered entity the provider should sign a
+BAA (for example Google Workspace, not a free Gmail account). The SMTP password is stored encrypted
+and never returned by the API; send errors are redacted before they are logged.

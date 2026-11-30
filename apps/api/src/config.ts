@@ -12,6 +12,8 @@ const schema = z.object({
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
   /** Folder with the built web app. When set, the API also serves the app (local install). */
   WEB_DIST: z.string().optional(),
+  /** How often to look for reminders to send, in seconds (0 turns the background sender off). */
+  REMINDER_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(300),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),

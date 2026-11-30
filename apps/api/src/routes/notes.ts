@@ -149,7 +149,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     const clientId = z.uuid().safeParse(req.params.clientId);
     if (!clientId.success) throw new HttpError(404, "not_found");
-    const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
+    const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (
       await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
@@ -161,6 +161,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       name: dec(c.name_enc),
       phone: dec(c.phone_enc),
       email: dec(c.email_enc),
+      emailReminders: c.email_reminders,
       notes: notes.map((n) => {
         const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
         return {

@@ -7,6 +7,7 @@ import { Availability } from "./pages/Availability";
 import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
+import { EmailSettings } from "./pages/EmailSettings";
 import { ClientDetail } from "./pages/ClientDetail";
 import { Clients } from "./pages/Clients";
 import { Import } from "./pages/Import";
@@ -72,6 +73,7 @@ export function App() {
         <Route path="/sales" element={<Sales />} />
         <Route path="/sales/:saleId" element={<Receipt />} />
         <Route path="/payments" element={<PaymentSettings />} />
+        <Route path="/email" element={<EmailSettings />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

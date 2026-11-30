@@ -51,6 +51,14 @@ In SAS Business, open **More → Import**. Do clients first, so calendar events 
 The files are read in your browser on your computer. Delete the downloaded files when you are done,
 since they contain your clients' information.
 
+## Appointment reminders by email
+
+In SAS Business, open **More → Email and reminders**, choose your email (Gmail, Yahoo, iCloud,
+Outlook or other) and follow the steps on the screen. Gmail, Yahoo and iCloud need an "app
+password", which the screen explains how to make. Send yourself a test email, then turn reminders
+on and choose when they go out (for example 1 day before). Reminders are only sent while the
+computer is on and Docker Desktop is running.
+
 ## Use it on your phone
 
 Your phone must be on the same private Wi-Fi as the computer (never public Wi-Fi).

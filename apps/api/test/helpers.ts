@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
+import { FieldCrypto } from "../src/crypto.js";
 import { createDb, migrate, type Db } from "../src/db.js";
 import type { AiProvider, CoachRequest } from "../src/ai/provider.js";
 
@@ -14,18 +15,19 @@ export class RecordingAi implements AiProvider {
   }
 }
 
-export async function setupApp(): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi }> {
+export async function setupApp(): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi; crypto: FieldCrypto }> {
   const config = loadConfig({
     NODE_ENV: "test",
     DATABASE_URL: process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/sas_business_test",
     DATA_KEY: randomBytes(32).toString("base64"),
     AUTH_RATE_LIMIT_PER_MINUTE: "1000",
+    REMINDER_INTERVAL_SECONDS: "0",
   } as NodeJS.ProcessEnv);
   const db = createDb(config.DATABASE_URL);
   await migrate(db);
   const ai = new RecordingAi();
   const app = await buildApp({ config, db, ai });
-  return { app, db, ai };
+  return { app, db, ai, crypto: new FieldCrypto(config.DATA_KEY) };
 }
 
 export const H = { "x-sas-request": "1" };

@@ -9,3 +9,4 @@ test-results/
 *.log
 .DS_Store
 backups/
+apps/web/e2e/.mail/

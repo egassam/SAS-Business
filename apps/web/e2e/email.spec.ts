@@ -1,0 +1,65 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { bookAppointment, expectAccessible, massagePractice, plusDays } from "./helpers";
+
+const mailDir = fileURLToPath(new URL("./.mail", import.meta.url));
+const mailTo = (address: string) =>
+  readdirSync(mailDir)
+    .map((f) => readFileSync(`${mailDir}/${f}`, "utf8"))
+    .filter((m) => m.startsWith(`X-Test-To: ${address}`));
+
+test("sets up email, sends a test, and a reminder goes out on its own", async ({ page }, info) => {
+  test.skip(!!process.env.E2E_BASE_URL, "needs the test mail server");
+  test.setTimeout(120_000);
+  const { email } = await massagePractice(page);
+  const clientEmail = `jamie.${info.project.name}.${Date.now()}@example.com`;
+
+  // A client with an email, booked tomorrow.
+  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByLabel("Name").fill("Jamie Rivera");
+  await page.getByLabel("Email (optional)").fill(clientEmail);
+  await page.getByRole("button", { name: "Add client" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Jamie Rivera was added." })).toBeVisible();
+  const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+  await bookAppointment(page, { client: "Jamie Rivera", date: plusDays(today, 1), time: "10:00" });
+  await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
+
+  // Email setup with the "Other" choice pointing at the local test mail server.
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Email and reminders/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Email and reminders" })).toBeVisible();
+  await expect(page.getByText(/App passwords/)).toBeVisible(); // Gmail steps shown first
+  await expectAccessible(page, "email setup");
+  await page.getByRole("radio", { name: /Other/ }).check();
+  await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
+  await page.getByLabel("Email password").fill("test-password");
+  await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");
+  await page.getByRole("textbox", { name: "Port" }).fill("2526");
+  await page.getByRole("checkbox", { name: /Use SSL/ }).uncheck();
+  await page.getByLabel("Name clients see").fill("Healing Hands Massage");
+  await page.getByLabel("Phone number for changes (optional)").fill("(555) 010-0000");
+  await page.getByRole("button", { name: "Save email account" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+
+  await page.getByLabel("Send the test to").fill(email);
+  await page.getByRole("button", { name: "Send test email" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Test email sent to ${email}` })).toBeVisible();
+  expect(mailTo(email)).toHaveLength(1);
+
+  // Turn reminders on, 3 days before: tomorrow's visit is due, so it is sent within seconds.
+  await page.getByRole("checkbox", { name: /Send reminder emails/ }).check();
+  await page.getByLabel("When to send").selectOption("72");
+  await page.getByRole("button", { name: "Save reminder settings" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+  await expect.poll(() => mailTo(clientEmail).length, { timeout: 30_000 }).toBe(1);
+  const reminder = mailTo(clientEmail)[0]!;
+  expect(reminder).toContain("Hi Jamie");
+  expect(reminder).toContain("10:00 AM");
+  expect(reminder).toContain("(555) 010-0000");
+  expect(reminder).not.toMatch(/massage service|SOAP|60-minute/i);
+
+  await page.reload();
+  await expect(page.getByText(/Reminder to Jamie Rivera/)).toBeVisible();
+  await expectAccessible(page, "email log");
+});

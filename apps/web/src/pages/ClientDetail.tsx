@@ -35,6 +35,23 @@ export function ClientDetail() {
   return (
     <div className="stack">
       <PageTitle sub={[client.phone, client.email].filter(Boolean).join(" · ") || undefined}>{client.name}</PageTitle>
+      {client.email && business.permissions.includes("phi:write") && (
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={client.emailReminders}
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              await api(`/api/businesses/${business.id}/clients/${client.id}/reminders`, { method: "PUT", body: { enabled } });
+              setClient({ ...client, emailReminders: enabled });
+            }}
+          />
+          <span>
+            <strong>Email appointment reminders</strong>
+            <span className="hint">Sent to {client.email} when reminders are turned on.</span>
+          </span>
+        </label>
+      )}
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>
         {canWrite && (

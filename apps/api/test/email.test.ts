@@ -1,0 +1,148 @@
+import type { AddressInfo } from "node:net";
+import { SMTPServer } from "smtp-server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { FieldCrypto } from "../src/crypto.js";
+import type { Db } from "../src/db.js";
+import { appointmentEmail, sendDueReminders } from "../src/email.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+let crypto: FieldCrypto;
+let smtp: SMTPServer;
+let port = 0;
+const inbox: Array<{ to: string; raw: string }> = [];
+
+beforeAll(async () => {
+  ({ app, db, crypto } = await setupApp());
+  // A local test mail server that keeps what it receives.
+  smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ["STARTTLS"],
+    onAuth(_auth, _session, cb) {
+      cb(null, { user: "test" });
+    },
+    onData(stream, session, cb) {
+      let raw = "";
+      stream.on("data", (c: Buffer) => (raw += c.toString()));
+      stream.on("end", () => {
+        inbox.push({ to: session.envelope.rcptTo.map((r) => r.address).join(","), raw });
+        cb();
+      });
+    },
+  });
+  await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
+  port = (smtp.server.address() as AddressInfo).port;
+});
+afterAll(async () => {
+  await new Promise<void>((resolve) => smtp.close(resolve));
+  await app.close();
+  await db.end();
+});
+
+
+async function setup(tz = "America/Chicago") {
+  const { cookie, email } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: tz } })).json().id;
+  const base = `/api/businesses/${businessId}`;
+  const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
+  const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
+    app.inject({ method, url: `${base}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+  const settings = {
+    host: "127.0.0.1", port, secure: false, user: "owner@example.com", password: "app-password",
+    fromName: "Healing Hands Massage", fromAddress: "owner@example.com", contactPhone: "(555) 010-0000", remindersEnabled: true, reminderHours: 24,
+  };
+  return { cookie, email, businessId, base, ownerId, req, settings };
+}
+
+describe("email settings", () => {
+  it("saves the account, never returns the password, and sends a test email", async () => {
+    const t = await setup();
+    expect((await t.req("PUT", "/email/settings", t.settings)).statusCode).toBe(200);
+    const read = (await t.req("GET", "/email/settings")).json();
+    expect(read).toMatchObject({ host: "127.0.0.1", hasPassword: true, remindersEnabled: true });
+    expect(JSON.stringify(read)).not.toContain("app-password");
+    const raw = JSON.stringify((await db.query("SELECT smtp_pass_enc FROM businesses WHERE id = $1", [t.businessId])).rows);
+    expect(raw).not.toContain("app-password");
+    const before = inbox.length;
+    expect((await t.req("POST", "/email/test", { to: "owner@example.com" })).statusCode).toBe(200);
+    expect(inbox.length).toBe(before + 1);
+    expect(inbox.at(-1)!.raw).toContain("SAS Business test email");
+  });
+
+  it("explains when the email server cannot be reached", async () => {
+    const t = await setup();
+    await t.req("PUT", "/email/settings", { ...t.settings, port: 1, remindersEnabled: false });
+    const res = await t.req("POST", "/email/test", { to: "owner@example.com" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toMatch(/could not be sent/);
+  });
+
+  it("will not turn reminders on without an account", async () => {
+    const t = await setup();
+    const res = await t.req("PUT", "/email/settings", { ...t.settings, host: "", fromAddress: "" });
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("reminders", () => {
+  it("emails each upcoming visit once, including visits from a never-ending series, with no health details", async () => {
+    const t = await setup("UTC");
+    await t.req("PUT", "/email/settings", t.settings);
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com" })).json().id;
+    const noEmail = (await t.req("POST", "/clients", { name: "Morgan Lee" })).json().id;
+    const optedOut = (await t.req("POST", "/clients", { name: "Avery Stone", email: "avery@example.com" })).json().id;
+    await t.req("PUT", `/clients/${optedOut}/reminders`, { enabled: false });
+    // A weekly series on Tuesdays at 10:00 UTC that started long ago, plus others.
+    const service = (await t.req("POST", "/services", { name: "Deep tissue massage", durationMinutes: 60 })).json().id;
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, serviceId: service, date: "2020-01-07", startMinute: 600, durationMinutes: 60, recurrence: { freq: "weekly", interval: 1, weekdays: [2], end: { type: "never" } }, allowOutsideHours: true });
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: noEmail, date: "2026-12-08", startMinute: 600, durationMinutes: 60 });
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: optedOut, date: "2026-12-08", startMinute: 720, durationMinutes: 60 });
+
+    const before = inbox.length;
+    // Monday 2026-12-07 at 12:00 UTC: Tuesday 10:00 is 22 hours away.
+    const now = Date.UTC(2026, 11, 7, 12, 0);
+    expect(await sendDueReminders(db, crypto, now)).toEqual({ sent: 1, failed: 0 });
+    const mail = inbox.at(-1)!;
+    expect(mail.to).toBe("jamie@example.com");
+    expect(mail.raw).toContain("Tuesday, December 8, 2026 at 10:00 AM");
+    expect(mail.raw).toContain("Hi Jamie");
+    expect(mail.raw).toContain("(555) 010-0000");
+    expect(mail.raw).not.toMatch(/Deep tissue|massage service|notes/i);
+    // Running again does not send it twice.
+    expect(await sendDueReminders(db, crypto, now + 60_000)).toEqual({ sent: 0, failed: 0 });
+    expect(inbox.length).toBe(before + 1);
+    // Too early for the next week's visit; a week later it goes out.
+    expect(await sendDueReminders(db, crypto, now - 3 * 3_600_000)).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000)).toEqual({ sent: 1, failed: 0 });
+    const log = (await t.req("GET", "/email/log")).json().emails;
+    expect(log.filter((e: { kind: string; status: string }) => e.kind === "reminder" && e.status === "sent")).toHaveLength(2);
+  });
+
+  it("does not remind cancelled visits and retries failures a few times", async () => {
+    const t = await setup("UTC");
+    await t.req("PUT", "/email/settings", { ...t.settings, port: 1 }); // a server that does not answer
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com" })).json().id;
+    const id = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: "2026-12-08", startMinute: 600, durationMinutes: 60, recurrence: { freq: "weekly", interval: 1, weekdays: [2], end: { type: "never" } } })).json().id;
+    await t.req("POST", `/appointments/${id}/cancel`, { date: "2026-12-15" });
+    const now = Date.UTC(2026, 11, 7, 12, 0);
+    expect(await sendDueReminders(db, crypto, now)).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 1)).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 2)).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 3)).toEqual({ sent: 0, failed: 0 }); // gave up after 3 tries
+    // The cancelled visit on the 15th is never reminded.
+    await t.req("PUT", "/email/settings", t.settings);
+    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000)).toEqual({ sent: 0, failed: 0 });
+  });
+});
+
+describe("message wording", () => {
+  it("names only the business, date and time", () => {
+    const m = appointmentEmail("reminder", { clientName: "Rivera, Jamie", business: "Healing Hands", date: "2026-12-08", minute: 870, phone: null });
+    expect(m.subject).toBe("Reminder: your appointment on Tuesday, December 8, 2026");
+    expect(m.text).toContain("Hi Rivera");
+    expect(m.text).toContain("at 2:30 PM");
+    expect(m.html).not.toContain("<script");
+  });
+});

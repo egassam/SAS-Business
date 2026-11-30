@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { api, ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { shortDate } from "../lib/dates";
+import { useSession } from "../lib/session";
+
+type Provider = "gmail" | "yahoo" | "icloud" | "outlook" | "other";
+
+const PROVIDERS: Record<Provider, { label: string; host: string; port: number; secure: boolean; steps: string[] }> = {
+  gmail: {
+    label: "Gmail",
+    host: "smtp.gmail.com",
+    port: 465,
+    secure: true,
+    steps: [
+      "Go to myaccount.google.com and choose Security.",
+      "Turn on 2-Step Verification if it is not on already (Google requires it for the next step).",
+      "Search for “App passwords” at the top of the page, create one named SAS Business, and copy the 16-letter password it shows.",
+      "Paste that app password below. Your normal Gmail password will not work here.",
+    ],
+  },
+  yahoo: {
+    label: "Yahoo Mail",
+    host: "smtp.mail.yahoo.com",
+    port: 465,
+    secure: true,
+    steps: ["Go to your Yahoo Account Info, then Account security.", "Choose Generate app password, name it SAS Business, and copy the password.", "Paste that app password below."],
+  },
+  icloud: {
+    label: "iCloud Mail",
+    host: "smtp.mail.me.com",
+    port: 587,
+    secure: false,
+    steps: ["Go to account.apple.com and sign in.", "Under Sign-In and Security, choose App-Specific Passwords and create one named SAS Business.", "Paste that password below."],
+  },
+  outlook: {
+    label: "Outlook or Hotmail",
+    host: "smtp-mail.outlook.com",
+    port: 587,
+    secure: false,
+    steps: [
+      "Microsoft has been turning off this kind of sign-in for personal Outlook and Hotmail accounts, so it may not work.",
+      "If the test email fails, a free Gmail address used only for reminders is the easiest option.",
+    ],
+  },
+  other: { label: "Other (my own website's email)", host: "", port: 465, secure: true, steps: ["Your email or website provider lists these settings, usually under “SMTP” or “outgoing mail server”."] },
+};
+
+interface Settings {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  hasPassword: boolean;
+  fromName: string;
+  fromAddress: string;
+  contactPhone: string;
+  remindersEnabled: boolean;
+  reminderHours: number;
+}
+
+interface LogRow {
+  kind: string;
+  status: string;
+  visitDate: string | null;
+  error: string | null;
+  createdAt: string;
+  clientName: string | null;
+}
+
+/** Email account (the business's own mailbox) and appointment reminder settings. */
+export function EmailSettings() {
+  const { business } = useCurrentBusiness();
+  const { me } = useSession();
+  const [s, setS] = useState<Settings | null>(null);
+  const [provider, setProvider] = useState<Provider>("gmail");
+  const [password, setPassword] = useState("");
+  const [testTo, setTestTo] = useState("");
+  const [log, setLog] = useState<LogRow[]>([]);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    if (!business) return;
+    api<Settings>(`/api/businesses/${business.id}/email/settings`).then((r) => {
+      setS(r);
+      const match = (Object.keys(PROVIDERS) as Provider[]).find((p) => p !== "other" && PROVIDERS[p].host === r.host);
+      setProvider(r.host ? (match ?? "other") : "gmail");
+    });
+    api<{ emails: LogRow[] }>(`/api/businesses/${business.id}/email/log`).then((r) => setLog(r.emails));
+  }, [business]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (me && !testTo) setTestTo(me.user.email);
+  }, [me, testTo]);
+
+  if (!business) return <p role="status">Loading…</p>;
+  if (!business.permissions.includes("business:manage")) return <Alert kind="info">Only the owner can set up email.</Alert>;
+  if (!s) return <p role="status">Loading…</p>;
+
+  const choose = (p: Provider) => {
+    setProvider(p);
+    if (p !== "other") setS({ ...s, host: PROVIDERS[p].host, port: PROVIDERS[p].port, secure: PROVIDERS[p].secure });
+  };
+
+  async function save(e: FormEvent, enable?: boolean) {
+    e.preventDefault();
+    setMessage(null);
+    setBusy(true);
+    const host = provider === "other" ? s!.host : PROVIDERS[provider].host;
+    try {
+      await api(`/api/businesses/${business!.id}/email/settings`, {
+        method: "PUT",
+        body: {
+          host,
+          port: provider === "other" ? s!.port : PROVIDERS[provider].port,
+          secure: provider === "other" ? s!.secure : PROVIDERS[provider].secure,
+          user: s!.fromAddress,
+          ...(password ? { password } : {}),
+          fromName: s!.fromName,
+          fromAddress: s!.fromAddress,
+          contactPhone: s!.contactPhone,
+          remindersEnabled: enable ?? s!.remindersEnabled,
+          reminderHours: s!.reminderHours,
+        },
+      });
+      setPassword("");
+      setMessage({ kind: "success", text: "Email settings saved." });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function test() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      await api(`/api/businesses/${business!.id}/email/test`, { body: { to: testTo } });
+      setMessage({ kind: "success", text: `Test email sent to ${testTo}. Check that inbox (and its spam folder).` });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The test email was not sent." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const p = PROVIDERS[provider];
+  return (
+    <div className="stack" style={{ maxWidth: "44rem" }}>
+      <PageTitle sub="Reminders are sent from your own email address, a set time before each appointment.">Email and reminders</PageTitle>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+
+      <form className="card stack" onSubmit={(e) => save(e)} noValidate>
+        <h2>1. Your email account</h2>
+        <fieldset>
+          <legend className="legend">Which email do you use?</legend>
+          <div className="method-grid">
+            {(Object.keys(PROVIDERS) as Provider[]).map((k) => (
+              <label key={k} className="choice">
+                <input type="radio" name="provider" checked={provider === k} onChange={() => choose(k)} />
+                <span>{PROVIDERS[k].label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <ol className="stack" style={{ paddingLeft: "1.25rem", margin: 0 }}>
+          {p.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <Field label="Email address" type="email" autoComplete="email" value={s.fromAddress} onChange={(e) => setS({ ...s, fromAddress: e.target.value })} />
+        <Field
+          label={provider === "other" ? "Email password" : "App password"}
+          type="password"
+          autoComplete="new-password"
+          hint={s.hasPassword ? "A password is saved. Leave this empty to keep it." : "Stored encrypted. It is never shown again."}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {provider === "other" && (
+          <div className="row">
+            <Field label="Outgoing mail server (SMTP)" value={s.host} onChange={(e) => setS({ ...s, host: e.target.value.trim() })} />
+            <Field label="Port" inputMode="numeric" value={String(s.port)} onChange={(e) => setS({ ...s, port: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
+            <label className="choice">
+              <input type="checkbox" checked={s.secure} onChange={(e) => setS({ ...s, secure: e.target.checked })} />
+              <span>Use SSL (usually on for port 465, off for 587)</span>
+            </label>
+          </div>
+        )}
+        <Field label="Name clients see" hint="For example your business name." value={s.fromName} onChange={(e) => setS({ ...s, fromName: e.target.value })} />
+        <Field label="Phone number for changes (optional)" hint="Shown in reminders so clients can call to reschedule." type="tel" value={s.contactPhone} onChange={(e) => setS({ ...s, contactPhone: e.target.value })} />
+        <button className="btn" type="submit" disabled={busy}>
+          Save email account
+        </button>
+      </form>
+
+      {s.host && s.fromAddress && (
+        <section className="card stack" aria-labelledby="test-title">
+          <h2 id="test-title">2. Send a test email</h2>
+          <Field label="Send the test to" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
+          <button className="btn btn-secondary" onClick={test} disabled={busy || !testTo}>
+            {busy ? "Sending…" : "Send test email"}
+          </button>
+        </section>
+      )}
+
+      <form className="card stack" onSubmit={(e) => save(e)} noValidate>
+        <h2>3. Appointment reminders</h2>
+        <label className="choice">
+          <input type="checkbox" checked={s.remindersEnabled} disabled={!s.host || !s.fromAddress} onChange={(e) => setS({ ...s, remindersEnabled: e.target.checked })} />
+          <span>
+            <strong>Send reminder emails</strong>
+            <span className="hint">To clients who have an email address and have not been switched off on their client page.</span>
+          </span>
+        </label>
+        <div className="field">
+          <label htmlFor="hours">When to send</label>
+          <select id="hours" value={s.reminderHours} onChange={(e) => setS({ ...s, reminderHours: Number(e.target.value) })}>
+            {[2, 12, 24, 48, 72].map((h) => (
+              <option key={h} value={h}>
+                {h < 24 ? `${h} hours before` : h === 24 ? "1 day before" : `${h / 24} days before`}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Alert kind="info">
+          Reminders say only your business name, the date and time, and your phone number: never the service or anything about health. While SAS Business runs on your
+          computer, reminders are sent only while it is on and Docker Desktop is running.
+        </Alert>
+        <button className="btn" type="submit" disabled={busy}>
+          Save reminder settings
+        </button>
+      </form>
+
+      <section className="stack" aria-labelledby="log-title">
+        <h2 id="log-title">Recent emails</h2>
+        {log.length === 0 ? (
+          <p className="muted">No emails sent yet.</p>
+        ) : (
+          <ul className="visit-list">
+            {log.map((r, i) => (
+              <li key={i} className="card">
+                <strong>
+                  {r.kind === "reminder" ? "Reminder" : r.kind === "confirmation" ? "Booking confirmation" : "Test email"}
+                  {r.clientName && ` to ${r.clientName}`}
+                  {r.visitDate && ` for ${shortDate(r.visitDate)}`}
+                </strong>
+                <span className={r.status === "failed" ? "error-text" : "hint"} style={{ display: "block" }}>
+                  {r.status === "sent" ? "Sent" : r.status === "failed" ? `Not sent: ${r.error ?? "unknown problem"}` : "Sending"} · {new Date(r.createdAt).toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
