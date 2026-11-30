@@ -39,7 +39,7 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
     id: "pos",
     name: "Point of Sale",
     summary: "Checkout, products and services, payments and receipts.",
-    status: "planned",
+    status: "in-development",
     handlesPhi: true,
   },
   retention: {
@@ -53,7 +53,7 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
     id: "accounting",
     name: "Accounting",
     summary: "Income, expenses, invoices and financial reports.",
-    status: "planned",
+    status: "in-development",
     handlesPhi: true,
   },
 };

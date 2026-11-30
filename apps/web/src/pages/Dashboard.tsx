@@ -6,6 +6,13 @@ import { useCurrentBusiness } from "../lib/business";
 import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 
+/** Tools that have screens today, and where their button goes. The rest say "Coming soon". */
+const OPEN_LINKS: Partial<Record<ModuleId, { to: string; label: string }>> = {
+  scheduling: { to: "/schedule", label: "Open schedule" },
+  pos: { to: "/sales", label: "Open sales" },
+  accounting: { to: "/accounting", label: "Open accounting" },
+};
+
 export function Dashboard() {
   const { me } = useSession();
   const { business, error } = useCurrentBusiness();
@@ -40,13 +47,9 @@ export function Dashboard() {
                     {m.name}
                   </h3>
                   <p className="muted">{m.summary}</p>
-                  {m.id === "scheduling" ? (
-                    <Link className="btn btn-secondary" to="/schedule">
-                      Open schedule
-                    </Link>
-                  ) : m.id === "pos" ? (
-                    <Link className="btn btn-secondary" to="/sales">
-                      Open sales
+                  {OPEN_LINKS[m.id] ? (
+                    <Link className="btn btn-secondary" to={OPEN_LINKS[m.id]!.to}>
+                      {OPEN_LINKS[m.id]!.label}
                     </Link>
                   ) : (
                     <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>

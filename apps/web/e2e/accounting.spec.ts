@@ -37,6 +37,13 @@ test("accounting: expenses and one-tap reports", async ({ page }, info) => {
   await massagePractice(page);
   await seedSales(page);
 
+  // The home screen's Accounting card opens Accounting (it used to say "Coming soon").
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  const accountingCard = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Accounting" }) });
+  await expect(accountingCard).not.toContainText("Coming soon");
+  await accountingCard.getByRole("link", { name: "Open accounting" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Accounting" })).toBeVisible();
+
   await page.getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Accounting and reports/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Accounting" })).toBeVisible();
