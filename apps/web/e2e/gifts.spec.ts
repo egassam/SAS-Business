@@ -1,0 +1,99 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { bookAppointment, expectAccessible, massagePractice, plusDays } from "./helpers";
+
+const mailDir = fileURLToPath(new URL("./.mail", import.meta.url));
+const mailTo = (address: string) =>
+  readdirSync(mailDir)
+    .map((f) => readFileSync(`${mailDir}/${f}`, "utf8"))
+    .filter((m) => m.startsWith(`X-Test-To: ${address}`));
+
+async function snap(page: Page, info: TestInfo, name: string) {
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-${name}.png` });
+}
+
+test("sells a scheduled gift certificate, emails it, and uses part of it for a massage", async ({ page }, info) => {
+  test.skip(!!process.env.E2E_BASE_URL, "needs the test mail server");
+  test.setTimeout(150_000);
+  await massagePractice(page);
+  const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+  const avery = `avery.${info.project.name}.${Date.now()}@example.com`;
+
+  // Email set up against the local test mail server.
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Email and reminders/ }).click();
+  await page.getByRole("radio", { name: /Other/ }).check();
+  await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
+  await page.getByLabel("Email password").fill("x");
+  await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");
+  await page.getByRole("textbox", { name: "Port" }).fill("2526");
+  await page.getByRole("checkbox", { name: /Use SSL/ }).uncheck();
+  await page.getByLabel("Name clients see").fill("Healing Hands Massage");
+  await page.getByRole("button", { name: "Save email account" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+
+  // Sell a $100 gift certificate, emailed on a chosen morning.
+  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("link", { name: "New sale" }).click();
+  await page.getByRole("button", { name: "Sell a gift certificate" }).click();
+  await page.getByRole("button", { name: "$100" }).click();
+  await page.getByLabel("For (recipient's name)").fill("Avery Stone");
+  await page.getByLabel("From", { exact: true }).fill("Jamie Rivera");
+  await page.getByLabel("Message (optional)").fill("Happy birthday! Enjoy a relaxing massage.");
+  await page.getByRole("radio", { name: /Floral/ }).check();
+  await page.getByRole("radio", { name: "Email it" }).check();
+  await page.getByLabel("Recipient's email").fill(avery);
+  await page.getByRole("radio", { name: "On a date and time" }).check();
+  await page.getByLabel("Send on").fill(plusDays(today, 3));
+  await page.getByLabel("At", { exact: true }).fill("08:00");
+  await expectAccessible(page, "gift certificate form");
+  await page.getByRole("button", { name: "Add gift certificate" }).click();
+  await expect(page.getByText(/For Avery Stone, from Jamie Rivera · emailed/)).toBeVisible();
+  await page.getByRole("radio", { name: "Cash", exact: true }).check();
+  await page.getByRole("button", { name: "Complete sale · $100.00" }).click();
+
+  // Not sent yet (it is scheduled); open it from the receipt and send it now instead.
+  await expect(page.getByRole("heading", { level: 1, name: "Receipt #1" })).toBeVisible();
+  expect(mailTo(avery)).toHaveLength(0);
+  await page.getByRole("link", { name: /Print or email the \$100\.00 gift certificate for Avery Stone/ }).click();
+  const card = page.getByRole("article", { name: "Printable gift certificate" });
+  await expect(card).toContainText("$100.00");
+  await expect(card).toContainText("Happy birthday! Enjoy a relaxing massage.");
+  await expect(page.getByText(/Scheduled for/)).toBeVisible();
+  const code = (await card.locator(".gift-code").innerText()).trim();
+  expect(code).toMatch(/^GFT-/);
+  await expectAccessible(page, "gift certificate");
+  await snap(page, info, "15-gift-certificate");
+  await page.getByRole("button", { name: "Email now" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Emailed to ${avery}.` })).toBeVisible();
+  expect(mailTo(avery)).toHaveLength(1);
+  expect(mailTo(avery)[0]).toContain(code);
+
+  // Avery uses $90 of it for a massage; $10 stays on the certificate.
+  await bookAppointment(page, { client: "Avery Stone", newClient: true, date: today, time: "14:00" });
+  await page.getByRole("button", { name: /Avery Stone/ }).click();
+  await page.getByRole("link", { name: "Check out" }).click();
+  await page.getByLabel(/^Price for/).fill("90");
+  await page.getByText("Pay with a gift certificate").click();
+  await page.getByLabel("Gift certificate code").fill(code.toLowerCase().replace(/-/g, " "));
+  await page.getByRole("button", { name: "Check balance" }).click();
+  await expect(page.getByText(/Avery Stone's certificate has \$100\.00/)).toBeVisible();
+  await page.getByRole("button", { name: "Use $90.00" }).click();
+  await expect(page.getByText(/Gift certificate …\w{4} pays \$90\.00/)).toBeVisible();
+  await expectAccessible(page, "checkout with gift certificate");
+  await page.getByRole("button", { name: "Complete sale · $90.00" }).click();
+  await expect(page.getByRole("article")).toContainText(`Paid by gift certificate …${code.slice(-4)}`);
+
+  // Totals: $100 sold and owed, $90 used (earned), $10 still owed.
+  await page.getByRole("link", { name: "Sales", exact: true }).click();
+  const summary = page.getByRole("region", { name: "End of day" });
+  await expect(summary).toContainText("Total taken in$100.00");
+  await expect(summary).toContainText("Gift certificates sold (not yet earned)$100.00");
+  await expect(summary).toContainText("Gift certificates used (earned)$90.00");
+  await expect(summary).toContainText("Owed on gift certificates now$10.00");
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /^Gift certificates/ }).click();
+  await expect(page.getByRole("link", { name: /Avery Stone · \$10\.00 left of \$100\.00/ })).toBeVisible();
+  await expectAccessible(page, "gift certificate list");
+});

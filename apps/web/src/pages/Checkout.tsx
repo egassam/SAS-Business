@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
+  GIFT_DESIGNS,
   PAYMENT_METHOD_LABELS,
+  normalizeGiftCode,
+  type GiftDesign,
   checkPayments,
   computeTotals,
   formatCents,
@@ -13,6 +16,7 @@ import {
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
@@ -25,6 +29,7 @@ interface Line extends SaleLine {
   serviceId?: string | null;
   productId?: string | null;
   packageTypeId?: string | null;
+  gift?: GiftDetails;
   /** Set when one session of this client package pays for this line. */
   coveredBy?: string | null;
   originalCents?: number;
@@ -41,6 +46,16 @@ interface PaymentRow {
 const METHODS: PaymentMethod[] = ["cash", "check", "venmo", "cashapp", "card_external", "other"];
 let seq = 0;
 
+interface GiftDetails {
+  recipientName: string;
+  recipientEmail: string;
+  fromName: string;
+  message: string;
+  design: GiftDesign;
+  deliver: "print" | "email";
+  deliverAt?: string;
+}
+
 /** Checkout: what was bought, then how it was paid. Opened from a visit or on its own. */
 export function Checkout() {
   const { business } = useCurrentBusiness();
@@ -54,6 +69,10 @@ export function Checkout() {
   const [products, setProducts] = useState<Product[]>([]);
   const [packageTypes, setPackageTypes] = useState<PackageType[]>([]);
   const [clientPackages, setClientPackages] = useState<ClientPackage[]>([]);
+  const [giftUses, setGiftUses] = useState<Array<{ code: string; amountCents: number }>>([]);
+  const [giftCode, setGiftCode] = useState("");
+  const [giftCheck, setGiftCheck] = useState<{ code: string; balanceCents: number; recipientName: string } | null>(null);
+  const [selling, setSelling] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [clientId, setClientId] = useState("");
@@ -120,14 +139,16 @@ export function Checkout() {
     .filter((l) => l.coveredBy)
     .map((l) => ({ method: "package" as PaymentMethod, amountCents: l.unitCents, clientPackageId: l.coveredBy! }));
   const packagePaid = packageTenders.reduce((t, p) => t + p.amountCents, 0);
-  const toPay = totals.totalCents - packagePaid;
+  const giftTenders = giftUses.map((g) => ({ method: "gift" as PaymentMethod, amountCents: g.amountCents, giftCode: g.code }));
+  const giftPaid = giftUses.reduce((t, g) => t + g.amountCents, 0);
+  const toPay = totals.totalCents - packagePaid - giftPaid;
   const moneyTenders = payments.map((p) => ({
     method: p.method,
     amountCents: parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
   }));
-  const tenders = [...packageTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
+  const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
   const paidSoFar = tenders.reduce((s, t) => s + Math.max(0, t.amountCents), 0);
 
@@ -141,6 +162,30 @@ export function Checkout() {
     // Every session after the first in one sale is worth the same, except a package's final session (which the server checks).
     const value = used === 0 ? pk.nextSessionCents : Math.floor(pk.priceCents / pk.sessionsTotal);
     setLines(lines.map((l) => (l.key === line.key ? { ...l, coveredBy: pk.id, originalCents: l.unitCents, unitCents: value, priceText: (value / 100).toFixed(2) } : l)));
+  }
+
+  async function checkGift() {
+    setError(null);
+    setGiftCheck(null);
+    const code = normalizeGiftCode(giftCode);
+    if (!code) return setError("Check the code: it looks like GFT-XXXX-XXXX-XXXX.");
+    try {
+      const r = await api<{ code: string; balanceCents: number; voided: boolean; recipientName: string }>(`/api/businesses/${business!.id}/gift-certificates/lookup?code=${encodeURIComponent(code)}`);
+      if (r.voided) return setError("That gift certificate is void.");
+      const already = giftUses.filter((g) => g.code === r.code).reduce((t, g) => t + g.amountCents, 0);
+      setGiftCheck({ code: r.code, balanceCents: r.balanceCents - already, recipientName: r.recipientName });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not check that code.");
+    }
+  }
+
+  function applyGift() {
+    if (!giftCheck) return;
+    const amount = Math.min(giftCheck.balanceCents, toPay);
+    if (amount <= 0) return setError("Nothing is left to pay, or the certificate is empty.");
+    setGiftUses([...giftUses, { code: giftCheck.code, amountCents: amount }]);
+    setGiftCheck(null);
+    setGiftCode("");
   }
 
   function stopUsingPackage(key: number) {
@@ -166,8 +211,9 @@ export function Checkout() {
           clientId: clientId || null,
           appointmentId: visit ? visit.appointmentId : null,
           visitDate: visit ? visit.date : null,
-          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId }) => ({
+          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId, gift }) => ({
             kind, name, unitCents, quantity, taxable, serviceId: serviceId ?? null, productId: productId ?? null, packageTypeId: packageTypeId ?? null,
+            ...(gift ? { gift: { ...gift, recipientEmail: gift.recipientEmail || undefined, message: gift.message || undefined } } : {}),
           })),
           orderDiscountCents: discountCents,
           tipCents,
@@ -212,6 +258,12 @@ export function Checkout() {
                   {l.name}
                   {l.kind === "package" && " (prepaid package)"}
                 </strong>
+                {l.gift && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    For {l.gift.recipientName}, from {l.gift.fromName} ·{" "}
+                    {l.gift.deliver === "print" ? "to print" : l.gift.deliverAt ? `emailed ${new Date(l.gift.deliverAt).toLocaleString()}` : "emailed now"}
+                  </p>
+                )}
                 {l.coveredBy && (
                   <p className="hint" style={{ margin: 0 }}>
                     Paid with 1 session of {clientPackages.find((p) => p.id === l.coveredBy)?.name ?? "a package"}.{" "}
@@ -309,6 +361,19 @@ export function Checkout() {
               </select>
             </div>
           )}
+          {!selling ? (
+            <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setSelling(true)}>
+              Sell a gift certificate
+            </button>
+          ) : (
+            <GiftForm
+              onCancel={() => setSelling(false)}
+              onAdd={(cents, gift) => {
+                addLine({ kind: "gift", name: `Gift certificate for ${gift.recipientName}`, unitCents: cents, quantity: 1, taxable: false, gift });
+                setSelling(false);
+              }}
+            />
+          )}
           <details>
             <summary>Add something else</summary>
             <div className="row" style={{ marginTop: "0.5rem" }}>
@@ -405,6 +470,36 @@ export function Checkout() {
               Package sessions pay {formatCents(packagePaid)}. {toPay > 0 ? `${formatCents(toPay)} is left to pay.` : "Nothing else to pay."}
             </p>
           )}
+          {!lines.some((l) => l.kind === "gift") && (
+            <details className="stack" open={giftUses.length > 0}>
+              <summary>Pay with a gift certificate</summary>
+              <div className="row" style={{ alignItems: "flex-end", marginTop: "0.5rem" }}>
+                <Field label="Gift certificate code" placeholder="GFT-XXXX-XXXX-XXXX" autoComplete="off" value={giftCode} onChange={(e) => setGiftCode(e.target.value)} />
+                <button type="button" className="btn btn-secondary" onClick={checkGift} disabled={!giftCode.trim()}>
+                  Check balance
+                </button>
+              </div>
+              {giftCheck && (
+                <div className="row" role="status">
+                  <span>
+                    {giftCheck.recipientName}'s certificate has <strong>{formatCents(giftCheck.balanceCents)}</strong>.
+                  </span>
+                  <button type="button" className="btn" onClick={applyGift} disabled={giftCheck.balanceCents <= 0 || toPay <= 0}>
+                    Use {formatCents(Math.min(giftCheck.balanceCents, Math.max(0, toPay)))}
+                  </button>
+                </div>
+              )}
+              {giftUses.map((g, i) => (
+                <p key={i} style={{ margin: 0 }}>
+                  Gift certificate …{g.code.slice(-4)} pays {formatCents(g.amountCents)}.{" "}
+                  <button type="button" className="link-button" onClick={() => setGiftUses(giftUses.filter((_, j) => j !== i))}>
+                    Remove
+                  </button>
+                </p>
+              ))}
+              {giftPaid > 0 && <p role="status" style={{ margin: 0 }}>{toPay > 0 ? `${formatCents(toPay)} is left to pay.` : "Nothing else to pay."}</p>}
+            </details>
+          )}
           {(toPay > 0 || payments.length > 1) && payments.map((p, i) => {
             const amount = moneyTenders[i]!.amountCents;
             return (
@@ -496,5 +591,106 @@ function PayQr({ businessId, method, cents }: { businessId: string; method: "ven
         Or send them this link: <a href={qr.url} target="_blank" rel="noreferrer">{qr.url}</a>
       </p>
     </div>
+  );
+}
+
+/** The details of a gift certificate being sold. */
+function GiftForm({ onAdd, onCancel }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void }) {
+  const [amount, setAmount] = useState("");
+  const [g, setG] = useState<GiftDetails>({ recipientName: "", recipientEmail: "", fromName: "", message: "", design: "classic", deliver: "print" });
+  const [when, setWhen] = useState<"now" | "later">("now");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("09:00");
+  const [problem, setProblem] = useState<string | null>(null);
+
+  function add() {
+    const cents = parseDollars(amount);
+    if (cents === null || cents < 100) return setProblem("Enter an amount of at least $1.00.");
+    if (!g.recipientName.trim() || !g.fromName.trim()) return setProblem("Enter who it is for and who it is from.");
+    if (g.deliver === "email" && !/^\S+@\S+\.\S+$/.test(g.recipientEmail)) return setProblem("Enter the recipient's email address.");
+    let deliverAt: string | undefined;
+    if (g.deliver === "email" && when === "later") {
+      if (!date) return setProblem("Choose the day to send it.");
+      const at = new Date(`${date}T${time}`);
+      if (Number.isNaN(at.getTime()) || at.getTime() < Date.now()) return setProblem("Choose a time in the future.");
+      deliverAt = at.toISOString();
+    }
+    onAdd(cents, { ...g, deliverAt });
+  }
+
+  return (
+    <fieldset className="card stack gift-form">
+      <legend className="legend">Gift certificate</legend>
+      {problem && <p className="error-text" role="alert">{problem}</p>}
+      <Field label="Amount in dollars" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      <div className="row">
+        {[50, 75, 100, 150].map((d) => (
+          <button key={d} type="button" className="btn btn-secondary" onClick={() => setAmount(String(d))}>
+            ${d}
+          </button>
+        ))}
+      </div>
+      <Field label="For (recipient's name)" value={g.recipientName} maxLength={80} onChange={(e) => setG({ ...g, recipientName: e.target.value })} />
+      <Field label="From" value={g.fromName} maxLength={80} onChange={(e) => setG({ ...g, fromName: e.target.value })} />
+      <TextArea label="Message (optional)" rows={3} maxLength={300} value={g.message} onChange={(e) => setG({ ...g, message: e.target.value })} />
+      <fieldset>
+        <legend className="legend">Design</legend>
+        <div className="method-grid">
+          {GIFT_DESIGNS.map((d) => (
+            <label key={d.id} className="choice compact">
+              <input type="radio" name="gift-design" checked={g.design === d.id} onChange={() => setG({ ...g, design: d.id })} />
+              <span>
+                <span aria-hidden="true" className="swatch" style={{ background: d.accent }} /> {d.label}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="legend">How to give it</legend>
+        <div className="method-grid">
+          <label className="choice compact">
+            <input type="radio" name="gift-deliver" checked={g.deliver === "print"} onChange={() => setG({ ...g, deliver: "print" })} />
+            <span>Print it</span>
+          </label>
+          <label className="choice compact">
+            <input type="radio" name="gift-deliver" checked={g.deliver === "email"} onChange={() => setG({ ...g, deliver: "email" })} />
+            <span>Email it</span>
+          </label>
+        </div>
+      </fieldset>
+      {g.deliver === "email" && (
+        <>
+          <Field label="Recipient's email" type="email" value={g.recipientEmail} onChange={(e) => setG({ ...g, recipientEmail: e.target.value })} />
+          <fieldset>
+            <legend className="legend">When to send it</legend>
+            <div className="method-grid">
+              <label className="choice compact">
+                <input type="radio" name="gift-when" checked={when === "now"} onChange={() => setWhen("now")} />
+                <span>Right away</span>
+              </label>
+              <label className="choice compact">
+                <input type="radio" name="gift-when" checked={when === "later"} onChange={() => setWhen("later")} />
+                <span>On a date and time</span>
+              </label>
+            </div>
+          </fieldset>
+          {when === "later" && (
+            <div className="row">
+              <Field label="Send on" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <Field label="At" type="time" step={300} value={time} onChange={(e) => setTime(e.target.value)} />
+            </div>
+          )}
+        </>
+      )}
+      <div className="row">
+        <button type="button" className="btn" onClick={add}>
+          Add gift certificate
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </fieldset>
   );
 }

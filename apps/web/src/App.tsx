@@ -12,6 +12,8 @@ import { Dashboard } from "./pages/Dashboard";
 import { EmailSettings } from "./pages/EmailSettings";
 import { ClientDetail } from "./pages/ClientDetail";
 import { Clients } from "./pages/Clients";
+import { GiftCertificate } from "./pages/GiftCertificate";
+import { GiftCertificates } from "./pages/GiftCertificates";
 import { Import } from "./pages/Import";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
@@ -87,6 +89,8 @@ export function App() {
         <Route path="/sales/:saleId" element={<Receipt />} />
         <Route path="/payments" element={<PaymentSettings />} />
         <Route path="/packages" element={<PackagesReport />} />
+        <Route path="/gift-certificates" element={<GiftCertificates />} />
+        <Route path="/gift-certificates/:giftId" element={<GiftCertificate />} />
         <Route path="/email" element={<EmailSettings />} />
         <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/more" element={<More />} />

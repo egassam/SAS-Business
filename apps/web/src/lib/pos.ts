@@ -24,6 +24,9 @@ export interface SaleSummary {
   packagesSoldCents: number;
   packageSessionsUsedCents: number;
   prepaidOwedCents: number;
+  giftSoldCents: number;
+  giftUsedCents: number;
+  giftOutstandingCents: number;
 }
 
 export interface SaleRow {
@@ -53,7 +56,8 @@ export interface Receipt {
   changeCents: number;
   refundedCents: number;
   lines: Array<{ kind: string; name: string; unitCents: number; quantity: number; taxable: boolean; discountCents: number }>;
-  payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null }>;
+  payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null; giftLast4: string | null }>;
+  giftCertificates: Array<{ id: string; amountCents: number; recipient: string }>;
   refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
 }
 
@@ -94,4 +98,27 @@ export const packages = {
   types: (b: string) => api<{ packageTypes: PackageType[] }>(`/api/businesses/${b}/package-types`),
   ofClient: (b: string, clientId: string) => api<{ packages: ClientPackage[] }>(`/api/businesses/${b}/clients/${clientId}/packages`),
   outstanding: (b: string) => api<{ totalCents: number; sessionsLeft: number; packages: ClientPackage[] }>(`/api/businesses/${b}/packages/outstanding`),
+};
+
+export interface GiftCertificate {
+  id: string;
+  code: string;
+  initialCents: number;
+  balanceCents: number;
+  recipientName: string;
+  recipientEmail: string;
+  fromName: string;
+  message: string;
+  design: string;
+  deliverMethod: "print" | "email";
+  deliverAt: string | null;
+  deliveredAt: string | null;
+  createdDate: string;
+  voided: boolean;
+  receiptNumber: number | null;
+}
+
+export const gifts = {
+  list: (b: string) => api<{ outstandingCents: number; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
+  get: (b: string, id: string) => api<GiftCertificate>(`/api/businesses/${b}/gift-certificates/${id}`),
 };

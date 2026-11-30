@@ -127,7 +127,11 @@ export function Receipt() {
           {r.payments.map((p, i) => (
             <div key={i} style={{ display: "contents" }}>
               <dt>
-                {p.method === "package" ? `Paid with 1 session of ${p.packageName ?? "a package"}` : `Paid by ${label(p.method)}`}
+                {p.method === "package"
+                  ? `Paid with 1 session of ${p.packageName ?? "a package"}`
+                  : p.method === "gift"
+                    ? `Paid by gift certificate …${p.giftLast4 ?? ""}`
+                    : `Paid by ${label(p.method)}`}
                 {p.method === "check" && p.reference && ` #${p.reference}`}
               </dt>
               <dd>{formatCents(p.amountCents)}</dd>
@@ -152,6 +156,20 @@ export function Receipt() {
         <PoweredBy />
       </article>
 
+      {r.giftCertificates.length > 0 && (
+        <section className="card stack no-print" aria-labelledby="gifts-title">
+          <h2 id="gifts-title">Gift certificates sold</h2>
+          <ul className="visit-list">
+            {r.giftCertificates.map((g) => (
+              <li key={g.id}>
+                <Link to={`/gift-certificates/${g.id}`}>
+                  Print or email the {formatCents(g.amountCents)} gift certificate for {g.recipient}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="row no-print">
         <button className="btn" onClick={() => window.print()}>
           Print or save as PDF
