@@ -124,6 +124,21 @@ describe("package session values", () => {
   it("is zero when nothing is left", () => {
     expect(nextSessionValue(10000, 5, 5, 10000)).toBe(0);
   });
+  it("after a correction, splits the value left over the sessions left, exactly", () => {
+    // 10-pack for $800, 6 used ($480), corrected to 4 sessions left worth $250 (rate 6250).
+    const price = 48000 + 25000;
+    let used = 48000;
+    const values: number[] = [];
+    for (let i = 6; i < 10; i++) {
+      const v = nextSessionValue(price, 10, i, used, 6250);
+      values.push(v);
+      used += v;
+    }
+    expect(values).toEqual([6250, 6250, 6250, 6250]);
+    expect(used).toBe(price);
+    expect(nextSessionValue(10000, 4, 1, 0, 3333)).toBe(3333);
+    expect(nextSessionValue(10000, 4, 3, 6666)).toBe(3334);
+  });
 });
 
 import { newGiftCode, normalizeGiftCode } from "../src/pos.js";

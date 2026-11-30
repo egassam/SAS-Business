@@ -354,7 +354,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       for (const p of packagePayments) {
         const pk = (
           await client.query(
-            `SELECT cp.id, cp.client_id, cp.sessions_total, cp.price_cents, cp.service_ids, cp.closed_at,
+            `SELECT cp.id, cp.client_id, cp.sessions_total, cp.price_cents, cp.service_ids, cp.closed_at, cp.rate_cents,
                     COALESCE(SUM(r.sessions), 0)::int AS used, COALESCE(SUM(r.value_cents), 0)::int AS used_value
                FROM client_packages cp LEFT JOIN package_redemptions r ON r.client_package_id = cp.id
               WHERE cp.id = $1 AND cp.business_id = $2 GROUP BY cp.id`,
@@ -367,7 +367,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         if (pk.service_ids.length && !b.lines.some((l) => l.kind === "service" && l.serviceId && pk.service_ids.includes(l.serviceId))) {
           throw new HttpError(400, "invalid_input", "That package cannot be used for this service.");
         }
-        const value = nextSessionValue(pk.price_cents, pk.sessions_total, pk.used, pk.used_value);
+        const value = nextSessionValue(pk.price_cents, pk.sessions_total, pk.used, pk.used_value, pk.rate_cents);
         if (p.amountCents !== value) throw new HttpError(400, "invalid_input", `One session of that package is worth ${formatCents(value)}.`);
         await client.query("INSERT INTO package_redemptions (client_package_id, sale_id, sessions, value_cents, redeemed_date, created_by) VALUES ($1,$2,1,$3,$4,$5)", [
           pk.id, saleId, value, saleDate, m.userId,
@@ -636,7 +636,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       await db.query(
         `SELECT cp.*, c.name_enc AS client_name_enc,
                 COALESCE((SELECT SUM(sessions) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used,
-                COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used_value
+                COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used_value,
+                COALESCE((SELECT json_agg(json_build_object('date', k.corrected_date, 'sessionsBefore', k.sessions_left_before, 'sessionsAfter', k.sessions_left_after,
+                                                            'valueBefore', k.value_left_before, 'valueAfter', k.value_left_after) ORDER BY k.created_at)
+                            FROM package_corrections k WHERE k.client_package_id = cp.id), '[]') AS corrections
            FROM client_packages cp JOIN clients c ON c.id = cp.client_id
           WHERE cp.business_id = $1 AND ($2::uuid IS NULL OR cp.client_id = $2)
           ORDER BY cp.closed_at IS NOT NULL, cp.created_at DESC`,
@@ -652,12 +655,13 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       sessionsLeft: p.sessions_total - p.used,
       priceCents: p.price_cents,
       valueLeftCents: p.closed_at ? 0 : p.price_cents - p.used_value,
-      nextSessionCents: p.closed_at ? 0 : nextSessionValue(p.price_cents, p.sessions_total, p.used, p.used_value),
+      nextSessionCents: p.closed_at ? 0 : nextSessionValue(p.price_cents, p.sessions_total, p.used, p.used_value, p.rate_cents),
       serviceIds: p.service_ids,
       source: p.source,
       createdDate: p.created_date,
       closed: p.closed_at !== null,
       refundedCents: p.refunded_cents,
+      corrections: p.corrections as Array<{ date: string; sessionsBefore: number; sessionsAfter: number; valueBefore: number; valueAfter: number }>,
     }));
   }
 
@@ -693,6 +697,75 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       m.businessId, z.uuid().parse(req.params.typeId), b.name, b.sessions, b.priceCents, b.serviceIds, b.active,
     ]);
     if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: b.active ? "package_type.update" : "package_type.retire", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "package_type", resourceId: req.params.typeId, ip: req.ip });
+    return { ok: true };
+  });
+
+  /**
+   * Corrects a client's open package: its name, the sessions left, the services it
+   * covers and, for a package entered as bought before SAS Business, the value left.
+   * A package sold here keeps the value the client paid (refunds change money).
+   * Sessions already used are never changed; the correction is recorded.
+   */
+  app.put<{ Params: { id: string; packageId: string } }>("/api/businesses/:id/client-packages/:packageId", async (req) => {
+    const m = await member(req, req.params.id, "manage");
+    const id = z.uuid().parse(req.params.packageId);
+    const b = z
+      .object({
+        name: z.string().trim().min(1, "Enter a name.").max(80),
+        sessionsLeft: z.number().int().min(1, "To close a package, refund its unused sessions.").max(1000),
+        valueLeftCents: cents,
+        serviceIds: z.array(z.uuid()).max(50),
+      })
+      .parse(req.body);
+    const serviceIds = [...new Set(b.serviceIds)];
+    if (serviceIds.length) {
+      const ok = await db.query("SELECT count(*)::int AS n FROM services WHERE business_id = $1 AND id = ANY($2)", [m.businessId, serviceIds]);
+      if (ok.rows[0]!.n !== serviceIds.length) throw new HttpError(400, "invalid_input", "Choose services of this business.");
+    }
+    const client = await db.connect();
+    let change: Record<string, number | boolean>;
+    try {
+      await client.query("BEGIN");
+      const p = (
+        await client.query(
+          `SELECT cp.*, COALESCE((SELECT SUM(sessions) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used,
+                  COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)::int AS used_value
+             FROM client_packages cp WHERE cp.id = $1 AND cp.business_id = $2 FOR UPDATE`,
+          [id, m.businessId],
+        )
+      ).rows[0];
+      if (!p) throw new HttpError(404, "not_found");
+      if (p.closed_at) throw new HttpError(409, "closed", "This package is closed and can't be changed.");
+      const sessionsBefore = p.sessions_total - p.used;
+      const valueBefore = p.price_cents - p.used_value;
+      if (p.source === "sale" && b.valueLeftCents !== valueBefore) {
+        throw new HttpError(400, "invalid_input", `This package was bought here, so its value stays ${formatCents(valueBefore)}, what the client paid. To give money back, refund unused sessions.`);
+      }
+      if (p.used + b.sessionsLeft > 1000) throw new HttpError(400, "invalid_input", "That is too many sessions.");
+      const amountsChanged = b.sessionsLeft !== sessionsBefore || b.valueLeftCents !== valueBefore;
+      const nameChanged = b.name !== p.name;
+      const servicesChanged = [...serviceIds].sort().join() !== [...p.service_ids].sort().join();
+      if (!amountsChanged && !nameChanged && !servicesChanged) throw new HttpError(400, "unchanged", "Nothing was changed.");
+      await client.query(
+        `UPDATE client_packages SET name = $2, sessions_total = $3, price_cents = $4, service_ids = $5,
+                rate_cents = CASE WHEN $6 THEN $7::int ELSE rate_cents END WHERE id = $1`,
+        [id, b.name, p.used + b.sessionsLeft, p.used_value + b.valueLeftCents, serviceIds, amountsChanged, Math.floor(b.valueLeftCents / b.sessionsLeft)],
+      );
+      await client.query(
+        `INSERT INTO package_corrections (client_package_id, sessions_left_before, sessions_left_after, value_left_before, value_left_after, name_changed, services_changed, corrected_date, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [id, sessionsBefore, b.sessionsLeft, valueBefore, b.valueLeftCents, nameChanged, servicesChanged, await businessToday(m.businessId), m.userId],
+      );
+      await client.query("COMMIT");
+      change = { sessionsLeftBefore: sessionsBefore, sessionsLeftAfter: b.sessionsLeft, valueLeftBefore: valueBefore, valueLeftAfter: b.valueLeftCents, nameChanged, servicesChanged };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "package.correct", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client_package", resourceId: id, ip: req.ip, metadata: change });
     return { ok: true };
   });
 

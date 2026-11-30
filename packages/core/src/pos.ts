@@ -186,10 +186,12 @@ export function cashAppPayLink(cashtag: string, cents: number): string {
  * session takes whatever is left (an $800 10-pack: nine at $80.00, one at $80.00;
  * a $100 3-pack: $33.33, $33.33, $33.34).
  */
-export function nextSessionValue(priceCents: number, sessionsTotal: number, sessionsUsed: number, valueUsedCents: number): number {
+export function nextSessionValue(priceCents: number, sessionsTotal: number, sessionsUsed: number, valueUsedCents: number, rateCents?: number | null): number {
   const left = sessionsTotal - sessionsUsed;
   if (left <= 0) return 0;
   if (left === 1) return priceCents - valueUsedCents;
+  // After a correction, the value left is split over the sessions left (rateCents each).
+  if (rateCents != null) return Math.min(rateCents, priceCents - valueUsedCents);
   return Math.floor(priceCents / sessionsTotal);
 }
 

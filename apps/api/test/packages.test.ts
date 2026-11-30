@@ -140,4 +140,56 @@ describe("packages", () => {
     expect(lineDisc.statusCode).toBe(201);
     expect((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0]).toMatchObject({ valueLeftCents: 75000, nextSessionCents: 7500 });
   });
+
+  it("corrects a package bought before SAS Business: sessions, value, name and services", async () => {
+    const t = await setup();
+    const id = (await t.req("POST", `/clients/${t.clientId}/packages`, { name: "10-pack", sessionsLeft: 4, valueLeftCents: 32000 })).json().id;
+    // Used one session ($80), then the owner finds the client really had 5 left before that (so 4 now) worth $300.
+    await t.req("POST", "/sales", { clientId: t.clientId, lines: [serviceLine(t.massage, 8000)], payments: [{ method: "package", amountCents: 8000, clientPackageId: id }] });
+    const fix = await t.req("PUT", `/client-packages/${id}`, { name: "10-pack (60-minute massage)", sessionsLeft: 4, valueLeftCents: 30000, serviceIds: [t.massage] });
+    expect(fix.statusCode).toBe(200);
+    const p = (await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0];
+    expect(p).toMatchObject({ name: "10-pack (60-minute massage)", sessionsTotal: 5, sessionsLeft: 4, valueLeftCents: 30000, nextSessionCents: 7500, serviceIds: [t.massage] });
+    expect(p.corrections).toEqual([{ date: today(), sessionsBefore: 3, sessionsAfter: 4, valueBefore: 24000, valueAfter: 30000 }]);
+    expect((await t.req("GET", "/packages/outstanding")).json().totalCents).toBe(30000);
+    // Using every session left earns exactly the corrected value.
+    for (let i = 0; i < 4; i++) {
+      const r = await t.req("POST", "/sales", { clientId: t.clientId, lines: [serviceLine(t.massage, 7500)], payments: [{ method: "package", amountCents: 7500, clientPackageId: id }] });
+      expect(r.statusCode).toBe(201);
+    }
+    expect((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0]).toMatchObject({ sessionsLeft: 0, valueLeftCents: 0 });
+    // The facial is no longer covered; the audit trail records the correction with numbers only.
+    const audit = await db.query("SELECT metadata FROM audit_events WHERE action = 'package.correct' AND resource_id = $1", [id]);
+    expect(audit.rows[0].metadata).toEqual({ sessionsLeftBefore: 3, sessionsLeftAfter: 4, valueLeftBefore: 24000, valueLeftAfter: 30000, nameChanged: true, servicesChanged: true });
+  });
+
+  it("keeps the paid value of a package sold here, refuses closed packages and other businesses", async () => {
+    const t = await setup();
+    await t.req("POST", "/sales", { clientId: t.clientId, lines: [packageLine(t.threePack, "3-pack", 10000)], payments: [{ method: "cash", amountCents: 10000 }] });
+    const id = (await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0].id;
+    const value = await t.req("PUT", `/client-packages/${id}`, { name: "3-pack", sessionsLeft: 3, valueLeftCents: 12000, serviceIds: [] });
+    expect(value.statusCode).toBe(400);
+    expect(value.json().message).toMatch(/what the client paid/);
+    expect((await t.req("PUT", `/client-packages/${id}`, { name: "3-pack", sessionsLeft: 3, valueLeftCents: 10000, serviceIds: [] })).json().error).toBe("unchanged");
+    expect((await t.req("PUT", `/client-packages/${id}`, { name: "3-pack", sessionsLeft: 0, valueLeftCents: 10000, serviceIds: [] })).statusCode).toBe(400);
+    // A bonus session: 4 sessions for the same $100.
+    expect((await t.req("PUT", `/client-packages/${id}`, { name: "3-pack + 1 free", sessionsLeft: 4, valueLeftCents: 10000, serviceIds: [] })).statusCode).toBe(200);
+    expect((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0]).toMatchObject({ sessionsTotal: 4, valueLeftCents: 10000, nextSessionCents: 2500 });
+    // Money is unchanged by a correction.
+    expect((await t.req("GET", `/sales?from=${today()}&to=${today()}`)).json().summary).toMatchObject({ netCents: 10000, prepaidOwedCents: 10000 });
+    // Another business can't touch it; closed packages can't change.
+    const other = await setup();
+    expect((await other.req("PUT", `/client-packages/${id}`, { name: "x", sessionsLeft: 1, valueLeftCents: 0, serviceIds: [] })).statusCode).toBe(404);
+    await t.req("POST", `/client-packages/${id}/refund`, { method: "cash", amountCents: 10000 });
+    expect((await t.req("PUT", `/client-packages/${id}`, { name: "3-pack", sessionsLeft: 2, valueLeftCents: 0, serviceIds: [] })).statusCode).toBe(409);
+  });
+
+  it("edits a package for sale; packages already sold keep their terms", async () => {
+    const t = await setup();
+    await t.req("POST", "/sales", { clientId: t.clientId, lines: [packageLine(t.threePack, "3-pack", 10000)], payments: [{ method: "cash", amountCents: 10000 }] });
+    expect((await t.req("PUT", `/package-types/${t.threePack}`, { name: "3-pack (any service)", sessions: 3, priceCents: 12000, serviceIds: [] })).statusCode).toBe(200);
+    expect((await t.req("GET", "/package-types")).json().packageTypes).toContainEqual(expect.objectContaining({ id: t.threePack, name: "3-pack (any service)", priceCents: 12000 }));
+    expect((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0]).toMatchObject({ name: "3-pack", priceCents: 10000 });
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'package_type.update' AND resource_id = $1", [t.threePack])).rowCount).toBe(1);
+  });
 });

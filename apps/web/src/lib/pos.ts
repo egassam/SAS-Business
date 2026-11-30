@@ -92,6 +92,7 @@ export interface ClientPackage {
   createdDate: string;
   closed: boolean;
   refundedCents: number;
+  corrections: Array<{ date: string; sessionsBefore: number; sessionsAfter: number; valueBefore: number; valueAfter: number }>;
 }
 
 export const packages = {

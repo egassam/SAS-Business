@@ -7,8 +7,9 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { longDate } from "../lib/dates";
+import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
+import { scheduling, type Service } from "../lib/scheduling";
 
 /** One client: contact details and their SOAP notes. */
 export function ClientDetail() {
@@ -97,12 +98,50 @@ function ClientPackages({ businessId, clientId, canManage, canSell }: { business
   const [refundMethod, setRefundMethod] = useState<(typeof MONEY_METHODS)[number]>("cash");
   const [refundText, setRefundText] = useState("");
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [services, setServices] = useState<Service[]>([]);
+  const [fixing, setFixing] = useState<string | null>(null);
+  const [fName, setFName] = useState("");
+  const [fLeft, setFLeft] = useState("");
+  const [fValue, setFValue] = useState("");
+  const [fServices, setFServices] = useState<string[]>([]);
 
   const load = useCallback(() => {
     packagesApi.ofClient(businessId, clientId).then((r) => setList(r.packages)).catch(() => {});
     packagesApi.types(businessId).then((r) => setTypes(r.packageTypes)).catch(() => {});
   }, [businessId, clientId]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (canManage) scheduling.services(businessId).then((r) => setServices(r.services)).catch(() => {});
+  }, [businessId, canManage]);
+
+  function startFix(pk: ClientPackage) {
+    setMessage(null);
+    setRefunding(null);
+    setAdding(false);
+    setFixing(pk.id);
+    setFName(pk.name);
+    setFLeft(String(pk.sessionsLeft));
+    setFValue((pk.valueLeftCents / 100).toFixed(2));
+    setFServices(pk.serviceIds);
+  }
+
+  async function saveFix(e: FormEvent, pk: ClientPackage) {
+    e.preventDefault();
+    setMessage(null);
+    const sessions = Number(fLeft);
+    const cents = pk.source === "sale" ? pk.valueLeftCents : parseDollars(fValue);
+    if (!fName.trim() || !fLeft || !Number.isInteger(sessions) || sessions < 1 || cents === null) {
+      return setMessage({ kind: "error", text: "Enter the package name, at least 1 session left, and what the sessions are worth. To close a package, use Refund unused." });
+    }
+    try {
+      await api(`/api/businesses/${businessId}/client-packages/${pk.id}`, { method: "PUT", body: { name: fName, sessionsLeft: sessions, valueLeftCents: cents, serviceIds: fServices } });
+      setMessage({ kind: "success", text: `${fName} corrected: ${sessions} ${sessions === 1 ? "session" : "sessions"} left, ${formatCents(cents)} prepaid.` });
+      setFixing(null);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
 
   async function addExisting(e: FormEvent) {
     e.preventDefault();
@@ -153,12 +192,66 @@ function ClientPackages({ businessId, clientId, canManage, canSell }: { business
                 <span>
                   <strong>{pk.name}</strong>: {pk.sessionsLeft} of {pk.sessionsTotal} sessions left · {formatCents(pk.valueLeftCents)} prepaid
                 </span>
-                {canSell && refunding !== pk.id && (
-                  <button className="btn btn-secondary" onClick={() => { setRefunding(pk.id); setRefundText((pk.valueLeftCents / 100).toFixed(2)); }}>
-                    Refund unused<span className="visually-hidden"> sessions of {pk.name}</span>
-                  </button>
-                )}
+                <span className="row">
+                  {canManage && fixing !== pk.id && (
+                    <button className="btn btn-secondary" onClick={() => startFix(pk)}>
+                      Correct<span className="visually-hidden"> {pk.name}</span>
+                    </button>
+                  )}
+                  {canSell && refunding !== pk.id && (
+                    <button className="btn btn-secondary" onClick={() => { setFixing(null); setRefunding(pk.id); setRefundText((pk.valueLeftCents / 100).toFixed(2)); }}>
+                      Refund unused<span className="visually-hidden"> sessions of {pk.name}</span>
+                    </button>
+                  )}
+                </span>
               </div>
+              {pk.corrections.length > 0 && (
+                <ul className="hint" aria-label={`Corrections to ${pk.name}`}>
+                  {pk.corrections.map((c, i) => (
+                    <li key={i}>
+                      Corrected {shortDate(c.date)}: {c.sessionsBefore} → {c.sessionsAfter} sessions left
+                      {c.valueBefore !== c.valueAfter && `, ${formatCents(c.valueBefore)} → ${formatCents(c.valueAfter)}`}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {fixing === pk.id && (
+                <form className="stack" onSubmit={(e) => saveFix(e, pk)} noValidate aria-label={`Correct ${pk.name}`}>
+                  <p className="hint">
+                    {pk.sessionsTotal - pk.sessionsLeft} {pk.sessionsTotal - pk.sessionsLeft === 1 ? "session was" : "sessions were"} already used; those stay as they are. The change is recorded.
+                  </p>
+                  <Field label="Package name" value={fName} onChange={(e) => setFName(e.target.value)} autoFocus />
+                  <Field label="Sessions left" inputMode="numeric" value={fLeft} onChange={(e) => setFLeft(e.target.value.replace(/\D/g, ""))} />
+                  {pk.source === "sale" ? (
+                    <p className="hint">
+                      Prepaid value: {formatCents(pk.valueLeftCents)}. It stays what the client paid; to give money back, use Refund unused.
+                    </p>
+                  ) : (
+                    <Field label="What the sessions left are worth, in dollars" hint="The prepaid balance you owe the client for this package." inputMode="decimal" value={fValue} onChange={(e) => setFValue(e.target.value)} />
+                  )}
+                  {services.length > 0 && (
+                    <fieldset>
+                      <legend className="legend">Can be used for (leave all unticked for any service)</legend>
+                      <div className="area-grid">
+                        {services.map((svc) => (
+                          <label key={svc.id} className="choice compact">
+                            <input type="checkbox" checked={fServices.includes(svc.id)} onChange={(e) => setFServices(e.target.checked ? [...fServices, svc.id] : fServices.filter((x) => x !== svc.id))} />
+                            <span>{svc.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+                  <div className="row">
+                    <button className="btn" type="submit">
+                      Save correction
+                    </button>
+                    <button className="btn btn-secondary" type="button" onClick={() => setFixing(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
               {refunding === pk.id && (
                 <form className="stack" onSubmit={(e) => refund(e, pk)} noValidate>
                   <fieldset>

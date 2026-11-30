@@ -75,10 +75,33 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expect(page.getByText("10-pack added with 4 sessions left.")).toBeVisible();
   await expectAccessible(page, "client packages");
 
+  // A correction: Morgan really had 5 sessions left, worth $375.
+  await page.getByRole("button", { name: "Correct 10-pack" }).click();
+  await expect(page.getByLabel("Sessions left", { exact: true })).toHaveValue("4");
+  await page.getByLabel("Sessions left", { exact: true }).fill("5");
+  await page.getByLabel("What the sessions left are worth, in dollars").fill("375");
+  await expectAccessible(page, "correct a package");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.getByText("10-pack corrected: 5 sessions left, $375.00 prepaid.")).toBeVisible();
+  await expect(page.getByText(/10-pack: 5 of 5 sessions left · \$375\.00 prepaid/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "Corrections to 10-pack" })).toContainText("4 → 5 sessions left, $320.00 → $375.00");
+
   // The report adds them up.
   await page.getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Packages report/ }).click();
-  await expect(page.getByRole("region", { name: "Total" })).toContainText("Prepaid balance owed to clients$1,040.00");
+  await expect(page.getByRole("region", { name: "Total" })).toContainText("Prepaid balance owed to clients$1,095.00");
   await expect(page.getByRole("row", { name: /Jamie Rivera.*9 of 10.*\$720\.00/ })).toBeVisible();
   await expectAccessible(page, "packages report");
+
+  // Edit the package for sale: new price from now on.
+  await page.getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Payments, packages and products/ }).click();
+  await page.getByRole("button", { name: "Edit 10-pack" }).click();
+  await expect(page.getByRole("heading", { name: "Edit 10-pack" })).toBeFocused();
+  await expect(page.getByLabel("Package price in dollars")).toHaveValue("800.00");
+  await page.getByLabel("Package price in dollars").fill("850");
+  await expectAccessible(page, "edit package");
+  await page.getByRole("button", { name: "Save package" }).click();
+  await expect(page.getByText("10-pack was saved.")).toBeVisible();
+  await expect(page.getByText(/10-pack · 10 sessions · \$850\.00 \(\$85\.00 each\)/)).toBeVisible();
 });

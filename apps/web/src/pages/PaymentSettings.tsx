@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { formatCents, parseDollars, parsePercentBps } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -27,6 +27,12 @@ export function PaymentSettings() {
   const [tSessions, setTSessions] = useState("10");
   const [tPrice, setTPrice] = useState("");
   const [tServices, setTServices] = useState<string[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const typeFormTitle = useRef<HTMLHeadingElement>(null);
+  // Move to the form when editing starts, so it is in view on a phone and announced.
+  useEffect(() => {
+    if (editing) typeFormTitle.current?.focus();
+  }, [editing]);
 
   const loadProducts = useCallback(() => {
     if (!business) return;
@@ -79,6 +85,23 @@ export function PaymentSettings() {
     }
   }
 
+  function startEdit(t: PackageType) {
+    setMessage(null);
+    setEditing(t.id);
+    setTName(t.name);
+    setTSessions(String(t.sessions));
+    setTPrice((t.priceCents / 100).toFixed(2));
+    setTServices(t.serviceIds);
+  }
+
+  function stopEdit() {
+    setEditing(null);
+    setTName("");
+    setTSessions("10");
+    setTPrice("");
+    setTServices([]);
+  }
+
   async function addType(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
@@ -88,7 +111,15 @@ export function PaymentSettings() {
       return setMessage({ kind: "error", text: "Enter the package's name, number of sessions and price." });
     }
     try {
-      await api(`/api/businesses/${business!.id}/package-types`, { body: { name: tName, sessions, priceCents, serviceIds: tServices } });
+      const body = { name: tName, sessions, priceCents, serviceIds: tServices };
+      if (editing) {
+        await api(`/api/businesses/${business!.id}/package-types/${editing}`, { method: "PUT", body: { ...body, active: true } });
+        setMessage({ kind: "success", text: `${tName} was saved. Packages clients already bought keep the terms they paid for.` });
+        stopEdit();
+        loadProducts();
+        return;
+      }
+      await api(`/api/businesses/${business!.id}/package-types`, { body });
       setMessage({ kind: "success", text: `${tName} was added.` });
       setTName("");
       setTPrice("");
@@ -147,16 +178,23 @@ export function PaymentSettings() {
                   {t.serviceIds.length > 0 && ` · for ${services.filter((s) => t.serviceIds.includes(s.id)).map((s) => s.name).join(", ")}`}
                 </span>
                 {canManage && (
-                  <button className="btn btn-secondary" onClick={() => removeType(t)}>
-                    Stop selling<span className="visually-hidden"> {t.name}</span>
-                  </button>
+                  <span className="row">
+                    <button className="btn btn-secondary" onClick={() => startEdit(t)} aria-pressed={editing === t.id}>
+                      Edit<span className="visually-hidden"> {t.name}</span>
+                    </button>
+                    <button className="btn btn-secondary" onClick={() => removeType(t)}>
+                      Stop selling<span className="visually-hidden"> {t.name}</span>
+                    </button>
+                  </span>
                 )}
               </li>
             ))}
           </ul>
         )}
         {canManage && (
-          <form className="stack" onSubmit={addType} noValidate>
+          <form className="stack" onSubmit={addType} noValidate aria-labelledby="type-form-title">
+            <h3 id="type-form-title" ref={typeFormTitle} tabIndex={-1}>{editing ? `Edit ${types.find((t) => t.id === editing)?.name ?? "package"}` : "Add a package"}</h3>
+            {editing && <p className="hint">Changes apply to packages sold from now on. Packages clients already bought keep their sessions and price; correct those on the client's page.</p>}
             <Field label="Package name" hint="For example 10-pack, 60-minute massage." value={tName} onChange={(e) => setTName(e.target.value)} />
             <div className="row">
               <Field label="Number of sessions" inputMode="numeric" value={tSessions} onChange={(e) => setTSessions(e.target.value.replace(/\D/g, ""))} />
@@ -173,9 +211,16 @@ export function PaymentSettings() {
                 ))}
               </div>
             </fieldset>
-            <button className="btn" type="submit">
-              Add package
-            </button>
+            <div className="row">
+              <button className="btn" type="submit">
+                {editing ? "Save package" : "Add package"}
+              </button>
+              {editing && (
+                <button className="btn btn-secondary" type="button" onClick={stopEdit}>
+                  Cancel
+                </button>
+              )}
+            </div>
           </form>
         )}
       </section>
