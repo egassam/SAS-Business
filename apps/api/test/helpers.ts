@@ -15,13 +15,15 @@ export class RecordingAi implements AiProvider {
   }
 }
 
-export async function setupApp(): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi; crypto: FieldCrypto }> {
+export async function setupApp(env: Record<string, string> = {}): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi; crypto: FieldCrypto }> {
   const config = loadConfig({
     NODE_ENV: "test",
     DATABASE_URL: process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/sas_business_test",
     DATA_KEY: randomBytes(32).toString("base64"),
     AUTH_RATE_LIMIT_PER_MINUTE: "1000",
     REMINDER_INTERVAL_SECONDS: "0",
+    INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000",
+    ...env,
   } as NodeJS.ProcessEnv);
   const db = createDb(config.DATABASE_URL);
   await migrate(db);

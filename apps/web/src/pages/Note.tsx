@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { BODY_REGIONS, PRESSURES, TECHNIQUES, type SoapContent } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BodyDiagram } from "../components/BodyDiagram";
+import { IntakeReminder } from "../components/IntakeSection";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
@@ -108,6 +109,7 @@ export function Note() {
   return (
     <div className="stack" style={{ maxWidth: "48rem" }}>
       <PageTitle sub={`${note.clientName} · ${when}`}>SOAP note</PageTitle>
+      {business && <IntakeReminder businessId={business.id} clientId={note.clientId} />}
       <p className="no-print">
         <Link to={`/clients/${note.clientId}`}>All notes for {note.clientName}</Link>
       </p>

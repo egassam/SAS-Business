@@ -19,6 +19,7 @@ export interface Visit {
   saleId?: string | null;
   note?: { id: string; signed: boolean } | null;
   noShow?: boolean;
+  formsNeeded?: boolean;
   servicePriceCents?: number;
   serviceTaxable?: boolean;
 }

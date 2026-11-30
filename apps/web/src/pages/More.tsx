@@ -9,6 +9,7 @@ const ITEMS = [
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },
   { to: "/packages", label: "Packages report", hint: "Sessions clients have left, and the prepaid balance you owe." },
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
+  { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/import", label: "Import", hint: "Bring in clients from QuickBooks and appointments from Google Calendar." },

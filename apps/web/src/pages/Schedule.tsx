@@ -175,6 +175,7 @@ export function Schedule() {
         {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
         {v.duringTimeOff && <> · <strong>During time off</strong></>}
         {v.noShow && <> · <strong>No-show</strong></>}
+        {v.formsNeeded && <> · <span aria-hidden="true">📋 </span>Forms needed</>}
         {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
         {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
       </span>
@@ -479,6 +480,12 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>{visit.summary}</p>
+      {visit.formsNeeded && canSeeClient && (
+        <p style={{ margin: 0 }}>
+          <span className="badge badge-warn">Forms needed</span>{" "}
+          <Link to={`/clients/${visit.clientId}#intake`}>Intake forms</Link>
+        </p>
+      )}
       {visit.noShow && (
         <p style={{ margin: 0 }}>
           <strong>No-show</strong> on {shortDate(visit.date)}.

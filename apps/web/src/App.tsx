@@ -1,3 +1,6 @@
+import { IntakeFormView } from "./pages/IntakeFormView";
+import { IntakePage } from "./pages/IntakePage";
+import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
 import { Expenses } from "./pages/Expenses";
 import { Report } from "./pages/Report";
@@ -37,6 +40,15 @@ import { TwoStep } from "./pages/TwoStep";
 export function App() {
   const { me, loading } = useSession();
   const location = useLocation();
+
+  // The client's intake forms page: no sign-in (the private link is the key), no app menus.
+  if (location.pathname === "/intake") {
+    return (
+      <Routes>
+        <Route path="/intake" element={<IntakePage />} />
+      </Routes>
+    );
+  }
 
   // The public booking page needs no sign-in and has no app menus.
   if (location.pathname.startsWith("/book/")) {
@@ -101,6 +113,8 @@ export function App() {
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/accounting/expenses" element={<Expenses />} />
         <Route path="/accounting/reports/:reportId" element={<Report />} />
+        <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
+        <Route path="/intake-settings" element={<IntakeSettingsPage />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

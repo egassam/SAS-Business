@@ -12,6 +12,7 @@ import { registerAccounting } from "./routes/accounting.js";
 import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
+import { registerIntake } from "./routes/intake.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
@@ -102,6 +103,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
       const extra = {
         ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}),
         ...("noteId" in err ? { noteId: (err as HttpError & { noteId: unknown }).noteId } : {}),
+        ...("problems" in err ? { problems: (err as HttpError & { problems: unknown }).problems } : {}),
       };
       return reply.status(err.status).send({ error: err.code, message: err.message, ...extra });
     }
@@ -109,6 +111,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
       return reply.status(400).send({ error: "invalid_input", message: err.issues[0]?.message ?? "Invalid input", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
     }
     const status = (err as { statusCode?: number }).statusCode;
+    if (status === 429) return reply.status(429).send({ error: "rate_limited", message: "Too many tries. Please wait a minute and try again." });
     if (status && status < 500) return reply.status(status).send({ error: "request_error", message: (err as Error).message });
     req.log.error({ err: { name: (err as Error).name } }, "unhandled error");
     return reply.status(500).send({ error: "server_error", message: "Something went wrong." });
@@ -410,6 +413,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerEmail(app, { db, crypto });
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
+  await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE });
 
   // ---- AI coach -----------------------------------------------------------
 

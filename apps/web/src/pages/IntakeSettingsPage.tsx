@@ -1,0 +1,77 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { TextArea } from "../components/TextArea";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { intake, type IntakeSettings } from "../lib/intake";
+
+/** The owner's intake form settings: consent wording, privacy notice, how long links work. */
+export function IntakeSettingsPage() {
+  const { business } = useCurrentBusiness();
+  const [loaded, setLoaded] = useState<IntakeSettings | null>(null);
+  const [text, setText] = useState("");
+  const [privacy, setPrivacy] = useState(false);
+  const [days, setDays] = useState("7");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!business) return;
+    intake
+      .settings(business.id)
+      .then((s) => {
+        setLoaded(s);
+        setText(s.consentText);
+        setPrivacy(s.privacyNotice);
+        setDays(String(s.linkDays));
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the settings."));
+  }, [business]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!business) return;
+    setNotice(null);
+    setError(null);
+    try {
+      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days) });
+      setNotice("Saved. Forms signed from now on use this wording; forms already signed keep theirs.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save.");
+    }
+  }
+
+  if (!loaded) return error ? <Alert kind="error">{error}</Alert> : <p role="status">Loading…</p>;
+  return (
+    <form className="stack" onSubmit={save}>
+      <PageTitle sub="The health history and consent clients fill in before their first visit.">Intake forms</PageTitle>
+      <section className="card stack">
+        <TextArea
+          label="Consent wording"
+          hint="Clients read this and agree before signing. Leave a blank line between paragraphs. Have it checked against your state's rules."
+          rows={12}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setText(loaded.defaultConsentText)}>
+          Use the built-in wording
+        </button>
+        <label className="choice">
+          <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} />
+          <span>
+            <strong>Ask clients to confirm they received your Notice of Privacy Practices</strong>
+            <span className="hint">For practices covered by HIPAA: give clients your notice, and keep their acknowledgment.</span>
+          </span>
+        </label>
+        <Field label="Links work for (days)" type="number" min={1} max={60} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} style={{ maxWidth: "8rem" }} />
+        <button className="btn" type="submit" style={{ justifySelf: "start" }}>
+          Save
+        </button>
+      </section>
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <Alert kind="error">{error}</Alert>}
+    </form>
+  );
+}

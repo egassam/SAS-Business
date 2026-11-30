@@ -9,6 +9,7 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
+import { IntakeSection } from "../components/IntakeSection";
 import { scheduling, type Service } from "../lib/scheduling";
 
 /** One client: contact details and their SOAP notes. */
@@ -56,6 +57,9 @@ export function ClientDetail() {
             <span className="hint">Sent to {client.email} when reminders are turned on.</span>
           </span>
         </label>
+      )}
+      {business.permissions.includes("phi:read") && (
+        <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}
       <section className="stack" aria-labelledby="attendance-title">
         <h2 id="attendance-title">No-shows and late cancellations</h2>

@@ -186,7 +186,7 @@ input:not([type]), input[type="text"], input[type="email"], input[type="password
 }
 input[aria-invalid="true"] { border-color: var(--danger); }
 textarea { min-height: 6rem; resize: vertical; }
-fieldset { border: 0; padding: 0; margin: 0; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 .choice-list { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); margin-top: 0.5rem; }
 .choice {
@@ -534,3 +534,22 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 @media (min-width: 48rem) { .quick-links ul { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); } }
 .quick-links a { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 0.15rem; font-size: 0.85rem; min-height: var(--tap); padding: 0.35rem 0.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--primary); font-weight: 600; text-decoration: none; line-height: 1.2; overflow-wrap: anywhere; }
 .quick-links a:hover { background: var(--surface-2); text-decoration: underline; }
+
+/* Intake forms */
+.badge-warn { background: var(--t2-bg); color: var(--t2-text); border-color: var(--t2-line); }
+.alert-caution { border-color: var(--t2-line); background: var(--t2-bg); color: var(--t2-text); }
+.alert-caution a { color: inherit; font-weight: 600; }
+.alert-caution ul { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+.intake-status { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.consent-text { padding: 0.25rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.error-summary h2 { font-size: 1.1rem; margin: 0 0 0.25rem; }
+.error-summary ul { margin: 0; padding-left: 1.25rem; }
+.error-summary a { color: var(--danger); font-weight: 600; }
+.error-summary:focus-visible, fieldset[tabindex]:focus-visible, div[tabindex="-1"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.compact-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); }
+.answers { display: grid; grid-template-columns: minmax(8rem, max-content) 1fr; gap: 0.4rem 1rem; margin: 0; }
+.answers dt { font-weight: 600; }
+.answers dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 30rem) { .answers { grid-template-columns: 1fr; } .answers dd { margin-bottom: 0.4rem; } }
+.condition-list { margin: 0; padding-left: 1.25rem; }
+.condition-list .is-caution { font-weight: 600; }

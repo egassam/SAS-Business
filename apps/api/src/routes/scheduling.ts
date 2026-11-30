@@ -18,6 +18,7 @@ import {
   type Recurrence,
   type Schedule,
   utcToZoned,
+  healthHistoryDue,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
@@ -393,7 +394,23 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         )
       ).rows.map((r) => `${r.appointment_id}:${r.visit_date}`),
     );
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean }>) {
+    // Intake forms: upcoming visits for clients without a consent form, or whose health history
+    // is missing or out of date by the visit (dates only; nothing is decrypted).
+    const clientIds = [...new Set(visits.map((v) => v.clientId))];
+    const latestForms = new Map<string, string>();
+    if (clientIds.length) {
+      for (const r of (
+        await db.query<{ client_id: string; kind: string; signed_date: string }>(
+          "SELECT client_id, kind, max(signed_date) AS signed_date FROM intake_forms WHERE business_id = $1 AND client_id = ANY($2) GROUP BY client_id, kind",
+          [m.businessId, clientIds],
+        )
+      ).rows) latestForms.set(`${r.client_id}:${r.kind}`, r.signed_date);
+    }
+    const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
+    const today = utcToZoned(Date.now(), tz).date;
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean; formsNeeded?: boolean }>) {
+      v.formsNeeded =
+        v.date >= today && (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date));
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);

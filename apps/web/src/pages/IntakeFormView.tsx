@@ -1,0 +1,132 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router";
+import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, type Consent, type HealthHistory } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { PageTitle } from "../components/PageTitle";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { longDate } from "../lib/dates";
+import { intake, type IntakeFormDetail } from "../lib/intake";
+
+const shown = (v: string) => v.trim() || "None given";
+
+/** One signed intake form, read-only and printable. */
+export function IntakeFormView() {
+  const { formId } = useParams();
+  const { business } = useCurrentBusiness();
+  const [form, setForm] = useState<IntakeFormDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (business && formId) intake.form(business.id, formId).then(setForm).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load this form."));
+  }, [business, formId]);
+
+  if (error) return <Alert kind="error">{error}</Alert>;
+  if (!form) return <p role="status">Loading…</p>;
+  const signedWhen = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short" }).format(new Date(form.signedAt));
+
+  return (
+    <div className="stack intake-view">
+      <PageTitle sub={`${form.clientName} · signed ${longDate(form.date)}`}>{INTAKE_LABELS[form.kind]}</PageTitle>
+      <div className="row no-print">
+        <Link className="btn btn-secondary" to={`/clients/${form.clientId}`}>
+          Client page
+        </Link>
+        <button className="btn btn-secondary" onClick={() => window.print()}>
+          Print
+        </button>
+      </div>
+      {form.kind === "health_history" ? <HealthHistoryView h={form.content as HealthHistory} /> : <ConsentView c={form.content as Consent} />}
+      <section className="card stack" aria-labelledby="sig-title">
+        <h2 id="sig-title">Signature</h2>
+        <dl className="answers">
+          <dt>Signed by</dt>
+          <dd>
+            {form.signature.name}
+            {form.signature.signer === "guardian" ? ` (${form.signature.relationship || "parent or guardian"}, for ${form.clientName})` : ""}
+          </dd>
+          <dt>Signed</dt>
+          <dd>
+            {signedWhen}, {form.mode === "in_person" ? "at the front desk" : "by private link"}
+          </dd>
+        </dl>
+        <p className="hint" style={{ margin: 0 }}>
+          Signed forms cannot be changed. Ask the client for a new form if something changes.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function HealthHistoryView({ h }: { h: HealthHistory }) {
+  const checked = CONDITIONS.filter((c) => h.conditions.includes(c.id));
+  return (
+    <>
+      <section className="card stack" aria-labelledby="cond-title">
+        <h2 id="cond-title">Conditions</h2>
+        {checked.length === 0 ? (
+          <p style={{ margin: 0 }}>None checked.</p>
+        ) : (
+          <ul className="condition-list">
+            {checked.map((c) => (
+              <li key={c.id} className={c.caution ? "is-caution" : undefined}>
+                {c.label}
+                {c.caution && <strong> (check before treatment)</strong>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {h.conditionDetails && (
+          <p style={{ margin: 0 }}>
+            <strong>Details: </strong>
+            {h.conditionDetails}
+          </p>
+        )}
+      </section>
+      <section className="card stack" aria-labelledby="answers-title">
+        <h2 id="answers-title">Answers</h2>
+        <dl className="answers">
+          <dt>Date of birth</dt>
+          <dd>{h.dateOfBirth ? longDate(h.dateOfBirth) : "None given"}</dd>
+          <dt>Emergency contact</dt>
+          <dd>
+            {h.emergencyName}, {h.emergencyPhone}
+          </dd>
+          <dt>What brings them in</dt>
+          <dd>{shown(h.reason)}</dd>
+          <dt>Areas of pain or tension</dt>
+          <dd>{shown(h.painAreas)}</dd>
+          <dt>Pressure</dt>
+          <dd>{PRESSURE_LABELS[h.pressure]}</dd>
+          <dt>Professional massage before</dt>
+          <dd>{h.hadMassageBefore ? "Yes" : "No"}</dd>
+          <dt>Medicines</dt>
+          <dd>{shown(h.medications)}</dd>
+          <dt>Allergies</dt>
+          <dd>{shown(h.allergies)}</dd>
+          <dt>Under a doctor's care</dt>
+          <dd>{shown(h.physicianCare)}</dd>
+          <dt>Anything else</dt>
+          <dd>{shown(h.other)}</dd>
+        </dl>
+      </section>
+    </>
+  );
+}
+
+function ConsentView({ c }: { c: Consent }) {
+  return (
+    <section className="card stack" aria-labelledby="consent-title">
+      <h2 id="consent-title">Wording agreed to</h2>
+      <div className="consent-text">
+        {c.text.split(/\n{2,}/).map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
+      </div>
+      <ul>
+        <li>{c.agreed ? "Agreed to the above." : "Did not agree."}</li>
+        {c.privacyNoticeReceived && <li>Confirmed receiving the Notice of Privacy Practices.</li>}
+      </ul>
+    </section>
+  );
+}

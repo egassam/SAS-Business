@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router";
+import { INTAKE_KINDS, INTAKE_LABELS, type IntakeKind } from "@sas/core";
+import { ApiError } from "../lib/api";
+import { longDate, shortDate } from "../lib/dates";
+import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
+import { Alert } from "./Alert";
+
+/** Intake forms on a client's page: status, things to check before treatment, and ways to fill them in. */
+export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { businessId: string; clientId: string; hasEmail: boolean; canTake: boolean }) {
+  const [summary, setSummary] = useState<IntakeSummary | null>(null);
+  const [kinds, setKinds] = useState<IntakeKind[]>([]);
+  const [link, setLink] = useState<{ id: string; url: string; expiresAt: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const onThisComputerOnly = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
+  const load = useCallback(() => {
+    intake
+      .summary(businessId, clientId)
+      .then((s) => {
+        setSummary(s);
+        setKinds(s.needed.length ? s.needed : [...INTAKE_KINDS]);
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
+  }, [businessId, clientId]);
+  useEffect(load, [load]);
+
+  async function run(mode: "link" | "in_person" | "email") {
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const r = await intake.request(businessId, clientId, {
+        kinds,
+        mode: mode === "in_person" ? "in_person" : "link",
+        ...(mode === "email" ? { emailTo: { base: window.location.origin } } : {}),
+      });
+      if (mode === "in_person") {
+        // The client's form page, on this device. The token stays after "#".
+        window.location.assign(intakeLink(r.token));
+        return;
+      }
+      setLink({ id: r.id, url: intakeLink(r.token), expiresAt: r.expiresAt });
+      setNotice(mode === "email" ? "Link emailed to the client." : "Link ready. Copy it and send it to the client.");
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That did not work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setNotice("Link copied.");
+    } catch {
+      setNotice("Select the link and copy it.");
+    }
+  }
+
+  async function stop(id: string) {
+    await intake.cancel(businessId, id).catch(() => {});
+    if (link?.id === id) setLink(null);
+    setNotice("Link stopped. It no longer works.");
+    load();
+  }
+
+  if (!summary) return error ? <Alert kind="error">{error}</Alert> : <p role="status">Loading intake forms…</p>;
+  const hh = summary.healthHistory;
+
+  return (
+    <section className="stack" aria-labelledby="intake-title" id="intake">
+      <h2 id="intake-title">Intake forms</h2>
+      <ul className="intake-status">
+        <li>
+          <strong>Health history: </strong>
+          {!hh ? <span className="badge badge-warn">Needed</span> : hh.due ? <><span className="badge badge-warn">Out of date</span> signed {longDate(hh.date)}, ask for an update</> : <>signed {longDate(hh.date)}</>}
+        </li>
+        <li>
+          <strong>Consent: </strong>
+          {summary.consent ? <>signed {longDate(summary.consent.date)}</> : <span className="badge badge-warn">Needed</span>}
+        </li>
+      </ul>
+      {summary.cautions.length > 0 && (
+        <div className="alert alert-caution">
+          <strong>Check before treatment:</strong>
+          <ul>
+            {summary.cautions.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+          {hh && <Link to={`/intake-forms/${hh.id}`}>Read the health history</Link>}
+        </div>
+      )}
+
+      {canTake && (
+        <div className="card stack">
+          <fieldset>
+            <legend className="legend">Forms to fill in</legend>
+            <div className="choice-list compact-list">
+              {INTAKE_KINDS.map((k) => (
+                <label key={k} className="choice compact">
+                  <input type="checkbox" checked={kinds.includes(k)} onChange={(e) => setKinds(e.target.checked ? INTAKE_KINDS.filter((x) => x === k || kinds.includes(x)) : kinds.filter((x) => x !== k))} />
+                  <span>{INTAKE_LABELS[k]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="row">
+            <button className="btn" disabled={busy || !kinds.length} onClick={() => run("in_person")}>
+              Fill in now on this device
+            </button>
+            <button className="btn btn-secondary" disabled={busy || !kinds.length} onClick={() => run("link")}>
+              Get a link
+            </button>
+            {hasEmail && (
+              <button className="btn btn-secondary" disabled={busy || !kinds.length || onThisComputerOnly} onClick={() => run("email")}>
+                Email the link
+              </button>
+            )}
+          </div>
+          {hasEmail && onThisComputerOnly && (
+            <p className="hint" style={{ margin: 0 }}>
+              To email a link the client can open, use SAS Business from its Wi-Fi address (the one Phone mode shows), not localhost.
+            </p>
+          )}
+          <p className="hint" style={{ margin: 0 }}>
+            "Fill in now" opens the forms on this device for the client; hand it back after they sign. Links work only on your Wi-Fi until SAS Business is online.
+          </p>
+          {link && (
+            <div className="stack">
+              <label htmlFor="intake-link">Link for the client (works once, until {shortDate(link.expiresAt.slice(0, 10))})</label>
+              <input id="intake-link" readOnly value={link.url} onFocus={(e) => e.target.select()} />
+              <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={copy}>
+                Copy link
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <Alert kind="error">{error}</Alert>}
+
+      {summary.openLinks.length > 0 && (
+        <div className="stack">
+          <h3>Links not used yet</h3>
+          <ul className="visit-list">
+            {summary.openLinks.map((l) => (
+              <li key={l.id} className="row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  {l.kinds.map((k) => INTAKE_LABELS[k]).join(" and ")}, works until {shortDate(l.expiresAt.slice(0, 10))}
+                </span>
+                {canTake && (
+                  <button className="btn btn-secondary" onClick={() => stop(l.id)}>
+                    Stop this link
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {summary.forms.length > 0 && (
+        <div className="stack">
+          <h3>Signed forms</h3>
+          <ul className="visit-list">
+            {summary.forms.map((f) => (
+              <li key={f.id}>
+                <Link className="card more-link" to={`/intake-forms/${f.id}`}>
+                  <strong>
+                    {INTAKE_LABELS[f.kind]} · {longDate(f.date)}
+                  </strong>
+                  <span className="hint">
+                    Signed by {f.signedBy}, {f.mode === "in_person" ? "at the front desk" : "by link"}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A short reminder for the therapist (on a SOAP note): conditions to check, or forms still needed. */
+export function IntakeReminder({ businessId, clientId }: { businessId: string; clientId: string }) {
+  const [summary, setSummary] = useState<IntakeSummary | null>(null);
+  useEffect(() => {
+    intake.summary(businessId, clientId).then(setSummary).catch(() => setSummary(null));
+  }, [businessId, clientId]);
+  if (!summary || (!summary.cautions.length && !summary.needed.length)) return null;
+  return (
+    <div className="alert alert-caution no-print">
+      {summary.cautions.length > 0 && (
+        <>
+          <strong>Check before treatment:</strong> {summary.cautions.join(", ")}.{" "}
+        </>
+      )}
+      {summary.needed.length > 0 && <>Intake forms needed: {summary.needed.map((k) => INTAKE_LABELS[k].toLowerCase()).join(" and ")}. </>}
+      <Link to={`/clients/${clientId}#intake`}>Intake forms</Link>
+    </div>
+  );
+}

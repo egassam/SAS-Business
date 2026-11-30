@@ -71,3 +71,19 @@ and time, and a phone number: never the service, notes or anything about health.
 and email still pass through the email provider, so for a covered entity the provider should sign a
 BAA (for example Google Workspace, not a free Gmail account). The SMTP password is stored encrypted
 and never returned by the API; send errors are redacted before they are logged.
+
+## Intake forms
+
+Health history and consent answers, and the typed signature, are encrypted (`intake_forms.content_enc`,
+`signature_enc`) and can never be changed or deleted (database trigger); a newer form is added instead.
+The consent wording the client agreed to is copied into the signed form, so later edits never change it.
+Only the signing date is plain, so the schedule can say "forms needed" without decrypting anything.
+
+The client's private link carries a random token after `#` (`/intake#<token>`): browsers never send that
+part to the server, so it is not in URLs the server sees, logs or referrers; the page sends it in the request
+body. Only the token's SHA-256 is stored. A link works once, expires (7 days by default; a front-desk
+session after 2 hours), can be stopped, and its page shows no client details. The emailed link says only
+the business name and that forms are waiting. Opening, sending, listing, viewing and requesting forms are
+all audited with ids only. Staff need `phi:read` to see forms and `phi:read` + `schedule:write` to ask for
+them; bookkeepers cannot. Practices covered by HIPAA can turn on a Notice of Privacy Practices
+acknowledgment (Intake forms settings); the notice itself is the practice's own document.
