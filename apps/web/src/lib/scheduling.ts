@@ -18,6 +18,7 @@ export interface Visit {
   duringTimeOff?: boolean;
   saleId?: string | null;
   note?: { id: string; signed: boolean } | null;
+  noShow?: boolean;
   servicePriceCents?: number;
   serviceTaxable?: boolean;
 }

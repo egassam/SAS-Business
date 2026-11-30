@@ -23,6 +23,8 @@ export interface ClientDetail {
   phone: string;
   email: string;
   emailReminders: boolean;
+  noShows: string[];
+  lateCancels: string[];
   notes: Array<{ id: string; date: string; signed: boolean; preview: string }>;
 }
 

@@ -154,6 +154,10 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const notes = (
       await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
     ).rows;
+    // No-shows and late cancellations, newest first (dates only).
+    const outcomes = (
+      await db.query<{ visit_date: string; kind: "no_show" | "late_cancel" }>("SELECT visit_date, kind FROM visit_outcomes WHERE client_id = $1 ORDER BY visit_date DESC", [c.id])
+    ).rows;
     await recordAudit(db, { action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
     const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
     return {
@@ -162,6 +166,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       phone: dec(c.phone_enc),
       email: dec(c.email_enc),
       emailReminders: c.email_reminders,
+      noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),
+      lateCancels: outcomes.filter((o) => o.kind === "late_cancel").map((o) => o.visit_date),
       notes: notes.map((n) => {
         const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
         return {

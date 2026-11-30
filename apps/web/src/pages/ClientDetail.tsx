@@ -57,6 +57,23 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      <section className="stack" aria-labelledby="attendance-title">
+        <h2 id="attendance-title">No-shows and late cancellations</h2>
+        {client.noShows.length === 0 && client.lateCancels.length === 0 ? (
+          <p className="muted">None.</p>
+        ) : (
+          <ul>
+            <li>
+              <strong>No-shows: {client.noShows.length}</strong>
+              {client.noShows.length > 0 && ` (${client.noShows.slice(0, 5).map(shortDate).join(", ")}${client.noShows.length > 5 ? ", …" : ""})`}
+            </li>
+            <li>
+              <strong>Late cancellations: {client.lateCancels.length}</strong>
+              {client.lateCancels.length > 0 && ` (${client.lateCancels.slice(0, 5).map(shortDate).join(", ")}${client.lateCancels.length > 5 ? ", …" : ""})`}
+            </li>
+          </ul>
+        )}
+      </section>
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>

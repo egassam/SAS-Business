@@ -363,3 +363,66 @@ describe("calendar import in one request", () => {
     expect(r[2]).toMatchObject({ ok: false, error: "invalid_input" });
   });
 });
+
+describe("no-shows, late cancellations and client contact from a visit", () => {
+  // Real dates around today (Chicago), so "today or earlier" can be checked.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const past = plusDays(today, -14);
+  const future = plusDays(today, 14);
+  const weekdayOf = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
+  const post = (ctx: Ctx, url: string, payload: object, cookie = ctx.cookie) =>
+    app.inject({ method: "POST", url: `/api/businesses/${ctx.businessId}${url}`, headers: { ...H, cookie }, payload });
+
+  it("marks a past visit as a no-show (it stays on the schedule) and can take the mark off", async () => {
+    const t = await setup();
+    const id = (await book(t, { date: past, recurrence: weekly([weekdayOf(past)]) })).json().id as string;
+    const res = await post(t, `/appointments/${id}/no-show`, { date: past, noShow: true });
+    expect(res.statusCode).toBe(200);
+    let list = await visits(t, past, plusDays(past, 7));
+    expect(list.find((v: { date: string }) => v.date === past)).toMatchObject({ noShow: true });
+    expect(list.find((v: { date: string }) => v.date === plusDays(past, 7))).toMatchObject({ noShow: false });
+    // Future visits cannot be no-shows yet.
+    expect((await post(t, `/appointments/${id}/no-show`, { date: future, noShow: true })).statusCode).toBe(400);
+    // A date with no visit is refused.
+    expect((await post(t, `/appointments/${id}/no-show`, { date: plusDays(past, 1), noShow: true })).statusCode).toBe(400);
+    const detail = await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}`, headers: { cookie: t.cookie } });
+    expect(detail.json()).toMatchObject({ noShows: [past], lateCancels: [] });
+    expect((await post(t, `/appointments/${id}/no-show`, { date: past, noShow: false })).statusCode).toBe(200);
+    list = await visits(t, past, past);
+    expect(list[0]).toMatchObject({ noShow: false });
+    const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE resource_id = $1 ORDER BY seq", [id])).rows.map((r) => r.action);
+    expect(audit).toEqual(expect.arrayContaining(["appointment.no_show", "appointment.no_show_undo"]));
+  });
+
+  it("a late cancellation cancels only that visit and is kept on the client's record", async () => {
+    const t = await setup();
+    const id = (await book(t, { date: future, recurrence: weekly([weekdayOf(future)]) })).json().id as string;
+    expect((await post(t, `/appointments/${id}/cancel`, { date: future, late: true })).statusCode).toBe(200);
+    const list = await visits(t, future, plusDays(future, 7));
+    expect(list.map((v: { date: string }) => v.date)).toEqual([plusDays(future, 7)]);
+    const detail = await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}`, headers: { cookie: t.cookie } });
+    expect(detail.json()).toMatchObject({ noShows: [], lateCancels: [future] });
+    // A plain cancel records nothing.
+    expect((await post(t, `/appointments/${id}/cancel`, { date: plusDays(future, 7) })).statusCode).toBe(200);
+    const again = await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}`, headers: { cookie: t.cookie } });
+    expect(again.json().lateCancels).toEqual([future]);
+    const meta = (await db.query("SELECT metadata FROM audit_events WHERE resource_id = $1 AND action = 'appointment.cancel_visit' ORDER BY seq", [id])).rows.map((r) => r.metadata);
+    expect(meta).toEqual([{ date: future, late: true }, { date: plusDays(future, 7), late: false }]);
+  });
+
+  it("shows a client's phone and email only to people allowed to see client details, and audits it", async () => {
+    const t = await setup();
+    const res = await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}/contact`, headers: { cookie: t.cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ phone: "555-010-0000", email: "" });
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE action = 'client.contact_view' AND resource_id = $1", [t.clientId])).rows;
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit[0].metadata ?? {})).not.toContain("555");
+    const u = await signUp(app);
+    const uid = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: u.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'bookkeeper')", [t.businessId, uid]);
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}/contact`, headers: { cookie: u.cookie } })).statusCode).toBe(403);
+    const other = await setup();
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${other.businessId}/clients/${t.clientId}/contact`, headers: { cookie: other.cookie } })).statusCode).toBe(404);
+  });
+});

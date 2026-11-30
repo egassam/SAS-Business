@@ -173,6 +173,7 @@ export function Schedule() {
         {v.serviceName ?? `${v.durationMinutes} minutes`}
         {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
         {v.duringTimeOff && <> · <strong>During time off</strong></>}
+        {v.noShow && <> · <strong>No-show</strong></>}
         {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
         {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
       </span>
@@ -218,6 +219,9 @@ export function Schedule() {
             New appointment
           </Link>
         )}
+        <Link className="btn btn-secondary" to="/availability">
+          Hours and time off
+        </Link>
       </div>
 
       {notice && <Alert kind="success">{notice}</Alert>}
@@ -391,6 +395,7 @@ export function Schedule() {
               key={`${open.appointmentId}:${open.date}`}
               businessId={business.id}
               visit={open}
+              today={today}
               canWrite={canWrite}
               onDone={(msg) => {
                 closeVisit();
@@ -405,7 +410,7 @@ export function Schedule() {
   );
 }
 
-function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: string; visit: Visit; canWrite: boolean; onDone: (message: string) => void }) {
+function VisitActions({ businessId, visit, today, canWrite, onDone }: { businessId: string; visit: Visit; today: string; canWrite: boolean; onDone: (message: string) => void }) {
   const [action, setAction] = useState<Action>(null);
   const [newDate, setNewDate] = useState(visit.date);
   const [newTime, setNewTime] = useState(minuteToTime(visit.startMinute));
@@ -424,6 +429,30 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   const navigate = useNavigate();
   const { business: currentBusiness } = useCurrentBusiness();
   const canWriteNotes = currentBusiness?.permissions.includes("notes:write") ?? false;
+  const canSeeClient = currentBusiness?.permissions.includes("phi:read") ?? false;
+  const [late, setLate] = useState(false);
+  const [contact, setContact] = useState<{ phone: string; email: string } | null>(null);
+  useEffect(() => {
+    // Phone and email are read only when a visit is opened, and each read is audited.
+    if (!canSeeClient) return;
+    let live = true;
+    api<{ phone: string; email: string }>(`/api/businesses/${businessId}/clients/${visit.clientId}/contact`)
+      .then((c) => live && setContact(c))
+      .catch(() => live && setContact({ phone: "", email: "" }));
+    return () => {
+      live = false;
+    };
+  }, [businessId, visit.clientId, canSeeClient]);
+
+  async function setNoShow(noShow: boolean) {
+    setError(null);
+    try {
+      await api(`${base}/no-show`, { body: { date: visit.date, noShow } });
+      onDone(noShow ? "Marked as a no-show." : "No-show mark taken off.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
+    }
+  }
 
   async function startNote() {
     try {
@@ -451,6 +480,48 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>{visit.summary}</p>
+      {visit.noShow && (
+        <p style={{ margin: 0 }}>
+          <strong>No-show</strong> on {shortDate(visit.date)}.
+        </p>
+      )}
+      {canSeeClient && (
+        <section className="stack" aria-label="Client">
+          <div className="row">
+            <Link className="btn btn-secondary" to={`/clients/${visit.clientId}`}>
+              Client page
+            </Link>
+            {contact?.phone && (
+              <>
+                <a className="btn btn-secondary" href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}>
+                  Call <span className="visually-hidden">{contact.phone}</span>
+                </a>
+                <a className="btn btn-secondary" href={`sms:${contact.phone.replace(/[^\d+]/g, "")}`}>
+                  Text <span className="visually-hidden">{contact.phone}</span>
+                </a>
+              </>
+            )}
+            {contact?.email && (
+              <a className="btn btn-secondary" href={`mailto:${contact.email}`}>
+                Email <span className="visually-hidden">{contact.email}</span>
+              </a>
+            )}
+          </div>
+          {contact === null ? (
+            <p className="hint" role="status">
+              Loading phone and email…
+            </p>
+          ) : contact.phone || contact.email ? (
+            <p className="hint" style={{ margin: 0 }}>
+              {[contact.phone, contact.email].filter(Boolean).join(" · ")}
+            </p>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>
+              No phone or email saved. Add them on the client page.
+            </p>
+          )}
+        </section>
+      )}
       <div className="row">
         {visit.note ? (
           <Link className="btn btn-secondary" to={`/notes/${visit.note.id}`}>
@@ -481,6 +552,17 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
           <button className="btn btn-secondary" aria-pressed={action === "cancel"} onClick={() => setAction("cancel")}>
             Cancel this visit
           </button>
+          {visit.noShow ? (
+            <button className="btn btn-secondary" onClick={() => setNoShow(false)}>
+              Undo no-show
+            </button>
+          ) : (
+            visit.date <= today && (
+              <button className="btn btn-secondary" onClick={() => setNoShow(true)}>
+                Mark as no-show
+              </button>
+            )
+          )}
           {visit.repeating ? (
             <>
               <button className="btn btn-secondary" aria-pressed={action === "change"} onClick={() => setAction("change")}>
@@ -501,8 +583,15 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
       {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
 
       {action === "cancel" && (
-        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/cancel`, { body: { date: visit.date } }), "Visit cancelled.")}>
+        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/cancel`, { body: { date: visit.date, late } }), late ? "Visit cancelled and recorded as a late cancellation." : "Visit cancelled.")}>
           <p>{visit.repeating ? "Only this visit is cancelled. The rest of the series keeps going." : "This appointment will be cancelled."}</p>
+          <label className="choice">
+            <input type="checkbox" checked={late} onChange={(e) => setLate(e.target.checked)} />
+            <span>
+              Late cancellation
+              <span className="hint">Kept on the client's page, so you can see who cancels late.</span>
+            </span>
+          </label>
           <button className="btn" type="submit">
             Cancel visit on {shortDate(visit.date)}
           </button>

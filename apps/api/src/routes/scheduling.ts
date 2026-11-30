@@ -17,6 +17,7 @@ import {
   validateSchedule,
   type Recurrence,
   type Schedule,
+  utcToZoned,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
@@ -192,6 +193,17 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
     await recordAudit(db, { action: "client.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { count: rows.length } });
     const clients = rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: dec(r.phone_enc) ?? "", email: dec(r.email_enc) ?? "" }));
     return { clients: clients.sort((a, b) => a.name.localeCompare(b.name)) };
+  });
+
+  /** One client's phone and email, for calling or texting from a visit. Read only when asked, and audited. */
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/contact", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:read");
+    const clientId = uuid.safeParse(req.params.clientId);
+    if (!clientId.success) throw new HttpError(404, "not_found");
+    const c = (await db.query("SELECT id, phone_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
+    if (!c) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "client.contact_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
+    return { phone: dec(c.phone_enc) ?? "", email: dec(c.email_enc) ?? "" };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req, reply) => {
@@ -370,7 +382,16 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
         )
       ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, signed: r.signed_at !== null }]),
     );
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null }>) {
+    const noShows = new Set(
+      (
+        await db.query<{ appointment_id: string; visit_date: string }>(
+          "SELECT appointment_id, visit_date FROM visit_outcomes WHERE business_id = $1 AND kind = 'no_show' AND visit_date BETWEEN $2 AND $3",
+          [m.businessId, from, to],
+        )
+      ).rows.map((r) => `${r.appointment_id}:${r.visit_date}`),
+    );
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean }>) {
+      v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
       v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
@@ -466,12 +487,43 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m.businessId, req.params.appointmentId);
-    const { date: day } = z.object({ date }).parse(req.body);
+    const { date: day, late } = z.object({ date, late: z.boolean().optional() }).parse(req.body);
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
-    if (!row.recurrence) await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
-    else await db.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [row.id, day]);
-    await recordAudit(db, { action: "appointment.cancel_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day } });
+    await inTransaction(db, async (c) => {
+      if (!row.recurrence) await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
+      else await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [row.id, day]);
+      // A late cancellation is remembered for the client's record (ids and the date only).
+      if (late) {
+        await c.query(
+          `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by) VALUES ($1,$2,$3,$4,'late_cancel',$5)
+           ON CONFLICT (appointment_id, visit_date) DO UPDATE SET kind = 'late_cancel', created_by = EXCLUDED.created_by, created_at = now()`,
+          [m.businessId, row.id, row.client_id, day, m.userId],
+        );
+      }
+    });
+    await recordAudit(db, { action: "appointment.cancel_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day, late: late === true } });
+    return { ok: true };
+  });
+
+  /** Marks one visit as a no-show (it stays on the schedule, marked), or takes the mark off. Only for today or earlier. */
+  app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/no-show", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const { date: day, noShow } = z.object({ date, noShow: z.boolean() }).parse(req.body);
+    if (!occurrenceDays(toSchedule(row), toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
+    if (noShow) {
+      const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
+      if (day > utcToZoned(Date.now(), tz).date) throw new HttpError(400, "invalid_input", "A visit can be marked as a no-show on its day or later.");
+      await db.query(
+        `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by) VALUES ($1,$2,$3,$4,'no_show',$5)
+         ON CONFLICT (appointment_id, visit_date) DO UPDATE SET kind = 'no_show', created_by = EXCLUDED.created_by, created_at = now()`,
+        [m.businessId, row.id, row.client_id, day, m.userId],
+      );
+    } else {
+      await db.query("DELETE FROM visit_outcomes WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'no_show'", [row.id, day]);
+    }
+    await recordAudit(db, { action: noShow ? "appointment.no_show" : "appointment.no_show_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day } });
     return { ok: true };
   });
 
