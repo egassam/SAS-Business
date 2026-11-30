@@ -10,6 +10,7 @@
 - 2026-11-29: Insurance: start with printable CMS-1500 claims (works for health, auto/PI and workers' comp), then electronic claims through a clearinghouse with a BAA.
 - 2026-11-29: The owner's test computer is **Windows**.
 - 2026-11-29: Repeating appointments must keep scheduling forever (no silent end), so future double-booking is impossible.
+- 2026-11-30: Owner: "Push all updates from now on." Finished, tested work goes to `foundation` (the branch the Update file downloads) as well as the session branch, without asking each time. Only after typecheck, tests and browser tests pass.
 - Earlier request (not yet confirmed again): import the practice's Google Calendar and QuickBooks clients. Plan: file imports (.ics, CSV/Excel) first, run on the owner's computer.
 
 ## Done
