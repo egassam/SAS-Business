@@ -15,13 +15,18 @@ import {
   validateSale,
   formatCents,
   nextSessionValue,
+  newGiftCode,
+  normalizeGiftCode,
   MONEY_METHODS,
   type PaymentMethod,
   type Recurrence,
   type SaleLine,
 } from "@sas/core";
 import QRCode from "qrcode";
+import { randomBytes } from "node:crypto";
 import { recordAudit } from "../audit.js";
+import { sendGiftEmail } from "../gifts.js";
+import { outstandingGiftsCents } from "./gifts.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -144,7 +149,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     lines: z
       .array(
         z.object({
-          kind: z.enum(["service", "product", "custom", "package"]),
+          kind: z.enum(["service", "product", "custom", "package", "gift"]),
           name: z.string().trim().min(1).max(120),
           unitCents: cents,
           quantity: z.number().int(),
@@ -153,6 +158,19 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           serviceId: z.uuid().nullable().optional(),
           productId: z.uuid().nullable().optional(),
           packageTypeId: z.uuid().nullable().optional(),
+          /** For kind "gift": who it is for, the message, the design and how to deliver it. */
+          gift: z
+            .object({
+              recipientName: z.string().trim().min(1, "Enter who the gift certificate is for.").max(80),
+              recipientEmail: z.union([z.literal(""), z.email().max(254)]).optional(),
+              fromName: z.string().trim().min(1, "Enter who it is from.").max(80),
+              message: z.string().trim().max(300).optional(),
+              design: z.enum(["classic", "calm", "floral", "celebrate"]).default("classic"),
+              deliver: z.enum(["print", "email"]),
+              /** When to email it (an exact moment); leave out to email right away. */
+              deliverAt: z.iso.datetime({ offset: true }).optional(),
+            })
+            .optional(),
         }),
       )
       .max(100),
@@ -167,6 +185,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           reference: z.string().trim().max(60).optional(),
           /** For method "package": which of the client's packages pays one session. */
           clientPackageId: z.uuid().optional(),
+          /** For method "gift": the certificate's code. */
+          giftCode: z.string().max(40).optional(),
         }),
       )
       .max(10),
@@ -179,7 +199,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const b = saleBody.parse(req.body);
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
     // Packages are prepaid services: never taxed when sold.
-    for (const l of b.lines) if (l.kind === "package") l.taxable = false;
+    for (const l of b.lines) if (l.kind === "package" || l.kind === "gift") l.taxable = false;
     const input = { lines: b.lines as SaleLine[], orderDiscountCents: b.orderDiscountCents ?? 0, tipCents: b.tipCents ?? 0, taxRateBps };
     const problem = validateSale(input);
     if (problem) throw new HttpError(400, "invalid_input", problem);
@@ -219,6 +239,23 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       types.set(l.packageTypeId!, t);
     }
     if (packagePayments.some((p) => !p.clientPackageId)) throw new HttpError(400, "invalid_input", "Choose which package pays.");
+    const giftLines = b.lines.filter((l) => l.kind === "gift");
+    const giftPayments = b.payments.filter((p) => p.method === "gift");
+    for (const l of giftLines) {
+      if (!l.gift) throw new HttpError(400, "invalid_input", "Fill in the gift certificate's details.");
+      if (l.quantity !== 1) throw new HttpError(400, "invalid_input", "Sell one gift certificate per line.");
+      if (l.unitCents < 100) throw new HttpError(400, "invalid_input", "Gift certificates start at $1.00.");
+      if ((l.discountCents ?? 0) > 0) throw new HttpError(400, "invalid_input", "Gift certificates cannot be discounted.");
+      if (l.gift.deliver === "email" && !l.gift.recipientEmail) throw new HttpError(400, "invalid_input", "Enter the recipient's email, or choose to print it.");
+      if (l.gift.deliverAt && Date.parse(l.gift.deliverAt) > Date.now() + 366 * 86_400_000) throw new HttpError(400, "invalid_input", "Choose a delivery date within a year.");
+    }
+    if (giftLines.length && (b.orderDiscountCents ?? 0) > 0) throw new HttpError(400, "invalid_input", "Gift certificates cannot be discounted.");
+    if (giftLines.length && giftPayments.length) throw new HttpError(400, "invalid_input", "A gift certificate cannot be used to buy another gift certificate.");
+    const giftCodes = giftPayments.map((p) => {
+      const code = normalizeGiftCode(p.giftCode ?? "");
+      if (!code) throw new HttpError(400, "invalid_input", "Check the gift certificate code.");
+      return code;
+    });
     for (const l of b.lines) {
       if (l.serviceId && !(await db.query("SELECT 1 FROM services WHERE id = $1 AND business_id = $2", [l.serviceId, m.businessId])).rowCount) {
         throw new HttpError(400, "invalid_input", "Unknown service.");
@@ -232,6 +269,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const client = await db.connect();
     let saleId: string;
     let receiptNumber: number;
+    const giftIds: string[] = [];
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`sales:${m.businessId}`]);
@@ -276,6 +314,42 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           );
         }
       }
+      // Gift certificates sold: each is a balance owed to whoever holds it.
+      for (const l of giftLines) {
+        const g = l.gift!;
+        let code = "";
+        for (let attempt = 0; attempt < 5; attempt++) {
+          code = newGiftCode((n) => randomBytes(n));
+          if (!(await client.query("SELECT 1 FROM gift_certificates WHERE code_lookup = $1", [crypto.lookup(code)])).rowCount) break;
+        }
+        const id = (
+          await client.query<{ id: string }>(
+            `INSERT INTO gift_certificates (business_id, code_lookup, code_enc, initial_cents, sale_id, recipient_name_enc, recipient_email_enc, from_name_enc, message_enc,
+               design, deliver_method, deliver_at, created_by, created_date)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+            [m.businessId, crypto.lookup(code), crypto.encrypt(code), l.unitCents, saleId, crypto.encrypt(g.recipientName), g.recipientEmail ? crypto.encrypt(g.recipientEmail) : null,
+              crypto.encrypt(g.fromName), g.message ? crypto.encrypt(g.message) : null, g.design, g.deliver, g.deliver === "email" ? (g.deliverAt ?? new Date().toISOString()) : null,
+              m.userId, saleDate],
+          )
+        ).rows[0]!.id;
+        giftIds.push(id);
+      }
+      // Gift certificates used as payment: the amount leaves the liability and becomes earned revenue.
+      for (const [i, p] of giftPayments.entries()) {
+        const g = (
+          await client.query(
+            `SELECT g.id, g.initial_cents, g.voided_at, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used
+               FROM gift_certificates g WHERE g.code_lookup = $1 AND g.business_id = $2 FOR UPDATE`,
+            [crypto.lookup(giftCodes[i]!), m.businessId],
+          )
+        ).rows[0];
+        if (!g) throw new HttpError(400, "gift_not_found", "No gift certificate has that code.");
+        if (g.voided_at) throw new HttpError(400, "gift_void", "That gift certificate is void.");
+        const balance = g.initial_cents - g.used;
+        if (p.amountCents > balance) throw new HttpError(400, "gift_balance", `That gift certificate has ${formatCents(balance)} left.`);
+        await client.query("UPDATE sale_payments SET gift_certificate_id = $2 WHERE id = (SELECT id FROM sale_payments WHERE sale_id = $1 AND method = 'gift' AND gift_certificate_id IS NULL ORDER BY seq LIMIT 1)", [saleId, g.id]);
+        await client.query("INSERT INTO gift_redemptions (gift_id, sale_id, amount_cents, redeemed_date, created_by) VALUES ($1,$2,$3,$4,$5)", [g.id, saleId, p.amountCents, saleDate, m.userId]);
+      }
       // Sessions used as payment: each moves exactly one session's value from the liability to earned revenue.
       for (const p of packagePayments) {
         const pk = (
@@ -310,7 +384,12 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       action: "sale.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip,
       metadata: { receipt: receiptNumber, totalCents: totals.totalCents },
     });
-    return reply.status(201).send({ id: saleId, receiptNumber, ...totals, changeCents: pay.changeCents });
+    // Gift certificates to email right away (scheduled ones are sent by the background job).
+    for (const id of giftIds) {
+      const due = (await db.query("SELECT 1 FROM gift_certificates WHERE id = $1 AND deliver_method = 'email' AND deliver_at <= now()", [id])).rowCount;
+      if (due) await sendGiftEmail(db, crypto, id);
+    }
+    return reply.status(201).send({ id: saleId, receiptNumber, ...totals, changeCents: pay.changeCents, giftIds });
   });
 
   /** One sale, for the receipt. */
@@ -326,8 +405,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     ).rows[0];
     if (!s) throw new HttpError(404, "not_found");
     const lines = (await db.query("SELECT kind, name, unit_cents, quantity, taxable, discount_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [s.id])).rows;
+    const gifts = (await db.query("SELECT id, initial_cents, recipient_name_enc FROM gift_certificates WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const payments = (
-      await db.query("SELECT p.method, p.amount_cents, p.tendered_cents, p.reference_enc, cp.name AS package_name FROM sale_payments p LEFT JOIN client_packages cp ON cp.id = p.client_package_id WHERE p.sale_id = $1 ORDER BY p.seq", [s.id])
+      await db.query(
+        `SELECT p.method, p.amount_cents, p.tendered_cents, p.reference_enc, cp.name AS package_name, g.code_enc AS gift_code_enc
+           FROM sale_payments p LEFT JOIN client_packages cp ON cp.id = p.client_package_id LEFT JOIN gift_certificates g ON g.id = p.gift_certificate_id
+          WHERE p.sale_id = $1 ORDER BY p.seq`,
+        [s.id],
+      )
     ).rows;
     const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const showNames = can(m.role, "phi:read");
@@ -352,8 +437,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       payments: payments.map((p) => ({
         method: p.method, amountCents: p.amount_cents, tenderedCents: p.tendered_cents,
         reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "", packageName: p.package_name ?? null,
+        giftLast4: p.gift_code_enc ? crypto.decrypt(p.gift_code_enc).slice(-4) : null,
       })),
       refunds: refunds.map((r) => ({ method: r.method, amountCents: r.amount_cents, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", date: r.refund_date })),
+      giftCertificates: gifts.map((g) => ({ id: g.id, amountCents: g.initial_cents, recipient: crypto.decrypt(g.recipient_name_enc) })),
     };
   });
 
@@ -370,6 +457,27 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       const done = (await client.query<{ t: string }>("SELECT COALESCE(SUM(amount_cents), 0) AS t FROM sale_refunds WHERE sale_id = $1", [saleId])).rows[0]!.t;
       const left = s.total_cents - Number(done);
       if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${(left / 100).toFixed(2)} can still be refunded.`);
+      if (b.method === "gift") {
+        // Put the amount back on the certificate(s) this sale used.
+        const used = (
+          await client.query<{ gift_id: string; net: number }>(
+            "SELECT gift_id, SUM(amount_cents)::int AS net FROM gift_redemptions WHERE sale_id = $1 GROUP BY gift_id HAVING SUM(amount_cents) > 0 ORDER BY MIN(created_at)",
+            [saleId],
+          )
+        ).rows;
+        const total = used.reduce((t, u) => t + u.net, 0);
+        if (b.amountCents > total) throw new HttpError(400, "invalid_input", `At most ${formatCents(total)} can go back to gift certificates.`);
+        let left = b.amountCents;
+        for (const u of used) {
+          const back = Math.min(left, u.net);
+          if (back > 0) {
+            await client.query("INSERT INTO gift_redemptions (gift_id, sale_id, amount_cents, redeemed_date, created_by) VALUES ($1,$2,$3,$4,$5)", [
+              u.gift_id, saleId, -back, await businessToday(m.businessId), m.userId,
+            ]);
+          }
+          left -= back;
+        }
+      }
       if (b.method === "package") {
         // Put a session back on the package it came from.
         const r = (
@@ -459,6 +567,26 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       [m.businessId, from, to],
     );
     const prepaidOwedCents = await outstandingPackagesCents(m.businessId);
+    const giftSold = await db.query<{ t: string }>(
+      `SELECT COALESCE(SUM(l.unit_cents * l.quantity), 0) AS t FROM sale_lines l JOIN sales s ON s.id = l.sale_id
+        WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND l.kind = 'gift'`,
+      [m.businessId, from, to],
+    );
+    const giftUsed = await db.query<{ t: string }>(
+      `SELECT COALESCE(SUM(r.amount_cents), 0) AS t FROM gift_redemptions r JOIN gift_certificates g ON g.id = r.gift_id
+        WHERE g.business_id = $1 AND r.redeemed_date BETWEEN $2 AND $3`,
+      [m.businessId, from, to],
+    );
+    const giftVoids = await db.query<{ method: PaymentMethod; amount: string }>(
+      `SELECT void_method AS method, SUM(void_refund_cents) AS amount FROM gift_certificates
+        WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3 AND void_refund_cents > 0 GROUP BY void_method`,
+      [m.businessId, from, to],
+    );
+    for (const r of giftVoids.rows) {
+      byMethod[r.method] -= Number(r.amount);
+      refundedCents += Number(r.amount);
+    }
+    const giftOutstandingCents = await outstandingGiftsCents(db, m.businessId);
     const showNames = can(m.role, "phi:read");
     await recordAudit(db, { action: "sale.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", ip: req.ip, metadata: { from, to } });
     return {
@@ -484,6 +612,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         packagesSoldCents: Number(packagesSold.rows[0]!.t),
         packageSessionsUsedCents: Number(sessionsUsed.rows[0]!.t),
         prepaidOwedCents,
+        giftSoldCents: Number(giftSold.rows[0]!.t),
+        giftUsedCents: Number(giftUsed.rows[0]!.t),
+        giftOutstandingCents,
       },
     };
   });

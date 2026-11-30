@@ -3,8 +3,8 @@
  * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
  */
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package"] as const;
-/** Methods that bring in money (a package session pays from money already received). */
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift"] as const;
+/** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
@@ -16,10 +16,11 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   card_external: "Card (other device)",
   other: "Other",
   package: "Package session",
+  gift: "Gift certificate",
 };
 
 export interface SaleLine {
-  kind: "service" | "product" | "custom" | "package";
+  kind: "service" | "product" | "custom" | "package" | "gift";
   name: string;
   unitCents: number;
   quantity: number;
@@ -191,3 +192,36 @@ export function nextSessionValue(priceCents: number, sessionsTotal: number, sess
   if (left === 1) return priceCents - valueUsedCents;
   return Math.floor(priceCents / sessionsTotal);
 }
+
+// ---- Gift certificates ----------------------------------------------------------------
+
+/** Letters and digits that cannot be confused when read aloud or typed (no 0/O, 1/I/L). */
+const GIFT_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/** A new code like GFT-7K3M-Q9XD-2WPA (12 random characters: about 10^17 possibilities). */
+export function newGiftCode(randomBytes: (n: number) => Uint8Array): string {
+  const chars: string[] = [];
+  while (chars.length < 12) {
+    for (const b of randomBytes(16)) {
+      // Rejection sampling keeps every character equally likely.
+      if (b < 248 && chars.length < 12) chars.push(GIFT_ALPHABET[b % 31]!);
+    }
+  }
+  return `GFT-${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 12).join("")}`;
+}
+
+/** Turns what someone typed ("gft 7k3m q9xd 2wpa") into the stored form, or null. */
+export function normalizeGiftCode(input: string): string | null {
+  let t = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (t.startsWith("GFT")) t = t.slice(3);
+  if (t.length !== 12 || [...t].some((c) => !GIFT_ALPHABET.includes(c))) return null;
+  return `GFT-${t.slice(0, 4)}-${t.slice(4, 8)}-${t.slice(8, 12)}`;
+}
+
+export const GIFT_DESIGNS = [
+  { id: "classic", label: "Classic", accent: "#1d4ed8" },
+  { id: "calm", label: "Calm", accent: "#0f766e" },
+  { id: "floral", label: "Floral", accent: "#be185d" },
+  { id: "celebrate", label: "Celebrate", accent: "#b45309" },
+] as const;
+export type GiftDesign = (typeof GIFT_DESIGNS)[number]["id"];

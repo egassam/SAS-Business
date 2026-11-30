@@ -125,3 +125,21 @@ describe("package session values", () => {
     expect(nextSessionValue(10000, 5, 5, 10000)).toBe(0);
   });
 });
+
+import { newGiftCode, normalizeGiftCode } from "../src/pos.js";
+import { randomBytes } from "node:crypto";
+
+describe("gift certificate codes", () => {
+  it("look like GFT-XXXX-XXXX-XXXX with no confusable characters", () => {
+    for (let i = 0; i < 200; i++) {
+      const code = newGiftCode((n) => randomBytes(n));
+      expect(code).toMatch(/^GFT-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+    }
+  });
+  it("accept what people type, in any case and spacing", () => {
+    expect(normalizeGiftCode("gft 7k3m q9xd 2wpa")).toBe("GFT-7K3M-Q9XD-2WPA");
+    expect(normalizeGiftCode("7K3MQ9XD2WPA")).toBe("GFT-7K3M-Q9XD-2WPA");
+    expect(normalizeGiftCode("GFT-7K3M-Q9XD-2WP")).toBeNull();
+    expect(normalizeGiftCode("GFT-0O1I-Q9XD-2WPA")).toBeNull();
+  });
+});

@@ -10,6 +10,7 @@ import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
+import { registerGifts } from "./routes/gifts.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
@@ -406,6 +407,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerPos(app, { db, crypto });
   await registerNotes(app, { db, crypto });
   await registerEmail(app, { db, crypto });
+  await registerGifts(app, { db, crypto });
 
   // ---- AI coach -----------------------------------------------------------
 

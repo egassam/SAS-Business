@@ -1,0 +1,164 @@
+import type { AddressInfo } from "node:net";
+import { SMTPServer } from "smtp-server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { FieldCrypto } from "../src/crypto.js";
+import type { Db } from "../src/db.js";
+import { sendDueGifts } from "../src/gifts.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+let crypto: FieldCrypto;
+let smtp: SMTPServer;
+let port = 0;
+const inbox: Array<{ to: string; raw: string }> = [];
+
+beforeAll(async () => {
+  ({ app, db, crypto } = await setupApp());
+  smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ["STARTTLS"],
+    onAuth: (_a, _s, cb) => cb(null, { user: "t" }),
+    onData(stream, session, cb) {
+      let raw = "";
+      stream.on("data", (c: Buffer) => (raw += c.toString()));
+      stream.on("end", () => {
+        inbox.push({ to: session.envelope.rcptTo.map((r) => r.address).join(","), raw });
+        cb();
+      });
+    },
+  });
+  await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  port = (smtp.server.address() as AddressInfo).port;
+});
+afterAll(async () => {
+  await new Promise<void>((r) => smtp.close(r));
+  await app.close();
+  await db.end();
+});
+
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+
+async function setup() {
+  const { cookie } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "America/Chicago" } })).json().id;
+  const base = `/api/businesses/${businessId}`;
+  const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
+    app.inject({ method, url: `${base}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+  await req("PUT", "/email/settings", { host: "127.0.0.1", port, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "owner@example.com", contactPhone: "(555) 010-0000", remindersEnabled: false, reminderHours: 24 });
+  const massage = (await req("POST", "/services", { name: "60-minute massage", durationMinutes: 60 })).json().id;
+  return { businessId, base, req, massage };
+}
+
+const giftLine = (cents: number, gift: Record<string, unknown>) => ({
+  kind: "gift", name: "Gift certificate", unitCents: cents, quantity: 1, taxable: true,
+  gift: { recipientName: "Avery Stone", fromName: "Jamie Rivera", message: "Happy birthday! Relax and enjoy.", design: "floral", ...gift },
+});
+const service = (serviceId: string, cents: number) => ({ kind: "service", name: "60-minute massage", unitCents: cents, quantity: 1, taxable: false, serviceId });
+
+async function sellGift(t: Awaited<ReturnType<typeof setup>>, cents: number, gift: Record<string, unknown> = { deliver: "print" }, method = "cash") {
+  const res = await t.req("POST", "/sales", { lines: [giftLine(cents, gift)], payments: [{ method, amountCents: cents }] });
+  expect(res.statusCode).toBe(201);
+  const id = res.json().giftIds[0] as string;
+  const full = (await t.req("GET", `/gift-certificates/${id}`)).json();
+  return { saleId: res.json().id as string, id, code: full.code as string, full };
+}
+
+describe("gift certificates", () => {
+  it("sells a customized certificate: money in, recorded as owed, not earned; untaxed", async () => {
+    const t = await setup();
+    await t.req("PUT", "/pos/settings", { taxRateBps: 825, venmoUsername: "", cashtag: "" });
+    const g = await sellGift(t, 10000);
+    expect(g.code).toMatch(/^GFT-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/);
+    expect(g.full).toMatchObject({ initialCents: 10000, balanceCents: 10000, recipientName: "Avery Stone", fromName: "Jamie Rivera", design: "floral", deliverMethod: "print" });
+    const s = (await t.req("GET", `/sales?from=${today()}&to=${today()}`)).json();
+    expect(s.summary).toMatchObject({ netCents: 10000, totalCents: 10000, taxCents: 0, giftSoldCents: 10000, giftUsedCents: 0, giftOutstandingCents: 10000 });
+    // The code is not stored in plain text.
+    const raw = JSON.stringify((await db.query("SELECT * FROM gift_certificates WHERE id = $1", [g.id])).rows);
+    expect(raw).not.toContain(g.code);
+    expect(raw).not.toContain("Avery");
+  });
+
+  it("pays for a massage, in part, leaving the rest on the certificate", async () => {
+    const t = await setup();
+    const g = await sellGift(t, 10000);
+    const typed = g.code.toLowerCase().replace(/-/g, " ");
+    const look = (await t.req("GET", `/gift-certificates/lookup?code=${encodeURIComponent(typed)}`)).json();
+    expect(look).toMatchObject({ balanceCents: 10000, recipientName: "Avery Stone" });
+    const visit = await t.req("POST", "/sales", { lines: [service(t.massage, 9000)], tipCents: 1500, payments: [{ method: "gift", amountCents: 10000, giftCode: typed }, { method: "cash", amountCents: 500 }] });
+    expect(visit.statusCode).toBe(201);
+    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json().balanceCents).toBe(0);
+    const s = (await t.req("GET", `/sales?from=${today()}&to=${today()}`)).json().summary;
+    expect(s).toMatchObject({ netCents: 10000 + 500, giftUsedCents: 10000, giftOutstandingCents: 0 });
+    expect(s.byMethod.gift).toBe(10000);
+    const receipt = (await t.req("GET", `/sales/${visit.json().id}`)).json();
+    expect(receipt.payments[0]).toMatchObject({ method: "gift", giftLast4: g.code.slice(-4) });
+  });
+
+  it("refuses more than the balance, unknown codes, void certificates, and buying a certificate with one", async () => {
+    const t = await setup();
+    const g = await sellGift(t, 5000);
+    const over = await t.req("POST", "/sales", { lines: [service(t.massage, 9000)], payments: [{ method: "gift", amountCents: 9000, giftCode: g.code }] });
+    expect(over.json().message).toBe("That gift certificate has $50.00 left.");
+    const unknown = await t.req("POST", "/sales", { lines: [service(t.massage, 100)], payments: [{ method: "gift", amountCents: 100, giftCode: "GFT-2222-3333-4444" }] });
+    expect(unknown.json().error).toBe("gift_not_found");
+    const giftForGift = await t.req("POST", "/sales", { lines: [giftLine(2000, { deliver: "print" })], payments: [{ method: "gift", amountCents: 2000, giftCode: g.code }] });
+    expect(giftForGift.json().message).toMatch(/cannot be used to buy another/);
+    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json().balanceCents).toBe(5000);
+    expect((await t.req("POST", `/gift-certificates/${g.id}/void`, { method: "cash", amountCents: 5000 })).statusCode).toBe(200);
+    const after = await t.req("POST", "/sales", { lines: [service(t.massage, 100)], payments: [{ method: "gift", amountCents: 100, giftCode: g.code }] });
+    expect(after.json().error).toBe("gift_void");
+    const s = (await t.req("GET", `/sales?from=${today()}&to=${today()}`)).json().summary;
+    expect(s).toMatchObject({ giftOutstandingCents: 0, netCents: 0 });
+  });
+
+  it("refunding a visit paid by gift certificate puts the amount back on it", async () => {
+    const t = await setup();
+    const g = await sellGift(t, 10000);
+    const visit = (await t.req("POST", "/sales", { lines: [service(t.massage, 9000)], payments: [{ method: "gift", amountCents: 9000, giftCode: g.code }] })).json().id;
+    expect((await t.req("POST", `/sales/${visit}/refund`, { method: "gift", amountCents: 9000 })).statusCode).toBe(201);
+    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json().balanceCents).toBe(10000);
+    expect((await t.req("POST", `/sales/${visit}/refund`, { method: "gift", amountCents: 1 })).statusCode).toBe(400);
+  });
+
+  it("emails right away, or at the chosen date and time, with the code and message", async () => {
+    const t = await setup();
+    const before = inbox.length;
+    const now = await sellGift(t, 7500, { deliver: "email", recipientEmail: "avery@example.com" });
+    expect(inbox.length).toBe(before + 1);
+    const mail = inbox.at(-1)!;
+    expect(mail.to).toBe("avery@example.com");
+    expect(mail.raw).toContain(now.code);
+    expect(mail.raw).toContain("Happy birthday! Relax and enjoy.");
+    expect(mail.raw).toContain("$75.00");
+
+    const when = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const later = await sellGift(t, 5000, { deliver: "email", recipientEmail: "avery@example.com", deliverAt: when });
+    expect(inbox.length).toBe(before + 1); // not yet
+    expect(await sendDueGifts(db, crypto, Date.now())).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueGifts(db, crypto, Date.parse(when) + 60_000)).toEqual({ sent: 1, failed: 0 });
+    expect(inbox.at(-1)!.raw).toContain(later.code);
+    expect(await sendDueGifts(db, crypto, Date.parse(when) + 120_000)).toEqual({ sent: 0, failed: 0 }); // only once
+    expect((await t.req("GET", `/gift-certificates/${later.id}`)).json().deliveredAt).not.toBeNull();
+  });
+
+  it("can be re-sent to a new address, and lists every certificate with the total owed", async () => {
+    const t = await setup();
+    const g = await sellGift(t, 2500);
+    expect((await t.req("POST", `/gift-certificates/${g.id}/send`, { email: "new@example.com" })).statusCode).toBe(200);
+    expect(inbox.at(-1)!.to).toBe("new@example.com");
+    await sellGift(t, 4000);
+    const list = (await t.req("GET", "/gift-certificates")).json();
+    expect(list.outstandingCents).toBe(6500);
+    expect(list.giftCertificates[0].code).toMatch(/^…[2-9A-Z]{4}$/); // the list never shows whole codes
+  });
+
+  it("needs an email address to email it, and no discounts", async () => {
+    const t = await setup();
+    const noEmail = await t.req("POST", "/sales", { lines: [giftLine(5000, { deliver: "email" })], payments: [{ method: "cash", amountCents: 5000 }] });
+    expect(noEmail.json().message).toMatch(/recipient's email/);
+    const disc = await t.req("POST", "/sales", { lines: [{ ...giftLine(5000, { deliver: "print" }), discountCents: 500 }], payments: [{ method: "cash", amountCents: 4500 }] });
+    expect(disc.json().message).toMatch(/cannot be discounted/);
+  });
+});

@@ -20,7 +20,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
 
   // Venmo, sales tax, and a product.
   await page.getByRole("link", { name: "More", exact: true }).click();
-  await page.getByRole("link", { name: /Payments and products/ }).click();
+  await page.getByRole("link", { name: /Payments, packages and products/ }).click();
   await page.getByLabel("Venmo username (optional)").fill("@Healing-Hands");
   await page.getByLabel("Sales tax rate in percent").fill("8.25");
   await page.getByRole("button", { name: "Save payment settings" }).click();
