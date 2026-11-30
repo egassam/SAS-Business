@@ -32,16 +32,34 @@ function chainKeyFor(businessId: string | null | undefined): string {
  * Appends an event to the hash-chained, append-only audit log. Each business has
  * its own chain, so writers only wait for others in the same business. The chain
  * key is part of the hashed body, so an event cannot be moved to another chain.
+ * The log is split by month; if an event arrives for a month with no table yet
+ * (the upkeep job normally creates them months ahead), the month is created and
+ * the write is tried once more.
  */
 export async function recordAudit(db: Db, e: AuditEvent): Promise<void> {
+  try {
+    await appendAudit(db, e);
+  } catch (err) {
+    if (!isMissingMonth(err)) throw err;
+    await db.query("SELECT audit_ensure_month(now()::date)");
+    await appendAudit(db, e);
+  }
+}
+
+/** PostgreSQL's error when a row fits no month table. */
+function isMissingMonth(err: unknown): boolean {
+  return (err as { code?: string }).code === "23514" && /no partition/i.test(String((err as Error).message));
+}
+
+async function appendAudit(db: Db, e: AuditEvent): Promise<void> {
   const chainKey = chainKeyFor(e.businessId);
   const client = await db.connect();
   try {
     await client.query("BEGIN");
     // Serialize writers of this chain only, so each event links to the one before it.
     await client.query("SELECT pg_advisory_xact_lock(777001, hashtext($1))", [chainKey]);
-    const last = await client.query<{ hash: string }>("SELECT hash FROM audit_events WHERE chain_key = $1 ORDER BY seq DESC LIMIT 1", [chainKey]);
-    const prevHash = last.rows[0]?.hash ?? GENESIS;
+    const last = await client.query<{ last_hash: string }>("SELECT last_hash FROM audit_chain_heads WHERE chain_key = $1", [chainKey]);
+    const prevHash = last.rows[0]?.last_hash ?? GENESIS;
     const occurredAt = new Date().toISOString();
     const body = {
       occurredAt,
@@ -55,10 +73,15 @@ export async function recordAudit(db: Db, e: AuditEvent): Promise<void> {
       metadata: e.metadata ?? {},
     };
     const hash = sha256(prevHash + canonical({ ...body, chainKey }));
-    await client.query(
+    const inserted = await client.query<{ seq: string }>(
       `INSERT INTO audit_events (occurred_at, actor_user_id, business_id, action, resource_type, resource_id, outcome, ip, metadata, prev_hash, hash, chain_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING seq`,
       [occurredAt, body.actorUserId, body.businessId, body.action, body.resourceType, body.resourceId, body.outcome, body.ip, body.metadata, prevHash, hash, chainKey],
+    );
+    await client.query(
+      `INSERT INTO audit_chain_heads (chain_key, last_seq, last_hash) VALUES ($1,$2,$3)
+       ON CONFLICT (chain_key) DO UPDATE SET last_seq = EXCLUDED.last_seq, last_hash = EXCLUDED.last_hash`,
+      [chainKey, inserted.rows[0]!.seq, hash],
     );
     await client.query("COMMIT");
   } catch (err) {
@@ -79,6 +102,7 @@ export async function verifyAuditChain(db: Db): Promise<number | null> {
     "SELECT seq, occurred_at, actor_user_id, business_id, action, resource_type, resource_id, outcome, ip, metadata, prev_hash, hash, chain_key FROM audit_events ORDER BY seq",
   );
   const prevByChain = new Map<string, string>();
+  const lastSeqByChain = new Map<string, number>();
   for (const r of rows) {
     const key: string | null = r.chain_key;
     // An event must sit in the chain its business calls for.
@@ -98,6 +122,16 @@ export async function verifyAuditChain(db: Db): Promise<number | null> {
     const hashed = key === null ? canonical(body) : canonical({ ...body, chainKey: key });
     if (r.prev_hash !== prev || sha256(prev + hashed) !== r.hash) return Number(r.seq);
     prevByChain.set(key ?? "", r.hash);
+    lastSeqByChain.set(key ?? "", Number(r.seq));
+  }
+  // The remembered last event of each chain must be the real last event, so a
+  // chain's newest events cannot quietly go missing.
+  const heads = (await db.query<{ chain_key: string; last_seq: string; last_hash: string }>("SELECT chain_key, last_seq, last_hash FROM audit_chain_heads")).rows;
+  for (const h of heads) {
+    if (prevByChain.get(h.chain_key) !== h.last_hash) return Number(h.last_seq);
+  }
+  for (const [key, seq] of lastSeqByChain) {
+    if (key !== "" && !heads.some((h) => h.chain_key === key)) return seq;
   }
   return null;
 }

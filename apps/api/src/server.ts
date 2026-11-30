@@ -2,40 +2,31 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { FieldCrypto } from "./crypto.js";
 import { createDb, migrate } from "./db.js";
-import { sendDueReminders } from "./email.js";
-import { sendDueGifts } from "./gifts.js";
+import { startJobs } from "./jobs.js";
 
 const config = loadConfig();
-const db = createDb(config.DATABASE_URL);
-const applied = await migrate(db);
-if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
+const db = createDb(config.DATABASE_URL, config.DB_POOL_MAX);
+if (config.RUN_MIGRATIONS === "true") {
+  // Migrations hold a session lock, so they use a direct connection when one is given (not a pooler).
+  const direct = config.DIRECT_DATABASE_URL ? createDb(config.DIRECT_DATABASE_URL, 1) : db;
+  const applied = await migrate(direct);
+  if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
+  if (direct !== db) await direct.end();
+}
 const app = await buildApp({ config, db });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
 
-// Appointment reminders and scheduled gift certificates: check every few minutes while the app is running.
-if (config.REMINDER_INTERVAL_SECONDS > 0) {
-  const crypto = new FieldCrypto(config.DATA_KEY);
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      const r = await sendDueReminders(db, crypto);
-      if (r.sent || r.failed) app.log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");
-      const g = await sendDueGifts(db, crypto);
-      if (g.sent || g.failed) app.log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
-    } catch (err) {
-      app.log.error({ err: { name: (err as Error).name } }, "reminder run failed");
-    } finally {
-      running = false;
-    }
-  };
-  setInterval(tick, config.REMINDER_INTERVAL_SECONDS * 1000).unref();
-  setTimeout(tick, 10_000).unref();
-}
+// Appointment reminders, scheduled gift certificates and upkeep. On one computer they run here.
+// With several copies of the app, set RUN_JOBS=false on them and run one worker (src/worker.ts);
+// even if several copies run jobs, only the one holding the lease does the work.
+const stopJobs =
+  config.RUN_JOBS === "true" && config.REMINDER_INTERVAL_SECONDS > 0
+    ? startJobs({ db, crypto: new FieldCrypto(config.DATA_KEY), log: app.log, intervalSeconds: config.REMINDER_INTERVAL_SECONDS })
+    : () => {};
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
+    stopJobs();
     await app.close();
     await db.end();
     process.exit(0);

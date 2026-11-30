@@ -14,6 +14,14 @@ const schema = z.object({
   WEB_DIST: z.string().optional(),
   /** How often to look for reminders to send, in seconds (0 turns the background sender off). */
   REMINDER_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(300),
+  /** Run background jobs in this process. Hosted with several copies: "false" here, and one worker (src/worker.ts). */
+  RUN_JOBS: z.enum(["true", "false"]).default("true"),
+  /** Apply database migrations at start. Hosted: run them once per release, then start copies with "false". */
+  RUN_MIGRATIONS: z.enum(["true", "false"]).default("true"),
+  /** Database connections per copy of the app. Keep (copies x this) under what the database or pooler allows. */
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /** A direct database address for migrations, when DATABASE_URL goes through a pooler (RDS Proxy, PgBouncer). */
+  DIRECT_DATABASE_URL: z.string().optional(),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),

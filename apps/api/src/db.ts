@@ -5,8 +5,13 @@ import pg from "pg";
 
 export type Db = pg.Pool;
 
-export function createDb(url: string): Db {
-  return new pg.Pool({ connectionString: url, max: 10 });
+/**
+ * A pool of database connections. Idle connections close after 30 seconds, so
+ * many copies of the app do not hold connections they are not using, and a
+ * request waits at most 10 seconds for a free connection before failing.
+ */
+export function createDb(url: string, max = 10): Db {
+  return new pg.Pool({ connectionString: url, max, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
 }
 
 const MIGRATIONS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../migrations");

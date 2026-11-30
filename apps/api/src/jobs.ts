@@ -1,0 +1,76 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import type { FieldCrypto } from "./crypto.js";
+import type { Db } from "./db.js";
+import { sendDueReminders } from "./email.js";
+import { sendDueGifts } from "./gifts.js";
+
+export interface JobLog {
+  info: (obj: object, msg: string) => void;
+  error: (obj: object, msg: string) => void;
+}
+
+const LEASE = "background-jobs";
+const UPKEEP_EVERY_MS = 60 * 60 * 1000;
+
+/**
+ * Takes (or renews) the background-jobs lease. Only one copy of the app holds it
+ * at a time; if that copy stops, the lease runs out and another takes over.
+ * Uses a table row, not a session lock, so it works through connection poolers.
+ */
+export async function takeLease(db: Db, holder: string, seconds: number, name = LEASE): Promise<boolean> {
+  const { rows } = await db.query(
+    `INSERT INTO job_leases (name, holder, expires_at) VALUES ($1, $2, now() + $3 * interval '1 second')
+     ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+      WHERE job_leases.holder = EXCLUDED.holder OR job_leases.expires_at < now()
+     RETURNING holder`,
+    [name, holder, seconds],
+  );
+  return rows.length === 1;
+}
+
+/** Keeps the activity log's month tables created three months ahead. */
+export async function auditUpkeep(db: Db): Promise<void> {
+  await db.query("SELECT audit_ensure_months(now()::date, (now() + interval '3 months')::date)");
+}
+
+/**
+ * Runs reminders, scheduled gift certificates and upkeep every `intervalSeconds`,
+ * in whichever copy of the app holds the lease. Returns a function that stops it.
+ * Each email is also claimed in email_log before it is sent, so even an overlap
+ * during a hand-over never sends twice.
+ */
+export function startJobs(opts: { db: Db; crypto: FieldCrypto; log: JobLog; intervalSeconds: number }): () => void {
+  const { db, crypto, log, intervalSeconds } = opts;
+  const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+  const leaseSeconds = Math.max(intervalSeconds * 3, 600);
+  let running = false;
+  let lastUpkeep = 0;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      if (!(await takeLease(db, holder, leaseSeconds))) return;
+      if (Date.now() - lastUpkeep > UPKEEP_EVERY_MS) {
+        await auditUpkeep(db);
+        lastUpkeep = Date.now();
+      }
+      const r = await sendDueReminders(db, crypto);
+      if (r.sent || r.failed) log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");
+      const g = await sendDueGifts(db, crypto);
+      if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
+    } catch (err) {
+      log.error({ err: { name: (err as Error).name } }, "background jobs failed");
+    } finally {
+      running = false;
+    }
+  };
+  const every = setInterval(tick, intervalSeconds * 1000);
+  every.unref();
+  const first = setTimeout(tick, Math.min(10_000, intervalSeconds * 1000));
+  first.unref();
+  return () => {
+    clearInterval(every);
+    clearTimeout(first);
+  };
+}

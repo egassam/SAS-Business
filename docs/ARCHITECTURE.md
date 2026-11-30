@@ -45,3 +45,21 @@ apps/web  ──HTTPS (same origin, /api)──▶  apps/api  ──▶  Postgre
 - AI: Amazon Bedrock (Claude).
 - Logs: CloudWatch + CloudTrail, retained 6 years for HIPAA documentation.
 Only HIPAA-eligible AWS services may touch PHI.
+
+## Running many copies (scaling)
+
+The local install runs everything in one process with the defaults. With several copies of the app:
+
+| Setting | Where | What it does |
+| --- | --- | --- |
+| `RUN_JOBS=false` | every app copy | App copies only serve requests. |
+| `node --import tsx src/worker.ts` (`pnpm --filter @sas/api worker`) | one worker | Reminders, scheduled gift certificates and upkeep (activity log month tables created 3 months ahead). |
+| `RUN_MIGRATIONS=false` | app copies and worker | Run migrations once per release (one copy or a task with `RUN_MIGRATIONS=true`). |
+| `DB_POOL_MAX` (default 10) | each copy | Connections per copy; keep copies × this under the database or pooler limit. |
+| `DATABASE_URL` → RDS Proxy or PgBouncer (transaction mode) | all | Shares database connections between copies. |
+| `DIRECT_DATABASE_URL` | the copy that migrates | Migrations hold a session lock, so they go straight to the database, not the pooler. |
+
+- **One job runner at a time**: jobs take a lease row (`job_leases`), renewed while running; if that copy stops, another takes over when the lease runs out. Each email is also claimed in `email_log` before sending, so a hand-over never sends twice. Nothing holds a session-level lock between requests, so transaction pooling is safe.
+- **Activity log by month**: `audit_events` is partitioned by month (UTC). `audit_chain_heads` holds each chain's last event so writes do not search old months; `verifyAuditChain` checks the heads against the events. Every month table refuses row changes and emptying. A month with no table is created on demand (`audit_ensure_month`).
+- **Archiving old months (hosted version, not built yet)**: detach a month older than a year, export it to S3 (Glacier) for the 6-year retention, then drop it. Before that is done, `verifyAuditChain` needs to start each chain from the archived months' last hashes (to be recorded when archiving).
+- **Sales are not split by month**: seven tables point at a sale; indexes on every link (019) and `(business_id, sale_date)` keep it fast. Revisit only at very large sizes.
