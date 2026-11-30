@@ -1,3 +1,6 @@
+import { Accounting } from "./pages/Accounting";
+import { Expenses } from "./pages/Expenses";
+import { Report } from "./pages/Report";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
@@ -95,6 +98,9 @@ export function App() {
         <Route path="/gift-certificates/:giftId" element={<GiftCertificate />} />
         <Route path="/email" element={<EmailSettings />} />
         <Route path="/online-booking" element={<BookingSettings />} />
+        <Route path="/accounting" element={<Accounting />} />
+        <Route path="/accounting/expenses" element={<Expenses />} />
+        <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

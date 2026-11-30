@@ -50,6 +50,11 @@ export function Sales() {
           </Link>
         </div>
       )}
+      {business.permissions.includes("finance:read") && (
+        <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to="/accounting">
+          Accounting and reports
+        </Link>
+      )}
       <div className="row" role="group" aria-label="Choose dates">
         <button className="btn btn-secondary" onClick={() => setDay(addDays(day, -1))}>
           <span aria-hidden="true">‹ </span>Previous day

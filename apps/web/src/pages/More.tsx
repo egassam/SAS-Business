@@ -3,6 +3,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
 
 const ITEMS = [
+  { to: "/accounting", label: "Accounting and reports", hint: "Profit, expenses, sales tax and more: every report is one tap." },
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
   { to: "/payments", label: "Payments, packages and products", hint: "Venmo, Cash App, sales tax, packages and products you sell." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },

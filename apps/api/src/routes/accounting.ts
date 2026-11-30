@@ -1,0 +1,579 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import {
+  EXPENSE_CATEGORIES,
+  EXPENSE_CATEGORY_IDS,
+  EXPENSE_METHODS,
+  EXPENSE_METHOD_LABELS,
+  MONEY_METHODS,
+  PAYMENT_METHOD_LABELS,
+  REPORTS,
+  can,
+  expenseCategoryLabel,
+  isReportId,
+  monthsIn,
+  refundParts,
+  saleParts,
+  toDay,
+  utcToZoned,
+  type ReportDoc,
+  type ReportId,
+  type ReportTable,
+  type SaleFact,
+  type SaleParts,
+} from "@sas/core";
+import { recordAudit } from "../audit.js";
+import { HttpError, requireMembership } from "../auth.js";
+import type { FieldCrypto } from "../crypto.js";
+import type { Db } from "../db.js";
+import { outstandingGiftsCents } from "./gifts.js";
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** Negative of an amount, never -0. */
+const neg = (c: number) => (c ? -c : 0);
+const monthLabel = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+
+interface Refund {
+  saleId: string;
+  date: string;
+  method: string;
+  amountCents: number;
+  parts: ReturnType<typeof refundParts>;
+}
+interface Expense {
+  id: string;
+  date: string;
+  category: string;
+  amountCents: number;
+  method: string;
+  vendor: string;
+  note: string;
+}
+
+export async function registerAccounting(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+  /** Reports need finance:read; changing expenses needs finance:write (owner, bookkeeper). */
+  async function member(req: FastifyRequest, businessId: string, need: "read" | "write") {
+    const m = await requireMembership(db, req, businessId, null);
+    if (!can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden");
+    return m;
+  }
+
+  async function businessToday(businessId: string): Promise<string> {
+    const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
+    return utcToZoned(Date.now(), tz).date;
+  }
+
+  function period(q: { from?: string; to?: string }) {
+    const from = date.parse(q.from);
+    const to = date.parse(q.to);
+    if (toDay(to) < toDay(from) || toDay(to) - toDay(from) > 731) throw new HttpError(400, "invalid_input", "Choose up to two years at a time.");
+    return { from, to };
+  }
+
+  // ---- Expenses ----------------------------------------------------------------------
+
+  const expenseBody = z.object({
+    date,
+    category: z.enum(EXPENSE_CATEGORY_IDS as [string, ...string[]], { message: "Choose a category." }),
+    amountCents: z.number().int().min(1, "Enter the amount.").max(100_000_000),
+    method: z.enum(EXPENSE_METHODS, { message: "Choose how it was paid." }),
+    vendor: z.string().trim().max(120).default(""),
+    note: z.string().trim().max(500).default(""),
+  });
+
+  async function loadExpenses(businessId: string, from: string, to: string): Promise<Expense[]> {
+    const { rows } = await db.query(
+      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc FROM expenses
+        WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 ORDER BY expense_date DESC, created_at DESC`,
+      [businessId, from, to],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      date: r.expense_date,
+      category: r.category,
+      amountCents: r.amount_cents,
+      method: r.method,
+      vendor: r.vendor_enc ? crypto.decrypt(r.vendor_enc) : "",
+      note: r.note_enc ? crypto.decrypt(r.note_enc) : "",
+    }));
+  }
+
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/expenses", async (req) => {
+    const m = await member(req, req.params.id, "read");
+    const { from, to } = period(req.query);
+    const expenses = await loadExpenses(m.businessId, from, to);
+    await recordAudit(db, { action: "expense.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", ip: req.ip, metadata: { from, to, count: expenses.length } });
+    return { expenses, totalCents: expenses.reduce((t, e) => t + e.amountCents, 0) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/expenses", async (req, reply) => {
+    const m = await member(req, req.params.id, "write");
+    const b = expenseBody.parse(req.body);
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
+    );
+    await recordAudit(db, { action: "expense.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: rows[0]!.id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  app.put<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = z.uuid().parse(req.params.expenseId);
+    const b = expenseBody.parse(req.body);
+    const r = await db.query(
+      `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
+        WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
+      [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
+    );
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "expense.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = z.uuid().parse(req.params.expenseId);
+    // Kept in the database (marked deleted) so the books can always be traced.
+    const r = await db.query("UPDATE expenses SET deleted_at = now() WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id]);
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "expense.delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip });
+    return { ok: true };
+  });
+
+  // ---- Facts the reports are built from ---------------------------------------------------
+
+  type SaleRow = SaleFact & { staffId: string; clientId: string | null; appointmentId: string | null; parts: SaleParts };
+
+  async function salesWhere(where: string, params: unknown[]): Promise<SaleRow[]> {
+    const sales = (
+      await db.query(
+        `SELECT id, sale_date, tax_cents, tip_cents, total_cents, order_discount_cents, created_by, client_id, appointment_id FROM sales s WHERE ${where}`,
+        params,
+      )
+    ).rows;
+    if (!sales.length) return [];
+    const lines = (
+      await db.query("SELECT sale_id, kind, name, unit_cents, quantity, discount_cents, taxable FROM sale_lines WHERE sale_id = ANY($1) ORDER BY sale_id, position", [sales.map((s) => s.id)])
+    ).rows;
+    const byId = new Map<string, SaleFact["lines"]>();
+    for (const l of lines) {
+      const list = byId.get(l.sale_id) ?? [];
+      list.push({ kind: l.kind, name: l.name, unitCents: l.unit_cents, quantity: l.quantity, discountCents: l.discount_cents, taxable: l.taxable });
+      byId.set(l.sale_id, list);
+    }
+    return sales.map((s) => {
+      const fact: SaleFact = {
+        id: s.id, date: s.sale_date, taxCents: s.tax_cents, tipCents: s.tip_cents, totalCents: s.total_cents, orderDiscountCents: s.order_discount_cents, lines: byId.get(s.id) ?? [],
+      };
+      return { ...fact, staffId: s.created_by, clientId: s.client_id, appointmentId: s.appointment_id, parts: saleParts(fact) };
+    });
+  }
+
+  async function facts(businessId: string, from: string, to: string) {
+    const sales = await salesWhere("s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3", [businessId, from, to]);
+    const refundRows = (
+      await db.query(
+        `SELECT r.sale_id, r.refund_date, r.method, r.amount_cents FROM sale_refunds r JOIN sales s ON s.id = r.sale_id
+          WHERE s.business_id = $1 AND r.refund_date BETWEEN $2 AND $3`,
+        [businessId, from, to],
+      )
+    ).rows;
+    // Refunds can be for sales made before the period: split each by what its sale was made of.
+    const refundSales = new Map((await salesWhere("s.id = ANY($1)", [[...new Set(refundRows.map((r) => r.sale_id))]])).map((s) => [s.id, s]));
+    const refunds: Refund[] = refundRows.map((r) => {
+      const s = refundSales.get(r.sale_id)!;
+      return { saleId: r.sale_id, date: r.refund_date, method: r.method, amountCents: r.amount_cents, parts: refundParts(s.parts, s.totalCents, r.amount_cents) };
+    });
+    const packageKept = (
+      await db.query("SELECT closed_date AS d, kept_cents AS c FROM client_packages WHERE business_id = $1 AND closed_date BETWEEN $2 AND $3 AND kept_cents > 0", [businessId, from, to])
+    ).rows as Array<{ d: string; c: number }>;
+    const giftKept = (
+      await db.query(
+        `SELECT g.voided_date AS d, (g.initial_cents - g.void_refund_cents - COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0))::int AS c
+           FROM gift_certificates g WHERE g.business_id = $1 AND g.voided_date BETWEEN $2 AND $3`,
+        [businessId, from, to],
+      )
+    ).rows.filter((r) => r.c > 0) as Array<{ d: string; c: number }>;
+    const expenses = await loadExpenses(businessId, from, to);
+    return { sales, refunds, packageKept, giftKept, expenses };
+  }
+  type Facts = Awaited<ReturnType<typeof facts>>;
+
+  /** Profit and loss numbers for the facts whose dates match `keep`. */
+  function pl(f: Facts, keep: (d: string) => boolean = () => true) {
+    const sales = f.sales.filter((s) => keep(s.date));
+    const refunds = f.refunds.filter((r) => keep(r.date));
+    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+    const services = sum(sales.map((s) => s.parts.servicesCents));
+    const products = sum(sales.map((s) => s.parts.productsCents));
+    const other = sum(sales.map((s) => s.parts.otherCents));
+    const discounts = sum(sales.map((s) => s.parts.discountCents));
+    const refunded = sum(refunds.map((r) => r.parts.incomeCents));
+    const packageKept = sum(f.packageKept.filter((k) => keep(k.d)).map((k) => k.c));
+    const giftKept = sum(f.giftKept.filter((k) => keep(k.d)).map((k) => k.c));
+    const income = services + products + other - discounts - refunded + packageKept + giftKept;
+    const expenses = f.expenses.filter((e) => keep(e.date));
+    const byCategory = new Map<string, { count: number; cents: number }>();
+    for (const e of expenses) {
+      const c = byCategory.get(e.category) ?? { count: 0, cents: 0 };
+      c.count++;
+      c.cents += e.amountCents;
+      byCategory.set(e.category, c);
+    }
+    const expenseTotal = sum(expenses.map((e) => e.amountCents));
+    return {
+      services, products, other, discounts, refunded, packageKept, giftKept, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)),
+      tips: sum(sales.map((s) => s.parts.tipCents)) - sum(refunds.map((r) => r.parts.tipCents)),
+      packagesSold: sum(sales.map((s) => s.parts.packagesCents)),
+      giftsSold: sum(sales.map((s) => s.parts.giftsCents)),
+      saleCount: sales.length,
+    };
+  }
+
+  const pct = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((part * 1000) / whole));
+  const moneyTable = (caption: string, first: string, rows: ReportTable["rows"], more: string[] = ["Amount"]): ReportTable => ({
+    caption,
+    columns: [{ label: first, type: "text" }, ...more.map((label) => ({ label, type: "money" as const }))],
+    rows,
+  });
+
+  // ---- Reports -------------------------------------------------------------------------
+
+  async function build(id: ReportId, m: { businessId: string; role: Parameters<typeof can>[0] }, from: string, to: string): Promise<ReportDoc> {
+    const meta = REPORTS.find((r) => r.id === id)!;
+    const doc: ReportDoc = { id, title: meta.title, from, to, summary: [], tables: [], notes: [] };
+
+    if (id === "profit-loss") {
+      const f = await facts(m.businessId, from, to);
+      const p = pl(f);
+      const income: ReportTable["rows"] = [
+        { cells: ["Services", p.services] },
+        { cells: ["Products", p.products] },
+        ...(p.other ? [{ cells: ["Other items", p.other] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.giftKept ? [{ cells: ["Gift certificate balances kept (voided)", p.giftKept] as ReportTable["rows"][number]["cells"] }] : []),
+        { cells: ["Total income", p.income], style: "total" },
+      ];
+      const expenses: ReportTable["rows"] = [
+        ...EXPENSE_CATEGORIES.filter((c) => p.byCategory.has(c.id)).map((c) => ({ cells: [c.label, p.byCategory.get(c.id)!.cents] as ReportTable["rows"][number]["cells"] })),
+        { cells: ["Total expenses", p.expenseTotal], style: "total" },
+      ];
+      doc.summary = [
+        { label: "Income", cents: p.income },
+        { label: "Expenses", cents: p.expenseTotal },
+        { label: p.profit >= 0 ? "Profit" : "Loss", cents: p.profit, tone: p.profit >= 0 ? "good" : "bad" },
+      ];
+      doc.tables = [
+        moneyTable("Income", "Income", income),
+        moneyTable("Expenses", "Expense", expenses.length > 1 ? expenses : [{ cells: ["No expenses entered", 0] }, ...expenses]),
+        moneyTable("Profit", "", [{ cells: [p.profit >= 0 ? "Net profit" : "Net loss", p.profit], style: "total" }]),
+        moneyTable("Collected but not income", "Item", [
+          { cells: ["Sales tax collected (owed to the government)", p.tax] },
+          { cells: ["Tips (belong to the person who earned them)", p.tips] },
+          { cells: ["Packages sold (owed to clients until used)", p.packagesSold] },
+          { cells: ["Gift certificates sold (owed until used)", p.giftsSold] },
+        ]),
+      ];
+      doc.notes = [
+        "Income is counted when it is earned: a visit paid with a package session or a gift certificate counts on the day of the visit.",
+        "Selling a package or gift certificate is money owed to the client until it is used, so it is not income yet.",
+      ];
+    }
+
+    if (id === "monthly") {
+      const f = await facts(m.businessId, from, to);
+      const months = monthsIn(from, to);
+      const per = months.map((ym) => ({ ym, ...pl(f, (d) => d.startsWith(ym)) }));
+      const all = pl(f);
+      doc.summary = [
+        { label: "Income", cents: all.income },
+        { label: "Expenses", cents: all.expenseTotal },
+        { label: all.profit >= 0 ? "Profit" : "Loss", cents: all.profit, tone: all.profit >= 0 ? "good" : "bad" },
+      ];
+      doc.tables = [
+        {
+          caption: "Each month",
+          columns: [{ label: "Month", type: "text" }, { label: "Income", type: "money" }, { label: "Expenses", type: "money" }, { label: "Profit", type: "money" }, { label: "Sales", type: "number" }],
+          rows: [
+            ...per.map((p) => ({ cells: [monthLabel(p.ym), p.income, p.expenseTotal, p.profit, p.saleCount] })),
+            { cells: ["Total", all.income, all.expenseTotal, all.profit, all.saleCount], style: "total" as const },
+          ],
+        },
+      ];
+      doc.chart = { caption: "Income and expenses by month", labels: per.map((p) => monthLabel(p.ym)), series: [{ name: "Income", values: per.map((p) => p.income) }, { name: "Expenses", values: per.map((p) => p.expenseTotal) }] };
+    }
+
+    if (id === "money-in-out") {
+      const rows = new Map<string, { in: number; refunded: number; out: number }>();
+      const label = (method: string) => (method === "card_external" || method === "card" ? "Card" : method === "bank" ? "Bank transfer" : (PAYMENT_METHOD_LABELS as Record<string, string>)[method] ?? "Other");
+      const add = (method: string, k: "in" | "refunded" | "out", c: number) => {
+        const key = label(method);
+        const r = rows.get(key) ?? { in: 0, refunded: 0, out: 0 };
+        r[k] += c;
+        rows.set(key, r);
+      };
+      const q = async (sql: string) => (await db.query<{ method: string; c: string }>(sql, [m.businessId, from, to])).rows;
+      for (const r of await q(`SELECT p.method, SUM(p.amount_cents) AS c FROM sale_payments p JOIN sales s ON s.id = p.sale_id WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 GROUP BY p.method`)) {
+        if ((MONEY_METHODS as readonly string[]).includes(r.method)) add(r.method, "in", Number(r.c));
+      }
+      for (const r of await q(`SELECT r.method, SUM(r.amount_cents) AS c FROM sale_refunds r JOIN sales s ON s.id = r.sale_id WHERE s.business_id = $1 AND r.refund_date BETWEEN $2 AND $3 GROUP BY r.method`)) {
+        if ((MONEY_METHODS as readonly string[]).includes(r.method)) add(r.method, "refunded", Number(r.c));
+      }
+      for (const r of await q(`SELECT f.method, SUM(f.amount_cents) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3 GROUP BY f.method`)) add(r.method, "refunded", Number(r.c));
+      for (const r of await q(`SELECT void_method AS method, SUM(void_refund_cents) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3 AND void_refund_cents > 0 GROUP BY void_method`)) add(r.method, "refunded", Number(r.c));
+      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM expenses WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "out", Number(r.c));
+      const order = ["Cash", "Check", "Venmo", "Cash App", "Card", "Bank transfer", "Other"];
+      const list = [...rows.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+      const tot = list.reduce((t, [, r]) => ({ in: t.in + r.in, refunded: t.refunded + r.refunded, out: t.out + r.out }), { in: 0, refunded: 0, out: 0 });
+      const net = tot.in - tot.refunded - tot.out;
+      doc.summary = [
+        { label: "Money in", cents: tot.in },
+        { label: "Money out (refunds and expenses)", cents: tot.refunded + tot.out },
+        { label: "Net change", cents: net, tone: net >= 0 ? "good" : "bad" },
+      ];
+      doc.tables = [
+        moneyTable(
+          "By payment method",
+          "Method",
+          [
+            ...list.map(([k, r]) => ({ cells: [k, r.in, r.refunded, r.out, r.in - r.refunded - r.out] as ReportTable["rows"][number]["cells"] })),
+            { cells: ["Total", tot.in, tot.refunded, tot.out, net], style: "total" },
+          ],
+          ["Taken in", "Refunded", "Expenses paid", "Net"],
+        ),
+      ];
+      const daily = (
+        await db.query<{ d: string; n: string; c: string }>(
+          `SELECT s.sale_date AS d, COUNT(DISTINCT s.id) AS n, COALESCE(SUM(p.amount_cents) FILTER (WHERE p.method = ANY($4)), 0) AS c
+             FROM sales s LEFT JOIN sale_payments p ON p.sale_id = s.id
+            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 GROUP BY s.sale_date ORDER BY s.sale_date`,
+          [m.businessId, from, to, [...MONEY_METHODS]],
+        )
+      ).rows;
+      doc.tables.push({
+        caption: "Money taken in each day",
+        columns: [{ label: "Date", type: "text" }, { label: "Sales", type: "number" }, { label: "Taken in", type: "money" }],
+        rows: daily.length ? daily.map((r) => ({ cells: [r.d, Number(r.n), Number(r.c)] })) : [{ cells: ["No sales", 0, 0] }],
+      });
+      doc.notes = ["Visits paid with package sessions or gift certificates bring in no new money; that money came in when the package or certificate was sold."];
+    }
+
+    if (id === "sales-by-item") {
+      const f = await facts(m.businessId, from, to);
+      const items = new Map<string, { name: string; type: string; qty: number; gross: number; discount: number }>();
+      const typeName = { service: "Service", product: "Product", custom: "Other", package: "Package (prepaid)", gift: "Gift certificate (prepaid)" } as const;
+      let orderDiscount = 0;
+      for (const s of f.sales) {
+        orderDiscount += s.orderDiscountCents;
+        for (const l of s.lines) {
+          const key = `${l.kind}:${l.kind === "gift" ? "Gift certificate" : l.name}`;
+          const it = items.get(key) ?? { name: l.kind === "gift" ? "Gift certificates" : l.name, type: typeName[l.kind], qty: 0, gross: 0, discount: 0 };
+          it.qty += l.quantity;
+          it.gross += l.unitCents * l.quantity;
+          it.discount += l.discountCents;
+          items.set(key, it);
+        }
+      }
+      const list = [...items.values()].sort((a, b) => b.gross - b.discount - (a.gross - a.discount));
+      const p = pl(f);
+      doc.summary = [
+        { label: "Income from sales", cents: p.income - p.packageKept - p.giftKept },
+        { label: "Number of sales", cents: p.saleCount, count: true },
+        { label: "Average sale", cents: p.saleCount ? Math.round((p.services + p.products + p.other - p.discounts) / p.saleCount) : 0 },
+      ];
+      doc.tables = [
+        {
+          caption: "Items sold",
+          columns: [{ label: "Item", type: "text" }, { label: "Type", type: "text" }, { label: "Quantity", type: "number" }, { label: "Price total", type: "money" }, { label: "Discounts", type: "money" }, { label: "Net", type: "money" }],
+          rows: [
+            ...list.map((i) => ({ cells: [i.name, i.type, i.qty, i.gross, neg(i.discount), i.gross - i.discount] as ReportTable["rows"][number]["cells"] })),
+            ...(orderDiscount ? [{ cells: ["Whole-sale discounts", "", null, null, -orderDiscount, -orderDiscount] as ReportTable["rows"][number]["cells"] }] : []),
+            ...(p.refunded ? [{ cells: ["Refunds", "", null, null, null, -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
+          ],
+        },
+      ];
+      if (!list.length) doc.tables[0]!.rows = [{ cells: ["No sales", "", 0, 0, 0, 0] }];
+      doc.notes = ["Packages and gift certificates are listed for reference; they are owed to clients, not income, until used."];
+    }
+
+    if (id === "expenses") {
+      const expenses = await loadExpenses(m.businessId, from, to);
+      const total = expenses.reduce((t, e) => t + e.amountCents, 0);
+      const byCat = EXPENSE_CATEGORIES.map((c) => ({ c, list: expenses.filter((e) => e.category === c.id) })).filter((x) => x.list.length);
+      doc.summary = [{ label: "Total expenses", cents: total }];
+      doc.tables = [
+        {
+          caption: "By category",
+          columns: [{ label: "Category", type: "text" }, { label: "Number", type: "number" }, { label: "Amount", type: "money" }, { label: "Share", type: "percent" }],
+          rows: [
+            ...byCat.map(({ c, list }) => {
+              const cents = list.reduce((t, e) => t + e.amountCents, 0);
+              return { cells: [c.label, list.length, cents, pct(cents, total)] as ReportTable["rows"][number]["cells"] };
+            }),
+            { cells: ["Total", expenses.length, total, total ? 1000 : 0], style: "total" },
+          ],
+        },
+        {
+          caption: "Every expense",
+          columns: [{ label: "Date", type: "text" }, { label: "Category", type: "text" }, { label: "Paid to", type: "text" }, { label: "Paid with", type: "text" }, { label: "Amount", type: "money" }],
+          rows: expenses.length
+            ? expenses.map((e) => ({ cells: [e.date, expenseCategoryLabel(e.category), e.vendor, EXPENSE_METHOD_LABELS[e.method as keyof typeof EXPENSE_METHOD_LABELS] ?? "Other", e.amountCents] }))
+            : [{ cells: ["No expenses entered", "", "", "", 0] }],
+        },
+      ];
+    }
+
+    if (id === "sales-tax") {
+      const f = await facts(m.businessId, from, to);
+      const rate = (await db.query<{ r: number }>("SELECT tax_rate_bps AS r FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.r;
+      const rows = monthsIn(from, to).map((ym) => {
+        const sales = f.sales.filter((s) => s.date.startsWith(ym));
+        const refunds = f.refunds.filter((r) => r.date.startsWith(ym));
+        const taxable = sales.reduce((t, s) => t + s.parts.taxableCents, 0);
+        const nonTaxable = sales.reduce((t, s) => t + s.parts.nonTaxableCents, 0);
+        const tax = sales.reduce((t, s) => t + s.parts.taxCents, 0);
+        const back = refunds.reduce((t, r) => t + r.parts.taxCents, 0);
+        return { ym, taxable, nonTaxable, tax, back };
+      });
+      const t = rows.reduce((a, r) => ({ taxable: a.taxable + r.taxable, nonTaxable: a.nonTaxable + r.nonTaxable, tax: a.tax + r.tax, back: a.back + r.back }), { taxable: 0, nonTaxable: 0, tax: 0, back: 0 });
+      doc.summary = [
+        { label: "Sales tax to pay", cents: t.tax - t.back },
+        { label: "Taxable sales", cents: t.taxable },
+        { label: "Non-taxable sales", cents: t.nonTaxable },
+      ];
+      doc.tables = [
+        {
+          caption: "By month",
+          columns: [{ label: "Month", type: "text" }, { label: "Taxable sales", type: "money" }, { label: "Non-taxable sales", type: "money" }, { label: "Tax collected", type: "money" }, { label: "Tax refunded", type: "money" }, { label: "Tax to pay", type: "money" }],
+          rows: [
+            ...rows.map((r) => ({ cells: [monthLabel(r.ym), r.taxable, r.nonTaxable, r.tax, neg(r.back), r.tax - r.back] as ReportTable["rows"][number]["cells"] })),
+            { cells: ["Total", t.taxable, t.nonTaxable, t.tax, neg(t.back), t.tax - t.back], style: "total" },
+          ],
+        },
+      ];
+      doc.notes = [
+        `Your sales tax rate is ${(rate / 100).toFixed(2)}%. Change it in Payments, packages and products.`,
+        "Packages, gift certificates and tips are never taxed. Refunds return tax in proportion to the sale.",
+      ];
+    }
+
+    if (id === "tips") {
+      const f = await facts(m.businessId, from, to);
+      const people = new Map<string, { count: number; tips: number; back: number }>();
+      for (const s of f.sales) {
+        if (!s.tipCents) continue;
+        const p = people.get(s.staffId) ?? { count: 0, tips: 0, back: 0 };
+        p.count++;
+        p.tips += s.tipCents;
+        people.set(s.staffId, p);
+      }
+      const saleStaff = new Map((await db.query("SELECT id, created_by FROM sales WHERE id = ANY($1)", [f.refunds.map((r) => r.saleId)])).rows.map((r) => [r.id, r.created_by]));
+      for (const r of f.refunds) {
+        if (!r.parts.tipCents) continue;
+        const id = saleStaff.get(r.saleId)!;
+        const p = people.get(id) ?? { count: 0, tips: 0, back: 0 };
+        p.back += r.parts.tipCents;
+        people.set(id, p);
+      }
+      const names = new Map(
+        (await db.query("SELECT id, name_enc FROM users WHERE id = ANY($1)", [[...people.keys()]])).rows.map((u) => [u.id, crypto.decrypt(u.name_enc)]),
+      );
+      const list = [...people.entries()].map(([id, p]) => ({ name: names.get(id) ?? "Someone", ...p })).sort((a, b) => b.tips - a.tips);
+      const total = list.reduce((t, p) => t + p.tips - p.back, 0);
+      doc.summary = [{ label: "Tips", cents: total }];
+      doc.tables = [
+        {
+          caption: "By person (who checked the client out)",
+          columns: [{ label: "Person", type: "text" }, { label: "Sales with a tip", type: "number" }, { label: "Tips", type: "money" }, { label: "Refunded", type: "money" }, { label: "Net tips", type: "money" }],
+          rows: list.length
+            ? [...list.map((p) => ({ cells: [p.name, p.count, p.tips, neg(p.back), p.tips - p.back] as ReportTable["rows"][number]["cells"] })), { cells: ["Total", list.reduce((t, p) => t + p.count, 0), list.reduce((t, p) => t + p.tips, 0), neg(list.reduce((t, p) => t + p.back, 0)), total], style: "total" }]
+            : [{ cells: ["No tips", 0, 0, 0, 0] }],
+        },
+      ];
+      doc.notes = ["Tips belong to the person who earned them. If you work alone and keep your tips, they are part of your taxable income."];
+    }
+
+    if (id === "owed") {
+      const q = async (sql: string, params: unknown[] = [m.businessId, from, to]) => Number((await db.query<{ c: string }>(sql, params)).rows[0]!.c);
+      const pkgOwed = await q(
+        `SELECT COALESCE(SUM(cp.price_cents - COALESCE((SELECT SUM(value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0)), 0) AS c
+           FROM client_packages cp WHERE cp.business_id = $1 AND cp.closed_at IS NULL`,
+        [m.businessId],
+      );
+      const giftOwed = await outstandingGiftsCents(db, m.businessId);
+      const f = await facts(m.businessId, from, to);
+      const p = pl(f);
+      const pkgEntered = await q(`SELECT COALESCE(SUM(price_cents), 0) AS c FROM client_packages WHERE business_id = $1 AND source = 'opening' AND created_date BETWEEN $2 AND $3`);
+      const pkgUsed = await q(`SELECT COALESCE(SUM(r.value_cents), 0) AS c FROM package_redemptions r JOIN client_packages cp ON cp.id = r.client_package_id WHERE cp.business_id = $1 AND r.redeemed_date BETWEEN $2 AND $3`);
+      const pkgBack = await q(`SELECT COALESCE(SUM(f.amount_cents), 0) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3`);
+      const giftUsed = await q(`SELECT COALESCE(SUM(r.amount_cents), 0) AS c FROM gift_redemptions r JOIN gift_certificates g ON g.id = r.gift_id WHERE g.business_id = $1 AND r.redeemed_date BETWEEN $2 AND $3`);
+      const giftBack = await q(`SELECT COALESCE(SUM(void_refund_cents), 0) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3`);
+      doc.summary = [
+        { label: "Owed now, total", cents: pkgOwed + giftOwed },
+        { label: "Unused packages", cents: pkgOwed },
+        { label: "Gift certificate balances", cents: giftOwed },
+      ];
+      doc.tables = [
+        moneyTable(
+          "During this period",
+          "",
+          [
+            { cells: ["Packages", p.packagesSold + pkgEntered, pkgUsed, pkgBack, p.packageKept] },
+            { cells: ["Gift certificates", p.giftsSold, giftUsed, giftBack, p.giftKept] },
+          ],
+          ["Sold or entered", "Used (became income)", "Paid back", "Kept as income"],
+        ),
+      ];
+      doc.notes = [
+        "“Owed now” is today's balance, whatever period is chosen.",
+        "This is a liability: services or money you still owe. An accountant may list gift certificates expected to be used within a year as a current liability.",
+      ];
+    }
+
+    if (id === "top-clients") {
+      if (!can(m.role, "phi:read")) throw new HttpError(403, "forbidden", "Only people who can see client details can see this report.");
+      const rows = (
+        await db.query(
+          `SELECT s.client_id, c.name_enc, COUNT(*)::int AS sales, COUNT(s.appointment_id)::int AS visits,
+                  SUM(s.total_cents - s.tip_cents)::int AS spent, MAX(s.sale_date) AS last,
+                  COALESCE(SUM((SELECT SUM(amount_cents) FROM sale_refunds r WHERE r.sale_id = s.id)), 0)::int AS refunded
+             FROM sales s JOIN clients c ON c.id = s.client_id
+            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND s.client_id IS NOT NULL
+            GROUP BY s.client_id, c.name_enc`,
+          [m.businessId, from, to],
+        )
+      ).rows
+        .map((r) => ({ name: crypto.decrypt(r.name_enc), sales: r.sales, visits: r.visits, spent: r.spent - r.refunded, last: r.last }))
+        .sort((a, b) => b.spent - a.spent)
+        .slice(0, 25);
+      doc.summary = [{ label: "Spent by these clients", cents: rows.reduce((t, r) => t + r.spent, 0) }];
+      doc.tables = [
+        {
+          caption: "Top 25 clients by spending",
+          columns: [{ label: "Client", type: "text" }, { label: "Visits checked out", type: "number" }, { label: "Sales", type: "number" }, { label: "Spent (before tips, after refunds)", type: "money" }, { label: "Last sale", type: "text" }],
+          rows: rows.length ? rows.map((r) => ({ cells: [r.name, r.visits, r.sales, r.spent, r.last] })) : [{ cells: ["No sales to clients", 0, 0, 0, ""] }],
+        },
+      ];
+    }
+
+    return doc;
+  }
+
+  app.get<{ Params: { id: string; report: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/reports/:report", async (req) => {
+    const m = await member(req, req.params.id, "read");
+    if (!isReportId(req.params.report)) throw new HttpError(404, "not_found");
+    const { from, to } = period(req.query);
+    const doc = await build(req.params.report, m, from, to);
+    await recordAudit(db, {
+      action: "report.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId,
+      resourceType: req.params.report === "top-clients" ? "client" : "report", ip: req.ip, metadata: { report: req.params.report, from, to },
+    });
+    return doc;
+  });
+}
