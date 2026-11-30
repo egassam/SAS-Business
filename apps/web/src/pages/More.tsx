@@ -3,7 +3,8 @@ import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
 
 const ITEMS = [
-  { to: "/services", label: "Services", hint: "What clients can book and how long it takes." },
+  { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
+  { to: "/payments", label: "Payments and products", hint: "Venmo, Cash App, sales tax, and products you sell." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/import", label: "Import", hint: "Bring in clients from QuickBooks and appointments from Google Calendar." },
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },

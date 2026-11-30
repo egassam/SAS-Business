@@ -10,6 +10,7 @@ const NAV = [
   { to: "/", label: "Home", icon: "🏠" },
   { to: "/schedule", label: "Schedule", icon: "📅" },
   { to: "/clients", label: "Clients", icon: "👥" },
+  { to: "/sales", label: "Sales", icon: "💵" },
   { to: "/more", label: "More", icon: "☰" },
 ];
 
@@ -57,7 +58,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
           <ul>
             {NAV.map((item) => (
               <li key={item.to}>
-                <NavLink to={item.to} end={item.to === "/"}>
+                <NavLink to={item.to} end={item.to === "/" || item.to === "/sales"}>
                   <span className="nav-icon" aria-hidden="true">{item.icon}</span>
                   <span>{item.label}</span>
                 </NavLink>

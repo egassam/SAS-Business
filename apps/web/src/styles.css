@@ -255,3 +255,26 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .warn-text { color: var(--danger); }
 .hours-day { border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .hours-day .row > .field { flex: 1 1 8rem; }
+
+/* ---- Point of sale ---- */
+.sale-line { border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; display: grid; gap: 0.5rem; }
+.sale-line .row > .field { flex: 1 1 7rem; }
+.totals { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 1rem; margin: 0; }
+.totals dt { margin: 0; }
+.totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.totals .total { font-size: 1.25rem; font-weight: 800; border-top: 2px solid var(--border); padding-top: 0.4rem; }
+.method-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); margin-top: 0.5rem; }
+.payment-row { border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; }
+.change-due { font-size: 1.2rem; margin: 0; }
+.receipt { display: grid; gap: 1rem; }
+.receipt-head { display: grid; justify-items: center; gap: 0.25rem; text-align: center; }
+.receipt .num { text-align: right; }
+.receipt .powered-by { justify-content: center; }
+
+@media print {
+  .no-print, .nav, .topbar, .skip-link { display: none !important; }
+  .shell { display: block; height: auto; }
+  .shell > main { overflow: visible; padding: 0; }
+  body, .card { background: #fff !important; color: #000 !important; }
+  .card { border: 0; }
+}

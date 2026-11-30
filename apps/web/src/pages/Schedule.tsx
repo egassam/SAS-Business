@@ -132,6 +132,7 @@ export function Schedule() {
                             {v.serviceName ?? `${v.durationMinutes} minutes`}
                             {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
                             {v.duringTimeOff && <> · <strong className="warn-text">During time off</strong></>}
+                            {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
                           </span>
                         </button>
                         {open === key && (
@@ -193,6 +194,15 @@ function VisitActions({ businessId, visit, canWrite, onDone }: { businessId: str
   return (
     <div className="stack" style={{ marginTop: "0.75rem" }}>
       <p>{visit.summary}</p>
+      {visit.saleId ? (
+        <Link className="btn btn-secondary" to={`/sales/${visit.saleId}`}>
+          View receipt
+        </Link>
+      ) : (
+        <Link className="btn" to={`/checkout?appointmentId=${visit.appointmentId}&date=${visit.date}`}>
+          Check out
+        </Link>
+      )}
       {canWrite && (
         <div className="row">
           <button className="btn btn-secondary" aria-pressed={action === "move"} onClick={() => setAction("move")}>

@@ -7,6 +7,8 @@ import {
   computeTotals,
   isCashtag,
   isVenmoUsername,
+  cashAppPayLink,
+  venmoPayLink,
   occurrenceDays,
   toDay,
   utcToZoned,
@@ -15,6 +17,7 @@ import {
   type Recurrence,
   type SaleLine,
 } from "@sas/core";
+import QRCode from "qrcode";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -68,6 +71,17 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     ]);
     await recordAudit(db, { action: "pos.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     return b;
+  });
+
+  /** A scan-to-pay QR code for Venmo or Cash App with the amount filled in (and no note). */
+  app.get<{ Params: { id: string }; Querystring: { method?: string; cents?: string } }>("/api/businesses/:id/pos/pay-qr", async (req) => {
+    const m = await member(req, req.params.id, "sell");
+    const q = z.object({ method: z.enum(["venmo", "cashapp"]), cents: z.coerce.number().int().min(1).max(100_000_000) }).parse(req.query);
+    const b = (await db.query("SELECT venmo_username, cashtag FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const handle = q.method === "venmo" ? b.venmo_username : b.cashtag;
+    if (!handle) throw new HttpError(404, "not_set_up", `Add your ${q.method === "venmo" ? "Venmo username" : "Cash App $cashtag"} under More, Payments and products.`);
+    const url = q.method === "venmo" ? venmoPayLink(handle, q.cents) : cashAppPayLink(handle, q.cents);
+    return { url, svg: await QRCode.toString(url, { type: "svg", margin: 1 }) };
   });
 
   // ---- Products and service prices --------------------------------------------------

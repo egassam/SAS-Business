@@ -44,6 +44,10 @@ export function Dashboard() {
                     <Link className="btn btn-secondary" to="/schedule">
                       Open schedule
                     </Link>
+                  ) : m.id === "pos" ? (
+                    <Link className="btn btn-secondary" to="/sales">
+                      Open sales
+                    </Link>
                   ) : (
                     <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
                   )}

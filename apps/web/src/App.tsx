@@ -5,12 +5,16 @@ import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Availability } from "./pages/Availability";
 import { Branding } from "./pages/Branding";
+import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
 import { Clients } from "./pages/Clients";
 import { Import } from "./pages/Import";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
+import { PaymentSettings } from "./pages/PaymentSettings";
+import { Receipt } from "./pages/Receipt";
+import { Sales } from "./pages/Sales";
 import { Schedule } from "./pages/Schedule";
 import { Services } from "./pages/Services";
 import { Register } from "./pages/Register";
@@ -60,6 +64,10 @@ export function App() {
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
         <Route path="/import" element={<Import />} />
+        <Route path="/checkout" element={<Checkout />} />
+        <Route path="/sales" element={<Sales />} />
+        <Route path="/sales/:saleId" element={<Receipt />} />
+        <Route path="/payments" element={<PaymentSettings />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

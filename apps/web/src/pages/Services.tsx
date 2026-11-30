@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { formatCents, parseDollars } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -48,11 +49,15 @@ export function Services() {
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       <ul className="visit-list">
         {(services ?? []).map((s) => (
-          <li key={s.id} className="card">
-            <strong>{s.name}</strong>
-            <p className="hint" style={{ margin: 0 }}>
-              {s.durationMinutes} minutes{s.priceCents ? ` · $${(s.priceCents / 100).toFixed(2)}` : ""}
-            </p>
+          <li key={s.id} className="card stack">
+            <div>
+              <strong>{s.name}</strong>
+              <p className="hint" style={{ margin: 0 }}>
+                {s.durationMinutes} minutes · {s.priceCents ? formatCents(s.priceCents) : "no price set"}
+                {s.taxable ? " · taxable" : ""}
+              </p>
+            </div>
+            {canManage && <ServicePrice businessId={business.id} service={s} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />}
           </li>
         ))}
       </ul>
@@ -68,5 +73,48 @@ export function Services() {
         </form>
       )}
     </div>
+  );
+}
+
+function ServicePrice({ businessId, service, onSaved }: { businessId: string; service: Service; onSaved: (text: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
+  const [taxable, setTaxable] = useState(service.taxable);
+  const [error, setError] = useState<string | null>(null);
+  if (!open) {
+    return (
+      <button className="btn btn-secondary" onClick={() => setOpen(true)}>
+        Change price<span className="visually-hidden"> of {service.name}</span>
+      </button>
+    );
+  }
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const priceCents = parseDollars(price);
+    if (priceCents === null) return setError("Enter a price, like 90 or 90.00.");
+    try {
+      await api(`/api/businesses/${businessId}/services/${service.id}`, { method: "PUT", body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable } });
+      setOpen(false);
+      onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save.");
+    }
+  }
+  return (
+    <form className="stack" onSubmit={save} noValidate>
+      <Field label={`Price of ${service.name} in dollars`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} error={error ?? undefined} />
+      <label className="choice">
+        <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
+        <span>Charge sales tax on this service</span>
+      </label>
+      <div className="row">
+        <button className="btn" type="submit">
+          Save price
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }

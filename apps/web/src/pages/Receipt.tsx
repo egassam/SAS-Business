@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, formatCents, parseDollars, type PaymentMethod } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { PoweredBy } from "../components/SasLogo";
+import { api, ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { longDate } from "../lib/dates";
+import { pos, type Receipt as ReceiptData } from "../lib/pos";
+
+const label = (m: string) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m;
+
+/** A printable receipt, with refunds. */
+export function Receipt() {
+  const { saleId } = useParams();
+  const [params] = useSearchParams();
+  const { business } = useCurrentBusiness();
+  const [r, setR] = useState<ReceiptData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refunding, setRefunding] = useState(false);
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>("cash");
+  const [refundText, setRefundText] = useState("");
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(params.get("new") ? { kind: "success", text: "Sale complete." } : null);
+
+  const load = useCallback(() => {
+    if (!business || !saleId) return;
+    pos.receipt(business.id, saleId).then(setR).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the receipt."));
+  }, [business, saleId]);
+  useEffect(load, [load]);
+
+  if (error) return <Alert kind="error">{error}</Alert>;
+  if (!business || !r) return <p role="status">Loading…</p>;
+  const left = r.totalCents - r.refundedCents;
+  const canSell = business.permissions.includes("sales:write");
+
+  async function refund(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    const cents = parseDollars(refundText);
+    if (!cents) return setMessage({ kind: "error", text: "Enter the amount to refund." });
+    try {
+      await api(`/api/businesses/${business!.id}/sales/${r!.id}/refund`, { body: { method: refundMethod, amountCents: cents, reason } });
+      setMessage({ kind: "success", text: `${formatCents(cents)} refunded by ${label(refundMethod)}.` });
+      setRefunding(false);
+      setRefundText("");
+      setReason("");
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The refund was not saved." });
+    }
+  }
+
+  return (
+    <div className="stack" style={{ maxWidth: "36rem" }}>
+      <div className="no-print">
+        <PageTitle>{`Receipt #${r.receiptNumber}`}</PageTitle>
+      </div>
+      {message && (
+        <div className="no-print">
+          <Alert kind={message.kind}>{message.text}</Alert>
+        </div>
+      )}
+      {r.changeCents > 0 && params.get("new") && (
+        <p className="change-due no-print" role="status">
+          Give change: <strong>{formatCents(r.changeCents)}</strong>
+        </p>
+      )}
+
+      <article className="card receipt" aria-label={`Receipt number ${r.receiptNumber}`}>
+        <header className="receipt-head">
+          {business.branding.logoUrl && <img src={business.branding.logoUrl} alt="" className="business-logo" />}
+          <strong>{business.branding.displayName}</strong>
+          <span className="muted">
+            Receipt #{r.receiptNumber} · {longDate(r.saleDate)}
+          </span>
+          {r.clientName && <span>For {r.clientName}</span>}
+        </header>
+        <table>
+          <caption className="visually-hidden">Items</caption>
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col" className="num">
+                Amount
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.lines.map((l, i) => (
+              <tr key={i}>
+                <td>
+                  {l.name}
+                  {l.quantity > 1 && ` × ${l.quantity}`}
+                </td>
+                <td className="num">{formatCents(l.unitCents * l.quantity - l.discountCents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <dl className="totals">
+          <dt>Subtotal</dt>
+          <dd>{formatCents(r.subtotalCents)}</dd>
+          {r.discountCents > 0 && (
+            <>
+              <dt>Discount</dt>
+              <dd>−{formatCents(r.discountCents)}</dd>
+            </>
+          )}
+          {r.taxCents > 0 && (
+            <>
+              <dt>Tax ({(r.taxRateBps / 100).toFixed(2)}%)</dt>
+              <dd>{formatCents(r.taxCents)}</dd>
+            </>
+          )}
+          {r.tipCents > 0 && (
+            <>
+              <dt>Tip</dt>
+              <dd>{formatCents(r.tipCents)}</dd>
+            </>
+          )}
+          <dt className="total">Total</dt>
+          <dd className="total">{formatCents(r.totalCents)}</dd>
+          {r.payments.map((p, i) => (
+            <div key={i} style={{ display: "contents" }}>
+              <dt>
+                Paid by {label(p.method)}
+                {p.method === "check" && p.reference && ` #${p.reference}`}
+              </dt>
+              <dd>{formatCents(p.amountCents)}</dd>
+            </div>
+          ))}
+          {r.changeCents > 0 && (
+            <>
+              <dt>Change</dt>
+              <dd>{formatCents(r.changeCents)}</dd>
+            </>
+          )}
+          {r.refunds.map((f, i) => (
+            <div key={`r${i}`} style={{ display: "contents" }}>
+              <dt>Refunded by {label(f.method)}</dt>
+              <dd>−{formatCents(f.amountCents)}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="muted" style={{ textAlign: "center", margin: 0 }}>
+          Thank you!
+        </p>
+        <PoweredBy />
+      </article>
+
+      <div className="row no-print">
+        <button className="btn" onClick={() => window.print()}>
+          Print or save as PDF
+        </button>
+        <Link className="btn btn-secondary" to="/sales">
+          All sales
+        </Link>
+        {canSell && left > 0 && !refunding && (
+          <button className="btn btn-secondary" onClick={() => setRefunding(true)}>
+            Refund
+          </button>
+        )}
+      </div>
+
+      {refunding && (
+        <form className="card stack no-print" onSubmit={refund} noValidate>
+          <h2>Refund</h2>
+          <p>Up to {formatCents(left)} can be refunded. The sale itself stays on record.</p>
+          <fieldset>
+            <legend className="legend">Refunded how?</legend>
+            <div className="method-grid">
+              {PAYMENT_METHODS.map((m) => (
+                <label key={m} className="choice">
+                  <input type="radio" name="refund-method" checked={refundMethod === m} onChange={() => setRefundMethod(m)} />
+                  <span>{PAYMENT_METHOD_LABELS[m]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <Field label="Refund amount in dollars" inputMode="decimal" value={refundText} onChange={(e) => setRefundText(e.target.value)} />
+          <Field label="Reason (optional)" hint="Do not include health details." maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="row">
+            <button className="btn" type="submit">
+              Record refund
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={() => setRefunding(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

@@ -42,7 +42,7 @@ export async function massagePractice(page: Page, name = "Casey Therapist") {
 }
 
 /** Books an appointment from the New appointment screen. */
-export async function bookAppointment(page: Page, opts: { client: string; newClient?: boolean; date: string; time: string; weekly?: boolean }) {
+export async function bookAppointment(page: Page, opts: { client: string; newClient?: boolean; date: string; time: string; weekly?: boolean; service?: string }) {
   await page.getByRole("link", { name: "Schedule", exact: true }).click();
   await page.getByRole("link", { name: "New appointment" }).click();
   // Wait until the form has loaded the client list.
@@ -54,6 +54,7 @@ export async function bookAppointment(page: Page, opts: { client: string; newCli
   } else {
     await page.getByLabel("Client", { exact: true }).selectOption({ label: opts.client });
   }
+  if (opts.service) await page.getByLabel("Service", { exact: true }).selectOption({ label: opts.service });
   await page.getByLabel("Date", { exact: true }).fill(opts.date);
   await page.getByLabel("Start time").fill(opts.time);
   if (opts.weekly) await page.getByLabel("Repeats").selectOption("weekly");

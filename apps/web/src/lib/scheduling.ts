@@ -16,6 +16,9 @@ export interface Visit {
   serviceId: string | null;
   summary: string;
   duringTimeOff?: boolean;
+  saleId?: string | null;
+  servicePriceCents?: number;
+  serviceTaxable?: boolean;
 }
 
 export interface Client {
@@ -30,6 +33,7 @@ export interface Service {
   name: string;
   durationMinutes: number;
   priceCents: number;
+  taxable: boolean;
 }
 
 export interface StaffMember {
