@@ -41,9 +41,14 @@ export function Sales() {
     <div className="stack">
       <PageTitle sub={title}>Sales</PageTitle>
       {canSell && (
-        <Link className="btn" to="/checkout">
-          New sale
-        </Link>
+        <div className="row">
+          <Link className="btn" to="/quick-sale">
+            Quick sale
+          </Link>
+          <Link className="btn btn-secondary" to="/checkout">
+            New sale (detailed)
+          </Link>
+        </div>
       )}
       <div className="row" role="group" aria-label="Choose dates">
         <button className="btn btn-secondary" onClick={() => setDay(addDays(day, -1))}>

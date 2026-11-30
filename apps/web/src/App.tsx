@@ -21,6 +21,7 @@ import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
 import { PackagesReport } from "./pages/PackagesReport";
 import { PaymentSettings } from "./pages/PaymentSettings";
+import { QuickSale } from "./pages/QuickSale";
 import { Receipt } from "./pages/Receipt";
 import { Sales } from "./pages/Sales";
 import { Schedule } from "./pages/Schedule";
@@ -86,6 +87,7 @@ export function App() {
         <Route path="/import" element={<Import />} />
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/sales" element={<Sales />} />
+        <Route path="/quick-sale" element={<QuickSale />} />
         <Route path="/sales/:saleId" element={<Receipt />} />
         <Route path="/payments" element={<PaymentSettings />} />
         <Route path="/packages" element={<PackagesReport />} />

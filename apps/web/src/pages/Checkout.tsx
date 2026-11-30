@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   GIFT_DESIGNS,
   PAYMENT_METHOD_LABELS,
@@ -46,6 +46,13 @@ interface PaymentRow {
 const METHODS: PaymentMethod[] = ["cash", "check", "venmo", "cashapp", "card_external", "other"];
 let seq = 0;
 
+/** What Quick sale hands to checkout: the cart, the client, or a gift certificate amount to fill in. */
+export interface QuickSaleHandoff {
+  cart?: Array<Omit<SaleLine, "discountCents"> & { serviceId?: string | null; productId?: string | null; packageTypeId?: string | null }>;
+  clientId?: string;
+  giftCents?: number;
+}
+
 interface GiftDetails {
   recipientName: string;
   recipientEmail: string;
@@ -61,6 +68,8 @@ export function Checkout() {
   const { business } = useCurrentBusiness();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  // A cart handed over from Quick sale.
+  const handoff = (useLocation().state ?? null) as QuickSaleHandoff | null;
   const appointmentId = params.get("appointmentId");
   const visitDate = params.get("date");
 
@@ -113,7 +122,11 @@ export function Checkout() {
               serviceId: svc?.id ?? null,
             },
           ]);
+        } else if (handoff?.cart?.length) {
+          if (handoff.clientId) setClientId(handoff.clientId);
+          setLines(handoff.cart.map((c) => ({ ...c, key: ++seq, priceText: (c.unitCents / 100).toFixed(2) })));
         }
+        if (handoff?.giftCents) setSelling(true);
         setLoaded(true);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
@@ -367,6 +380,7 @@ export function Checkout() {
             </button>
           ) : (
             <GiftForm
+              initialCents={handoff?.giftCents}
               onCancel={() => setSelling(false)}
               onAdd={(cents, gift) => {
                 addLine({ kind: "gift", name: `Gift certificate for ${gift.recipientName}`, unitCents: cents, quantity: 1, taxable: false, gift });
@@ -595,8 +609,8 @@ function PayQr({ businessId, method, cents }: { businessId: string; method: "ven
 }
 
 /** The details of a gift certificate being sold. */
-function GiftForm({ onAdd, onCancel }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void }) {
-  const [amount, setAmount] = useState("");
+function GiftForm({ onAdd, onCancel, initialCents }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void; initialCents?: number }) {
+  const [amount, setAmount] = useState(initialCents ? String(initialCents / 100) : "");
   const [g, setG] = useState<GiftDetails>({ recipientName: "", recipientEmail: "", fromName: "", message: "", design: "classic", deliver: "print" });
   const [when, setWhen] = useState<"now" | "later">("now");
   const [date, setDate] = useState("");

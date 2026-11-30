@@ -316,3 +316,23 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .gift-card .hint { color: #4b5563; }
 .gift-card .powered-by { color: #4b5563; }
 @media print { .gift-card { border-width: 6px; break-inside: avoid; } }
+
+/* ---- Quick sale ---- */
+.quick-sale { display: grid; gap: 1rem; }
+@media (min-width: 900px) { .quick-sale { grid-template-columns: 1fr 20rem; align-items: start; } .cart { position: sticky; top: 1rem; } }
+.tile-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+.tile {
+  position: relative; display: grid; gap: 0.25rem; align-content: start; width: 100%; min-height: 6rem; padding: 0.85rem; text-align: left;
+  border: 2px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; cursor: pointer;
+}
+.tile:hover { border-color: var(--primary); }
+.tile.in-cart { border-color: var(--primary); background: var(--info-bg); }
+.tile-price { font-size: 1.15rem; font-weight: 800; }
+.tile-count { position: absolute; top: 0.5rem; right: 0.6rem; font-weight: 800; color: var(--primary); }
+.tile-form { cursor: default; }
+.tile-form input { font: inherit; min-height: var(--tap); padding: 0.4rem 0.6rem; border: 2px solid var(--border); border-radius: calc(var(--radius) / 1.5); background: var(--bg); color: var(--text); width: 100%; }
+.cart-line { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.qty { min-width: var(--tap); padding: 0.25rem; font-size: 1.2rem; }
+.qs-bar { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;
+  padding: 0.6rem 0.75rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 -2px 8px rgb(0 0 0 / 0.08); }
+@media (min-width: 900px) { .qs-bar { display: none; } }
