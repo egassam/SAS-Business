@@ -20,6 +20,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { appointmentEmail, mailSettings, sendMail } from "../email.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
+import { emailFormsLink } from "../intake-links.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -32,9 +33,9 @@ type CreateAppointment = (
 
 export function registerBooking(
   app: FastifyInstance,
-  deps: { db: Db; crypto: FieldCrypto; createAppointment: CreateAppointment; conflictsFor: unknown; inTransaction: unknown },
+  deps: { db: Db; crypto: FieldCrypto; createAppointment: CreateAppointment; conflictsFor: unknown; inTransaction: unknown; publicUrl?: string; bookingLimit?: number },
 ): void {
-  const { db, crypto, createAppointment } = deps;
+  const { db, crypto, createAppointment, publicUrl, bookingLimit = 5 } = deps;
 
   // ---- Owner settings ------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
@@ -172,7 +173,7 @@ export function registerBooking(
     return { date: q.date, times: [...times].sort((x, y) => x - y) };
   });
 
-  app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {
     const b = await bookingBusiness(req.params.slug);
     const body = z
       .object({
@@ -246,7 +247,9 @@ export function registerBooking(
           b.id, clientId, result.id, body.date,
         ])
       ).rows[0]!.id;
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone });
+      // The forms link when the client still needs forms. Its address never comes from this public request.
+      const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);

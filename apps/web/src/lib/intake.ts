@@ -40,6 +40,8 @@ export interface IntakeSettings {
   defaultConsentText: string;
   privacyNotice: boolean;
   linkDays: number;
+  linkInEmails: boolean;
+  linkAddress: string | null;
 }
 
 const b = (businessId: string) => `/api/businesses/${businessId}`;
@@ -51,7 +53,7 @@ export const intake = {
     api<{ id: string; token: string; expiresAt: string; emailed: boolean }>(`${b(businessId)}/clients/${clientId}/intake/requests`, { body }),
   cancel: (businessId: string, requestId: string) => api(`${b(businessId)}/intake/requests/${requestId}/cancel`, { body: {} }),
   settings: (businessId: string) => api<IntakeSettings>(`${b(businessId)}/intake/settings`),
-  saveSettings: (businessId: string, body: { consentText: string; privacyNotice: boolean; linkDays: number }) =>
+  saveSettings: (businessId: string, body: { consentText: string; privacyNotice: boolean; linkDays: number; linkInEmails: boolean }) =>
     api(`${b(businessId)}/intake/settings`, { method: "PUT", body }),
   open: (token: string) => api<IntakePageInfo>("/api/intake/open", { body: { token } }),
   submit: (body: { token: string; healthHistory?: HealthHistory; consent?: { agreed: boolean; privacyNoticeReceived: boolean }; signature: Signature }) =>

@@ -28,6 +28,7 @@ const stopJobs =
         crypto: new FieldCrypto(config.DATA_KEY),
         log: app.log,
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
+        publicUrl: config.PUBLIC_URL,
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
       })
     : () => {};

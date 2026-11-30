@@ -14,6 +14,7 @@ export function IntakeSettingsPage() {
   const [text, setText] = useState("");
   const [privacy, setPrivacy] = useState(false);
   const [days, setDays] = useState("7");
+  const [inEmails, setInEmails] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,6 +27,7 @@ export function IntakeSettingsPage() {
         setText(s.consentText);
         setPrivacy(s.privacyNotice);
         setDays(String(s.linkDays));
+        setInEmails(s.linkInEmails);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the settings."));
   }, [business]);
@@ -36,7 +38,7 @@ export function IntakeSettingsPage() {
     setNotice(null);
     setError(null);
     try {
-      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days) });
+      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days), linkInEmails: inEmails });
       setNotice("Saved. Forms signed from now on use this wording; forms already signed keep theirs.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
@@ -65,6 +67,23 @@ export function IntakeSettingsPage() {
             <span className="hint">For practices covered by HIPAA: give clients your notice, and keep their acknowledgment.</span>
           </span>
         </label>
+        <label className="choice">
+          <input type="checkbox" checked={inEmails} onChange={(e) => setInEmails(e.target.checked)} />
+          <span>
+            <strong>Put the forms link in booking confirmations and reminders</strong>
+            <span className="hint">Only when the client still needs forms for that visit. Each email gets a new link that works once.</span>
+          </span>
+        </label>
+        {inEmails &&
+          (loaded.linkAddress ? (
+            <p className="hint" style={{ margin: 0 }}>
+              Links in emails use {loaded.linkAddress}. This is the address you last used SAS Business from on your Wi-Fi; if your computer's address changes, open SAS Business from the new one.
+            </p>
+          ) : (
+            <Alert kind="info">
+              Emails go out without the link until SAS Business knows an address clients can open: open SAS Business once from the address Phone mode shows (not localhost).
+            </Alert>
+          ))}
         <Field label="Links work for (days)" type="number" min={1} max={60} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} style={{ maxWidth: "8rem" }} />
         <button className="btn" type="submit" style={{ justifySelf: "start" }}>
           Save

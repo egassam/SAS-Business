@@ -2,6 +2,7 @@ import nodemailer from "nodemailer";
 import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, formatMinute, type Recurrence } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
+import { emailFormsLink } from "./intake-links.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
 
 /**
@@ -66,15 +67,21 @@ export function longDate(date: string): string {
 }
 
 /** The words of an appointment email. Deliberately general: no service or health details. */
-export function appointmentEmail(kind: "reminder" | "confirmation", v: { clientName: string; business: string; date: string; minute: number; phone?: string | null }) {
+export function appointmentEmail(
+  kind: "reminder" | "confirmation",
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null },
+) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
   const subject = kind === "reminder" ? `Reminder: your appointment on ${longDate(v.date)}` : `Your appointment is booked for ${longDate(v.date)}`;
   const lead = kind === "reminder" ? "This is a reminder of your appointment with" : "Thank you for booking. Your appointment with";
   const tail = kind === "reminder" ? "is" : "is confirmed for";
   const contact = v.phone ? `If you need to change it, please call ${v.phone} or reply to this email.` : "If you need to change it, please reply to this email.";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${contact}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p><p>${esc(contact)}</p><p>${esc(v.business)}</p>`;
+  // When the client still needs forms: a private link (works once). Wording stays general.
+  const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
+  const formsHtml = v.formsLink ? `<p>Before your visit, please fill in your forms (about 5 minutes): <a href="${esc(v.formsLink)}">Fill in my forms</a></p>` : "";
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}<p>${esc(contact)}</p><p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 
@@ -83,7 +90,7 @@ export function appointmentEmail(kind: "reminder" | "confirmation", v: { clientN
  * business's reminder window (for example 24 hours) and has not been reminded.
  * Works for repeating series too, because visits are expanded from their rules.
  */
-export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.now()): Promise<{ sent: number; failed: number }> {
+export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.now(), opts: { publicUrl?: string } = {}): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
   const businesses = (
@@ -126,7 +133,10 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
         );
         const row = claim.rows[0];
         if (!row) continue; // already sent, being sent, or given up
+        // The forms link, if the client still needs forms (the reminder goes out either way).
+        const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
         const message = appointmentEmail("reminder", {
+          formsLink,
           clientName: crypto.decrypt(a.name_enc),
           business: b.display_name || b.name,
           date,

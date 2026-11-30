@@ -13,6 +13,7 @@ import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
+import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
@@ -406,14 +407,23 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     return reply.header("Content-Type", b.logo_mime).header("X-Content-Type-Options", "nosniff").send(b.logo);
   });
 
-  await registerScheduling(app, { db, crypto });
+  // Learn the address signed-in staff use the app from (e.g. the Wi-Fi address on a phone), so emailed
+  // links point somewhere clients can open. Only for members' successful requests to their business.
+  app.addHook("onResponse", async (req, reply) => {
+    if (!req.auth || reply.statusCode >= 400 || config.PUBLIC_URL) return;
+    const m = /^\/api\/businesses\/([0-9a-f-]{36})\//i.exec(req.url);
+    if (!m) return;
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : `${req.protocol}://${req.host}`;
+    await rememberPublicBase(db, m[1]!, origin).catch(() => {});
+  });
+  await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto });
   await registerNotes(app, { db, crypto });
   await registerEmail(app, { db, crypto });
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
-  await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE });
+  await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------
 

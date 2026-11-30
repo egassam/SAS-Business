@@ -48,8 +48,10 @@ export function startJobs(opts: {
   intervalSeconds: number;
   /** Archive activity log months older than keepMonths (hosted). */
   archive?: { store: ArchiveStore; keepMonths: number };
+  /** The address for links in emails (hosted); otherwise each business's learned Wi-Fi address. */
+  publicUrl?: string;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -73,7 +75,7 @@ export function startJobs(opts: {
           }
         }
       }
-      const r = await sendDueReminders(db, crypto);
+      const r = await sendDueReminders(db, crypto, Date.now(), { publicUrl });
       if (r.sent || r.failed) log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");

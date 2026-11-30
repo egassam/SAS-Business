@@ -23,6 +23,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
+import { publicBase } from "../intake-links.js";
 
 const kindSchema = z.enum(["health_history", "consent"]);
 const healthHistorySchema = z.object({
@@ -66,7 +67,10 @@ class FormProblems extends HttpError {
  * never send), so it does not appear in URLs, logs or referrers. Only its SHA-256
  * is stored.
  */
-export async function registerIntake(app: FastifyInstance, { db, crypto, submitLimit = 10 }: { db: Db; crypto: FieldCrypto; submitLimit?: number }): Promise<void> {
+export async function registerIntake(
+  app: FastifyInstance,
+  { db, crypto, submitLimit = 10, publicUrl }: { db: Db; crypto: FieldCrypto; submitLimit?: number; publicUrl?: string },
+): Promise<void> {
   const businessToday = async (businessId: string) => {
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
     return utcToZoned(Date.now(), tz).date;
@@ -83,8 +87,17 @@ export async function registerIntake(app: FastifyInstance, { db, crypto, submitL
   // ---- Settings (owner) ---------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/intake/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days FROM businesses WHERE id = $1", [m.businessId])).rows[0];
-    return { consentText: consentText(b), usingDefault: b.intake_consent_text === null, defaultConsentText: DEFAULT_CONSENT_TEXT, privacyNotice: b.intake_privacy_notice, linkDays: b.intake_link_days };
+    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    return {
+      consentText: consentText(b),
+      usingDefault: b.intake_consent_text === null,
+      defaultConsentText: DEFAULT_CONSENT_TEXT,
+      privacyNotice: b.intake_privacy_notice,
+      linkDays: b.intake_link_days,
+      linkInEmails: b.intake_link_in_emails,
+      /** Where emailed links point (null: not known yet, so emails go without the link). */
+      linkAddress: await publicBase(db, m.businessId, publicUrl),
+    };
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/intake/settings", async (req) => {
@@ -94,11 +107,18 @@ export async function registerIntake(app: FastifyInstance, { db, crypto, submitL
         consentText: z.string().trim().min(20, "Write the consent wording (at least a sentence).").max(10_000),
         privacyNotice: z.boolean(),
         linkDays: z.number().int().min(1).max(60),
+        linkInEmails: z.boolean().optional(),
       })
       .parse(req.body);
     const custom = b.consentText === DEFAULT_CONSENT_TEXT ? null : b.consentText;
-    await db.query("UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4 WHERE id = $1", [m.businessId, custom, b.privacyNotice, b.linkDays]);
-    await recordAudit(db, { action: "intake.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { customConsent: custom !== null, privacyNotice: b.privacyNotice, linkDays: b.linkDays } });
+    await db.query(
+      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails) WHERE id = $1",
+      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null],
+    );
+    await recordAudit(db, {
+      action: "intake.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip,
+      metadata: { customConsent: custom !== null, privacyNotice: b.privacyNotice, linkDays: b.linkDays, linkInEmails: b.linkInEmails ?? null },
+    });
     return { ok: true };
   });
 

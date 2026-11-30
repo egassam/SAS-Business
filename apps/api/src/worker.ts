@@ -19,6 +19,7 @@ const stop = startJobs({
   crypto: new FieldCrypto(config.DATA_KEY),
   log,
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
+  publicUrl: config.PUBLIC_URL,
   ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
 });
 log.info({}, "background worker started");

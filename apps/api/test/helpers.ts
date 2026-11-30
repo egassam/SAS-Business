@@ -23,6 +23,7 @@ export async function setupApp(env: Record<string, string> = {}): Promise<{ app:
     AUTH_RATE_LIMIT_PER_MINUTE: "1000",
     REMINDER_INTERVAL_SECONDS: "0",
     INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000",
+    BOOKING_RATE_LIMIT_PER_MINUTE: "1000",
     ...env,
   } as NodeJS.ProcessEnv);
   const db = createDb(config.DATABASE_URL);

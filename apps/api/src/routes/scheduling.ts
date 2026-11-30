@@ -170,7 +170,10 @@ export const DEFAULT_SERVICES: Record<string, Array<{ name: string; duration: nu
   ],
 };
 
-export async function registerScheduling(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+export async function registerScheduling(
+  app: FastifyInstance,
+  { db, crypto, publicUrl, bookingLimit }: { db: Db; crypto: FieldCrypto; publicUrl?: string; bookingLimit?: number },
+): Promise<void> {
   const dec = (v: string | null) => (v ? crypto.decrypt(v) : null);
 
   // ---- Staff ----------------------------------------------------------------
@@ -682,5 +685,5 @@ export async function registerScheduling(app: FastifyInstance, { db, crypto }: {
   });
 
   // ---- Online booking ----------------------------------------------------------------
-  registerBooking(app, { db, crypto, createAppointment, conflictsFor, inTransaction });
+  registerBooking(app, { db, crypto, createAppointment, conflictsFor, inTransaction, publicUrl, bookingLimit });
 }

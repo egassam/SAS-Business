@@ -38,6 +38,10 @@ const schema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().default(300),
   /** Sign-up and sign-in attempts allowed per IP address per minute. */
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().default(10),
+  /** The address clients open (hosted version, e.g. https://app.yourbusiness.com). Locally the app learns the Wi-Fi address instead. */
+  PUBLIC_URL: z.url().optional(),
+  /** Online bookings per IP address per minute (spam guard on the public booking page). */
+  BOOKING_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(5),
   /** Intake forms sent per IP address per minute (the client's form page). */
   INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
   AI_DAILY_LIMIT_PER_BUSINESS: z.coerce.number().default(200),

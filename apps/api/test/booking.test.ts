@@ -134,3 +134,19 @@ describe("online booking", () => {
     expect(JSON.stringify(rows)).not.toContain("Jamie");
   });
 });
+
+describe("the booking page's spam limit", () => {
+  it("refuses too many bookings from one address, in plain words", async () => {
+    const limited = await setupApp({ BOOKING_RATE_LIMIT_PER_MINUTE: "1" });
+    try {
+      const send = () => limited.app.inject({ method: "POST", url: "/api/book/no-such-page", headers: H, payload: {} });
+      expect((await send()).statusCode).not.toBe(429);
+      const second = await send();
+      expect(second.statusCode).toBe(429);
+      expect(second.json().message).toBe("Too many tries. Please wait a minute and try again.");
+    } finally {
+      await limited.app.close();
+      await limited.db.end();
+    }
+  });
+});

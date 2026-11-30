@@ -87,3 +87,9 @@ the business name and that forms are waiting. Opening, sending, listing, viewing
 all audited with ids only. Staff need `phi:read` to see forms and `phi:read` + `schedule:write` to ask for
 them; bookkeepers cannot. Practices covered by HIPAA can turn on a Notice of Privacy Practices
 acknowledgment (Intake forms settings); the notice itself is the practice's own document.
+
+Booking confirmations and reminders include a fresh single-use forms link only when the client still needs
+forms for that visit (owner can turn this off). The link's address is the hosted `PUBLIC_URL`, or locally
+the Wi-Fi address learned from signed-in staff's successful requests: never from a public page's headers,
+so nobody outside the business can make emails point somewhere else. Only one automatic link per client
+is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
