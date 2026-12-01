@@ -42,12 +42,14 @@ export function SasLogo({ size = 32 }: { size?: number }) {
   );
 }
 
-/** Small attribution at the bottom of the screen: the only place "powered by SAS Business" appears. */
+/** Small attribution at the bottom of the screen and on each business's own pages: the logo and "Powered by No SAS Business". */
 export function PoweredBy() {
   return (
     <p className="powered-by">
-      <SasMark size={18} />
-      <span>No SAS Business, powered by SAS Business</span>
+      <SasMark size={24} />
+      <span>
+        Powered by <Wordmark />
+      </span>
     </p>
   );
 }

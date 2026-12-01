@@ -244,7 +244,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .sas-logo { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.01em; }
 .business-brand { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 700; }
 .business-logo { height: 2.25rem; width: auto; max-width: 8rem; object-fit: contain; border-radius: 0.4rem; }
-.powered-by { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.8rem; color: var(--muted); }
+.powered-by { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.85rem; color: var(--muted); }
 .nav-powered { display: none; }
 @media (min-width: 900px) {
   .nav { display: flex; flex-direction: column; justify-content: space-between; }
@@ -304,6 +304,7 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .receipt { display: grid; gap: 1rem; }
 .receipt-head { display: grid; justify-items: center; gap: 0.25rem; text-align: center; }
 .receipt .num { text-align: right; }
+.powered-by .wordmark { white-space: nowrap; }
 .receipt .powered-by { justify-content: center; }
 
 /* ---- Invoices ---- */
