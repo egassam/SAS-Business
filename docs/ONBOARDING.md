@@ -62,7 +62,7 @@ Database migrations are in `apps/api/migrations` (numbered `NNN_name.sql`) and r
   pnpm test        # core + API tests (needs PostgreSQL on localhost:5432)
   pnpm test:a11y   # browser tests: axe WCAG 2.2 AA, phone + desktop, light + dark
   ```
-- **Getting work onto `foundation`.** It goes there only after those checks pass, through a pull request unless the owner says otherwise.
+- **Getting work onto `foundation`.** It goes there only after those checks pass. The current rule (owner, 2026-11-30) is that finished, tested work is pushed straight to `foundation`. If you are new, ask the owner whether to push directly or open a pull request for review.
 - **At the end of each session or piece of work**, update `docs/ROADMAP.md`:
   - refresh "Where we are now" and "Next" if they changed;
   - add a dated line to the Session log covering what was built and why (quote the owner's request), the tests and their counts, and anything left unfinished or untested.
