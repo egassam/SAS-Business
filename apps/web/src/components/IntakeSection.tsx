@@ -125,11 +125,11 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           </div>
           {hasEmail && onThisComputerOnly && (
             <p className="hint" style={{ margin: 0 }}>
-              To email a link the client can open, use Book Bill Grow from its Wi-Fi address (the one Phone mode shows), not localhost.
+              To email a link the client can open, use No Sass Business from its Wi-Fi address (the one Phone mode shows), not localhost.
             </p>
           )}
           <p className="hint" style={{ margin: 0 }}>
-            "Fill in now" opens the forms on this device for the client; hand it back after they sign. Links work only on your Wi-Fi until Book Bill Grow is online.
+            "Fill in now" opens the forms on this device for the client; hand it back after they sign. Links work only on your Wi-Fi until No Sass Business is online.
           </p>
           {link && (
             <div className="stack">

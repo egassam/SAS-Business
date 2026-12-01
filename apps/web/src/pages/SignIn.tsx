@@ -38,7 +38,7 @@ export function SignIn() {
     <div className="narrow">
       <div className="signin-logo">
         <SasMark size={72} />
-        <p className="signin-name">Book Bill Grow</p>
+        <p className="signin-name">No Sass Business</p>
         <p className="signin-by">powered by SAS Business</p>
       </div>
       <PageTitle sub="Run your whole business in one place.">Sign in</PageTitle>
@@ -64,7 +64,7 @@ export function SignIn() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
         <p>
-          New to Book Bill Grow? <Link to="/register">Create an account</Link>
+          New to No Sass Business? <Link to="/register">Create an account</Link>
         </p>
       </form>
     </div>

@@ -121,8 +121,8 @@ export function businessNoticeEmail(v: { kind: "cancelled" | "moved"; staffName:
     v.kind === "cancelled"
       ? `A client cancelled their visit with ${v.staffName} on ${old}, using the link in their email.`
       : `A client moved their visit with ${v.staffName} from ${old} to ${longDate(v.newDate!)} at ${formatMinute(v.newMinute!)}, using the link in their email.`;
-  const text = `${line}\n\nOpen Book Bill Grow to see who it was. Your schedule is up to date.`;
-  const html = `<p>${esc(line)}</p><p>Open Book Bill Grow to see who it was. Your schedule is up to date.</p>`;
+  const text = `${line}\n\nOpen No Sass Business to see who it was. Your schedule is up to date.`;
+  const html = `<p>${esc(line)}</p><p>Open No Sass Business to see who it was. Your schedule is up to date.</p>`;
   return { subject, text, html };
 }
 

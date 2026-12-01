@@ -53,7 +53,7 @@ test("PIN lock: set a PIN, lock and unlock, wrong PIN, and lock after inactivity
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: /Clients/ })).toBeVisible();
   await page.clock.fastForward("13:30");
-  await expect(page.getByRole("dialog", { name: "Are you still there?" })).toContainText("Book Bill Grow will lock");
+  await expect(page.getByRole("dialog", { name: "Are you still there?" })).toContainText("No Sass Business will lock");
   await page.clock.fastForward("02:00");
   await expect(page.getByRole("heading", { level: 1, name: "Locked" })).toBeVisible();
   await page.getByLabel("PIN").fill("4827");

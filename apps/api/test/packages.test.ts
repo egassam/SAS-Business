@@ -120,7 +120,7 @@ describe("packages", () => {
     expect(s.byMethod.cash).toBe(10000);
   });
 
-  it("records packages bought before Book Bill Grow, and shows the liability report", async () => {
+  it("records packages bought before No Sass Business, and shows the liability report", async () => {
     const t = await setup();
     const opening = await t.req("POST", `/clients/${t.clientId}/packages`, { name: "20-pack (bought earlier)", sessionsLeft: 7, valueLeftCents: 52500, packageTypeId: t.tenPack });
     expect(opening.statusCode).toBe(201);
@@ -141,7 +141,7 @@ describe("packages", () => {
     expect((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages[0]).toMatchObject({ valueLeftCents: 75000, nextSessionCents: 7500 });
   });
 
-  it("corrects a package bought before Book Bill Grow: sessions, value, name and services", async () => {
+  it("corrects a package bought before No Sass Business: sessions, value, name and services", async () => {
     const t = await setup();
     const id = (await t.req("POST", `/clients/${t.clientId}/packages`, { name: "10-pack", sessionsLeft: 4, valueLeftCents: 32000 })).json().id;
     // Used one session ($80), then the owner finds the client really had 5 left before that (so 4 now) worth $300.

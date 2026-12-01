@@ -26,7 +26,7 @@ export function onApiActivity(listener: () => void): () => void {
   return () => activityListeners.delete(listener);
 }
 
-/** Calls the Book Bill Grow API. Cookies carry the session; the header blocks cross-site forgery. */
+/** Calls the No Sass Business API. Cookies carry the session; the header blocks cross-site forgery. */
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   activityListeners.forEach((l) => l());
   const res = await fetch(path, {

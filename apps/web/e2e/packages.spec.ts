@@ -62,12 +62,12 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
   await expect(summary).toContainText("Prepaid balance owed to clients now$720.00");
   await expectAccessible(page, "sales with packages");
 
-  // A client who bought a package before Book Bill Grow.
+  // A client who bought a package before No Sass Business.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await page.getByLabel("Name").fill("Morgan Lee");
   await page.getByRole("button", { name: "Add client" }).click();
   await page.getByRole("link", { name: /Morgan Lee/ }).click();
-  await page.getByRole("button", { name: "Add a package bought before Book Bill Grow" }).click();
+  await page.getByRole("button", { name: "Add a package bought before No Sass Business" }).click();
   await page.getByLabel("Which package").selectOption({ label: "10-pack" });
   await page.getByLabel("Sessions left").fill("4");
   await expect(page.getByLabel("What those sessions are worth, in dollars")).toHaveValue("320.00");

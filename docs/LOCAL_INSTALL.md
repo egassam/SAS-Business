@@ -1,6 +1,6 @@
-# Run Book Bill Grow on your own computer
+# Run No Sass Business on your own computer
 
-Use this to test Book Bill Grow in your own business before it is hosted online.
+Use this to test No Sass Business in your own business before it is hosted online.
 Everything (the app and your data) stays on your computer.
 
 ## What you need
@@ -24,9 +24,9 @@ Your client information will be on this computer, so:
 
 1. Open Docker Desktop and wait until it says it is running.
 2. In the project folder, double-click:
-   - Mac: **Start Book Bill Grow (Mac).command**. The first time, Mac may block it:
+   - Mac: **Start No Sass Business (Mac).command**. The first time, Mac may block it:
      right-click it, choose **Open**, then **Open** again.
-   - Windows: **Start Book Bill Grow (Windows).bat**
+   - Windows: **Start No Sass Business (Windows).bat**
 3. The first start takes a few minutes. Your browser then opens **http://localhost:8080**.
 4. Create your account and set up your business.
 
@@ -36,16 +36,16 @@ password manager. Without it, your data and backups cannot be read.
 
 ## Bring in your clients and calendar
 
-In Book Bill Grow, open **More → Import**. Do clients first, so calendar events can be matched to them.
+In No Sass Business, open **More → Import**. Do clients first, so calendar events can be matched to them.
 
 1. **QuickBooks clients.** QuickBooks Online: Sales → Customers → the export button above the list (Export to Excel).
    QuickBooks Desktop: Customer Center → Excel → Export Customer List (save as CSV).
-   Choose the file; check the preview (names already in Book Bill Grow are skipped); choose **Import**.
+   Choose the file; check the preview (names already in No Sass Business are skipped); choose **Import**.
 2. **Google Calendar.** On a computer: Google Calendar → Settings (gear) → Import & export → **Export**.
    A .zip file downloads; choose it directly (no need to unzip). Pick the calendar, the date to start from,
    and check the list: events whose title contains a client's name are matched for you. Choose a client for
    the others or leave them out (for example personal events). Choose **Import**.
-   - Repeating events with no end keep repeating forever in Book Bill Grow.
+   - Repeating events with no end keep repeating forever in No Sass Business.
    - Anything that would double-book is not imported, and the list says which date collides.
 
 The files are read in your browser on your computer. Delete the downloaded files when you are done,
@@ -53,7 +53,7 @@ since they contain your clients' information.
 
 ## Appointment reminders by email
 
-In Book Bill Grow, open **More → Email and reminders**, choose your email (Gmail, Yahoo, iCloud,
+In No Sass Business, open **More → Email and reminders**, choose your email (Gmail, Yahoo, iCloud,
 Outlook or other) and follow the steps on the screen. Gmail, Yahoo and iCloud need an "app
 password", which the screen explains how to make. Send yourself a test email, then turn reminders
 on and choose when they go out (for example 1 day before). Reminders are only sent while the
@@ -68,9 +68,9 @@ it runs on your computer, that means your own Wi-Fi; from home, once SAS Busines
 ## Online booking
 
 **More → Online booking**: set your working hours first, choose which services clients can book,
-then turn it on. The screen shows the page's address and a QR code. While Book Bill Grow runs on your
+then turn it on. The screen shows the page's address and a QR code. While No Sass Business runs on your
 computer, the page only opens on your own Wi-Fi (for example on a tablet at the front desk); clients
-can book from home once Book Bill Grow is online.
+can book from home once No Sass Business is online.
 
 ## Use it on your phone
 
@@ -94,8 +94,8 @@ To add it to your home screen: Safari → Share → **Add to Home Screen**
 
 ## Use it from anywhere (Tailscale)
 
-Phone mode works only on your own Wi-Fi. To open Book Bill Grow from your phone anywhere (cellular data, another
-Wi-Fi), use **Tailscale**: a private network between your own devices. Book Bill Grow stays off the open
+Phone mode works only on your own Wi-Fi. To open No Sass Business from your phone anywhere (cellular data, another
+Wi-Fi), use **Tailscale**: a private network between your own devices. No Sass Business stays off the open
 internet: only phones and computers you add to your Tailscale network can reach it, and the connection is
 encrypted end to end (WireGuard).
 
@@ -106,8 +106,8 @@ encrypted end to end (WireGuard).
 - **HIPAA:** Tailscale does not sign Business Associate Agreements. Its position is that it only sees
   connection metadata, not your data, because traffic is encrypted between your devices. Whether that is
   acceptable for your practice is your decision (ask whoever advises you on compliance).
-- **The laptop must be on, awake and signed in**, with Docker Desktop and Book Bill Grow running. If it sleeps,
-  Book Bill Grow cannot be reached.
+- **The laptop must be on, awake and signed in**, with Docker Desktop and No Sass Business running. If it sleeps,
+  No Sass Business cannot be reached.
 
 **Set it up (about 15 minutes)**
 
@@ -119,7 +119,7 @@ encrypted end to end (WireGuard).
    client's or a person's name.
 4. **Turn on HTTPS:** in the admin console, open **DNS**, make sure **MagicDNS** is on, and under
    **HTTPS Certificates** choose **Enable HTTPS** (it asks you to accept that machine names are published).
-5. **Start Book Bill Grow** with **Start Book Bill Grow (Windows).bat** as usual. (Tailscale reaches it on the
+5. **Start No Sass Business** with **Start No Sass Business (Windows).bat** as usual. (Tailscale reaches it on the
    laptop itself, so **Computer only (Windows).bat** is enough, and the most private. Keep Phone mode if phones
    on your Wi-Fi without Tailscale also use it.)
 6. **Share it on your Tailscale network:** on the laptop, open **Command Prompt** and run:
@@ -136,20 +136,20 @@ encrypted end to end (WireGuard).
    (Safari: Share → **Add to Home Screen**; Android Chrome: menu → **Add to Home screen**).
 8. **Keep the laptop awake:** Windows **Settings → System → Power & battery → Screen, sleep, & hibernate
    timeouts** → set **When plugged in, put my device to sleep after** to **Never**, and keep it plugged in. In
-   Docker Desktop **Settings → General**, turn on **Start Docker Desktop when you sign in**, so Book Bill Grow
+   Docker Desktop **Settings → General**, turn on **Start Docker Desktop when you sign in**, so No Sass Business
    comes back after Windows restarts for updates (you still need to sign in to Windows after a restart).
 
 **Your team**
 
 Invite each person to your Tailscale network (admin console → **Users** → **Invite users**); they install the
-Tailscale app and use the same `https://...ts.net` address. They still sign in to Book Bill Grow with their own
+Tailscale app and use the same `https://...ts.net` address. They still sign in to No Sass Business with their own
 account. If a phone is lost, remove it in the admin console under **Machines**.
 
 **What it does not do**
 
 - **Your clients cannot use it.** Online booking, intake form links and links in emails only work for devices
-  on your Tailscale network, and clients will not install Tailscale. Book Bill Grow never puts a Tailscale
-  address in emails to clients; it keeps using your Wi-Fi address for those. For clients at home, Book Bill Grow
+  on your Tailscale network, and clients will not install Tailscale. No Sass Business never puts a Tailscale
+  address in emails to clients; it keeps using your Wi-Fi address for those. For clients at home, No Sass Business
   needs to be online (see `docs/AWS_SETUP.md`).
 - **Do not use Tailscale Funnel.** Funnel makes the address public to the whole internet. `tailscale serve`
   (above) keeps it private.
@@ -171,7 +171,7 @@ double-click file: **Back up (Windows).bat**.
 | Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `scripts\local.cmd restore backups\FILE.dump` |
 | Update to the newest version | `./scripts/local.sh update` | double-click **Update (Windows).bat** (or `scripts\local.cmd update`) |
 
-**Updating** makes a backup, downloads the newest Book Bill Grow from GitHub, keeps your **.env** key,
+**Updating** makes a backup, downloads the newest No Sass Business from GitHub, keeps your **.env** key,
 your **backups** folder and all your data, rebuilds, and keeps phone mode on or off as it was.
 
 If your copy is older than the Update file: download the new ZIP, choose **Extract All**, click
@@ -189,6 +189,6 @@ protects your clients if a backup is lost.
 ## Good to know
 
 - The AI coach uses built-in guidance in this version. Nothing is sent to an AI service.
-- Nothing is sent to Book Bill Grow, Anthropic or anyone else. The app only runs on your computer.
+- Nothing is sent to No Sass Business, Anthropic or anyone else. The app only runs on your computer.
 - If the computer is off, the app is off, including on your phone.
 - When testing is done, your data can move to the hosted version (backup, then restore there).

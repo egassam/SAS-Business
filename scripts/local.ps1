@@ -1,9 +1,9 @@
-# Book Bill Grow local install for Windows (PowerShell).
+# No Sass Business local install for Windows (PowerShell).
 #   .\scripts\local.ps1 start | phone | computer | stop | backup | restore FILE | update | rebuild
 #   start keeps phone mode on or off as it was last set; phone turns it on; computer turns it off.
 #   (If Windows blocks the script, use scripts\local.cmd with the same words, or the double-click files.)
 param([string]$Action = "start", [string]$File = "")
-# Where updates come from (the public Book Bill Grow repository and branch).
+# Where updates come from (the public No Sass Business repository and branch).
 $Repo = "egassam/SAS-Business"
 $Branch = "foundation"
 $ErrorActionPreference = "Stop"
@@ -78,9 +78,9 @@ switch ($Action) {
     if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
     if ($bind -eq "0.0.0.0") {
       Show-PhoneAddress
-      Write-Host "Phone mode is on. To use Book Bill Grow on this computer only, double-click Computer only (Windows).bat."
+      Write-Host "Phone mode is on. To use No Sass Business on this computer only, double-click Computer only (Windows).bat."
     } else {
-      Write-Host "Book Bill Grow is starting at http://localhost:$port (this computer only)."
+      Write-Host "No Sass Business is starting at http://localhost:$port (this computer only)."
       Write-Host "To use it on your phone too, double-click Phone mode (Windows).bat."
     }
     Start-Sleep 3; Start-Process "http://localhost:$port"
@@ -89,7 +89,7 @@ switch ($Action) {
     Set-EnvValue "SAS_BIND" "127.0.0.1"
     $env:SAS_BIND = "127.0.0.1"; docker compose up -d --build
     if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above."; exit 1 }
-    Write-Host "Phone mode is off. Book Bill Grow opens only on this computer: http://localhost:$port"
+    Write-Host "Phone mode is off. No Sass Business opens only on this computer: http://localhost:$port"
     Start-Sleep 3; Start-Process "http://localhost:$port"
   }
   "phone" {
@@ -122,11 +122,11 @@ switch ($Action) {
     Write-Host "Restored from $File."
   }
   "update" {
-    # Downloads the newest Book Bill Grow and rebuilds it. Your data (in Docker), your .env key
+    # Downloads the newest No Sass Business and rebuilds it. Your data (in Docker), your .env key
     # and your backups folder are kept. Phone mode stays as it was.
     Write-Host "Making a backup first..."
     & $PSCommandPath backup
-    Write-Host "Downloading the newest version of Book Bill Grow..."
+    Write-Host "Downloading the newest version of No Sass Business..."
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $tmp = Join-Path $env:TEMP ("sas-update-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -143,7 +143,7 @@ switch ($Action) {
     $bind = Get-SavedBind
     $env:SAS_BIND = $bind; docker compose up -d --build
     if ($LASTEXITCODE -ne 0) { Write-Host "Rebuilding failed. See the messages above. Your data is safe."; exit 1 }
-    Write-Host "Book Bill Grow is up to date."
+    Write-Host "No Sass Business is up to date."
     if ($bind -eq "0.0.0.0") { Show-PhoneAddress } else { Write-Host "Open http://localhost:$port" }
   }
   "rebuild" {

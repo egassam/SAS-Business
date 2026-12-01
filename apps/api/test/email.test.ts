@@ -68,7 +68,7 @@ describe("email settings", () => {
     const before = inbox.length;
     expect((await t.req("POST", "/email/test", { to: "owner@example.com" })).statusCode).toBe(200);
     expect(inbox.length).toBe(before + 1);
-    expect(inbox.at(-1)!.raw).toContain("Book Bill Grow test email");
+    expect(inbox.at(-1)!.raw).toContain("No Sass Business test email");
   });
 
   it("explains when the email server cannot be reached", async () => {
