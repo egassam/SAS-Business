@@ -178,3 +178,15 @@ describe("the forms link in booking confirmations and reminders", () => {
     }
   });
 });
+
+describe("addresses clients can open", () => {
+  it("never uses this computer's or a private Tailscale address for client links", async () => {
+    const { clientReachableOrigin } = await import("../src/intake-links.js");
+    expect(clientReachableOrigin("http://192.168.1.20:8080/x")).toBe("http://192.168.1.20:8080");
+    expect(clientReachableOrigin("https://app.example.com")).toBe("https://app.example.com");
+    for (const v of ["http://localhost:8080", "http://127.0.0.1:8080", "https://sas-laptop.tail1234.ts.net", "http://100.101.102.103:8080", "http://100.64.0.1"]) {
+      expect(clientReachableOrigin(v)).toBeNull();
+    }
+    expect(clientReachableOrigin("http://100.20.1.1")).toBe("http://100.20.1.1"); // an ordinary address, not Tailscale's range
+  });
+});

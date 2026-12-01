@@ -86,6 +86,68 @@ file and Phone mode both print the current one, so check it if the phone stops c
 To add it to your home screen: Safari → Share → **Add to Home Screen**
 (Android Chrome: menu → **Add to Home screen**).
 
+## Use it from anywhere (Tailscale)
+
+Phone mode works only on your own Wi-Fi. To open SAS Business from your phone anywhere (cellular data, another
+Wi-Fi), use **Tailscale**: a private network between your own devices. SAS Business stays off the open
+internet: only phones and computers you add to your Tailscale network can reach it, and the connection is
+encrypted end to end (WireGuard).
+
+**Before you start**
+
+- **Plan:** Tailscale's free Personal plan is for non-commercial use. For your practice, choose one of their
+  business plans (see tailscale.com/pricing).
+- **HIPAA:** Tailscale does not sign Business Associate Agreements. Its position is that it only sees
+  connection metadata, not your data, because traffic is encrypted between your devices. Whether that is
+  acceptable for your practice is your decision (ask whoever advises you on compliance).
+- **The laptop must be on, awake and signed in**, with Docker Desktop and SAS Business running. If it sleeps,
+  SAS Business cannot be reached.
+
+**Set it up (about 15 minutes)**
+
+1. Create a Tailscale account at tailscale.com.
+2. **Laptop:** install Tailscale for Windows and sign in.
+3. **Give the laptop a plain name:** in the Tailscale admin console (login.tailscale.com/admin), open
+   **Machines**, choose the laptop and rename it, for example `sas-laptop`. The name becomes part of the
+   address, and with HTTPS on (next step) it is published in public certificate logs, so do not use a
+   client's or a person's name.
+4. **Turn on HTTPS:** in the admin console, open **DNS**, make sure **MagicDNS** is on, and under
+   **HTTPS Certificates** choose **Enable HTTPS** (it asks you to accept that machine names are published).
+5. **Start SAS Business** with **Start SAS Business (Windows).bat** as usual. (Tailscale reaches it on the
+   laptop itself, so **Computer only (Windows).bat** is enough, and the most private. Keep Phone mode if phones
+   on your Wi-Fi without Tailscale also use it.)
+6. **Share it on your Tailscale network:** on the laptop, open **Command Prompt** and run:
+
+   ```
+   tailscale serve --bg 8080
+   ```
+
+   It shows the address, like `https://sas-laptop.tail1234.ts.net`. It keeps running in the background and
+   comes back after a restart. To check it: `tailscale serve status`. To stop it: `tailscale serve off`.
+   If it shows a web link instead, open it, allow HTTPS for your network, and run the command again.
+7. **Phone:** install the **Tailscale** app (App Store or Google Play), sign in with the same account and turn
+   it on. Open the `https://...ts.net` address and add it to your home screen
+   (Safari: Share → **Add to Home Screen**; Android Chrome: menu → **Add to Home screen**).
+8. **Keep the laptop awake:** Windows **Settings → System → Power & battery → Screen, sleep, & hibernate
+   timeouts** → set **When plugged in, put my device to sleep after** to **Never**, and keep it plugged in. In
+   Docker Desktop **Settings → General**, turn on **Start Docker Desktop when you sign in**, so SAS Business
+   comes back after Windows restarts for updates (you still need to sign in to Windows after a restart).
+
+**Your team**
+
+Invite each person to your Tailscale network (admin console → **Users** → **Invite users**); they install the
+Tailscale app and use the same `https://...ts.net` address. They still sign in to SAS Business with their own
+account. If a phone is lost, remove it in the admin console under **Machines**.
+
+**What it does not do**
+
+- **Your clients cannot use it.** Online booking, intake form links and links in emails only work for devices
+  on your Tailscale network, and clients will not install Tailscale. SAS Business never puts a Tailscale
+  address in emails to clients; it keeps using your Wi-Fi address for those. For clients at home, SAS Business
+  needs to be online (see `docs/AWS_SETUP.md`).
+- **Do not use Tailscale Funnel.** Funnel makes the address public to the whole internet. `tailscale serve`
+  (above) keeps it private.
+
 ## Everyday commands
 
 Run these in Terminal (Mac) or Terminal/PowerShell (Windows) from the project folder. On Windows, use

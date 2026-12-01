@@ -22,13 +22,23 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+/**
+ * Private remote-access addresses (Tailscale): a "*.ts.net" name or a 100.64.0.0/10
+ * address. Staff reach the laptop this way from anywhere, but clients cannot, so
+ * these never go into emails to clients.
+ */
+const PRIVATE_REMOTE = (host: string) => {
+  if (/\.ts\.net$/i.test(host)) return true;
+  const m = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+  return m !== null && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+};
 
 /** "http(s)://host[:port]" if `value` is a web address clients could open (not this computer only), else null. */
 export function clientReachableOrigin(value: string | undefined | null): string | null {
   if (!value) return null;
   try {
     const u = new URL(value);
-    if (!["http:", "https:"].includes(u.protocol) || LOCAL.test(u.hostname)) return null;
+    if (!["http:", "https:"].includes(u.protocol) || LOCAL.test(u.hostname) || PRIVATE_REMOTE(u.hostname)) return null;
     return u.origin;
   } catch {
     return null;
