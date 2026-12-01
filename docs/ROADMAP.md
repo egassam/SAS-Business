@@ -1,5 +1,29 @@
 # Roadmap
 
+New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
+
+## Where we are now (updated 2026-12-01)
+- **Stage:** test phase. The owner runs the local install (Docker, Windows laptop) in their massage therapy practice. No hosted (AWS) version yet; that waits for the owner's approval.
+- **Built and tested:**
+  - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log, AI coach.
+  - Branding.
+  - Scheduling: repeating visits that never run out, double-booking checks, working hours and time off, calendar view.
+  - Imports from QuickBooks and Google Calendar.
+  - Online booking and email reminders.
+  - Intake forms and SOAP notes.
+  - Point of sale: packages, gift certificates, quick sale, no-show and late-cancel fees.
+  - Accounting and reports: repeating expenses, receipt photos, mileage.
+  - Team with one-click specialties.
+  - Client privacy between providers, with sharing only on the client's OK.
+  - Front desk role with a signed confidentiality agreement.
+- **Latest tests (2026-12-01):** core 130, API 178, browser 52.
+- **Next up:** see "Next" below. Recommended order: clients cancel or reschedule by link, then insurance billing (printable CMS-1500).
+- **Waiting on the owner:**
+  - a texting provider with a BAA (for text reminders);
+  - a card processor (Square or Stripe);
+  - subscription prices;
+  - approval for AWS.
+
 ## Decisions (owner)
 - 2026-11-29: Hosting will be **AWS** (BAA accepted in AWS Artifact). No AWS resources yet; nothing on AWS without the owner's approval.
 - 2026-11-29: First module: **Scheduling**.
@@ -55,12 +79,12 @@
 - Import: QuickBooks customer lists (CSV or .xlsx, header row found below report titles, columns detected and adjustable, duplicates skipped) and Google Calendar exports (.zip or .ics, time zones converted, repeating rules mapped: no end = forever, end dates, counts, skipped and moved visits; unsupported rules explained). Files are read in the browser; appointments are booked in one request with full double-booking checks.
 
 ## Next
-1. **Scheduling, continued**: rooms; online booking: clients cancel/reschedule by link, group the time list (morning/afternoon), deposits; text-message reminders.
-2. **Intake forms, next steps**: a drawn signature option; custom questions; note templates for other specialties.
-3. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
+1. **Scheduling, continued**: clients cancel/reschedule by link (recommended next); group the online-booking time list (morning/afternoon); deposits; rooms; text-message reminders (needs a texting vendor with a BAA).
+2. **Insurance billing**: payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
+3. **Intake forms, next steps**: a drawn signature option; custom questions; SOAP note templates for other specialties (chiropractic, PT, acupuncture).
 4. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
-5. Customer Retention, Marketing & Ads; Accounting next steps: bank/card import, quarterly estimated tax helper, accountant access (bookkeeper invitations), QuickBooks export. POS next steps: card processing (Square or Stripe, card data never on our servers), gift cards, packages/memberships, emailed receipts.
-6. AWS production setup (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
+5. **Customer Retention, Marketing & Ads.** Accounting next steps: bank/card import, quarterly estimated tax helper, accountant access (bookkeeper invitations), QuickBooks export. POS next steps: card processing (Square or Stripe; card data never on our servers), emailed receipts.
+6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
 - 2026-11-29: Foundation built and tested; pushed to `foundation`. Tests: core 8, API 25, browser 8.
@@ -105,3 +129,4 @@
 - 2026-12-01: Client privacy between providers (owner: "nobody can see each other's client information unless a client is ok with it"; chose: owner held to the same rule, client OK both on the consent form and recorded by the provider, others' visits shown as Busy). Before this, every non-bookkeeper member saw every client (and the Team page wrongly said staff saw only theirs). 027: `client_access` (provider/shared), `clients.share_all` (+ source, when, by), `intake_forms.share_with_practice`; existing clients granted to owners and to people with their appointments or notes (upgrade simulated on old-style data). `src/client-access.ts` (visibleSql, requireClient, visibleClientIds, grantProvider); enforced in client list/details/contact/edit/import, appointments (Busy blocks with no client, service, notes, payment, forms or attendance; changes refused), booking (both booker and provider must see the client: `client_not_shared`), online booking (match within the provider's clients, else a new record for them), notes, intake, packages, fees, checkout (incl. from a visit), receipts, sales list, packages report, email list, time-off warnings, Top clients. `routes/sharing.ts`: GET/PUT who can see a client (own provider only; adding needs `clientAgreed`). Consent form asks (optional) when there are several providers. Staff role gains `phi:write` (their own clients). Screens: Busy blocks, client page "Who can see ... information", consent checkbox, Team notice and honest role labels. Tests: core 130, API 175 (new privacy tests: invisible everywhere, owner too, sharing needs OK and the own provider, stop sharing, consent form yes/no, online booking keeps records apart; 5 older tests updated to share first), browser 50 (new privacy test: chiropractor sees Busy and no client until the owner records the OK).
 - 2026-12-01: Front desk role (owner: staff who schedule for everyone may see it all after signing a HIPAA agreement, but only limited details; chose names and contact, full schedule, forms status only, payments; agreement signed in the app, owner edits wording and sees who signed). 028 migration (`front_desk` role, `staff_agreements` append-only, `memberships.agreement_signed_at`, `businesses.staff_agreement_text`). Access: front desk sees all clients only after signing (`client-access.ts` `frontDeskSql`), `requireFullClient` keeps notes, form answers and cautions from them; new clients they add belong to the provider booked; import refused; not listed as a provider. API: GET agreement, POST sign, PUT wording (owner). Screens: Team card "Front desk / scheduler", agreement status per member, wording editor; /agreement sign page; prompts on Home and Schedule; client page "Front desk view" without SOAP notes; intake forms status without links to answers. Tests: core 130, API 178 (new front desk tests), browser 52 (new front desk test x2: Busy before signing, sign with error check, names after, no notes, owner sees signed; axe light and dark).
 - 2026-12-01: Front desk agreement wording (owner: use a standard confidentiality agreement with the business name). New default `defaultStaffAgreement(name)`: title with the business name, then 9 numbered sections (what is confidential, minimum necessary, clinical information, sharing incl. social media, security, reporting, monitoring, consequences under HIPAA and state law, after leaving) and a signature statement; the business's display name is filled in. Owners who edited the wording keep theirs. Written for the app rather than copied from a website (copyright); practice should have it reviewed. Tests: core 130, API 178 (front desk test checks the name is in the wording), browser 52.
+- 2026-12-01: Team notes for new people (owner: other people may join to build this and should see where we are). Added `docs/ONBOARDING.md` (what to read, ground rules incl. fake data only, setup, code map, branch and test workflow, how to update the roadmap), a "Where we are now" summary at the top of this file, and refreshed "Next" (removed finished items: packages, gift cards). README status and links updated. Docs only; no code changed.

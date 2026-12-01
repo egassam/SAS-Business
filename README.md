@@ -5,9 +5,12 @@ advertising, scheduling, point of sale, customer retention and accounting, with
 an AI coach throughout. Built to be HIPAA compliant and accessible (WCAG 2.2 AA),
 and to work as well on a phone as on a desktop.
 
-> **Status: foundation.** Accounts, businesses, roles, the audit log, encryption,
-> the setup wizard, two-step sign-in and the AI coach are built and tested.
-> Modules are next, starting with Scheduling. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: test phase.** Scheduling, online booking, reminders, intake forms,
+> SOAP notes, point of sale, accounting and team features are built and tested,
+> running in the owner's practice on a local install. See
+> [docs/ROADMAP.md](docs/ROADMAP.md) for where we are and what is next.
+>
+> **New to the project?** Read [docs/ONBOARDING.md](docs/ONBOARDING.md).
 >
 > **Use fake data only** until the production checklist in
 > [docs/HIPAA.md](docs/HIPAA.md) is complete, including signed BAAs.
@@ -49,6 +52,7 @@ pnpm test:a11y   # browser tests: WCAG 2.2 AA checks (axe) on phone and desktop,
 
 ## Documentation
 
+- [Onboarding: start here](docs/ONBOARDING.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [HIPAA safeguards and go-live checklist](docs/HIPAA.md)
 - [Accessibility](docs/ACCESSIBILITY.md)
