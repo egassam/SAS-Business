@@ -1,3 +1,5 @@
+import { JoinPage } from "./pages/JoinPage";
+import { Team } from "./pages/Team";
 import { Mileage } from "./pages/Mileage";
 import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
@@ -41,6 +43,15 @@ import { TwoStep } from "./pages/TwoStep";
 export function App() {
   const { me, loading } = useSession();
   const location = useLocation();
+
+  // Joining a team by invitation: works signed in or out, no app menus.
+  if (location.pathname === "/join") {
+    return (
+      <Routes>
+        <Route path="/join" element={<JoinPage />} />
+      </Routes>
+    );
+  }
 
   // The client's intake forms page: no sign-in (the private link is the key), no app menus.
   if (location.pathname === "/intake") {
@@ -117,6 +128,7 @@ export function App() {
         <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
         <Route path="/intake-settings" element={<IntakeSettingsPage />} />
+        <Route path="/team" element={<Team />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

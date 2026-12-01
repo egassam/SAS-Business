@@ -24,6 +24,7 @@ const LINKS: QuickLink[] = [
   { to: "/gift-certificates", label: "Gift certificates", icon: "🎁", allowed: canReport },
   { to: "/packages", label: "Packages", icon: "📦", allowed: canReport },
   { to: "/availability", label: "Hours and time off", icon: "🕘", allowed: always },
+  { to: "/team", label: "Team", icon: "👥", allowed: (has) => has("members:manage") },
   { to: "/online-booking", label: "Online booking", icon: "🌐", allowed: (has) => has("business:manage") },
   { to: "/email", label: "Email reminders", icon: "✉️", allowed: (has) => has("business:manage") },
   { to: "/more", label: "Everything else", icon: "☰", allowed: always },

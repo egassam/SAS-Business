@@ -99,3 +99,12 @@ is live; staff-made links are not touched. The wording stays general ("please fi
 Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived from `DATA_KEY`), recognized
 by their content, shown only to roles with finance access, and every view is audited. Mileage trip purposes
 ("home visit") can point to a client, so they are encrypted like expense vendors and notes.
+
+## Team invitations
+
+Invitation links carry a random token after `#` (never sent to the server or logged); only its SHA-256 is
+stored. An invitation is for one email address and only an account with that email can accept it, so a
+forwarded link is useless to anyone else; it works once and expires after 14 days. Each person signs in with
+their own account (no shared logins), with the narrowest role that fits (staff by default; bookkeepers see no
+client details). A health-care specialty joining a business turns on the health-care rules for it (two-step
+sign-in required). Invites, joins, role changes and removals are audited with ids, role and specialty only.

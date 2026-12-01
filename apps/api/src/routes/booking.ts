@@ -101,10 +101,11 @@ export function registerBooking(
   }
 
   /** Staff who take online bookings: those with working hours set. */
-  async function bookableStaff(businessId: string): Promise<Array<{ id: string; name: string; hours: HoursRange[] }>> {
+  /** Staff who take online bookings (working hours set); with a specialty, only people of that specialty. */
+  async function bookableStaff(businessId: string, specialty: string | null = null): Promise<Array<{ id: string; name: string; hours: HoursRange[] }>> {
     const rows = (
       await db.query(
-        `SELECT u.id, u.name_enc, h.weekday, h.start_minute, h.end_minute FROM staff_hours h JOIN users u ON u.id = h.user_id
+        `SELECT u.id, u.name_enc, h.weekday, h.start_minute, h.end_minute, m.specialty FROM staff_hours h JOIN users u ON u.id = h.user_id
            JOIN memberships m ON m.user_id = u.id AND m.business_id = h.business_id
           WHERE h.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
         [businessId],
@@ -112,6 +113,7 @@ export function registerBooking(
     ).rows;
     const map = new Map<string, { id: string; name: string; hours: HoursRange[] }>();
     for (const r of rows) {
+      if (specialty && r.specialty !== specialty) continue;
       if (!map.has(r.id)) map.set(r.id, { id: r.id, name: crypto.decrypt(r.name_enc).split(" ")[0] ?? "", hours: [] });
       map.get(r.id)!.hours.push({ weekday: r.weekday, startMinute: r.start_minute, endMinute: r.end_minute });
     }
@@ -165,9 +167,9 @@ export function registerBooking(
   app.get<{ Params: { slug: string }; Querystring: { serviceId?: string; date?: string; staffId?: string } }>("/api/book/:slug/slots", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const b = await bookingBusiness(req.params.slug);
     const q = z.object({ serviceId: z.uuid(), date, staffId: z.uuid().optional() }).parse(req.query);
-    const svc = (await db.query("SELECT duration_minutes FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [q.serviceId, b.id])).rows[0];
+    const svc = (await db.query("SELECT duration_minutes, specialty FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [q.serviceId, b.id])).rows[0];
     if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
-    const staff = (await bookableStaff(b.id)).filter((s) => !q.staffId || s.id === q.staffId);
+    const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !q.staffId || s.id === q.staffId);
     const times = new Set<number>();
     for (const s of staff) for (const t of await slotsFor(b, s, q.date, svc.duration_minutes)) times.add(t);
     return { date: q.date, times: [...times].sort((x, y) => x - y) };
@@ -189,11 +191,12 @@ export function registerBooking(
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
-    const svc = (await db.query("SELECT id, duration_minutes FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
+    const svc = (await db.query("SELECT id, duration_minutes, specialty FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
     if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
 
-    // Recheck the time is still open (someone may have just taken it), then pick who is free.
-    const staff = (await bookableStaff(b.id)).filter((s) => !body.staffId || s.id === body.staffId);
+    // Recheck the time is still open (someone may have just taken it), then pick who is free
+    // (only people of the service's specialty).
+    const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !body.staffId || s.id === body.staffId);
     let chosen: string | null = null;
     for (const s of staff) {
       if ((await slotsFor(b, s, body.date, svc.duration_minutes)).includes(body.startMinute)) {

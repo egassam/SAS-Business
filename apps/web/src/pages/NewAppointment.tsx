@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { describeSchedule, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
+import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BookAnyway } from "../components/BookAnyway";
 import { ConflictAlert } from "../components/ConflictAlert";
@@ -153,6 +153,8 @@ export function NewAppointment() {
     }
   }
 
+  // Services of the chosen person's specialty (and shared ones); everything for someone without one.
+  const staffSpecialty = staff.find((x) => x.id === staffId)?.specialty ?? null;
   return (
     <div className="stack" style={{ maxWidth: "40rem" }}>
       <PageTitle>New appointment</PageTitle>
@@ -189,10 +191,22 @@ export function NewAppointment() {
           )}
           <div className="field">
             <label htmlFor="staff">With</label>
-            <select id="staff" value={staffId} onChange={(e) => setStaffId(e.target.value)} aria-invalid={errors.staff ? true : undefined}>
+            <select
+              id="staff"
+              value={staffId}
+              onChange={(e) => {
+                setStaffId(e.target.value);
+                // Keep the service only if this person does it.
+                const who = staff.find((x) => x.id === e.target.value);
+                const svc = services.find((x) => x.id === serviceId);
+                if (svc?.specialty && who?.specialty && svc.specialty !== who.specialty) setServiceId("");
+              }}
+              aria-invalid={errors.staff ? true : undefined}
+            >
               {staff.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
+                  {getSpecialty(s.specialty)?.title && staff.some((x) => x.specialty !== s.specialty) ? ` (${getSpecialty(s.specialty)!.title})` : ""}
                 </option>
               ))}
             </select>
@@ -210,7 +224,7 @@ export function NewAppointment() {
               }}
             >
               <option value="">No service</option>
-              {services.map((s) => (
+              {services.filter((s) => !s.specialty || !staffSpecialty || s.specialty === staffSpecialty).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
                 </option>

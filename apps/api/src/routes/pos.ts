@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  SPECIALTY_IDS,
   PAYMENT_METHODS,
   can,
   checkPayments,
@@ -145,11 +146,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         priceCents: cents,
         taxable: z.boolean(),
         active: z.boolean().default(true),
+        /** Who does it: a specialty, or null for anyone. Left out: unchanged. */
+        specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
       })
       .parse(req.body);
     const r = await db.query(
-      "UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7 WHERE id = $2 AND business_id = $1",
-      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active],
+      `UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7,
+         specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END WHERE id = $2 AND business_id = $1`,
+      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "service.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: req.params.serviceId, ip: req.ip });

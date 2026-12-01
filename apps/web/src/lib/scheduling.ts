@@ -39,12 +39,15 @@ export interface Service {
   durationMinutes: number;
   priceCents: number;
   taxable: boolean;
+  /** Who does it (a specialty), or null for anyone. */
+  specialty?: string | null;
 }
 
 export interface StaffMember {
   id: string;
   name: string;
   role: string;
+  specialty?: string | null;
 }
 
 export interface ConflictInfo {

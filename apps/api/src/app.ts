@@ -5,7 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import { registerAccounting } from "./routes/accounting.js";
@@ -14,6 +14,7 @@ import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
+import { registerTeam } from "./routes/team.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
@@ -291,9 +292,11 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
           [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC"],
         )
       ).rows[0]!.id;
-      await client.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'owner')", [id, auth.userId]);
+      // A massage practice's owner is a massage therapist; its built-in services are massage services.
+      const ownerSpecialty = TEMPLATE_SPECIALTY[template.id] ?? null;
+      await client.query("INSERT INTO memberships (business_id, user_id, role, specialty) VALUES ($1,$2,'owner',$3)", [id, auth.userId, ownerSpecialty]);
       for (const svc of DEFAULT_SERVICES[template.id] ?? []) {
-        await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents) VALUES ($1,$2,$3,$4)", [id, svc.name, svc.duration, svc.priceCents]);
+        await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty) VALUES ($1,$2,$3,$4,$5)", [id, svc.name, svc.duration, svc.priceCents, ownerSpecialty]);
       }
       await client.query("COMMIT");
     } catch (err) {
@@ -425,6 +428,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
   await registerAccountingExtras(app, { db, crypto });
+  await registerTeam(app, { db, crypto });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
+import { SPECIALTIES, getSpecialty } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { shortDate } from "../lib/dates";
+import { ROLE_LABELS, ROLE_SHORT, joinLink, team, type TeamInvite, type TeamMember, type TeamRole } from "../lib/team";
+
+type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" };
+
+const specialtyTitle = (id: string | null) => getSpecialty(id)?.title ?? "";
+
+/** The team: add a chiropractor, trainer, stylist (or anyone) in one click, and manage who is on it. */
+export function Team() {
+  const { business } = useCurrentBusiness();
+  const [data, setData] = useState<{ members: TeamMember[]; invites: TeamInvite[] } | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Exclude<TeamRole, "owner">>("staff");
+  const [link, setLink] = useState<{ url: string; who: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState<{ userId: string; role: TeamRole; specialty: string | null } | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const formTitle = useRef<HTMLHeadingElement>(null);
+  const businessId = business?.id;
+  const onThisComputerOnly = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
+  const load = useCallback(() => {
+    if (!businessId) return;
+    team
+      .list(businessId)
+      .then(setData)
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load the team." }));
+  }, [businessId]);
+  useEffect(load, [load]);
+
+  if (!business) return <p role="status">Loading…</p>;
+  if (!business.permissions.includes("members:manage")) return <Alert kind="info">Only the owner and admins can manage the team.</Alert>;
+
+  function choose(p: Pick) {
+    setPick(p);
+    setRole(p.kind === "bookkeeper" ? "bookkeeper" : "staff");
+    setLink(null);
+    setMessage(null);
+    setTimeout(() => formTitle.current?.focus(), 0);
+  }
+
+  const pickTitle = pick ? (pick.kind === "bookkeeper" ? "Bookkeeper or accountant" : specialtyTitle(pick.id)) : "";
+
+  async function invite(e: FormEvent, sendEmail: boolean) {
+    e.preventDefault();
+    if (!pick) return;
+    setMessage(null);
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setMessage({ kind: "error", text: "Enter their email address." });
+    setBusy(true);
+    try {
+      const r = await team.invite(business!.id, {
+        name: name.trim(),
+        email: email.trim(),
+        role,
+        specialty: pick.kind === "specialty" ? pick.id : null,
+        ...(sendEmail ? { emailTo: { base: window.location.origin } } : {}),
+      });
+      const who = name.trim() || email.trim();
+      setLink({ url: joinLink(r.token), who });
+      const services = r.servicesAdded ? ` ${r.servicesAdded} ${pickTitle.toLowerCase()} services were added: set their prices in Services.` : "";
+      setMessage({ kind: "success", text: `${sendEmail ? (r.emailed ? `Invitation emailed to ${email.trim()}.` : "The email could not be sent; copy the link below instead.") : `Invitation ready for ${who}.`}${services}` });
+      setName("");
+      setEmail("");
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The invitation was not created." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setMessage({ kind: "success", text: "Link copied." });
+    } catch {
+      setMessage({ kind: "success", text: "Select the link and copy it." });
+    }
+  }
+
+  async function saveChange(m: TeamMember) {
+    if (!changing) return;
+    try {
+      const r = await team.update(business!.id, m.userId, { role: changing.role, specialty: changing.role === "bookkeeper" ? null : changing.specialty });
+      setMessage({ kind: "success", text: `Saved for ${m.name}.${r.servicesAdded ? ` ${r.servicesAdded} services were added: set their prices in Services.` : ""}` });
+      setChanging(null);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
+
+  async function remove(m: TeamMember) {
+    try {
+      await team.remove(business!.id, m.userId);
+      setMessage({ kind: "success", text: `${m.name} is no longer on the team.` });
+      setConfirmRemove(null);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not remove." });
+      setConfirmRemove(null);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <PageTitle sub="Add a chiropractor, physical therapist, trainer, stylist or anyone else in one click. Each person gets their own schedule and sign-in.">Team</PageTitle>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+
+      <section className="stack" aria-labelledby="add-title">
+        <h2 id="add-title">Add someone</h2>
+        <ul className="specialty-grid" aria-label="What do they do?">
+          {SPECIALTIES.map((s) => (
+            <li key={s.id}>
+              <button className="specialty-card" aria-pressed={pick?.kind === "specialty" && pick.id === s.id} onClick={() => choose({ kind: "specialty", id: s.id })}>
+                <span aria-hidden="true" className="specialty-icon">
+                  {s.icon}
+                </span>
+                <span>{s.title}</span>
+              </button>
+            </li>
+          ))}
+          <li>
+            <button className="specialty-card" aria-pressed={pick?.kind === "bookkeeper"} onClick={() => choose({ kind: "bookkeeper" })}>
+              <span aria-hidden="true" className="specialty-icon">
+                🧮
+              </span>
+              <span>Bookkeeper or accountant</span>
+            </button>
+          </li>
+        </ul>
+
+        {pick && (
+          <form className="card stack" onSubmit={(e) => invite(e, false)} noValidate aria-labelledby="invite-title">
+            <h3 id="invite-title" ref={formTitle} tabIndex={-1}>
+              Invite a {pickTitle.toLowerCase()}
+            </h3>
+            {pick.kind === "specialty" && (getSpecialty(pick.id)?.services.length ?? 0) > 0 && (
+              <p className="hint" style={{ margin: 0 }}>
+                Adds the usual {getSpecialty(pick.id)!.field.toLowerCase()} services ({getSpecialty(pick.id)!.services.map((s) => s.name.toLowerCase()).join(", ")}) if you do not have them yet. You set the prices.
+              </p>
+            )}
+            <Field label="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+            <Field label="Their email" type="email" hint="They sign in with this email." value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+            {pick.kind === "specialty" && (
+              <div className="field">
+                <label htmlFor="invite-role">What they can do in SAS Business</label>
+                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Exclude<TeamRole, "owner">)}>
+                  {(["staff", "manager", "admin"] as const).map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="row">
+              <button className="btn" type="submit" disabled={busy}>
+                Get an invitation link
+              </button>
+              <button className="btn btn-secondary" type="button" disabled={busy || onThisComputerOnly} onClick={(e) => invite(e as unknown as FormEvent, true)}>
+                Email the invitation
+              </button>
+            </div>
+            {onThisComputerOnly && (
+              <p className="hint" style={{ margin: 0 }}>
+                To email an invitation they can open, use SAS Business from its Wi-Fi address (the one Phone mode shows), not localhost. Until SAS Business is online, invitations open only on your Wi-Fi.
+              </p>
+            )}
+            {link && (
+              <div className="stack">
+                <label htmlFor="join-link">Link for {link.who} (works for 14 days, only for their email)</label>
+                <input id="join-link" readOnly value={link.url} onFocus={(e) => e.target.select()} />
+                <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={copy}>
+                  Copy link
+                </button>
+              </div>
+            )}
+          </form>
+        )}
+      </section>
+
+      {data && data.invites.length > 0 && (
+        <section className="stack" aria-labelledby="invites-title">
+          <h2 id="invites-title">Waiting to join</h2>
+          <ul className="visit-list">
+            {data.invites.map((i) => (
+              <li key={i.id} className="card row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  <strong>{i.name || i.email}</strong>
+                  <br />
+                  <span className="hint">
+                    {i.specialty ? specialtyTitle(i.specialty) : ROLE_SHORT[i.role]} · {i.email} · until {shortDate(i.expiresAt.slice(0, 10))}
+                  </span>
+                </span>
+                <button
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    await team.cancelInvite(business.id, i.id).catch(() => {});
+                    setMessage({ kind: "success", text: `Invitation for ${i.name || i.email} cancelled.` });
+                    load();
+                  }}
+                >
+                  Cancel invitation<span className="visually-hidden"> for {i.name || i.email}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section className="stack" aria-labelledby="members-title">
+        <h2 id="members-title">On your team{data ? ` (${data.members.length})` : ""}</h2>
+        {!data && <p role="status">Loading…</p>}
+        {data && (
+          <ul className="visit-list">
+            {data.members.map((m) => (
+              <li key={m.userId} className="card stack" style={{ gap: "0.5rem" }}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <span>
+                    <strong>
+                      {m.name}
+                      {m.isYou && " (you)"}
+                    </strong>
+                    <br />
+                    <span className="hint">
+                      {[m.specialty ? specialtyTitle(m.specialty) : null, ROLE_SHORT[m.role], m.email].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  <span className="row">
+                    <button
+                      className="btn btn-secondary"
+                      aria-expanded={changing?.userId === m.userId}
+                      onClick={() => setChanging(changing?.userId === m.userId ? null : { userId: m.userId, role: m.role, specialty: m.specialty })}
+                    >
+                      Change<span className="visually-hidden"> {m.name}</span>
+                    </button>
+                    {m.role !== "owner" && !m.isYou && (
+                      <button className="btn btn-secondary" aria-expanded={confirmRemove === m.userId} onClick={() => setConfirmRemove(confirmRemove === m.userId ? null : m.userId)}>
+                        Remove<span className="visually-hidden"> {m.name}</span>
+                      </button>
+                    )}
+                  </span>
+                </div>
+                {changing?.userId === m.userId && (
+                  <div className="stack">
+                    {m.role !== "owner" && (
+                      <div className="field">
+                        <label htmlFor={`role-${m.userId}`}>What they can do</label>
+                        <select id={`role-${m.userId}`} value={changing.role} onChange={(e) => setChanging({ ...changing, role: e.target.value as TeamRole })}>
+                          {(["admin", "manager", "staff", "bookkeeper"] as const).map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_LABELS[r]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {changing.role !== "bookkeeper" && (
+                      <div className="field">
+                        <label htmlFor={`spec-${m.userId}`}>What they do</label>
+                        <select id={`spec-${m.userId}`} value={changing.specialty ?? ""} onChange={(e) => setChanging({ ...changing, specialty: e.target.value || null })}>
+                          <option value="">Not set</option>
+                          {SPECIALTIES.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <button className="btn" style={{ justifySelf: "start" }} onClick={() => saveChange(m)}>
+                      Save<span className="visually-hidden"> {m.name}</span>
+                    </button>
+                  </div>
+                )}
+                {confirmRemove === m.userId && (
+                  <div className="row">
+                    <span>Remove {m.name} from the team? Their account stays; their past visits and notes stay.</span>
+                    <button className="btn btn-danger" onClick={() => remove(m)}>
+                      Yes, remove
+                    </button>
+                    <button className="btn btn-secondary" onClick={() => setConfirmRemove(null)}>
+                      Keep
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="hint">
+          New people need <Link to="/availability">working hours</Link> before clients can book them online, and their services need prices in <Link to="/services">Services</Link>.
+        </p>
+      </section>
+    </div>
+  );
+}

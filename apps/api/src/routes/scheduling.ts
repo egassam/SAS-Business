@@ -180,11 +180,11 @@ export async function registerScheduling(
   app.get<{ Params: { id: string } }>("/api/businesses/:id/staff", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
-      `SELECT u.id, u.name_enc, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+      `SELECT u.id, u.name_enc, m.role, m.specialty FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE m.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
       [m.businessId],
     );
-    return { staff: rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), role: r.role })) };
+    return { staff: rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), role: r.role, specialty: r.specialty })) };
   });
 
   // ---- Clients (PHI: encrypted, every access audited) -------------------------
@@ -273,8 +273,13 @@ export async function registerScheduling(
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
-    const { rows } = await db.query("SELECT id, name, duration_minutes, price_cents, taxable, bookable FROM services WHERE business_id = $1 AND active ORDER BY duration_minutes, name", [m.businessId]);
-    return { services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable })) };
+    const { rows } = await db.query(
+      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
+      [m.businessId],
+    );
+    return {
+      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty })),
+    };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/services", async (req, reply) => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents, parseDollars } from "@sas/core";
+import { SPECIALTIES, getSpecialty } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -55,6 +56,7 @@ export function Services() {
               <p className="hint" style={{ margin: 0 }}>
                 {s.durationMinutes} minutes · {s.priceCents ? formatCents(s.priceCents) : "no price set"}
                 {s.taxable ? " · taxable" : ""}
+                {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
             {canManage && <ServicePrice businessId={business.id} service={s} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />}
@@ -80,11 +82,12 @@ function ServicePrice({ businessId, service, onSaved }: { businessId: string; se
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
+  const [specialty, setSpecialty] = useState(service.specialty ?? "");
   const [error, setError] = useState<string | null>(null);
   if (!open) {
     return (
       <button className="btn btn-secondary" onClick={() => setOpen(true)}>
-        Change price<span className="visually-hidden"> of {service.name}</span>
+        Change price or who does it<span className="visually-hidden"> for {service.name}</span>
       </button>
     );
   }
@@ -93,7 +96,10 @@ function ServicePrice({ businessId, service, onSaved }: { businessId: string; se
     const priceCents = parseDollars(price);
     if (priceCents === null) return setError("Enter a price, like 90 or 90.00.");
     try {
-      await api(`/api/businesses/${businessId}/services/${service.id}`, { method: "PUT", body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable } });
+      await api(`/api/businesses/${businessId}/services/${service.id}`, {
+        method: "PUT",
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null },
+      });
       setOpen(false);
       onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
     } catch (err) {
@@ -107,9 +113,23 @@ function ServicePrice({ businessId, service, onSaved }: { businessId: string; se
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
         <span>Charge sales tax on this service</span>
       </label>
+      <div className="field">
+        <label htmlFor={`who-${service.id}`}>Who does it</label>
+        <span id={`who-${service.id}-hint`} className="hint">
+          Online booking offers it only with people of this kind.
+        </span>
+        <select id={`who-${service.id}`} aria-describedby={`who-${service.id}-hint`} value={specialty} onChange={(e) => setSpecialty(e.target.value)}>
+          <option value="">Anyone on the team</option>
+          {SPECIALTIES.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.title}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="row">
         <button className="btn" type="submit">
-          Save price
+          Save
         </button>
         <button className="btn btn-secondary" type="button" onClick={() => setOpen(false)}>
           Cancel
