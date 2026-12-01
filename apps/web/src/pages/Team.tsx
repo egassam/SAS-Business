@@ -117,6 +117,10 @@ export function Team() {
   return (
     <div className="stack">
       <PageTitle sub="Add a chiropractor, physical therapist, trainer, stylist or anyone else in one click. Each person gets their own schedule and sign-in.">Team</PageTitle>
+      <Alert kind="info">
+        Each person sees only their own clients, you included. Other people's appointments show as Busy. A client's information is shared only with the
+        client's OK: on their consent form, or recorded by their provider on the client page.
+      </Alert>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 
       <section className="stack" aria-labelledby="add-title">

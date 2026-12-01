@@ -31,6 +31,7 @@ import { outstandingGiftsCents } from "./gifts.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
+import { HIDDEN_CLIENT, canSeeClient, requireClient, visibleClientIds } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const cents = z.number().int().min(0).max(100_000_000);
@@ -166,6 +167,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const m = await member(req, req.params.id, "report");
     const clientId = z.uuid().safeParse(req.params.clientId);
     if (!clientId.success) throw new HttpError(404, "not_found");
+    await requireClient(db, m, clientId.data);
     const rows = (
       await db.query<{ id: string; kind: string; visit_date: string; fee_cents: number }>(
         "SELECT id, kind, visit_date, fee_cents FROM visit_outcomes WHERE business_id = $1 AND client_id = $2 AND fee_status = 'owed' ORDER BY visit_date",
@@ -180,6 +182,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const m = await member(req, req.params.id, "sell");
     const id = z.uuid().safeParse(req.params.outcomeId);
     if (!id.success) throw new HttpError(404, "not_found");
+    const owner = (await db.query<{ client_id: string }>("SELECT client_id FROM visit_outcomes WHERE id = $1 AND business_id = $2", [id.data, m.businessId])).rows[0];
+    await requireClient(db, m, owner?.client_id);
     const r = await db.query("UPDATE visit_outcomes SET fee_status = 'waived', fee_closed_by = $3, fee_closed_at = now() WHERE id = $1 AND business_id = $2 AND fee_status = 'owed' RETURNING id", [
       id.data, m.businessId, m.userId,
     ]);
@@ -257,7 +261,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     if (pay.problem) throw new HttpError(400, "payment_mismatch", pay.problem);
 
     // Anything linked must belong to this business; a visit must really be on that date.
-    if (b.clientId && !(await db.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2", [b.clientId, m.businessId])).rowCount) {
+    if (b.clientId && !(await canSeeClient(db, m.businessId, m.userId, b.clientId))) {
       throw new HttpError(400, "invalid_input", "Choose a client from this business.");
     }
     let clientId = b.clientId ?? null;
@@ -273,6 +277,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       if (!a || !occurrenceDays({ startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates }, d, d + 1).length) {
         throw new HttpError(400, "invalid_input", "There is no such visit.");
       }
+      // Another provider's visit is not checked out by someone who cannot see its client.
+      await requireClient(db, m, a.client_id);
       clientId = clientId ?? a.client_id;
     }
     const packageLines = b.lines.filter((l) => l.kind === "package");
@@ -493,7 +499,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       receiptNumber: s.receipt_number,
       saleDate: s.sale_date,
       createdAt: s.created_at,
-      clientName: s.client_name_enc && showNames ? crypto.decrypt(s.client_name_enc) : null,
+      clientName: s.client_name_enc && showNames ? ((await canSeeClient(db, m.businessId, m.userId, s.client_id)) ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
       visitDate: s.visit_date,
       subtotalCents: s.subtotal_cents,
       discountCents: s.discount_cents,
@@ -590,7 +596,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     if (toDay(to) < toDay(from) || toDay(to) - toDay(from) > 366) throw new HttpError(400, "invalid_input", "Choose up to one year at a time.");
     const sales = (
       await db.query(
-        `SELECT s.id, s.receipt_number, s.sale_date, s.total_cents, s.tax_cents, s.tip_cents, s.created_at, c.name_enc AS client_name_enc,
+        `SELECT s.id, s.receipt_number, s.sale_date, s.total_cents, s.tax_cents, s.tip_cents, s.created_at, s.client_id, c.name_enc AS client_name_enc,
                 (SELECT COALESCE(SUM(amount_cents), 0) FROM sale_refunds r WHERE r.sale_id = s.id) AS refunded,
                 (SELECT string_agg(DISTINCT p.method, ',') FROM sale_payments p WHERE p.sale_id = s.id) AS methods
            FROM sales s LEFT JOIN clients c ON c.id = s.client_id
@@ -658,6 +664,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     }
     const giftOutstandingCents = await outstandingGiftsCents(db, m.businessId);
     const showNames = can(m.role, "phi:read");
+    const visibleSales = showNames ? await visibleClientIds(db, m.businessId, m.userId) : new Set<string>();
     await recordAudit(db, { action: "sale.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", ip: req.ip, metadata: { from, to } });
     return {
       sales: sales.map((s) => ({
@@ -668,7 +675,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         totalCents: s.total_cents,
         refundedCents: Number(s.refunded),
         methods: (s.methods ?? "").split(",").filter(Boolean),
-        clientName: s.client_name_enc && showNames ? crypto.decrypt(s.client_name_enc) : null,
+        clientName: s.client_name_enc && showNames ? (visibleSales.has(s.client_id) ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
       })),
       summary: {
         count: sales.length,
@@ -842,7 +849,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/packages", async (req) => {
     const m = await member(req, req.params.id, "report");
     if (!can(m.role, "phi:read")) throw new HttpError(403, "forbidden");
-    return { packages: await packagesOf(m.businessId, z.uuid().parse(req.params.clientId)) };
+    const clientId = z.uuid().parse(req.params.clientId);
+    await requireClient(db, m, clientId);
+    return { packages: await packagesOf(m.businessId, clientId) };
   });
 
   /** Adds a package a client bought before SAS Business (sessions left and what they are worth). */
@@ -852,7 +861,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const b = z
       .object({ name: z.string().trim().min(1).max(80), sessionsLeft: z.number().int().min(1).max(1000), valueLeftCents: cents, packageTypeId: z.uuid().optional() })
       .parse(req.body);
-    if (!(await db.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2", [clientId, m.businessId])).rowCount) throw new HttpError(404, "not_found");
+    await requireClient(db, m, clientId);
     const serviceIds = b.packageTypeId
       ? ((await db.query("SELECT service_ids FROM package_types WHERE id = $1 AND business_id = $2", [b.packageTypeId, m.businessId])).rows[0]?.service_ids ?? [])
       : [];
@@ -906,11 +915,12 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const m = await member(req, req.params.id, "report");
     const all = (await packagesOf(m.businessId)).filter((p) => !p.closed);
     const names = can(m.role, "phi:read");
+    const visible = names ? await visibleClientIds(db, m.businessId, m.userId) : new Set<string>();
     await recordAudit(db, { action: "package.report", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     return {
       totalCents: all.reduce((t, p) => t + p.valueLeftCents, 0),
       sessionsLeft: all.reduce((t, p) => t + p.sessionsLeft, 0),
-      packages: all.map((p) => ({ ...p, clientName: names ? p.clientName : "Client" })),
+      packages: all.map((p) => (visible.has(p.clientId) ? p : { ...p, clientId: "", clientName: names ? HIDDEN_CLIENT : "Client" })),
     };
   });
 }

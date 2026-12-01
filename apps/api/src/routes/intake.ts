@@ -24,6 +24,7 @@ import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
+import { requireClient } from "../client-access.js";
 
 const kindSchema = z.enum(["health_history", "consent"]);
 const healthHistorySchema = z.object({
@@ -49,7 +50,7 @@ const signatureSchema = z.object({
 const submitSchema = z.object({
   token: z.string().min(20).max(100),
   healthHistory: healthHistorySchema.optional(),
-  consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean() }).optional(),
+  consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
   signature: signatureSchema,
 });
 
@@ -162,7 +163,10 @@ export async function registerIntake(
     if (!r.success) throw new HttpError(404, "not_found");
     return r.data;
   };
-  const assertClient = async (businessId: string, clientId: string) => {
+  /** The client, if this person may see them (otherwise "not found"). */
+  const assertClient = async (m: { businessId: string; userId: string }, clientId: string) => {
+    await requireClient(db, m, clientId);
+    const businessId = m.businessId;
     const c = (await db.query("SELECT id, email_enc, name_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId, businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     return c as { id: string; email_enc: string | null; name_enc: string };
@@ -171,7 +175,7 @@ export async function registerIntake(
   app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/intake", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     const clientId = clientIdParam(req.params.clientId);
-    await assertClient(m.businessId, clientId);
+    await assertClient(m, clientId);
     const summary = await clientSummary(m.businessId, clientId);
     await recordAudit(db, { action: "intake.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { count: summary.forms.length } });
     return summary;
@@ -184,7 +188,7 @@ export async function registerIntake(
       await db.query("SELECT id, client_id, kind, content_enc, signature_enc, signed_at, signed_date, mode FROM intake_forms WHERE id = $1 AND business_id = $2", [formId, m.businessId])
     ).rows[0];
     if (!f) throw new HttpError(404, "not_found");
-    const client = await assertClient(m.businessId, f.client_id);
+    const client = await assertClient(m, f.client_id);
     await recordAudit(db, { action: "intake.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: f.id, ip: req.ip });
     return {
       id: f.id,
@@ -206,7 +210,7 @@ export async function registerIntake(
   app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/intake/requests", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
     const m = await canTakeForms(req, req.params.id);
     const clientId = clientIdParam(req.params.clientId);
-    const client = await assertClient(m.businessId, clientId);
+    const client = await assertClient(m, clientId);
     const b = z
       .object({
         kinds: z.array(kindSchema).min(1).max(2),
@@ -271,7 +275,8 @@ export async function registerIntake(
     const r = (
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
-                b.intake_consent_text, b.intake_privacy_notice, b.contact_phone
+                b.intake_consent_text, b.intake_privacy_notice, b.contact_phone,
+                (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role <> 'bookkeeper') > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now()`,
         [sha256(token)],
@@ -293,6 +298,8 @@ export async function registerIntake(
       kinds: r.kinds as IntakeKind[],
       consentText: consentText(r),
       privacyNotice: r.intake_privacy_notice,
+      /** With more than one provider here, the consent form asks whether they may all see the client's information. */
+      askSharing: r.several_providers && (r.kinds as IntakeKind[]).includes("consent"),
       today: utcToZoned(Date.now(), r.timezone).date,
       inPerson: r.mode === "in_person",
     };
@@ -328,13 +335,18 @@ export async function registerIntake(
       const claimed = await client.query("UPDATE intake_requests SET completed_at = now() WHERE id = $1 AND completed_at IS NULL RETURNING id", [r.id]);
       if (!claimed.rowCount) throw new HttpError(409, "already_submitted", "These forms were already sent. Thank you.");
       const sig = crypto.encrypt(JSON.stringify(signature));
+      const share = body.consent?.shareWithPractice === true;
       for (const kind of kinds) {
         const content = kind === "health_history" ? cleanHealthHistory(hh!) : consent!;
         const row = await client.query<{ id: string }>(
-          "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-          [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode],
+          "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode, share_with_practice) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+          [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === "consent" && r.several_providers ? share : null],
         );
         ids.push(row.rows[0]!.id);
+      }
+      // The client's own signed answer decides whether every provider here may see their information.
+      if (kinds.includes("consent") && r.several_providers) {
+        await client.query("UPDATE clients SET share_all = $2, share_all_source = 'consent_form', share_all_at = now(), share_all_by = NULL WHERE id = $1", [r.client_id, share]);
       }
       await client.query("COMMIT");
     } catch (err) {

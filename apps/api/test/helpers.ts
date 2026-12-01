@@ -48,3 +48,14 @@ export async function signUp(app: FastifyInstance, email = uniqueEmail(), passwo
   if (!cookie) throw new Error("no session cookie");
   return { email, password, cookie: `sas_sid=${cookie.value}`, setCookie: cookie };
 }
+
+/** Records the client's OK to share with these people (as the client's own provider would on the client page). */
+export async function shareClient(app: FastifyInstance, cookie: string, businessId: string, clientId: string, userIds: string[]) {
+  const res = await app.inject({
+    method: "PUT",
+    url: `/api/businesses/${businessId}/clients/${clientId}/sharing`,
+    headers: { ...H, cookie },
+    payload: { shareAll: false, sharedWith: userIds, clientAgreed: true },
+  });
+  if (res.statusCode !== 200) throw new Error(`sharing failed: ${res.body}`);
+}

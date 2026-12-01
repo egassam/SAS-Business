@@ -6,6 +6,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
+import { HIDDEN_CLIENT, visibleClientIds } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 
@@ -83,15 +84,16 @@ export async function registerAvailability(app: FastifyInstance, { db, crypto }:
       [m.businessId, b.userId, b.startDate, b.endDate, b.label, m.userId],
     );
     const appts = await db.query<{
-      id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[]; client_name_enc: string;
+      id: string; client_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[]; client_name_enc: string;
     }>(
-      `SELECT a.id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc AS client_name_enc
+      `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc AS client_name_enc
          FROM appointments a JOIN clients c ON c.id = a.client_id
         WHERE a.business_id = $1 AND a.staff_user_id = $2 AND a.cancelled_at IS NULL AND a.start_date <= $3
           AND ${mayOccurOnOrAfter("a", 4)}`,
       [m.businessId, b.userId, b.endDate, fromDay(toDay(b.startDate) - 1)],
     );
     const showNames = can(m.role, "phi:read");
+    const visible = showNames ? await visibleClientIds(db, m.businessId, m.userId) : new Set<string>();
     const affected = appts.rows
       .flatMap((a) => {
         const schedule = { startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates };
@@ -99,7 +101,7 @@ export async function registerAvailability(app: FastifyInstance, { db, crypto }:
           appointmentId: a.id,
           date: fromDay(d),
           startMinute: a.start_minute,
-          clientName: showNames ? crypto.decrypt(a.client_name_enc) : "Client",
+          clientName: visible.has(a.client_id) ? crypto.decrypt(a.client_name_enc) : showNames ? HIDDEN_CLIENT : "Client",
           summary: describeSchedule(schedule),
         }));
       })

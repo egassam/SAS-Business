@@ -118,3 +118,19 @@ same device. The PIN (4-8 digits, no repeats or straight runs) is stored as an A
 set with the password. 5 wrong PINs end the session (password and two-step code needed again); every session
 still ends for good after 12 hours. Public pages (a client's form on the front-desk device) keep working.
 Locks, unlocks (and failed tries) and PIN changes are audited.
+
+## Each provider sees only their own clients (minimum necessary)
+
+Every role, the owner included, sees only the clients they provide care to (`client_access`, kind
+`provider`: they added the client, the client booked with them online, they imported them) and clients who
+agreed to share with them. Sharing needs the client's OK: a checkbox on their signed consent form (shown when
+the business has more than one provider; the signed answer is kept with the form, and sets sharing with every
+provider) or recorded on the client page by one of the client's own providers, who must confirm the client
+agreed (chosen people, or everyone). Stopping sharing needs no OK. Every change is audited (ids and counts).
+A client someone cannot see answers "not found" everywhere (details, contact, notes, forms, packages, fees,
+changes to their visits, checkout); lists leave them out; sales, receipts, packages and email lists keep the
+money but show "Another provider's client"; the schedule shows other providers' visits as "Busy" (time and
+provider only). Booking a client with a provider who cannot see them is refused until the client agrees.
+Online booking matches a returning client only among the chosen provider's clients; otherwise that provider
+gets a separate record. Upgrade (027): existing clients stay visible to the owner and to anyone who already
+has appointments or notes with them. Staff can now add and edit their own clients (`phi:write`).

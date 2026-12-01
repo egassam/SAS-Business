@@ -10,6 +10,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
 import { IntakeSection } from "../components/IntakeSection";
+import { ClientSharing } from "../components/ClientSharing";
 import { scheduling, type Service } from "../lib/scheduling";
 
 /** One client: contact details and their SOAP notes. */
@@ -61,6 +62,7 @@ export function ClientDetail() {
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}
+      <ClientSharing businessId={business.id} clientId={client.id} clientName={client.name} />
       <section className="stack" aria-labelledby="attendance-title">
         <h2 id="attendance-title">No-shows and late cancellations</h2>
         {client.noShows.length === 0 && client.lateCancels.length === 0 ? (

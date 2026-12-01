@@ -15,6 +15,7 @@ import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
 import { registerTeam } from "./routes/team.js";
+import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
@@ -502,6 +503,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerAccounting(app, { db, crypto });
   await registerAccountingExtras(app, { db, crypto });
   await registerTeam(app, { db, crypto });
+  await registerSharing(app, { db, crypto });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

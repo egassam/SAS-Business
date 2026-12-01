@@ -34,7 +34,8 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     "phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write",
     "finance:read", "marketing:write", "ai:use", "notes:write",
   ],
-  staff: ["phi:read", "schedule:read", "schedule:write", "sales:write", "ai:use", "notes:write"],
+  // Staff add and edit their own clients (each provider sees only their own clients, see client_access).
+  staff: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use", "notes:write"],
   bookkeeper: ["finance:read", "finance:write", "ai:use"],
 };
 

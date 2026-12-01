@@ -30,6 +30,8 @@ export interface IntakePageInfo {
   kinds: IntakeKind[];
   consentText: string;
   privacyNotice: boolean;
+  /** Ask whether every provider here may see the client's information (more than one provider here). */
+  askSharing: boolean;
   today: string;
   inPerson: boolean;
 }
@@ -56,7 +58,7 @@ export const intake = {
   saveSettings: (businessId: string, body: { consentText: string; privacyNotice: boolean; linkDays: number; linkInEmails: boolean }) =>
     api(`${b(businessId)}/intake/settings`, { method: "PUT", body }),
   open: (token: string) => api<IntakePageInfo>("/api/intake/open", { body: { token } }),
-  submit: (body: { token: string; healthHistory?: HealthHistory; consent?: { agreed: boolean; privacyNoticeReceived: boolean }; signature: Signature }) =>
+  submit: (body: { token: string; healthHistory?: HealthHistory; consent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; signature: Signature }) =>
     api<{ ok: true; inPerson: boolean }>("/api/intake/submit", { body }),
 };
 

@@ -30,6 +30,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { outstandingGiftsCents } from "./gifts.js";
 import { loadTrips, postDueRepeats } from "./accounting-extras.js";
+import { visibleSql } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -264,7 +265,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
 
   // ---- Reports -------------------------------------------------------------------------
 
-  async function build(id: ReportId, m: { businessId: string; role: Parameters<typeof can>[0] }, from: string, to: string): Promise<ReportDoc> {
+  async function build(id: ReportId, m: { businessId: string; userId: string; role: Parameters<typeof can>[0] }, from: string, to: string): Promise<ReportDoc> {
     const meta = REPORTS.find((r) => r.id === id)!;
     const doc: ReportDoc = { id, title: meta.title, from, to, summary: [], tables: [], notes: [] };
 
@@ -603,9 +604,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
                   SUM(s.total_cents - s.tip_cents)::int AS spent, MAX(s.sale_date) AS last,
                   COALESCE(SUM((SELECT SUM(amount_cents) FROM sale_refunds r WHERE r.sale_id = s.id)), 0)::int AS refunded
              FROM sales s JOIN clients c ON c.id = s.client_id
-            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND s.client_id IS NOT NULL
+            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND s.client_id IS NOT NULL AND ${visibleSql("c", 4)}
             GROUP BY s.client_id, c.name_enc`,
-          [m.businessId, from, to],
+          [m.businessId, from, to, m.userId],
         )
       ).rows
         .map((r) => ({ name: crypto.decrypt(r.name_enc), sales: r.sales, visits: r.visits, spent: r.spent - r.refunded, last: r.last }))

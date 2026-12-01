@@ -574,3 +574,6 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 
 /* Keep confirmations clear of the phone's bottom menu bar when scrolled into view. */
 .sign-confirm { scroll-margin-bottom: 6rem; scroll-margin-top: 1rem; }
+
+/* Another provider's visit on the calendar: time only. */
+.cal-event.is-busy, .cal-chip.is-busy { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--border); border-left-width: 4px; cursor: default; }

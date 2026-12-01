@@ -33,9 +33,9 @@ export interface InviteInfo {
 
 export const ROLE_LABELS: Record<TeamRole, string> = {
   owner: "Owner",
-  admin: "Admin (everything, including the team)",
-  manager: "Manager (schedule, clients, sales, reports)",
-  staff: "Staff (their schedule, clients and notes; checkout)",
+  admin: "Admin (settings and the team; their own clients only)",
+  manager: "Manager (schedule, sales and reports; their own clients only)",
+  staff: "Staff (their own clients, schedule and notes; checkout)",
   bookkeeper: "Bookkeeper (money and reports only, no client details)",
 };
 export const ROLE_SHORT: Record<TeamRole, string> = { owner: "Owner", admin: "Admin", manager: "Manager", staff: "Staff", bookkeeper: "Bookkeeper" };

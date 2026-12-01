@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { DEFAULT_CONSENT_TEXT, EMPTY_HEALTH_HISTORY } from "@sas/core";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { shareClient, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -211,6 +211,10 @@ describe("intake forms", () => {
     expect((await t.req("GET", `/intake/forms/${formId}`, undefined, keeper)).statusCode).toBe(403);
     expect((await t.req("POST", `/clients/${t.clientId}/intake/requests`, { kinds: ["consent"], mode: "link" }, keeper)).statusCode).toBe(403);
     const staff = await t.member("staff");
+    // Another provider sees nothing of the client until the client agrees to share.
+    expect((await t.req("GET", `/intake/forms/${formId}`, undefined, staff)).statusCode).toBe(404);
+    expect((await t.req("GET", `/clients/${t.clientId}/intake`, undefined, staff)).statusCode).toBe(404);
+    await shareClient(app, t.cookie, t.businessId, t.clientId, [(await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff } })).json().user.id]);
     expect((await t.req("GET", `/intake/forms/${formId}`, undefined, staff)).statusCode).toBe(200);
     expect((await t.req("POST", `/clients/${t.clientId}/intake/requests`, { kinds: ["consent"], mode: "in_person" }, staff)).statusCode).toBe(201);
     expect((await t.req("PUT", "/intake/settings", { consentText: DEFAULT_CONSENT_TEXT, privacyNotice: false, linkDays: 7 }, staff)).statusCode).toBe(403);

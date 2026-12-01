@@ -2,7 +2,7 @@ import { Secret, TOTP } from "otpauth";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { shareClient, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -126,6 +126,9 @@ describe("appointments that repeat forever", () => {
     const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staffCookie } })).json().user.id;
     await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [ctx.businessId, staffId]);
     await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    // The other staff member cannot be booked with the client until the client agrees to share.
+    expect((await book(ctx, { staffUserId: staffId, date: plusDays(TUE, 700), startMinute: 615 })).json().error).toBe("client_not_shared");
+    await shareClient(app, ctx.cookie, ctx.businessId, ctx.clientId, [staffId]);
     const res = await book(ctx, { staffUserId: staffId, date: plusDays(TUE, 700), startMinute: 615 });
     expect(res.statusCode).toBe(409);
     expect(res.json().conflicts[0].with).toBe("client");

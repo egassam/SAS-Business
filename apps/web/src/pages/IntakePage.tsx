@@ -36,6 +36,7 @@ export function IntakePage() {
   const [hh, setHh] = useState<HealthHistory>(EMPTY_HEALTH_HISTORY);
   const [agreed, setAgreed] = useState(false);
   const [privacy, setPrivacy] = useState(false);
+  const [sharePractice, setSharePractice] = useState(false);
   const [sig, setSig] = useState<Signature>({ name: "", signer: "client", relationship: "" });
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [sendError, setSendError] = useState<string | null>(null);
@@ -91,7 +92,7 @@ export function IntakePage() {
       const r = await intake.submit({
         token,
         ...(info.kinds.includes("health_history") ? { healthHistory: hh } : {}),
-        ...(info.kinds.includes("consent") ? { consent: { agreed, privacyNoticeReceived: privacy } } : {}),
+        ...(info.kinds.includes("consent") ? { consent: { agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) } } : {}),
         signature: sig,
       });
       setDone({ inPerson: r.inPerson });
@@ -260,6 +261,16 @@ export function IntakePage() {
                     </span>
                   )}
                 </div>
+                {info.askSharing && (
+                  <label className="choice">
+                    <input type="checkbox" checked={sharePractice} onChange={(e) => setSharePractice(e.target.checked)} />
+                    <span>
+                      <strong>Optional:</strong> I'm OK with all the providers at {info.business} seeing my information (forms, notes and visits), so they can work
+                      together on my care.
+                      <span className="hint">Leave this unchecked to keep it with my own provider only. I can change my mind at any time.</span>
+                    </span>
+                  </label>
+                )}
                 {info.privacyNotice && (
                   <div id={fid("consent.privacyNoticeReceived")} tabIndex={-1}>
                     <label className="choice">

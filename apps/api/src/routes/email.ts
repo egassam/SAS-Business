@@ -6,6 +6,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
+import { HIDDEN_CLIENT, requireClient, visibleClientIds } from "../client-access.js";
 
 export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/businesses/:id/email/settings", async (req) => {
@@ -81,14 +82,15 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/email/log", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const { rows } = await db.query(
-      `SELECT l.kind, l.status, l.visit_date, l.error, l.created_at, l.sent_at, c.name_enc FROM email_log l LEFT JOIN clients c ON c.id = l.client_id
+      `SELECT l.kind, l.status, l.visit_date, l.error, l.created_at, l.sent_at, l.client_id, c.name_enc FROM email_log l LEFT JOIN clients c ON c.id = l.client_id
         WHERE l.business_id = $1 ORDER BY l.created_at DESC LIMIT 50`,
       [m.businessId],
     );
+    const visible = await visibleClientIds(db, m.businessId, m.userId);
     return {
       emails: rows.map((r) => ({
         kind: r.kind, status: r.status, visitDate: r.visit_date, error: r.error, createdAt: r.created_at, sentAt: r.sent_at,
-        clientName: r.name_enc ? crypto.decrypt(r.name_enc) : null,
+        clientName: r.name_enc ? (visible.has(r.client_id) ? crypto.decrypt(r.name_enc) : HIDDEN_CLIENT) : null,
       })),
     };
   });
@@ -97,6 +99,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
   app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/reminders", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    await requireClient(db, m, req.params.clientId);
     const r = await db.query("UPDATE clients SET email_reminders = $3 WHERE id = $2 AND business_id = $1", [m.businessId, z.uuid().parse(req.params.clientId), enabled]);
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "client.reminders_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: req.params.clientId, ip: req.ip });

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { shareClient, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -44,7 +44,7 @@ async function setup() {
       payments: [{ method: "cash", amountCents: amount }],
     });
   };
-  return { businessId, ownerId, req, clientId, otherClient, member, settings, bookPast, fees, payFee };
+  return { cookie, businessId, ownerId, req, clientId, otherClient, member, settings, bookPast, fees, payFee };
 }
 
 describe("no-show and late-cancel fees", () => {
@@ -127,6 +127,9 @@ describe("no-show and late-cancel fees", () => {
     const keeper = await t.member("bookkeeper");
     expect((await t.req("POST", `/fees/${fee!.id}/waive`, {}, keeper)).statusCode).toBe(403);
     const staff = await t.member("staff");
+    // Another provider's client's fee: not theirs to see or waive, until the client agrees to share.
+    expect((await t.req("POST", `/fees/${fee!.id}/waive`, {}, staff)).statusCode).toBe(404);
+    await shareClient(app, t.cookie, t.businessId, t.clientId, [(await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff } })).json().user.id]);
     expect((await t.req("POST", `/fees/${fee!.id}/waive`, {}, staff)).statusCode).toBe(200);
     expect((await t.req("POST", `/fees/${fee!.id}/waive`, {})).json().error).toBe("fee_not_owed");
     expect((await t.payFee(fee!)).json().error).toBe("fee_not_owed");

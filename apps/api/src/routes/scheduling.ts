@@ -26,6 +26,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
+import { canSeeClient, grantProvider, requireClient, visibleClientIds, visibleSql } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuid = z.uuid();
@@ -196,7 +197,11 @@ export async function registerScheduling(
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:read");
-    const { rows } = await db.query("SELECT id, name_enc, phone_enc, email_enc FROM clients WHERE business_id = $1 AND archived_at IS NULL", [m.businessId]);
+    // Only the clients this person may see: their own, and those who agreed to share with them.
+    const { rows } = await db.query(
+      `SELECT c.id, c.name_enc, c.phone_enc, c.email_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`,
+      [m.businessId, m.userId],
+    );
     await recordAudit(db, { action: "client.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { count: rows.length } });
     const clients = rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: dec(r.phone_enc) ?? "", email: dec(r.email_enc) ?? "" }));
     return { clients: clients.sort((a, b) => a.name.localeCompare(b.name)) };
@@ -207,6 +212,7 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     const clientId = uuid.safeParse(req.params.clientId);
     if (!clientId.success) throw new HttpError(404, "not_found");
+    await requireClient(db, m, clientId.data);
     const c = (await db.query("SELECT id, phone_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "client.contact_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
@@ -220,6 +226,8 @@ export async function registerScheduling(
       "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
       [m.businessId, crypto.encrypt(b.name), b.phone ? crypto.encrypt(b.phone) : null, b.email ? crypto.encrypt(b.email) : null],
     );
+    // The person who adds a client is their provider (the only one who sees them, until the client agrees to share).
+    await grantProvider(db, m.businessId, rows[0]!.id, m.userId, "created", m.userId);
     await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
   });
@@ -229,7 +237,8 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     const { clients } = z.object({ clients: z.array(clientBody).min(1).max(5000) }).parse(req.body);
     const key = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const existing = await db.query("SELECT name_enc FROM clients WHERE business_id = $1 AND archived_at IS NULL", [m.businessId]);
+    // Duplicates are looked for among this person's own clients only.
+    const existing = await db.query(`SELECT c.name_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [m.businessId, m.userId]);
     const seen = new Set(existing.rows.map((r) => key(crypto.decrypt(r.name_enc))));
     const created: Array<{ id: string; name: string }> = [];
     const skipped: string[] = [];
@@ -244,6 +253,7 @@ export async function registerScheduling(
           "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
           [m.businessId, crypto.encrypt(cl.name), cl.phone ? crypto.encrypt(cl.phone) : null, cl.email ? crypto.encrypt(cl.email) : null],
         );
+        await grantProvider(c, m.businessId, rows[0]!.id, m.userId, "import", m.userId);
         created.push({ id: rows[0]!.id, name: cl.name });
       }
     });
@@ -254,6 +264,7 @@ export async function registerScheduling(
   app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     const clientId = uuid.parse(req.params.clientId);
+    await requireClient(db, m, clientId);
     const b = clientBody.parse(req.body);
     const r = await db.query(
       "UPDATE clients SET name_enc = $3, phone_enc = $4, email_enc = $5 WHERE id = $2 AND business_id = $1 AND archived_at IS NULL",
@@ -322,7 +333,14 @@ export async function registerScheduling(
     if (!r.service_ok) throw new HttpError(400, "invalid_input", "Choose a service from this business.");
   }
 
-  async function loadAppointment(businessId: string, appointmentId: string): Promise<AppointmentRow> {
+  /** An appointment whose client the person may see (otherwise "not found": another provider's visit). */
+  async function loadAppointment(m: { businessId: string; userId: string }, appointmentId: string): Promise<AppointmentRow> {
+    const row = await loadAppointmentRow(m.businessId, appointmentId);
+    await requireClient(db, m, row.client_id);
+    return row;
+  }
+
+  async function loadAppointmentRow(businessId: string, appointmentId: string): Promise<AppointmentRow> {
     const id = uuid.safeParse(appointmentId);
     if (!id.success) throw new HttpError(404, "not_found");
     const { rows } = await db.query<AppointmentRow>(
@@ -350,23 +368,28 @@ export async function registerScheduling(
       [m.businessId, to, fromDay(fromN - 1)],
     );
     const canSeeNames = can(m.role, "phi:read");
+    // Other providers' visits show as "Busy": the time only, no client or service.
+    const visible = canSeeNames ? await visibleClientIds(db, m.businessId, m.userId) : new Set<string>();
     const visits = rows.flatMap((r) => {
       const schedule = toSchedule(r);
+      const mine = visible.has(r.client_id);
       return occurrenceDays(schedule, fromN, toN + 1).map((d) => ({
         appointmentId: r.id,
         date: fromDay(d),
         startMinute: r.start_minute,
         durationMinutes: r.duration_minutes,
         staffUserId: r.staff_user_id,
-        clientId: r.client_id,
-        clientName: canSeeNames ? crypto.decrypt(r.client_name_enc) : "Client",
-        serviceName: r.service_name,
+        /** Another provider's visit (or no client details for this role): time only. */
+        busy: !mine,
+        clientId: mine ? r.client_id : "",
+        clientName: mine ? crypto.decrypt(r.client_name_enc) : canSeeNames ? "Busy" : "Client",
+        serviceName: mine ? r.service_name : null,
         repeating: r.recurrence !== null,
-        recurrence: r.recurrence,
-        serviceId: r.service_id,
-        servicePriceCents: r.service_price_cents ?? 0,
-        serviceTaxable: r.service_taxable ?? false,
-        summary: describeSchedule(schedule),
+        recurrence: mine ? r.recurrence : null,
+        serviceId: mine ? r.service_id : null,
+        servicePriceCents: mine ? (r.service_price_cents ?? 0) : 0,
+        serviceTaxable: mine ? (r.service_taxable ?? false) : false,
+        summary: mine ? describeSchedule(schedule) : "",
       }));
     });
     const timeOff = (
@@ -404,7 +427,7 @@ export async function registerScheduling(
     );
     // Intake forms: upcoming visits for clients without a consent form, or whose health history
     // is missing or out of date by the visit (dates only; nothing is decrypted).
-    const clientIds = [...new Set(visits.map((v) => v.clientId))];
+    const clientIds = [...new Set(visits.filter((v) => !v.busy).map((v) => v.clientId))];
     const latestForms = new Map<string, string>();
     if (clientIds.length) {
       for (const r of (
@@ -425,6 +448,14 @@ export async function registerScheduling(
       v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
       v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
+      if (v.busy) {
+        // Nothing about another provider's client: not their forms, notes, payment or attendance.
+        v.formsNeeded = false;
+        v.noShow = false;
+        v.noShowFee = null;
+        v.note = null;
+        v.saleId = null;
+      }
     }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
     await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
@@ -442,6 +473,16 @@ export async function registerScheduling(
     };
     checkSchedule(schedule);
     await assertBelongs(m.businessId, b.staffUserId, b.clientId, b.serviceId);
+    if (source === "staff") {
+      await requireClient(db, m, b.clientId);
+      if (!(await canSeeClient(db, m.businessId, b.staffUserId, b.clientId))) {
+        throw new HttpError(
+          403,
+          "client_not_shared",
+          "This client has not agreed to share their information with that provider. Record the client's OK on the client page (Sharing) first, or book with their own provider.",
+        );
+      }
+    }
     const id = await inTransaction(db, async (c) => {
       const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule);
       if (conflicts.length) throw conflictError(conflicts);
@@ -495,7 +536,7 @@ export async function registerScheduling(
   /** Turns a one-time appointment into one that repeats (for example, forever). */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/repeat", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     if (row.recurrence) throw new HttpError(409, "already_repeating", "This appointment already repeats.");
     const { recurrence, allowOutsideHours } = z.object({ recurrence: recurrenceSchema, allowOutsideHours: z.boolean().optional() }).parse(req.body);
     const schedule: Schedule = { ...toSchedule(row), recurrence: recurrence as Recurrence };
@@ -516,7 +557,7 @@ export async function registerScheduling(
   /** Cancels one visit of a series (or a one-time appointment). The rest of the series keeps going. */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     const { date: day, late, chargeFee } = z.object({ date, late: z.boolean().optional(), chargeFee: z.boolean().optional() }).parse(req.body);
     const lateFee = late && chargeFee !== false ? (await db.query<{ c: number }>("SELECT late_cancel_fee_cents AS c FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.c : 0;
     const schedule = toSchedule(row);
@@ -543,7 +584,7 @@ export async function registerScheduling(
   /** Marks one visit as a no-show (it stays on the schedule, marked), or takes the mark off. Only for today or earlier. */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/no-show", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     const { date: day, noShow, chargeFee } = z.object({ date, noShow: z.boolean(), chargeFee: z.boolean().optional() }).parse(req.body);
     let fee = 0;
     if (!occurrenceDays(toSchedule(row), toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
@@ -573,7 +614,7 @@ export async function registerScheduling(
    */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/stop", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     if (!row.recurrence) throw new HttpError(400, "invalid_input", "This appointment does not repeat.");
     const { lastDate } = z.object({ lastDate: date }).parse(req.body);
     if (toDay(lastDate) < toDay(row.start_date)) {
@@ -590,7 +631,7 @@ export async function registerScheduling(
   /** Moves one visit to another date or time; the series keeps its rhythm. */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/move", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     const b = z.object({ date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional() }).parse(req.body);
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(b.date), toDay(b.date) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
@@ -625,7 +666,7 @@ export async function registerScheduling(
    */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/change-from", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     if (!row.recurrence) throw new HttpError(400, "invalid_input", "This appointment does not repeat. Move it instead.");
     const b = z
       .object({
@@ -695,7 +736,7 @@ export async function registerScheduling(
   /** Cancels a whole series or one-time appointment. */
   app.delete<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const row = await loadAppointment(m.businessId, req.params.appointmentId);
+    const row = await loadAppointment(m, req.params.appointmentId);
     await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
     await recordAudit(db, { action: "appointment.cancel_all", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
     return { ok: true };

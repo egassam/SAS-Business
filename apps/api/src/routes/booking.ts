@@ -21,6 +21,7 @@ import type { Db } from "../db.js";
 import { appointmentEmail, mailSettings, sendMail } from "../email.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
+import { grantProvider, visibleSql } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -209,7 +210,11 @@ export function registerBooking(
     // Find the client by email or phone, or add them.
     const email = body.email.trim().toLowerCase();
     const digits = body.phone.replace(/\D/g, "");
-    const existing = (await db.query("SELECT id, email_enc, phone_enc FROM clients WHERE business_id = $1 AND archived_at IS NULL", [b.id])).rows.find(
+    // Only among the chosen provider's own clients (and those shared with them): another provider's client record
+    // is not handed over without the client's OK, so a new record is made for this provider instead.
+    const existing = (
+      await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [b.id, chosen])
+    ).rows.find(
       (c) => (c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email) || (c.phone_enc && digits.length >= 7 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").endsWith(digits.slice(-10))),
     );
     let clientId: string;
@@ -222,6 +227,7 @@ export function registerBooking(
           b.id, crypto.encrypt(body.name), crypto.encrypt(body.phone), crypto.encrypt(email),
         ])
       ).rows[0]!.id;
+      await grantProvider(db, b.id, clientId, chosen, "booking", null);
       await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { source: "online" } });
     }
 

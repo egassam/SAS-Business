@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp, uniqueEmail } from "./helpers.js";
+import { shareClient, H, setupApp, signUp, uniqueEmail } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -130,6 +130,7 @@ describe("team: one-click specialties and invitations", () => {
     const m = await account(email);
     await t.pub("/api/team/invite/accept", { token: inv.token }, m.cookie);
     const clientId = (await t.req("POST", "/clients", { name: "Jamie Rivera" })).json().id;
+    await shareClient(app, t.owner.cookie, t.businessId, clientId, [m.id]);
     const appt = (await t.req("POST", "/appointments", { staffUserId: m.id, clientId, date: plusDays(utcToday(), 3), startMinute: 600, durationMinutes: 60, recurrence: null, allowOutsideHours: true })).json().id;
     const blocked = await t.req("DELETE", `/team/members/${m.id}`);
     expect(blocked.json().error).toBe("has_visits");

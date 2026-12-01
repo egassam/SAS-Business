@@ -5,6 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
+import { canSeeClient, requireClient } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -48,11 +49,18 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     return n;
   }
 
+  /** A note whose client the person may see (otherwise "not found"). */
+  async function loadVisibleNote(m: { businessId: string; userId: string }, noteId: string) {
+    const n = await loadNote(m.businessId, noteId);
+    await requireClient(db, m, n.client_id);
+    return n;
+  }
+
   /** Starts a note, for a visit or on its own. One note per visit. */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/notes", async (req, reply) => {
     const m = await writer(req, req.params.id);
     const b = z.object({ clientId: z.uuid(), appointmentId: z.uuid().nullable().optional(), visitDate: date.nullable().optional(), content: z.unknown().optional() }).parse(req.body);
-    if (!(await db.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2", [b.clientId, m.businessId])).rowCount) {
+    if (!(await canSeeClient(db, m.businessId, m.userId, b.clientId))) {
       throw new HttpError(400, "invalid_input", "Choose a client from this business.");
     }
     if (b.appointmentId) {
@@ -80,7 +88,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
 
   app.get<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:read");
-    const n = await loadNote(m.businessId, req.params.noteId);
+    const n = await loadVisibleNote(m, req.params.noteId);
     const addenda = (await db.query("SELECT author_user_id, text_enc, created_at FROM soap_addenda WHERE note_id = $1 ORDER BY created_at", [n.id])).rows;
     const who = await names([n.author_user_id, n.signed_by, ...addenda.map((a) => a.author_user_id)].filter(Boolean));
     const client = (await db.query("SELECT name_enc FROM clients WHERE id = $1", [n.client_id])).rows[0];
@@ -105,7 +113,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
   /** Saves a draft. Signed notes cannot be changed (the database refuses too). */
   app.put<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
     const m = await writer(req, req.params.id);
-    const n = await loadNote(m.businessId, req.params.noteId);
+    const n = await loadVisibleNote(m, req.params.noteId);
     if (n.signed_at) throw new HttpError(409, "note_signed", "This note is signed and cannot be changed. Add an addendum instead.");
     const content = parseContent((req.body as { content?: unknown })?.content);
     await db.query("UPDATE soap_notes SET content_enc = $2, updated_at = now() WHERE id = $1", [n.id, crypto.encrypt(JSON.stringify(content))]);
@@ -115,7 +123,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
 
   app.post<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/sign", async (req) => {
     const m = await writer(req, req.params.id);
-    const n = await loadNote(m.businessId, req.params.noteId);
+    const n = await loadVisibleNote(m, req.params.noteId);
     if (n.signed_at) throw new HttpError(409, "note_signed", "This note is already signed.");
     const problem = readyToSign(JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent);
     if (problem) throw new HttpError(400, "invalid_input", problem);
@@ -126,7 +134,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
 
   app.post<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/addenda", async (req, reply) => {
     const m = await writer(req, req.params.id);
-    const n = await loadNote(m.businessId, req.params.noteId);
+    const n = await loadVisibleNote(m, req.params.noteId);
     if (!n.signed_at) throw new HttpError(409, "note_not_signed", "Edit the draft instead; addenda are for signed notes.");
     const { text } = z.object({ text: z.string().trim().min(1, "Write the addendum.").max(5000) }).parse(req.body);
     await db.query("INSERT INTO soap_addenda (note_id, author_user_id, text_enc) VALUES ($1,$2,$3)", [n.id, m.userId, crypto.encrypt(text)]);
@@ -137,7 +145,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
   /** Deletes an unsigned draft (signed notes are kept forever). */
   app.delete<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId", async (req) => {
     const m = await writer(req, req.params.id);
-    const n = await loadNote(m.businessId, req.params.noteId);
+    const n = await loadVisibleNote(m, req.params.noteId);
     if (n.signed_at) throw new HttpError(409, "note_signed", "Signed notes cannot be deleted.");
     await db.query("DELETE FROM soap_notes WHERE id = $1", [n.id]);
     await recordAudit(db, { action: "note.delete_draft", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
@@ -149,6 +157,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     const clientId = z.uuid().safeParse(req.params.clientId);
     if (!clientId.success) throw new HttpError(404, "not_found");
+    await requireClient(db, m, clientId.data);
     const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (

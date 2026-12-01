@@ -295,9 +295,20 @@ export function Schedule() {
                           width: `${100 / lanes}%`,
                         }}
                       >
-                        <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
-                          {eventLabel(v)}
-                        </button>
+                        {v.busy ? (
+                          // Another provider's visit: the time and who, nothing about the client.
+                          <div className={`cal-event is-busy${v.durationMinutes < 50 ? " is-short" : ""}`}>
+                            <span className="visit-time">
+                              {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
+                            </span>{" "}
+                            <span className="visit-client">Busy</span>
+                            {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)}</span>}
+                          </div>
+                        ) : (
+                          <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
+                            {eventLabel(v)}
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -347,7 +358,7 @@ export function Schedule() {
                         )}
                         <span className="cal-chips" aria-hidden="true">
                           {list.slice(0, 3).map((v) => (
-                            <span key={v.appointmentId} className={`cal-chip tone-${colorFor(v)}`}>
+                            <span key={v.appointmentId} className={v.busy ? "cal-chip is-busy" : `cal-chip tone-${colorFor(v)}`}>
                               <b>{formatMinute(v.startMinute).replace(":00", "").replace(" AM", "a").replace(" PM", "p")}</b> {v.clientName}
                             </span>
                           ))}

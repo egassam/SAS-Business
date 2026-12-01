@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { shareClient, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -127,6 +127,11 @@ describe("privacy and permissions", () => {
     const keeper = await add("bookkeeper");
     expect((await t.req("GET", `/notes/${id}`, undefined, keeper)).statusCode).toBe(403);
     const staff = await add("staff");
+    // Not the client's provider: no notes until the client agrees to share.
+    expect((await t.req("GET", `/notes/${id}`, undefined, staff)).statusCode).toBe(404);
+    expect((await t.req("POST", "/notes", { clientId: t.clientId, content: note }, staff)).statusCode).toBe(400);
+    await shareClient(app, t.cookie, t.businessId, t.clientId, [(await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff } })).json().user.id]);
+    expect((await t.req("GET", `/notes/${id}`, undefined, staff)).statusCode).toBe(200);
     expect((await t.req("POST", "/notes", { clientId: t.clientId, content: note }, staff)).statusCode).toBe(201);
     const other = await setup();
     expect((await other.req("GET", `/notes/${id}`)).statusCode).toBe(404);
