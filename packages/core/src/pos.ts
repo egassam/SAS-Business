@@ -20,7 +20,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 };
 
 export interface SaleLine {
-  kind: "service" | "product" | "custom" | "package" | "gift";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee";
   name: string;
   unitCents: number;
   quantity: number;

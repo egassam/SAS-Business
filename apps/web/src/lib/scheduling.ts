@@ -20,6 +20,8 @@ export interface Visit {
   note?: { id: string; signed: boolean } | null;
   noShow?: boolean;
   formsNeeded?: boolean;
+  /** The no-show's fee, when one was charged. */
+  noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" } | null;
   servicePriceCents?: number;
   serviceTaxable?: boolean;
 }

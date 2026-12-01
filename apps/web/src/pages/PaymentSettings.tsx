@@ -15,6 +15,9 @@ export function PaymentSettings() {
   const [tax, setTax] = useState("0");
   const [venmo, setVenmo] = useState("");
   const [cashtag, setCashtag] = useState("");
+  const [noShowFee, setNoShowFee] = useState("0");
+  const [lateFee, setLateFee] = useState("0");
+  const [lateHours, setLateHours] = useState("24");
   const [products, setProducts] = useState<Product[]>([]);
   const [pName, setPName] = useState("");
   const [pPrice, setPPrice] = useState("");
@@ -48,6 +51,9 @@ export function PaymentSettings() {
       setTax((s.taxRateBps / 100).toString());
       setVenmo(s.venmoUsername);
       setCashtag(s.cashtag);
+      setNoShowFee((s.noShowFeeCents / 100).toFixed(2));
+      setLateFee((s.lateCancelFeeCents / 100).toFixed(2));
+      setLateHours(String(s.lateCancelHours));
       setLoaded(true);
     });
     loadProducts();
@@ -61,8 +67,16 @@ export function PaymentSettings() {
     setMessage(null);
     const taxRateBps = parsePercentBps(tax || "0");
     if (taxRateBps === null) return setMessage({ kind: "error", text: "Enter the tax rate as a percent, like 8.25." });
+    const noShowFeeCents = parseDollars(noShowFee || "0");
+    const lateCancelFeeCents = parseDollars(lateFee || "0");
+    if (noShowFeeCents === null || lateCancelFeeCents === null) return setMessage({ kind: "error", text: "Enter the fees in dollars, like 40 or 25.00 (0 for none)." });
+    const lateCancelHours = Number(lateHours);
+    if (!Number.isInteger(lateCancelHours) || lateCancelHours < 1 || lateCancelHours > 168) return setMessage({ kind: "error", text: "Enter the late-cancel notice in hours, from 1 to 168." });
     try {
-      await api(`/api/businesses/${business!.id}/pos/settings`, { method: "PUT", body: { taxRateBps, venmoUsername: venmo, cashtag } });
+      await api(`/api/businesses/${business!.id}/pos/settings`, {
+        method: "PUT",
+        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours },
+      });
       setMessage({ kind: "success", text: "Payment settings saved." });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
@@ -156,6 +170,20 @@ export function PaymentSettings() {
           <Field label="Cash App $cashtag (optional)" hint="For example $HealingHands." value={cashtag} onChange={(e) => setCashtag(e.target.value)} autoComplete="off" />
           <Field label="Sales tax rate in percent" hint="0 if you do not charge sales tax. It applies only to items marked taxable." inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} />
           <p className="hint">Checkout also takes cash, checks, cards on another device, and other payments.</p>
+        </fieldset>
+        <fieldset disabled={!canManage} className="stack">
+          <legend className="legend">No-show and late-cancel fees</legend>
+          <p className="hint" style={{ margin: 0 }}>0 means no fee. When you mark a no-show or a late cancellation, you choose whether to charge it.</p>
+          <Field label="No-show fee ($)" inputMode="decimal" value={noShowFee} onChange={(e) => setNoShowFee(e.target.value)} style={{ maxWidth: "10rem" }} />
+          <Field label="Late-cancel fee ($)" inputMode="decimal" value={lateFee} onChange={(e) => setLateFee(e.target.value)} style={{ maxWidth: "10rem" }} />
+          <Field
+            label="Cancellations count as late within (hours)"
+            hint="For example 24: cancelling less than a day before the visit is late."
+            inputMode="numeric"
+            value={lateHours}
+            onChange={(e) => setLateHours(e.target.value)}
+            style={{ maxWidth: "10rem" }}
+          />
         </fieldset>
         {canManage && (
           <button className="btn" type="submit">

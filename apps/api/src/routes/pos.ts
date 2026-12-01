@@ -53,8 +53,17 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   // ---- Settings -----------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/pos/settings", async (req) => {
     const m = await member(req, req.params.id, "report");
-    const b = (await db.query("SELECT tax_rate_bps, venmo_username, cashtag FROM businesses WHERE id = $1", [m.businessId])).rows[0];
-    return { taxRateBps: b.tax_rate_bps, venmoUsername: b.venmo_username ?? "", cashtag: b.cashtag ?? "" };
+    const b = (
+      await db.query("SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours FROM businesses WHERE id = $1", [m.businessId])
+    ).rows[0];
+    return {
+      taxRateBps: b.tax_rate_bps,
+      venmoUsername: b.venmo_username ?? "",
+      cashtag: b.cashtag ?? "",
+      noShowFeeCents: b.no_show_fee_cents,
+      lateCancelFeeCents: b.late_cancel_fee_cents,
+      lateCancelHours: b.late_cancel_hours,
+    };
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/pos/settings", async (req) => {
@@ -72,11 +81,17 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           .trim()
           .transform((v) => v.replace(/^\$/, ""))
           .refine((v) => v === "" || isCashtag(v), "A $cashtag starts with a letter and has up to 20 letters or numbers."),
+        noShowFeeCents: z.number().int().min(0).max(100000, "Keep fees under $1,000.").optional(),
+        lateCancelFeeCents: z.number().int().min(0).max(100000, "Keep fees under $1,000.").optional(),
+        lateCancelHours: z.number().int().min(1).max(168).optional(),
       })
       .parse(req.body);
-    await db.query("UPDATE businesses SET tax_rate_bps = $2, venmo_username = $3, cashtag = $4 WHERE id = $1", [
-      m.businessId, b.taxRateBps, b.venmoUsername || null, b.cashtag || null,
-    ]);
+    await db.query(
+      `UPDATE businesses SET tax_rate_bps = $2, venmo_username = $3, cashtag = $4,
+         no_show_fee_cents = COALESCE($5, no_show_fee_cents), late_cancel_fee_cents = COALESCE($6, late_cancel_fee_cents), late_cancel_hours = COALESCE($7, late_cancel_hours)
+       WHERE id = $1`,
+      [m.businessId, b.taxRateBps, b.venmoUsername || null, b.cashtag || null, b.noShowFeeCents ?? null, b.lateCancelFeeCents ?? null, b.lateCancelHours ?? null],
+    );
     await recordAudit(db, { action: "pos.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     return b;
   });
@@ -141,6 +156,34 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     return { ok: true };
   });
 
+  // ---- No-show and late-cancel fees ---------------------------------------------------------
+  /** A client's fees still owed (dates and amounts only), for checkout and the client page. */
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/fees", async (req) => {
+    const m = await member(req, req.params.id, "report");
+    const clientId = z.uuid().safeParse(req.params.clientId);
+    if (!clientId.success) throw new HttpError(404, "not_found");
+    const rows = (
+      await db.query<{ id: string; kind: string; visit_date: string; fee_cents: number }>(
+        "SELECT id, kind, visit_date, fee_cents FROM visit_outcomes WHERE business_id = $1 AND client_id = $2 AND fee_status = 'owed' ORDER BY visit_date",
+        [m.businessId, clientId.data],
+      )
+    ).rows;
+    return { fees: rows.map((r) => ({ id: r.id, kind: r.kind, date: r.visit_date, cents: r.fee_cents })) };
+  });
+
+  /** Lets a fee go (for example a first-time miss or an emergency). Recorded, never deleted. */
+  app.post<{ Params: { id: string; outcomeId: string } }>("/api/businesses/:id/fees/:outcomeId/waive", async (req) => {
+    const m = await member(req, req.params.id, "sell");
+    const id = z.uuid().safeParse(req.params.outcomeId);
+    if (!id.success) throw new HttpError(404, "not_found");
+    const r = await db.query("UPDATE visit_outcomes SET fee_status = 'waived', fee_closed_by = $3, fee_closed_at = now() WHERE id = $1 AND business_id = $2 AND fee_status = 'owed' RETURNING id", [
+      id.data, m.businessId, m.userId,
+    ]);
+    if (!r.rowCount) throw new HttpError(409, "fee_not_owed", "That fee is not owed.");
+    await recordAudit(db, { action: "fee.waive", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "visit_outcome", resourceId: id.data, ip: req.ip });
+    return { ok: true };
+  });
+
   // ---- Sales ---------------------------------------------------------------------------
   const saleBody = z.object({
     clientId: z.uuid().nullable().optional(),
@@ -149,7 +192,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     lines: z
       .array(
         z.object({
-          kind: z.enum(["service", "product", "custom", "package", "gift"]),
+          kind: z.enum(["service", "product", "custom", "package", "gift", "fee"]),
           name: z.string().trim().min(1).max(120),
           unitCents: cents,
           quantity: z.number().int(),
@@ -158,6 +201,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           serviceId: z.uuid().nullable().optional(),
           productId: z.uuid().nullable().optional(),
           packageTypeId: z.uuid().nullable().optional(),
+          /** For kind "fee": the no-show or late cancellation it pays. */
+          visitOutcomeId: z.uuid().nullable().optional(),
           /** For kind "gift": who it is for, the message, the design and how to deliver it. */
           gift: z
             .object({
@@ -198,8 +243,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const m = await member(req, req.params.id, "sell");
     const b = saleBody.parse(req.body);
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
-    // Packages are prepaid services: never taxed when sold.
-    for (const l of b.lines) if (l.kind === "package" || l.kind === "gift") l.taxable = false;
+    // Packages and gift certificates are prepaid; no-show and late-cancel fees are not sales of anything taxable.
+    for (const l of b.lines) if (l.kind === "package" || l.kind === "gift" || l.kind === "fee") l.taxable = false;
     const input = { lines: b.lines as SaleLine[], orderDiscountCents: b.orderDiscountCents ?? 0, tipCents: b.tipCents ?? 0, taxRateBps };
     const problem = validateSale(input);
     if (problem) throw new HttpError(400, "invalid_input", problem);
@@ -256,6 +301,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       if (!code) throw new HttpError(400, "invalid_input", "Check the gift certificate code.");
       return code;
     });
+    // Fees pay a recorded no-show or late cancellation of this client, once, in full (a discount is allowed).
+    const feeLines = b.lines.filter((l) => l.kind === "fee");
+    for (const l of feeLines) {
+      if (!l.visitOutcomeId) throw new HttpError(400, "invalid_input", "Choose which missed visit the fee is for.");
+      if (!clientId) throw new HttpError(400, "invalid_input", "Choose the client for a fee.");
+      if (l.quantity !== 1) throw new HttpError(400, "invalid_input", "Add each fee once.");
+    }
+    if (new Set(feeLines.map((l) => l.visitOutcomeId)).size !== feeLines.length) throw new HttpError(400, "invalid_input", "Add each fee once.");
     for (const l of b.lines) {
       if (l.serviceId && !(await db.query("SELECT 1 FROM services WHERE id = $1 AND business_id = $2", [l.serviceId, m.businessId])).rowCount) {
         throw new HttpError(400, "invalid_input", "Unknown service.");
@@ -290,10 +343,23 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         )
       ).rows[0]!.id;
       for (const [i, l] of b.lines.entries()) {
+        if (l.kind === "fee") {
+          // Lock the fee so two checkouts can never both pay it.
+          const o = (
+            await client.query<{ client_id: string; fee_cents: number; fee_status: string }>(
+              "SELECT client_id, fee_cents, fee_status FROM visit_outcomes WHERE id = $1 AND business_id = $2 FOR UPDATE",
+              [l.visitOutcomeId, m.businessId],
+            )
+          ).rows[0];
+          if (!o || o.client_id !== clientId) throw new HttpError(400, "invalid_input", "That fee is not this client's.");
+          if (o.fee_status !== "owed") throw new HttpError(409, "fee_not_owed", o.fee_status === "paid" ? "That fee was already paid." : "That fee is no longer owed.");
+          if (l.unitCents !== o.fee_cents) throw new HttpError(400, "invalid_input", "The fee's amount does not match what is owed. Use a discount to charge less.");
+          await client.query("UPDATE visit_outcomes SET fee_status = 'paid', fee_sale_id = $2, fee_closed_by = $3, fee_closed_at = now() WHERE id = $1", [l.visitOutcomeId, saleId, m.userId]);
+        }
         await client.query(
-          `INSERT INTO sale_lines (sale_id, position, kind, name, unit_cents, quantity, taxable, discount_cents, service_id, product_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [saleId, i, l.kind, l.name, l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null],
+          `INSERT INTO sale_lines (sale_id, position, kind, name, unit_cents, quantity, taxable, discount_cents, service_id, product_id, visit_outcome_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [saleId, i, l.kind, l.name, l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null],
         );
       }
       for (const p of b.payments) {

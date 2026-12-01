@@ -100,7 +100,7 @@ export function monthsIn(from: string, to: string): string[] {
 // ---- Sales -----------------------------------------------------------------------------
 
 export interface SaleLineFact {
-  kind: "service" | "product" | "custom" | "package" | "gift";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee";
   name: string;
   unitCents: number;
   quantity: number;
@@ -122,6 +122,8 @@ export interface SaleParts {
   /** Before discounts. */
   servicesCents: number;
   productsCents: number;
+  /** No-show and late-cancel fees. */
+  feesCents: number;
   otherCents: number;
   /** Line and whole-sale discounts on earned items. */
   discountCents: number;
@@ -140,7 +142,7 @@ export interface SaleParts {
 /** Splits one sale into income, prepaid (owed) amounts, tax and tip. */
 export function saleParts(s: SaleFact): SaleParts {
   const p: SaleParts = {
-    servicesCents: 0, productsCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
+    servicesCents: 0, productsCents: 0, feesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
     packagesCents: 0, giftsCents: 0, taxableCents: 0, nonTaxableCents: 0, taxCents: s.taxCents, tipCents: s.tipCents,
   };
   const nets = s.lines.map((l) => l.unitCents * l.quantity - l.discountCents);
@@ -157,6 +159,7 @@ export function saleParts(s: SaleFact): SaleParts {
     else {
       if (l.kind === "service") p.servicesCents += gross;
       else if (l.kind === "product") p.productsCents += gross;
+      else if (l.kind === "fee") p.feesCents += gross;
       else p.otherCents += gross;
       p.discountCents += l.discountCents;
       if (l.taxable) p.taxableCents += net;
@@ -164,7 +167,7 @@ export function saleParts(s: SaleFact): SaleParts {
     }
   });
   // (Discounts on packages and gift certificates are already netted out of what is owed for them.)
-  p.incomeCents = p.servicesCents + p.productsCents + p.otherCents - p.discountCents;
+  p.incomeCents = p.servicesCents + p.productsCents + p.feesCents + p.otherCents - p.discountCents;
   return p;
 }
 

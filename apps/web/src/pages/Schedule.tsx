@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { formatMinute, type Weekday } from "@sas/core";
+import { formatCents, formatMinute, zonedToUtc, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
@@ -10,9 +10,10 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
 import { scheduling, type ConflictInfo, type StaffMember, type Visit } from "../lib/scheduling";
+import { fees, pos, type PosSettings } from "../lib/pos";
 
 type View = "day" | "week" | "month";
-type Action = "cancel" | "move" | "stop" | "repeat" | "change" | null;
+type Action = "cancel" | "move" | "stop" | "repeat" | "change" | "noshow" | null;
 
 const HOUR_REM = 3; // height of one hour in the day and week grids (rem, so it grows with text size)
 const MIN_EVENT_MINUTES = 30; // short visits are drawn at least this tall, and laid out so they never overlap
@@ -431,6 +432,28 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
   const canWriteNotes = currentBusiness?.permissions.includes("notes:write") ?? false;
   const canSeeClient = currentBusiness?.permissions.includes("phi:read") ?? false;
   const [late, setLate] = useState(false);
+  const [chargeFee, setChargeFee] = useState(true);
+  const lateTouched = useRef(false);
+  const [feeSettings, setFeeSettings] = useState<PosSettings | null>(null);
+  useEffect(() => {
+    if (!canWrite) return;
+    pos
+      .settings(businessId)
+      .then((s) => {
+        setFeeSettings(s);
+        // A cancellation within the business's notice window counts as late, unless staff say otherwise.
+        const tz = currentBusiness?.timezone || "UTC";
+        const [y, mo, d] = visit.date.split("-").map(Number) as [number, number, number];
+        const startsAt = zonedToUtc(y, mo, d, Math.floor(visit.startMinute / 60), visit.startMinute % 60, 0, tz);
+        const hoursLeft = (startsAt - Date.now()) / 3_600_000;
+        if (!lateTouched.current) setLate(hoursLeft < s.lateCancelHours);
+      })
+      .catch(() => setFeeSettings(null));
+    // Only when the visit changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessId, visit.appointmentId, visit.date, canWrite]);
+  const noShowFee = feeSettings?.noShowFeeCents ?? 0;
+  const lateFee = feeSettings?.lateCancelFeeCents ?? 0;
   const [contact, setContact] = useState<{ phone: string; email: string } | null>(null);
   useEffect(() => {
     // Phone and email are read only when a visit is opened, and each read is audited.
@@ -444,11 +467,21 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
     };
   }, [businessId, visit.clientId, canSeeClient]);
 
-  async function setNoShow(noShow: boolean) {
+  async function setNoShow(noShow: boolean, charge = false) {
     setError(null);
     try {
-      await api(`${base}/no-show`, { body: { date: visit.date, noShow } });
-      onDone(noShow ? "Marked as a no-show." : "No-show mark taken off.");
+      const r = await api<{ feeCents: number }>(`${base}/no-show`, { body: { date: visit.date, noShow, chargeFee: charge } });
+      onDone(noShow ? (r.feeCents ? `Marked as a no-show. ${formatCents(r.feeCents)} fee owed.` : "Marked as a no-show.") : "No-show mark taken off.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
+    }
+  }
+
+  async function waiveFee(id: string) {
+    setError(null);
+    try {
+      await fees.waive(businessId, id);
+      onDone("Fee waived.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
     }
@@ -489,7 +522,26 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
       {visit.noShow && (
         <p style={{ margin: 0 }}>
           <strong>No-show</strong> on {shortDate(visit.date)}.
+          {visit.noShowFee?.feeStatus === "paid" && <> {formatCents(visit.noShowFee.feeCents)} fee paid.</>}
+          {visit.noShowFee?.feeStatus === "waived" && <> Fee waived.</>}
         </p>
+      )}
+      {visit.noShowFee?.feeStatus === "owed" && (
+        <div className="alert alert-caution stack">
+          <span>
+            <strong>No-show fee owed:</strong> {formatCents(visit.noShowFee.feeCents)}
+          </span>
+          <div className="row">
+            <Link className="btn btn-secondary" to={`/checkout?clientId=${visit.clientId}&fee=${visit.noShowFee.id}`}>
+              Charge the fee
+            </Link>
+            {canWrite && (
+              <button className="btn btn-secondary" onClick={() => waiveFee(visit.noShowFee!.id)}>
+                Waive the fee
+              </button>
+            )}
+          </div>
+        </div>
       )}
       {canSeeClient && (
         <section className="stack" aria-label="Client">
@@ -564,7 +616,11 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
             </button>
           ) : (
             visit.date <= today && (
-              <button className="btn btn-secondary" onClick={() => setNoShow(true)}>
+              <button
+                className="btn btn-secondary"
+                aria-pressed={noShowFee ? action === "noshow" : undefined}
+                onClick={() => (noShowFee ? setAction("noshow") : setNoShow(true))}
+              >
                 Mark as no-show
               </button>
             )
@@ -588,16 +644,59 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
       {error && <Alert kind="error">{error}</Alert>}
       {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
 
+      {action === "noshow" && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void setNoShow(true, chargeFee);
+          }}
+        >
+          <label className="choice">
+            <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
+            <span>Charge the {formatCents(noShowFee)} no-show fee</span>
+          </label>
+          <button className="btn" type="submit">
+            Mark as no-show
+          </button>
+        </form>
+      )}
+
       {action === "cancel" && (
-        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/cancel`, { body: { date: visit.date, late } }), late ? "Visit cancelled and recorded as a late cancellation." : "Visit cancelled.")}>
+        <form
+          className="stack"
+          onSubmit={(e) =>
+            run(
+              e,
+              () => api(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateFee > 0 ? chargeFee : false } }),
+              late ? (lateFee && chargeFee ? `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.` : "Visit cancelled and recorded as a late cancellation.") : "Visit cancelled.",
+            )
+          }
+        >
           <p>{visit.repeating ? "Only this visit is cancelled. The rest of the series keeps going." : "This appointment will be cancelled."}</p>
           <label className="choice">
-            <input type="checkbox" checked={late} onChange={(e) => setLate(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={late}
+              onChange={(e) => {
+                lateTouched.current = true;
+                setLate(e.target.checked);
+              }}
+            />
             <span>
               Late cancellation
-              <span className="hint">Kept on the client's page, so you can see who cancels late.</span>
+              <span className="hint">
+                Kept on the client's page, so you can see who cancels late.
+                {feeSettings && ` Checked for you when it is less than ${feeSettings.lateCancelHours} hours before the visit.`}
+              </span>
             </span>
           </label>
+          {late && lateFee > 0 && (
+            <label className="choice">
+              <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
+              <span>Charge the {formatCents(lateFee)} late-cancel fee</span>
+            </label>
+          )}
           <button className="btn" type="submit">
             Cancel visit on {shortDate(visit.date)}
           </button>

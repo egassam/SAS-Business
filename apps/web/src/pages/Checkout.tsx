@@ -20,7 +20,7 @@ import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
-import { packages as packagesApi, pos, type ClientPackage, type PackageType, type PosSettings, type Product } from "../lib/pos";
+import { feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
 interface Line extends SaleLine {
@@ -29,6 +29,7 @@ interface Line extends SaleLine {
   serviceId?: string | null;
   productId?: string | null;
   packageTypeId?: string | null;
+  visitOutcomeId?: string | null;
   gift?: GiftDetails;
   /** Set when one session of this client package pays for this line. */
   coveredBy?: string | null;
@@ -63,6 +64,11 @@ interface GiftDetails {
   deliverAt?: string;
 }
 
+/** A checkout line paying a no-show or late-cancel fee (never taxed; a discount can lower it). */
+function feeLine(f: OwedFee): Line {
+  return { key: ++seq, kind: "fee", name: `${feeName(f.kind)} (${shortDate(f.date)})`, unitCents: f.cents, priceText: (f.cents / 100).toFixed(2), quantity: 1, taxable: false, visitOutcomeId: f.id };
+}
+
 /** Checkout: what was bought, then how it was paid. Opened from a visit or on its own. */
 export function Checkout() {
   const { business } = useCurrentBusiness();
@@ -78,6 +84,8 @@ export function Checkout() {
   const [products, setProducts] = useState<Product[]>([]);
   const [packageTypes, setPackageTypes] = useState<PackageType[]>([]);
   const [clientPackages, setClientPackages] = useState<ClientPackage[]>([]);
+  const [owedFees, setOwedFees] = useState<OwedFee[]>([]);
+  const feeParam = params.get("fee");
   const [giftUses, setGiftUses] = useState<Array<{ code: string; amountCents: number }>>([]);
   const [giftCode, setGiftCode] = useState("");
   const [giftCheck, setGiftCheck] = useState<{ code: string; balanceCents: number; recipientName: string } | null>(null);
@@ -122,6 +130,8 @@ export function Checkout() {
               serviceId: svc?.id ?? null,
             },
           ]);
+        } else if (params.get("clientId") && cl.clients.some((c) => c.id === params.get("clientId"))) {
+          setClientId(params.get("clientId")!);
         } else if (handoff?.cart?.length) {
           if (handoff.clientId) setClientId(handoff.clientId);
           setLines(handoff.cart.map((c) => ({ ...c, key: ++seq, priceText: (c.unitCents / 100).toFixed(2) })));
@@ -131,6 +141,19 @@ export function Checkout() {
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
   }, [business, appointmentId, visitDate]);
+
+  // Fees the client still owes; one named in the address (from the schedule or client page) is added.
+  useEffect(() => {
+    if (!business || !clientId) return setOwedFees([]);
+    fees
+      .owed(business.id, clientId)
+      .then((r) => {
+        setOwedFees(r.fees);
+        const named = r.fees.find((f) => f.id === feeParam);
+        if (named) setLines((ls) => (ls.some((l) => l.visitOutcomeId === named.id) ? ls : [...ls, feeLine(named)]));
+      })
+      .catch(() => setOwedFees([]));
+  }, [business, clientId, feeParam]);
 
   useEffect(() => {
     if (!business || !clientId) return setClientPackages([]);
@@ -224,8 +247,9 @@ export function Checkout() {
           clientId: clientId || null,
           appointmentId: visit ? visit.appointmentId : null,
           visitDate: visit ? visit.date : null,
-          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId, gift }) => ({
+          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId, visitOutcomeId, gift }) => ({
             kind, name, unitCents, quantity, taxable, serviceId: serviceId ?? null, productId: productId ?? null, packageTypeId: packageTypeId ?? null,
+            ...(kind === "fee" ? { visitOutcomeId } : {}),
             ...(gift ? { gift: { ...gift, recipientEmail: gift.recipientEmail || undefined, message: gift.message || undefined } } : {}),
           })),
           orderDiscountCents: discountCents,
@@ -261,6 +285,26 @@ export function Checkout() {
           </div>
         )}
 
+        {owedFees.some((f) => !lines.some((l) => l.visitOutcomeId === f.id)) && (
+          <div className="alert alert-caution stack">
+            <strong>Unpaid fees</strong>
+            <ul className="visit-list">
+              {owedFees
+                .filter((f) => !lines.some((l) => l.visitOutcomeId === f.id))
+                .map((f) => (
+                  <li key={f.id} className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      {feeName(f.kind)}, {shortDate(f.date)}: {formatCents(f.cents)}
+                    </span>
+                    <button type="button" className="btn btn-secondary" onClick={() => setLines((ls) => [...ls, feeLine(f)])}>
+                      Add <span className="visually-hidden">{`${feeName(f.kind).toLowerCase()} from ${shortDate(f.date)}`}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+
         <fieldset className="card stack">
           <legend className="legend">Items</legend>
           {lines.length === 0 && <p className="muted">Add a service or product below.</p>}
@@ -290,9 +334,11 @@ export function Checkout() {
                     label={`Price for ${l.name}`}
                     inputMode="decimal"
                     value={l.priceText}
-                    readOnly={!!l.coveredBy}
+                    readOnly={!!l.coveredBy || l.kind === "fee"}
+                    hint={l.kind === "fee" ? "The amount owed. To charge less, use a discount below." : undefined}
                     onChange={(e) => updateLine(l.key, { priceText: e.target.value, unitCents: parseDollars(e.target.value) ?? l.unitCents })}
                   />
+                  {l.kind !== "fee" && (
                   <div className="field">
                     <label htmlFor={`qty-${l.key}`}>Quantity</label>
                     <select id={`qty-${l.key}`} value={l.quantity} onChange={(e) => updateLine(l.key, { quantity: Number(e.target.value) })}>
@@ -303,6 +349,7 @@ export function Checkout() {
                       ))}
                     </select>
                   </div>
+                  )}
                   <button type="button" className="btn btn-secondary" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>
                     Remove<span className="visually-hidden"> {l.name}</span>
                   </button>

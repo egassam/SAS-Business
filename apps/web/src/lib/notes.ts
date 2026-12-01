@@ -25,6 +25,7 @@ export interface ClientDetail {
   emailReminders: boolean;
   noShows: string[];
   lateCancels: string[];
+  fees: Array<{ id: string; kind: "no_show" | "late_cancel"; date: string; cents: number; status: "owed" | "paid" | "waived" }>;
   notes: Array<{ id: string; date: string; signed: boolean; preview: string }>;
 }
 

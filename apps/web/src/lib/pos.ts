@@ -4,7 +4,20 @@ export interface PosSettings {
   taxRateBps: number;
   venmoUsername: string;
   cashtag: string;
+  noShowFeeCents: number;
+  lateCancelFeeCents: number;
+  lateCancelHours: number;
 }
+
+/** A no-show or late-cancel fee a client still owes. */
+export interface OwedFee {
+  id: string;
+  kind: "no_show" | "late_cancel";
+  date: string;
+  cents: number;
+}
+
+export const feeName = (kind: OwedFee["kind"]) => (kind === "no_show" ? "No-show fee" : "Late-cancel fee");
 
 export interface Product {
   id: string;
@@ -122,4 +135,9 @@ export interface GiftCertificate {
 export const gifts = {
   list: (b: string) => api<{ outstandingCents: number; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
   get: (b: string, id: string) => api<GiftCertificate>(`/api/businesses/${b}/gift-certificates/${id}`),
+};
+
+export const fees = {
+  owed: (businessId: string, clientId: string) => api<{ fees: OwedFee[] }>(`/api/businesses/${businessId}/clients/${clientId}/fees`),
+  waive: (businessId: string, outcomeId: string) => api(`/api/businesses/${businessId}/fees/${outcomeId}/waive`, { body: {} }),
 };

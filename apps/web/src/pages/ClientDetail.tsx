@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
 import { Field } from "../components/Field";
-import { packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
+import { feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -75,6 +75,34 @@ export function ClientDetail() {
               <strong>Late cancellations: {client.lateCancels.length}</strong>
               {client.lateCancels.length > 0 && ` (${client.lateCancels.slice(0, 5).map(shortDate).join(", ")}${client.lateCancels.length > 5 ? ", …" : ""})`}
             </li>
+          </ul>
+        )}
+        {canSeeMoney && client.fees.length > 0 && (
+          <ul className="visit-list" aria-label="Fees">
+            {client.fees.map((f) => (
+              <li key={f.id} className="row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  {feeName(f.kind)}, {shortDate(f.date)}: {formatCents(f.cents)}{" "}
+                  <span className={f.status === "owed" ? "badge badge-warn" : "badge"}>{f.status === "owed" ? "Owed" : f.status === "paid" ? "Paid" : "Waived"}</span>
+                </span>
+                {f.status === "owed" && business.permissions.includes("sales:write") && (
+                  <span className="row">
+                    <Link className="btn btn-secondary" to={`/checkout?clientId=${client.id}&fee=${f.id}`}>
+                      Charge <span className="visually-hidden">{`${feeName(f.kind).toLowerCase()} from ${shortDate(f.date)}`}</span>
+                    </Link>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={async () => {
+                        await feesApi.waive(business.id, f.id).catch(() => {});
+                        setClient({ ...client, fees: client.fees.map((x) => (x.id === f.id ? { ...x, status: "waived" } : x)) });
+                      }}
+                    >
+                      Waive <span className="visually-hidden">{`${feeName(f.kind).toLowerCase()} from ${shortDate(f.date)}`}</span>
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))}
           </ul>
         )}
       </section>

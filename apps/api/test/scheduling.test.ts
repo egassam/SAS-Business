@@ -407,7 +407,7 @@ describe("no-shows, late cancellations and client contact from a visit", () => {
     const again = await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/clients/${t.clientId}`, headers: { cookie: t.cookie } });
     expect(again.json().lateCancels).toEqual([future]);
     const meta = (await db.query("SELECT metadata FROM audit_events WHERE resource_id = $1 AND action = 'appointment.cancel_visit' ORDER BY seq", [id])).rows.map((r) => r.metadata);
-    expect(meta).toEqual([{ date: future, late: true }, { date: plusDays(future, 7), late: false }]);
+    expect(meta).toEqual([{ date: future, late: true, feeCents: 0 }, { date: plusDays(future, 7), late: false, feeCents: 0 }]);
   });
 
   it("shows a client's phone and email only to people allowed to see client details, and audits it", async () => {

@@ -36,7 +36,9 @@ describe("settings and products", () => {
     const t = await setup();
     const res = await t.put("/pos/settings", { taxRateBps: 825, venmoUsername: "@Healing-Hands", cashtag: "$HealingHands" });
     expect(res.json()).toEqual({ taxRateBps: 825, venmoUsername: "Healing-Hands", cashtag: "HealingHands" });
-    expect((await t.get("/pos/settings")).json()).toEqual({ taxRateBps: 825, venmoUsername: "Healing-Hands", cashtag: "HealingHands" });
+    expect((await t.get("/pos/settings")).json()).toEqual({
+      taxRateBps: 825, venmoUsername: "Healing-Hands", cashtag: "HealingHands", noShowFeeCents: 0, lateCancelFeeCents: 0, lateCancelHours: 24,
+    });
     expect((await t.put("/pos/settings", { taxRateBps: 0, venmoUsername: "x", cashtag: "" })).statusCode).toBe(400);
   });
 

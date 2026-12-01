@@ -156,7 +156,10 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     ).rows;
     // No-shows and late cancellations, newest first (dates only).
     const outcomes = (
-      await db.query<{ visit_date: string; kind: "no_show" | "late_cancel" }>("SELECT visit_date, kind FROM visit_outcomes WHERE client_id = $1 ORDER BY visit_date DESC", [c.id])
+      await db.query<{ id: string; visit_date: string; kind: "no_show" | "late_cancel"; fee_cents: number; fee_status: string }>(
+        "SELECT id, visit_date, kind, fee_cents, fee_status FROM visit_outcomes WHERE client_id = $1 ORDER BY visit_date DESC",
+        [c.id],
+      )
     ).rows;
     await recordAudit(db, { action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
     const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
@@ -168,6 +171,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       emailReminders: c.email_reminders,
       noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),
       lateCancels: outcomes.filter((o) => o.kind === "late_cancel").map((o) => o.visit_date),
+      fees: outcomes.filter((o) => o.fee_status !== "none").map((o) => ({ id: o.id, kind: o.kind, date: o.visit_date, cents: o.fee_cents, status: o.fee_status })),
       notes: notes.map((n) => {
         const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
         return {
