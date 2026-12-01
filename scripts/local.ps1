@@ -9,10 +9,27 @@ $Branch = "foundation"
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-docker info *> $null
-if ($LASTEXITCODE -ne 0) {
-  Write-Host "Docker is not running. Open Docker Desktop, wait until it says it is running, then try again."
-  exit 1
+# Is Docker running? Windows PowerShell turns a program's error output into a stopping error
+# while $ErrorActionPreference is "Stop", so ask Docker with that relaxed (and its output hidden).
+function Test-Docker {
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = "SilentlyContinue"
+  try { docker info *> $null; return ($LASTEXITCODE -eq 0) } catch { return $false } finally { $ErrorActionPreference = $previous }
+}
+
+if (-not (Test-Docker)) {
+  # Open Docker Desktop if it is installed in the usual place, then wait up to 3 minutes for it.
+  $desktop = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
+  if (Test-Path $desktop) {
+    Write-Host "Docker Desktop is not running. Opening it now; this can take a minute or two..."
+    Start-Process $desktop
+    for ($i = 0; $i -lt 36 -and -not (Test-Docker); $i++) { Start-Sleep 5 }
+  }
+  if (-not (Test-Docker)) {
+    Write-Host "Docker is not running. Open Docker Desktop, wait until it says it is running, then try again."
+    exit 1
+  }
+  Write-Host "Docker is running."
 }
 
 if (-not (Test-Path .env)) {
