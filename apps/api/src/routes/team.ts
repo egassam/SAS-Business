@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { DEFAULT_STAFF_AGREEMENT, SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
+import { defaultStaffAgreement, SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
@@ -194,8 +194,11 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
   });
 
   // ---- Confidentiality agreement (front desk) -----------------------------------------------
+  /** The business's default wording (its own name in it). */
+  const defaultText = async (businessId: string) =>
+    defaultStaffAgreement((await db.query<{ n: string }>("SELECT COALESCE(display_name, name) AS n FROM businesses WHERE id = $1", [businessId])).rows[0]!.n);
   const agreementText = async (businessId: string) =>
-    (await db.query<{ t: string | null }>("SELECT staff_agreement_text AS t FROM businesses WHERE id = $1", [businessId])).rows[0]!.t ?? DEFAULT_STAFF_AGREEMENT;
+    (await db.query<{ t: string | null }>("SELECT staff_agreement_text AS t FROM businesses WHERE id = $1", [businessId])).rows[0]!.t ?? (await defaultText(businessId));
 
   /** The agreement and whether this person has signed it (any member can read it). */
   app.get<{ Params: { id: string } }>("/api/businesses/:id/agreement", async (req) => {
@@ -226,8 +229,9 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
   app.put<{ Params: { id: string } }>("/api/businesses/:id/agreement/text", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const { text } = z.object({ text: z.string().trim().min(40, "Write the agreement (at least a sentence or two).").max(10_000) }).parse(req.body);
-    await db.query("UPDATE businesses SET staff_agreement_text = $2 WHERE id = $1", [m.businessId, text === DEFAULT_STAFF_AGREEMENT ? null : text]);
-    await recordAudit(db, { action: "team.agreement_text_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { custom: text !== DEFAULT_STAFF_AGREEMENT } });
+    const isDefault = text === (await defaultText(m.businessId));
+    await db.query("UPDATE businesses SET staff_agreement_text = $2 WHERE id = $1", [m.businessId, isDefault ? null : text]);
+    await recordAudit(db, { action: "team.agreement_text_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { custom: !isDefault } });
     return { ok: true };
   });
 

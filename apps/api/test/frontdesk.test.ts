@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { DEFAULT_STAFF_AGREEMENT, EMPTY_HEALTH_HISTORY } from "@sas/core";
+import { EMPTY_HEALTH_HISTORY, defaultStaffAgreement } from "@sas/core";
+const DEFAULT_STAFF_AGREEMENT = defaultStaffAgreement("Shared Space");
 import type { Db } from "../src/db.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
@@ -44,6 +45,8 @@ describe("front desk", () => {
 
     // Before signing: like any other provider (Busy, no clients).
     const before = (await p.F("GET", "/agreement")).json();
+    expect(before.text).toContain("CONFIDENTIALITY AGREEMENT: Shared Space");
+    expect(before.text).toContain("my work with Shared Space ends");
     expect(before).toMatchObject({ required: true, signedAt: null, text: DEFAULT_STAFF_AGREEMENT, signed: null });
     expect((await p.F("GET", "/clients")).json().clients).toEqual([]);
     expect((await p.F("GET", `/appointments?from=${day}&to=${day}`)).json().visits[0]).toMatchObject({ busy: true, clientName: "Busy" });

@@ -146,4 +146,4 @@ answers or cautions), and payments/checkout. They never see SOAP notes, form ans
 routes answer "not found"). A client they add belongs to the provider being booked. Changing someone to front
 desk clears their signature (they sign again). The owner can change the wording (Team page); people who signed
 keep the wording they signed, and the Team page shows who signed and when. Signing is audited
-(`team.agreement_sign`, ids only). The default wording is a starting point; the practice should have it checked.
+(`team.agreement_sign`, ids only). The default wording (`defaultStaffAgreement` in `packages/core/src/roles.ts`) has the business's name in it and covers the usual parts of a HIPAA workforce confidentiality agreement (what is confidential, minimum necessary, no clinical details, no sharing or social media, account and device security, reporting, monitoring, consequences, duty after leaving); it was written for this app, not copied, and the practice should have it checked.
