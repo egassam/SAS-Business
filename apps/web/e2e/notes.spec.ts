@@ -33,7 +33,14 @@ test("writes, signs and adds to a SOAP note for a visit", async ({ page }, info)
   await expect(page.getByRole("status").filter({ hasText: "Draft saved." })).toBeVisible();
 
   await page.getByRole("button", { name: "Sign and lock" }).click();
-  await page.getByRole("button", { name: "Yes, sign it" }).click();
+  // The confirmation must be where the person can see and tap it (on a phone: not below the screen or under the menu bar).
+  const yes = page.getByRole("button", { name: "Yes, sign it" });
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  await expect(yes).toBeFocused();
+  const box = (await yes.boundingBox())!;
+  const topElement = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "", { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  expect(topElement).toContain("Yes, sign it");
+  await yes.click();
   await expect(page.getByText(/Note signed\. It can no longer be changed/)).toBeVisible();
   const view = page.getByRole("article", { name: "Note" });
   await expect(view).toContainText("Tight shoulders from desk work.");

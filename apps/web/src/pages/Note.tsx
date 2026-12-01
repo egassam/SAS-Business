@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { BODY_REGIONS, PRESSURES, TECHNIQUES, type SoapContent } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -28,6 +28,16 @@ export function Note() {
   const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [confirmSign, setConfirmSign] = useState(false);
+  const [signError, setSignError] = useState<string | null>(null);
+  const confirmBox = useRef<HTMLDivElement>(null);
+  const yesButton = useRef<HTMLButtonElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  // On a phone the confirmation would open below the screen (or under the menu bar): bring it to the middle.
+  useEffect(() => {
+    if (!confirmSign) return;
+    confirmBox.current?.scrollIntoView({ block: "center" });
+    yesButton.current?.focus({ preventScroll: true });
+  }, [confirmSign]);
   const [addendum, setAddendum] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -73,14 +83,21 @@ export function Note() {
 
   async function sign() {
     setBusy(true);
+    setSignError(null);
     try {
       if (dirty) await api(base, { method: "PUT", body: { content } });
       await api(`${base}/sign`, { body: {} });
       setConfirmSign(false);
       setMessage({ kind: "success", text: "Note signed. It can no longer be changed; add an addendum if something needs correcting." });
       load();
+      // Show the result where the page starts.
+      requestAnimationFrame(() => {
+        topRef.current?.scrollIntoView({ block: "start" });
+        topRef.current?.focus({ preventScroll: true });
+      });
     } catch (err) {
-      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not sign." });
+      // Said in the confirmation, where the person is looking.
+      setSignError(err instanceof ApiError ? err.message : "Could not sign. Try again.");
     } finally {
       setBusy(false);
     }
@@ -107,7 +124,7 @@ export function Note() {
   const areaLabels = BODY_REGIONS.filter((r) => content.areas.includes(r.id)).map((r) => r.label);
 
   return (
-    <div className="stack" style={{ maxWidth: "48rem" }}>
+    <div className="stack" style={{ maxWidth: "48rem" }} ref={topRef} tabIndex={-1}>
       <PageTitle sub={`${note.clientName} · ${when}`}>SOAP note</PageTitle>
       {business && <IntakeReminder businessId={business.id} clientId={note.clientId} />}
       <p className="no-print">
@@ -178,7 +195,7 @@ export function Note() {
             <button className="btn" type="submit" disabled={busy}>
               {dirty ? "Save draft" : "Saved"}
             </button>
-            <button className="btn btn-secondary" type="button" onClick={() => setConfirmSign(true)}>
+            <button className="btn btn-secondary" type="button" aria-expanded={confirmSign} onClick={() => setConfirmSign(true)}>
               Sign and lock
             </button>
             <button className="btn btn-secondary" type="button" onClick={deleteDraft}>
@@ -186,15 +203,23 @@ export function Note() {
             </button>
           </div>
           {confirmSign && (
-            <div className="alert alert-info stack" role="alert">
+            <div className="alert alert-info stack sign-confirm" role="alert" ref={confirmBox}>
               <p style={{ margin: 0 }}>
                 <strong>Sign this note?</strong> After signing it can never be edited or deleted. Corrections are added as dated addenda.
               </p>
+              {signError && <p className="error-text" style={{ margin: 0 }}>{signError}</p>}
               <div className="row">
-                <button className="btn" type="button" onClick={sign} disabled={busy}>
-                  Yes, sign it
+                <button className="btn" type="button" onClick={sign} disabled={busy} ref={yesButton}>
+                  {busy ? "Signing…" : "Yes, sign it"}
                 </button>
-                <button className="btn btn-secondary" type="button" onClick={() => setConfirmSign(false)}>
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => {
+                    setConfirmSign(false);
+                    setSignError(null);
+                  }}
+                >
                   Not yet
                 </button>
               </div>

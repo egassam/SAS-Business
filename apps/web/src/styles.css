@@ -571,3 +571,6 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .specialty-card[aria-pressed="true"] { border: 2px solid var(--primary); background: var(--info-bg); }
 .specialty-card:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .specialty-icon { font-size: 1.5rem; }
+
+/* Keep confirmations clear of the phone's bottom menu bar when scrolled into view. */
+.sign-confirm { scroll-margin-bottom: 6rem; scroll-margin-top: 1rem; }
