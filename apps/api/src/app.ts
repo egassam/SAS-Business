@@ -9,6 +9,7 @@ import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, brandPalette, getTemp
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
 import { registerAccounting } from "./routes/accounting.js";
+import { registerAccountingExtras } from "./routes/accounting-extras.js";
 import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
@@ -423,6 +424,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerEmail(app, { db, crypto });
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
+  await registerAccountingExtras(app, { db, crypto });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

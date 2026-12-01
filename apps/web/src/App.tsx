@@ -1,3 +1,4 @@
+import { Mileage } from "./pages/Mileage";
 import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
@@ -112,6 +113,7 @@ export function App() {
         <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/accounting/expenses" element={<Expenses />} />
+        <Route path="/accounting/mileage" element={<Mileage />} />
         <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
         <Route path="/intake-settings" element={<IntakeSettingsPage />} />

@@ -20,6 +20,7 @@ const LINKS: QuickLink[] = [
   { to: "/clients", label: "Clients", icon: "👥", allowed: (has) => has("phi:read") },
   { to: "/accounting", label: "Accounting", icon: "📊", allowed: (has) => has("finance:read") },
   { to: "/accounting/expenses", label: "Add expense", icon: "🧾", allowed: (has) => has("finance:write") },
+  { to: "/accounting/mileage", label: "Log a trip", icon: "🚗", allowed: (has) => has("finance:write") },
   { to: "/gift-certificates", label: "Gift certificates", icon: "🎁", allowed: canReport },
   { to: "/packages", label: "Packages", icon: "📦", allowed: canReport },
   { to: "/availability", label: "Hours and time off", icon: "🕘", allowed: always },

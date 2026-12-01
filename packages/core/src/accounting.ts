@@ -226,6 +226,7 @@ export const REPORTS = [
   { id: "tips", title: "Tips", icon: "🙏", description: "Tips collected for each person.", period: "this-month" },
   { id: "owed", title: "What you owe clients", icon: "🎁", description: "Unused packages and gift certificates.", period: "this-month" },
   { id: "top-clients", title: "Top clients", icon: "⭐", description: "Who spent the most, and how often they came.", period: "this-year" },
+  { id: "mileage", title: "Mileage log", icon: "🚗", description: "Business trips, miles and the standard mileage deduction.", period: "this-year" },
 ] as const;
 export type ReportId = (typeof REPORTS)[number]["id"];
 export const isReportId = (s: string): s is ReportId => REPORTS.some((r) => r.id === s);
@@ -248,3 +249,96 @@ export function reportToCsv(doc: ReportDoc): string {
   for (const n of doc.notes) lines.push("", esc(n));
   return lines.join("\r\n") + "\r\n";
 }
+
+// ---- Repeating expenses ------------------------------------------------------------------
+
+export type ExpenseFrequency = "weekly" | "monthly" | "yearly";
+export const EXPENSE_FREQUENCIES: readonly ExpenseFrequency[] = ["weekly", "monthly", "yearly"];
+
+/** A repeating expense: it falls on the start date's weekday, day of the month, or date of the year. */
+export interface ExpenseRepeat {
+  frequency: ExpenseFrequency;
+  startDate: string;
+  /** Last day it can fall on (stopped), or null for no end. */
+  endDate: string | null;
+}
+
+/**
+ * Dates a repeating expense falls on between `from` and `to` (inclusive), oldest first.
+ * Monthly on the 31st falls on the last day of shorter months; yearly on February 29
+ * falls on February 28 in other years.
+ */
+export function expenseRepeatDates(r: ExpenseRepeat, from: string, to: string): string[] {
+  const lo = r.startDate > from ? r.startDate : from;
+  const hi = r.endDate && r.endDate < to ? r.endDate : to;
+  if (lo > hi) return [];
+  const [sy, sm, sd] = r.startDate.split("-").map(Number) as [number, number, number];
+  const out: string[] = [];
+  if (r.frequency === "weekly") {
+    const step = 7 * 86_400_000;
+    const start = Date.UTC(sy, sm - 1, sd);
+    const first = Math.max(0, Math.ceil((Date.parse(`${lo}T00:00:00Z`) - start) / step));
+    for (let t = start + first * step; ; t += step) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (d > hi) break;
+      out.push(d);
+    }
+    return out;
+  }
+  const [ly, lm] = lo.split("-").map(Number) as [number, number];
+  let y = ly;
+  let m = r.frequency === "monthly" ? lm : sm;
+  if (r.frequency === "yearly" && ymd(y, m, 1) < ymd(ly, lm, 1)) y++;
+  for (;;) {
+    const d = ymd(y, m, Math.min(sd, daysInMonth(y, m)));
+    if (d > hi) break;
+    if (d >= lo) out.push(d);
+    if (r.frequency === "monthly") {
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+    } else y++;
+  }
+  return out;
+}
+
+/** "Every month on the 1st", "Every week on Monday", "Every year on March 15". */
+export function describeExpenseRepeat(r: Pick<ExpenseRepeat, "frequency" | "startDate">): string {
+  const [y, m, d] = r.startDate.split("-").map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (r.frequency === "weekly") return `Every week on ${new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(date)}`;
+  if (r.frequency === "yearly") return `Every year on ${new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(date)}`;
+  const suffix = d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2 && d !== 12 ? "nd" : d % 10 === 3 && d !== 13 ? "rd" : "th";
+  return d >= 29 ? `Every month on the ${d}${suffix} (or the last day of shorter months)` : `Every month on the ${d}${suffix}`;
+}
+
+// ---- Mileage --------------------------------------------------------------------------
+
+/**
+ * Miles are kept in tenths (12.3 miles = 123) and the rate in tenths of a cent per mile
+ * (70 cents = 700, 72.5 cents = 725), so nothing is lost to rounding until the end.
+ */
+export function mileageCents(milesTenths: number, rateTenthCents: number): number {
+  return Math.floor((milesTenths * rateTenthCents + 50) / 100);
+}
+
+/** "12.3" -> 123 tenths of a mile, or null. Up to one decimal, at most 9,999.9 miles. */
+export function parseMiles(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d{1,4}(\.\d)?$/.test(t)) return null;
+  const v = Math.round(Number(t) * 10);
+  return v > 0 ? v : null;
+}
+
+/** "70" or "72.5" cents per mile -> 700 or 725 tenths of a cent, or null. */
+export function parseRateCents(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d{1,3}(\.\d)?$/.test(t)) return null;
+  const v = Math.round(Number(t) * 10);
+  return v > 0 && v <= 5000 ? v : null;
+}
+
+export const formatMiles = (tenths: number) => `${(tenths / 10).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
+export const formatRate = (tenthCents: number) => `${(tenthCents / 10).toLocaleString("en-US", { maximumFractionDigits: 1 })}¢`;

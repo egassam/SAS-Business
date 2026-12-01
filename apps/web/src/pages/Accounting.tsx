@@ -54,6 +54,9 @@ export function Accounting() {
         <Link className="btn" to="/accounting/expenses">
           {canWrite ? "Add or see expenses" : "See expenses"}
         </Link>
+        <Link className="btn btn-secondary" to="/accounting/mileage">
+          Mileage log
+        </Link>
       </div>
 
       <section className="stack" aria-labelledby="reports-title">

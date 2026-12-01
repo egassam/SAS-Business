@@ -10,6 +10,8 @@ import {
   REPORTS,
   can,
   expenseCategoryLabel,
+  formatMiles,
+  formatRate,
   isReportId,
   monthsIn,
   refundParts,
@@ -27,6 +29,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { outstandingGiftsCents } from "./gifts.js";
+import { loadTrips, postDueRepeats } from "./accounting-extras.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -49,7 +52,12 @@ interface Expense {
   method: string;
   vendor: string;
   note: string;
+  /** Added by a repeating expense. */
+  repeating: boolean;
+  receipts: Array<{ id: string; mime: string }>;
 }
+
+const formatMilesText = (tenths: number) => formatMiles(tenths);
 
 export async function registerAccounting(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
   /** Reports need finance:read; changing expenses needs finance:write (owner, bookkeeper). */
@@ -83,8 +91,18 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
   });
 
   async function loadExpenses(businessId: string, from: string, to: string): Promise<Expense[]> {
+    // Repeating expenses (rent, subscriptions) are added up to today first.
+    await postDueRepeats(db, businessId, await businessToday(businessId));
+    const receipts = new Map<string, Array<{ id: string; mime: string }>>();
+    for (const r of (
+      await db.query<{ id: string; expense_id: string; mime: string }>(
+        `SELECT r.id, r.expense_id, r.mime FROM expense_receipts r JOIN expenses e ON e.id = r.expense_id
+          WHERE r.business_id = $1 AND r.deleted_at IS NULL AND e.expense_date BETWEEN $2 AND $3 ORDER BY r.created_at`,
+        [businessId, from, to],
+      )
+    ).rows) receipts.set(r.expense_id, [...(receipts.get(r.expense_id) ?? []), { id: r.id, mime: r.mime }]);
     const { rows } = await db.query(
-      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc FROM expenses
+      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc, repeat_id FROM expenses
         WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 ORDER BY expense_date DESC, created_at DESC`,
       [businessId, from, to],
     );
@@ -96,6 +114,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       method: r.method,
       vendor: r.vendor_enc ? crypto.decrypt(r.vendor_enc) : "",
       note: r.note_enc ? crypto.decrypt(r.note_enc) : "",
+      repeating: r.repeat_id !== null,
+      receipts: receipts.get(r.id) ?? [],
     }));
   }
 
@@ -251,6 +271,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     if (id === "profit-loss") {
       const f = await facts(m.businessId, from, to);
       const p = pl(f);
+      const trips = await loadTrips(db, crypto, m.businessId, from, to);
+      const mileage = { milesTenths: trips.reduce((s, t) => s + t.milesTenths, 0), deductionCents: trips.reduce((s, t) => s + t.deductionCents, 0) };
       const income: ReportTable["rows"] = [
         { cells: ["Services", p.services] },
         { cells: ["Products", p.products] },
@@ -275,6 +297,13 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         moneyTable("Income", "Income", income),
         moneyTable("Expenses", "Expense", expenses.length > 1 ? expenses : [{ cells: ["No expenses entered", 0] }, ...expenses]),
         moneyTable("Profit", "", [{ cells: [p.profit >= 0 ? "Net profit" : "Net loss", p.profit], style: "total" }]),
+        ...(mileage.deductionCents
+          ? [
+              moneyTable("For your taxes", "Item", [
+                { cells: [`Mileage deduction (${formatMilesText(mileage.milesTenths)} miles at the standard rate)`, mileage.deductionCents] },
+              ]),
+            ]
+          : []),
         moneyTable("Collected but not income", "Item", [
           { cells: ["Sales tax collected (owed to the government)", p.tax] },
           { cells: ["Tips (belong to the person who earned them)", p.tips] },
@@ -285,6 +314,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       doc.notes = [
         "Income is counted when it is earned: a visit paid with a package session or a gift certificate counts on the day of the visit.",
         "Selling a package or gift certificate is money owed to the client until it is used, so it is not income yet.",
+        ...(mileage.deductionCents ? ["The mileage deduction is not money spent, so it does not change the profit above. It lowers taxable profit; ask your tax preparer."] : []),
       ];
     }
 
@@ -402,6 +432,33 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       ];
       if (!list.length) doc.tables[0]!.rows = [{ cells: ["No sales", "", 0, 0, 0, 0] }];
       doc.notes = ["Packages and gift certificates are listed for reference; they are owed to clients, not income, until used."];
+    }
+
+    if (id === "mileage") {
+      const trips = await loadTrips(db, crypto, m.businessId, from, to);
+      const miles = trips.reduce((s, t) => s + t.milesTenths, 0);
+      const cents = trips.reduce((s, t) => s + t.deductionCents, 0);
+      doc.summary = [
+        { label: "Trips", cents: trips.length, count: true },
+        { label: "Mileage deduction", cents },
+      ];
+      doc.tables = [
+        {
+          caption: "Trips",
+          columns: [{ label: "Date", type: "text" }, { label: "Miles", type: "text" }, { label: "Where and why", type: "text" }, { label: "Rate", type: "text" }, { label: "Deduction", type: "money" }],
+          rows: trips.length
+            ? [
+                ...[...trips].reverse().map((t) => ({ cells: [t.date, formatMilesText(t.milesTenths), t.purpose, formatRate(t.rateTenthCents), t.deductionCents] as ReportTable["rows"][number]["cells"] })),
+                { cells: ["Total", formatMilesText(miles), "", "", cents], style: "total" as const },
+              ]
+            : [{ cells: ["No trips logged", "", "", "", 0] }],
+        },
+      ];
+      doc.notes = [
+        "Keep this log with your tax records: the IRS asks for the date, miles and business purpose of each trip.",
+        "Check the IRS standard mileage rate for each year. If you use it for a car, do not also deduct that car's gas, repairs or insurance as expenses.",
+        "Driving from home to your regular place of work is commuting, not a business trip.",
+      ];
     }
 
     if (id === "expenses") {

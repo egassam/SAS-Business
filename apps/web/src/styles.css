@@ -553,3 +553,13 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 @media (max-width: 30rem) { .answers { grid-template-columns: 1fr; } .answers dd { margin-bottom: 0.4rem; } }
 .condition-list { margin: 0; padding-left: 1.25rem; }
 .condition-list .is-caution { font-weight: 600; }
+
+/* Receipts on expenses */
+.receipts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.receipt { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+.receipt-thumb { display: block; width: 4.5rem; height: 4.5rem; border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; background: var(--surface-2); }
+.receipt-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.receipt-thumb:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.file-button { position: relative; cursor: pointer; }
+.file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.file-button:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }

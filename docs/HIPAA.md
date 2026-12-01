@@ -93,3 +93,9 @@ forms for that visit (owner can turn this off). The link's address is the hosted
 the Wi-Fi address learned from signed-in staff's successful requests: never from a public page's headers,
 so nobody outside the business can make emails point somewhere else. Only one automatic link per client
 is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
+
+## Accounting extras
+
+Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived from `DATA_KEY`), recognized
+by their content, shown only to roles with finance access, and every view is audited. Mileage trip purposes
+("home visit") can point to a client, so they are encrypted like expense vendors and notes.
