@@ -19,6 +19,7 @@ import {
   type Schedule,
   utcToZoned,
   healthHistoryDue,
+  SPECIALTY_IDS,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
@@ -290,6 +291,8 @@ export async function registerScheduling(
     name: z.string().trim().min(1, "Enter a service name.").max(120),
     durationMinutes: z.number().int().min(5).max(720),
     priceCents: z.number().int().min(0).max(10_000_000).default(0),
+    /** Who does it: a specialty, or null/left out for anyone on the team. */
+    specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
   });
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
@@ -298,8 +301,14 @@ export async function registerScheduling(
       "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
       [m.businessId],
     );
+    // What the people on the team do, so the Services screen can suggest their usual services.
+    const team = await db.query<{ specialty: string }>(
+      "SELECT DISTINCT specialty FROM memberships WHERE business_id = $1 AND specialty IS NOT NULL ORDER BY specialty",
+      [m.businessId],
+    );
     return {
       services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty })),
+      teamSpecialties: team.rows.map((r) => r.specialty),
     };
   });
 
@@ -307,8 +316,8 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = serviceBody.parse(req.body);
     const { rows } = await db.query<{ id: string }>(
-      "INSERT INTO services (business_id, name, duration_minutes, price_cents) VALUES ($1,$2,$3,$4) RETURNING id",
-      [m.businessId, b.name, b.durationMinutes, b.priceCents],
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null],
     );
     await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });

@@ -13,3 +13,4 @@ export * from "./booking.js";
 export * from "./accounting.js";
 export * from "./intake.js";
 export * from "./specialties.js";
+export * from "./service-catalog.js";

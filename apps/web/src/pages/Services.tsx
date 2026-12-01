@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatCents, parseDollars } from "@sas/core";
-import { SPECIALTIES, getSpecialty } from "@sas/core";
+import { SERVICE_GROUPS, SPECIALTIES, getSpecialty, suggestedServiceGroups, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -8,41 +8,90 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { scheduling, type Service } from "../lib/scheduling";
 
+const CUSTOM = "custom";
+
 export function Services() {
   const { business } = useCurrentBusiness();
   const [services, setServices] = useState<Service[] | null>(null);
+  const [teamSpecialties, setTeamSpecialties] = useState<string[]>([]);
+  const [pick, setPick] = useState(CUSTOM);
   const [name, setName] = useState("");
   const [minutes, setMinutes] = useState("60");
   const [price, setPrice] = useState("");
+  const [who, setWho] = useState("");
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(() => {
     if (!business) return;
-    scheduling.services(business.id).then((r) => setServices(r.services)).catch(() => setServices([]));
+    scheduling
+      .services(business.id)
+      .then((r) => {
+        setServices(r.services);
+        setTeamSpecialties(r.teamSpecialties ?? []);
+      })
+      .catch(() => setServices([]));
   }, [business]);
   useEffect(load, [load]);
 
+  const groups = useMemo(() => (business ? suggestedServiceGroups(business.templateId, teamSpecialties) : { yours: [], more: [] }), [business, teamSpecialties]);
+  const have = useMemo(() => new Set((services ?? []).map((s) => s.name.trim().toLowerCase())), [services]);
+
   if (!business) return <p role="status">Loading…</p>;
   const canManage = business.permissions.includes("business:manage");
+
+  function choose(value: string) {
+    setPick(value);
+    setMessage(null);
+    if (value === CUSTOM) {
+      setName("");
+      setWho("");
+      return;
+    }
+    const [groupId, index] = value.split(":");
+    const group = SERVICE_GROUPS.find((g) => g.id === groupId);
+    const svc = group?.services[Number(index)];
+    if (!group || !svc) return;
+    setName(svc.name);
+    setMinutes(String(svc.duration));
+    setWho(group.specialty ?? "");
+  }
 
   async function add(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
     const durationMinutes = Number(minutes);
-    const priceCents = Math.round(Number(price || "0") * 100);
-    if (!name.trim() || !Number.isInteger(durationMinutes) || durationMinutes < 5 || Number.isNaN(priceCents)) {
-      return setMessage({ kind: "error", text: "Enter a name, a length in minutes (5 or more) and a price." });
+    const priceCents = price.trim() ? parseDollars(price) : 0;
+    if (!name.trim() || !Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 720 || priceCents === null) {
+      return setMessage({ kind: "error", text: "Enter a name, a length from 5 to 720 minutes and a price (or leave the price empty)." });
+    }
+    if (have.has(name.trim().toLowerCase())) {
+      return setMessage({ kind: "error", text: `You already have a service called ${name.trim()}. Change the name to add another.` });
     }
     try {
-      await api(`/api/businesses/${business!.id}/services`, { body: { name, durationMinutes, priceCents } });
-      setMessage({ kind: "success", text: `${name} was added.` });
+      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null } });
+      setMessage({ kind: "success", text: `${name.trim()} was added.` });
+      setPick(CUSTOM);
       setName("");
       setPrice("");
+      setWho("");
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
     }
   }
+
+  const options = (g: ServiceGroup, more: boolean) => (
+    <optgroup key={g.id} label={more ? `More ideas: ${g.title}` : g.title}>
+      {g.services.map((svc, i) => {
+        const added = have.has(svc.name.toLowerCase());
+        return (
+          <option key={svc.name} value={`${g.id}:${i}`} disabled={added}>
+            {svc.name} ({svc.duration} min){added ? " (already added)" : ""}
+          </option>
+        );
+      })}
+    </optgroup>
+  );
 
   return (
     <div className="stack">
@@ -66,9 +115,40 @@ export function Services() {
       {canManage && (
         <form className="card stack" onSubmit={add} noValidate aria-labelledby="add-service-title">
           <h2 id="add-service-title">Add a service</h2>
-          <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+          <div className="field">
+            <label htmlFor="service-pick">Choose a service</label>
+            <span id="service-pick-hint" className="hint">
+              Pick a usual one for your kind of business, or make your own. You can change the name and length before adding it.
+            </span>
+            <select id="service-pick" aria-describedby="service-pick-hint" value={pick} onChange={(e) => choose(e.target.value)}>
+              <option value={CUSTOM}>Make my own service</option>
+              {groups.yours.map((g) => options(g, false))}
+              {groups.more.map((g) => options(g, true))}
+            </select>
+          </div>
+          <Field
+            label="Service name"
+            hint={pick === CUSTOM ? "Any name you like, such as \"Signature massage\"." : undefined}
+            value={name}
+            maxLength={120}
+            onChange={(e) => setName(e.target.value)}
+          />
           <Field label="Length in minutes" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))} />
           <Field label="Price in dollars (optional)" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+          <div className="field">
+            <label htmlFor="service-who">Who does it</label>
+            <span id="service-who-hint" className="hint">
+              Online booking offers it only with people of this kind.
+            </span>
+            <select id="service-who" aria-describedby="service-who-hint" value={who} onChange={(e) => setWho(e.target.value)}>
+              <option value="">Anyone on the team</option>
+              {SPECIALTIES.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title}
+                </option>
+              ))}
+            </select>
+          </div>
           <button className="btn" type="submit">
             Add service
           </button>

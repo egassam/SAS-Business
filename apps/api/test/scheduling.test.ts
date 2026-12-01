@@ -67,6 +67,20 @@ describe("massage practice setup", () => {
     const res = await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/services`, headers: { cookie: ctx.cookie } });
     expect(res.json().services.map((s: { durationMinutes: number }) => s.durationMinutes)).toEqual([30, 60, 90]);
   });
+
+  it("adds a suggested or custom service with who does it, and lists what the team does", async () => {
+    const ctx = await setup("massage");
+    const url = `/api/businesses/${ctx.businessId}/services`;
+    const add = (payload: object) => app.inject({ method: "POST", url, headers: { ...H, cookie: ctx.cookie }, payload });
+    expect((await add({ name: "Hot stone massage", durationMinutes: 90, priceCents: 13000, specialty: "massage" })).statusCode).toBe(201);
+    expect((await add({ name: "My signature ritual", durationMinutes: 75 })).statusCode).toBe(201);
+    expect((await add({ name: "Bad", durationMinutes: 60, specialty: "astronaut" })).statusCode).toBe(400);
+    const res = (await app.inject({ method: "GET", url, headers: { cookie: ctx.cookie } })).json();
+    const byName = Object.fromEntries(res.services.map((s: { name: string }) => [s.name, s]));
+    expect(byName["Hot stone massage"]).toMatchObject({ durationMinutes: 90, priceCents: 13000, specialty: "massage" });
+    expect(byName["My signature ritual"]).toMatchObject({ durationMinutes: 75, specialty: null });
+    expect(res.teamSpecialties).toEqual(["massage"]);
+  });
 });
 
 describe("clients", () => {
