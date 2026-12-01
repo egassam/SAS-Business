@@ -23,12 +23,14 @@ import {
   HttpError,
   LOCKOUT_MINUTES,
   MAX_FAILED_LOGINS,
+  MAX_PIN_FAILURES,
   SESSION_COOKIE,
   checkTotp,
   clearSessionCookie,
   createSession,
   hashPassword,
   newTotp,
+  pinProblem,
   requireAuth,
   requireMembership,
   resolveSession,
@@ -87,13 +89,18 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await app.register(rateLimit, { max: config.RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" });
 
   app.decorateRequest("auth", null);
+  app.decorateRequest("lockedSession", null);
 
   app.addHook("onRequest", async (req) => {
     // Cross-site request forgery guard: browsers cannot add this header cross-origin without CORS, which we never enable.
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-sas-request"] !== "1") {
       throw new HttpError(403, "missing_request_header");
     }
-    req.auth = await resolveSession(db, config, req.cookies[SESSION_COOKIE]);
+    const session = await resolveSession(db, config, req.cookies[SESSION_COOKIE]);
+    req.auth = session.auth;
+    // A locked session counts as not signed in (signed-in pages answer "session_locked");
+    // public pages, such as a client's form on the front-desk device, keep working.
+    req.lockedSession = session.locked;
   });
 
   app.addHook("onSend", async (_req, reply) => {
@@ -183,14 +190,80 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   app.post("/api/auth/logout", async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
     if (token) await db.query("UPDATE sessions SET revoked_at = now() WHERE token_hash = $1", [sha256(token)]);
-    if (req.auth) await recordAudit(db, { action: "user.logout", outcome: "success", actorUserId: req.auth.userId, ip: ip(req) });
+    const who = req.auth?.userId ?? req.lockedSession?.userId;
+    if (who) await recordAudit(db, { action: "user.logout", outcome: "success", actorUserId: who, ip: ip(req) });
     clearSessionCookie(reply);
     return { ok: true };
   });
 
-  app.get("/api/auth/me", async (req) => {
+  // ---- PIN lock -------------------------------------------------------------
+  /** Sets or changes the person's PIN (their password confirms it is them). */
+  app.put("/api/auth/pin", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req) => {
     const auth = requireAuth(req);
-    const u = (await db.query("SELECT email_enc, name_enc, mfa_enabled FROM users WHERE id = $1", [auth.userId])).rows[0];
+    const body = z.object({ pin: z.string().max(20), password: z.string().max(128) }).parse(req.body);
+    const u = (await db.query<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = $1", [auth.userId])).rows[0]!;
+    if (!(await verifyPassword(u.password_hash, body.password))) {
+      await recordAudit(db, { action: "user.pin_set", outcome: "denied", actorUserId: auth.userId, ip: ip(req), metadata: { reason: "bad_password" } });
+      throw new HttpError(401, "invalid_password", "That password is not right.");
+    }
+    const problem = pinProblem(body.pin);
+    if (problem) throw new HttpError(400, "invalid_pin", problem);
+    await db.query("UPDATE users SET pin_hash = $2 WHERE id = $1", [auth.userId, await hashPassword(body.pin)]);
+    await recordAudit(db, { action: "user.pin_set", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return { ok: true };
+  });
+
+  app.delete("/api/auth/pin", async (req) => {
+    const auth = requireAuth(req);
+    await db.query("UPDATE users SET pin_hash = NULL WHERE id = $1", [auth.userId]);
+    await recordAudit(db, { action: "user.pin_remove", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return { ok: true };
+  });
+
+  /** Locks this session now (for example before walking away). */
+  app.post("/api/auth/lock", async (req) => {
+    if (req.lockedSession) return { ok: true, locked: true };
+    const auth = requireAuth(req);
+    const has = (await db.query<{ has: boolean }>("SELECT pin_hash IS NOT NULL AS has FROM users WHERE id = $1", [auth.userId])).rows[0]!.has;
+    if (!has) throw new HttpError(400, "no_pin", "Set a PIN first (Account and security).");
+    await db.query("UPDATE sessions SET locked_at = now() WHERE id = $1", [auth.sessionId]);
+    await recordAudit(db, { action: "session.lock", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return { ok: true, locked: true };
+  });
+
+  /** Unlocks this session with the PIN. Too many wrong PINs end the session: then sign in again with the password. */
+  app.post("/api/auth/unlock", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const locked = req.lockedSession;
+    if (!locked) {
+      if (req.auth) return { ok: true };
+      throw new HttpError(401, "not_signed_in");
+    }
+    const { pin } = z.object({ pin: z.string().max(20) }).parse(req.body);
+    const u = (await db.query<{ pin_hash: string | null }>("SELECT pin_hash FROM users WHERE id = $1", [locked.userId])).rows[0];
+    if (u?.pin_hash && (await verifyPassword(u.pin_hash, pin))) {
+      await db.query("UPDATE sessions SET locked_at = NULL, pin_failures = 0, last_seen_at = now() WHERE id = $1", [locked.sessionId]);
+      await recordAudit(db, { action: "session.unlock", outcome: "success", actorUserId: locked.userId, ip: ip(req) });
+      return { ok: true };
+    }
+    const failures = (await db.query<{ n: number }>("UPDATE sessions SET pin_failures = pin_failures + 1 WHERE id = $1 RETURNING pin_failures AS n", [locked.sessionId])).rows[0]!.n;
+    await recordAudit(db, { action: "session.unlock", outcome: "denied", actorUserId: locked.userId, ip: ip(req), metadata: { failures } });
+    if (failures >= MAX_PIN_FAILURES) {
+      await db.query("UPDATE sessions SET revoked_at = now() WHERE id = $1", [locked.sessionId]);
+      clearSessionCookie(reply);
+      throw new HttpError(401, "signed_out", "Too many wrong PINs. Sign in again with your password.");
+    }
+    const left = MAX_PIN_FAILURES - failures;
+    throw new HttpError(401, "invalid_pin", `That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left before you need your password.`);
+  });
+
+  app.get("/api/auth/me", async (req) => {
+    if (req.lockedSession) {
+      // Locked: only what the lock screen needs (the person's first name).
+      const u = (await db.query("SELECT name_enc FROM users WHERE id = $1", [req.lockedSession.userId])).rows[0];
+      return { locked: true, firstName: crypto.decrypt(u.name_enc).split(" ")[0] ?? "" };
+    }
+    const auth = requireAuth(req);
+    const u = (await db.query("SELECT email_enc, name_enc, mfa_enabled, pin_hash IS NOT NULL AS has_pin FROM users WHERE id = $1", [auth.userId])).rows[0];
     const businesses = (
       await db.query(
         `SELECT b.id, b.name, b.template_id, b.healthcare, b.modules, m.role
@@ -200,7 +273,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
       )
     ).rows.map((b) => ({ id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules, role: b.role }));
     return {
-      user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled },
+      user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled, hasPin: u.has_pin },
       businesses,
       sessionIdleMinutes: config.SESSION_IDLE_MINUTES,
     };

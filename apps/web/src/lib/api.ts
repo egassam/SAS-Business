@@ -12,6 +12,13 @@ export class ApiError extends Error {
 }
 
 const activityListeners = new Set<() => void>();
+const lockedListeners = new Set<() => void>();
+
+/** Called when the server says this session is locked (waiting for the PIN). */
+export function onSessionLocked(listener: () => void): () => void {
+  lockedListeners.add(listener);
+  return () => lockedListeners.delete(listener);
+}
 
 /** Every API call resets the server's idle timer; listeners mirror that on screen. */
 export function onApiActivity(listener: () => void): () => void {
@@ -33,6 +40,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   });
   const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : {};
   if (!res.ok) {
+    if (res.status === 401 && data.error === "session_locked") lockedListeners.forEach((l) => l());
     throw new ApiError(res.status, data.error ?? "error", data.message ?? "Something went wrong. Please try again.", data.issues, data);
   }
   return data as T;
@@ -48,7 +56,7 @@ export interface BusinessSummary {
 }
 
 export interface Me {
-  user: { id: string; name: string; email: string; mfaEnabled: boolean };
+  user: { id: string; name: string; email: string; mfaEnabled: boolean; hasPin: boolean };
   businesses: BusinessSummary[];
   sessionIdleMinutes: number;
 }

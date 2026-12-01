@@ -15,7 +15,7 @@ const NAV = [
 ];
 
 export function Layout({ children, showNav = true }: { children: ReactNode; showNav?: boolean }) {
-  const { me, signOut } = useSession();
+  const { me, signOut, lock } = useSession();
   const { business } = useCurrentBusiness();
   const brand = me ? business?.branding : undefined;
   const main = useRef<HTMLElement>(null);
@@ -48,9 +48,16 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
           )}
         </NavLink>
         {me && (
-          <button className="btn btn-secondary" onClick={() => void signOut()}>
-            Sign out
-          </button>
+          <span className="row" style={{ gap: "0.5rem" }}>
+            {me.user.hasPin && (
+              <button className="btn btn-secondary" onClick={() => void lock()}>
+                Lock
+              </button>
+            )}
+            <button className="btn btn-secondary" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </span>
         )}
       </header>
       {me && showNav && (

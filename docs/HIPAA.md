@@ -12,7 +12,7 @@ the business also needs signed agreements, policies and training.
 | --- | --- |
 | Unique user identification | One account per person (`users`); no shared logins |
 | Emergency access procedure | Planned: owner break-glass access, audited |
-| Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning |
+| Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning; with a PIN set, the session locks instead (nothing readable until the PIN; 5 wrong PINs or 12 hours end it) |
 | Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
 | Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
@@ -108,3 +108,13 @@ forwarded link is useless to anyone else; it works once and expires after 14 day
 their own account (no shared logins), with the narrowest role that fits (staff by default; bookkeepers see no
 client details). A health-care specialty joining a business turns on the health-care rules for it (two-step
 sign-in required). Invites, joins, role changes and removals are audited with ids, role and specialty only.
+
+## PIN lock
+
+Automatic logoff (164.312(a)(2)(iii)) is kept: after the idle time the server stops answering for the session.
+If the person has set a PIN, the session is **locked** rather than ended: every signed-in request is refused
+(`session_locked`) and the screen shows only the lock screen (first name), until the PIN is entered on that
+same device. The PIN (4-8 digits, no repeats or straight runs) is stored as an Argon2id hash and can only be
+set with the password. 5 wrong PINs end the session (password and two-step code needed again); every session
+still ends for good after 12 hours. Public pages (a client's form on the front-desk device) keep working.
+Locks, unlocks (and failed tries) and PIN changes are audited.

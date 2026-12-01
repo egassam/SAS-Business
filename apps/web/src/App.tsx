@@ -1,3 +1,4 @@
+import { LockScreen } from "./pages/LockScreen";
 import { JoinPage } from "./pages/JoinPage";
 import { Team } from "./pages/Team";
 import { Mileage } from "./pages/Mileage";
@@ -41,7 +42,7 @@ import { SignIn } from "./pages/SignIn";
 import { TwoStep } from "./pages/TwoStep";
 
 export function App() {
-  const { me, loading } = useSession();
+  const { me, locked, loading } = useSession();
   const location = useLocation();
 
   // Joining a team by invitation: works signed in or out, no app menus.
@@ -75,6 +76,15 @@ export function App() {
     return (
       <Layout>
         <p role="status">Loading…</p>
+      </Layout>
+    );
+  }
+
+  // Locked (after inactivity, or "Lock"): only the lock screen, no menus or data.
+  if (locked) {
+    return (
+      <Layout showNav={false}>
+        <LockScreen firstName={locked.firstName} />
       </Layout>
     );
   }

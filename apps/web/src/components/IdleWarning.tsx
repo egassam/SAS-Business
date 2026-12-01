@@ -10,7 +10,8 @@ const WARN_BEFORE_MS = 2 * 60 * 1000;
  * (WCAG 2.2.1 Timing Adjustable).
  */
 export function IdleWarning() {
-  const { me, signOut } = useSession();
+  const { me, signOut, lock } = useSession();
+  const hasPin = me?.user.hasPin ?? false;
   const dialog = useRef<HTMLDialogElement>(null);
   const [lastActivity, setLastActivity] = useState(Date.now());
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -24,7 +25,8 @@ export function IdleWarning() {
       const left = idleMs - (Date.now() - lastActivity);
       if (left <= 0) {
         dialog.current?.close();
-        void signOut("You were signed out after a period of inactivity to protect your information.");
+        if (hasPin) void lock();
+        else void signOut("You were signed out after a period of inactivity to protect your information.");
       } else if (left <= WARN_BEFORE_MS) {
         setSecondsLeft(Math.ceil(left / 1000));
         if (!dialog.current?.open) dialog.current?.showModal();
@@ -33,7 +35,7 @@ export function IdleWarning() {
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [me, idleMs, lastActivity, signOut]);
+  }, [me, idleMs, lastActivity, signOut, lock, hasPin]);
 
   async function staySignedIn() {
     await api("/api/auth/me").catch(() => {});
@@ -47,7 +49,7 @@ export function IdleWarning() {
     <dialog ref={dialog} aria-labelledby="idle-title" aria-describedby="idle-desc">
       <h2 id="idle-title">Are you still there?</h2>
       <p id="idle-desc">
-        To protect your information, you will be signed out in{" "}
+        To protect your information, {hasPin ? "SAS Business will lock" : "you will be signed out"} in{" "}
         <strong>
           {minutes > 0 ? `${minutes} minute${minutes === 1 ? "" : "s"} ` : ""}
           {seconds} second{seconds === 1 ? "" : "s"}

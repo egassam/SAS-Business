@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { PinSettings } from "../components/PinSettings";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -66,6 +67,7 @@ export function Account() {
           Branding
         </Link>
       </section>
+      <PinSettings />
       <section className="card stack" aria-labelledby="security-title">
         <h2 id="security-title">Two-step sign-in</h2>
         <p>

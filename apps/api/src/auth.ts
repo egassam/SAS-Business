@@ -50,24 +50,51 @@ export interface AuthContext {
   mfaEnabled: boolean;
 }
 
+export const MAX_PIN_FAILURES = 5;
+
 /**
- * Resolves the session cookie. Sessions end after SESSION_IDLE_MINUTES without
- * activity (HIPAA automatic logoff, 164.312(a)(2)(iii)) or SESSION_MAX_HOURS total.
+ * Resolves the session cookie (HIPAA automatic logoff, 164.312(a)(2)(iii)).
+ * After SESSION_IDLE_MINUTES without activity a session ends, or, if the person
+ * has set a PIN, it locks: then it gives access to nothing but the lock screen
+ * until the PIN is entered. Every session ends for good after SESSION_MAX_HOURS.
  */
-export async function resolveSession(db: Db, config: Config, token: string | undefined): Promise<AuthContext | null> {
-  if (!token) return null;
-  const { rows } = await db.query<{ id: string; user_id: string; mfa_enabled: boolean }>(
-    `UPDATE sessions s SET last_seen_at = now()
-       FROM users u
-      WHERE s.token_hash = $1 AND u.id = s.user_id
-        AND s.revoked_at IS NULL
-        AND s.expires_at > now()
-        AND s.last_seen_at > now() - make_interval(mins => $2)
-      RETURNING s.id, s.user_id, u.mfa_enabled`,
-    [sha256(token), config.SESSION_IDLE_MINUTES],
-  );
-  const row = rows[0];
-  return row ? { userId: row.user_id, sessionId: row.id, mfaEnabled: row.mfa_enabled } : null;
+export async function resolveSession(
+  db: Db,
+  config: Config,
+  token: string | undefined,
+): Promise<{ auth: AuthContext | null; locked: { sessionId: string; userId: string } | null }> {
+  const none = { auth: null, locked: null };
+  if (!token) return none;
+  const row = (
+    await db.query<{ id: string; user_id: string; mfa_enabled: boolean; has_pin: boolean; fresh: boolean; locked: boolean }>(
+      `SELECT s.id, s.user_id, u.mfa_enabled, u.pin_hash IS NOT NULL AS has_pin,
+              s.last_seen_at > now() - make_interval(mins => $2) AS fresh, s.locked_at IS NOT NULL AS locked
+         FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`,
+      [sha256(token), config.SESSION_IDLE_MINUTES],
+    )
+  ).rows[0];
+  if (!row) return none;
+  if (!row.locked && row.fresh) {
+    await db.query("UPDATE sessions SET last_seen_at = now() WHERE id = $1", [row.id]);
+    return { auth: { userId: row.user_id, sessionId: row.id, mfaEnabled: row.mfa_enabled }, locked: null };
+  }
+  if (row.has_pin) {
+    if (!row.locked) await db.query("UPDATE sessions SET locked_at = now() WHERE id = $1 AND locked_at IS NULL", [row.id]);
+    return { auth: null, locked: { sessionId: row.id, userId: row.user_id } };
+  }
+  return none;
+}
+
+/** A PIN people can type quickly but nobody guesses: 4 to 8 digits, not all the same, not a straight run. */
+export function pinProblem(pin: string): string | null {
+  if (!/^\d{4,8}$/.test(pin)) return "Use 4 to 8 digits.";
+  if (/^(\d)\1+$/.test(pin)) return "Pick a PIN that is not one digit repeated.";
+  const digits = [...pin].map(Number);
+  const up = digits.every((d, i) => i === 0 || d === (digits[i - 1]! + 1) % 10);
+  const down = digits.every((d, i) => i === 0 || d === (digits[i - 1]! + 9) % 10);
+  if (up || down) return "Pick a PIN that is not a straight run like 1234.";
+  return null;
 }
 
 export class HttpError extends Error {
@@ -77,7 +104,10 @@ export class HttpError extends Error {
 }
 
 export function requireAuth(req: FastifyRequest): AuthContext {
-  if (!req.auth) throw new HttpError(401, "not_signed_in");
+  if (!req.auth) {
+    if (req.lockedSession) throw new HttpError(401, "session_locked", "Locked. Enter your PIN to continue.");
+    throw new HttpError(401, "not_signed_in");
+  }
   return req.auth;
 }
 
@@ -119,6 +149,8 @@ export async function requireMembership(
 declare module "fastify" {
   interface FastifyRequest {
     auth: AuthContext | null;
+    /** Set when the session is locked (waiting for the PIN); auth is null then. */
+    lockedSession: { sessionId: string; userId: string } | null;
   }
 }
 
