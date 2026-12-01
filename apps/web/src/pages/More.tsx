@@ -5,6 +5,7 @@ import { PoweredBy } from "../components/SasLogo";
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
   { to: "/accounting", label: "Accounting and reports", hint: "Profit, expenses, sales tax and more: every report is one tap." },
+  { to: "/invoices", label: "Invoices", hint: "Bill a client or organization, send by email or print, and track who still owes you." },
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
   { to: "/payments", label: "Payments, packages and products", hint: "Venmo, Cash App, sales tax, packages and products you sell." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },

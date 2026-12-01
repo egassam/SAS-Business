@@ -1,0 +1,248 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { INVOICE_TERMS, addDays, formatCents, formatQuantity, invoiceTotals, parseDollars, parseQuantity } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { TextArea } from "../components/TextArea";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { longDate, todayIn } from "../lib/dates";
+import { invoices } from "../lib/invoices";
+import { scheduling, type Client } from "../lib/scheduling";
+import { invoiceTitle } from "./Invoices";
+
+interface LineDraft {
+  key: number;
+  description: string;
+  quantity: string;
+  rate: string;
+  taxable: boolean;
+}
+
+let nextKey = 1;
+const blankLine = (): LineDraft => ({ key: nextKey++, description: "", quantity: "1", rate: "", taxable: false });
+
+/** Make or change an invoice. Saved as a draft; it is numbered when sent. */
+export function InvoiceEdit() {
+  const { business } = useCurrentBusiness();
+  const { invoiceId } = useParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const today = todayIn(business?.timezone);
+  const [clients, setClients] = useState<Client[] | null>(null);
+  const [clientId, setClientId] = useState(params.get("client") ?? "");
+  const [invoiceDate, setInvoiceDate] = useState(today);
+  const [termsDays, setTermsDays] = useState(15);
+  const [billTo, setBillTo] = useState("");
+  const [note, setNote] = useState("");
+  const [lines, setLines] = useState<LineDraft[]>([blankLine()]);
+  const [taxRateBps, setTaxRateBps] = useState(0);
+  const [number, setNumber] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const businessId = business?.id;
+
+  useEffect(() => {
+    if (!businessId) return;
+    Promise.all([scheduling.clients(businessId), invoices.settings(businessId), invoiceId ? invoices.get(businessId, invoiceId) : null])
+      .then(([c, s, inv]) => {
+        setClients(c.clients);
+        setTaxRateBps(s.taxRateBps);
+        if (inv) {
+          setClientId(inv.clientId);
+          setInvoiceDate(inv.invoiceDate);
+          setTermsDays(inv.termsDays);
+          setBillTo(inv.billTo);
+          setNote(inv.note);
+          setNumber(inv.number);
+          setLines(inv.lines.map((l) => ({ key: nextKey++, description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable })));
+        } else {
+          setTermsDays(s.termsDays);
+        }
+        setLoaded(true);
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the invoice."));
+  }, [businessId, invoiceId]);
+
+  if (!business) return <p role="status">Loading…</p>;
+  if (!business.permissions.includes("finance:write") || !business.permissions.includes("phi:read")) {
+    return (
+      <div className="stack">
+        <PageTitle>Invoice</PageTitle>
+        <Alert kind="info">Only the owner can make invoices.</Alert>
+      </div>
+    );
+  }
+
+  const parsed = lines.map((l) => ({ description: l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable }));
+  const totals = invoiceTotals(parsed, taxRateBps);
+  const setLine = (key: number, change: Partial<LineDraft>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
+
+  function problem(): string | null {
+    if (!clientId) return "Choose who the invoice is for.";
+    if (!invoiceDate) return "Enter the invoice date.";
+    for (const [i, l] of lines.entries()) {
+      const n = i + 1;
+      if (!l.description.trim()) return `Line ${n}: describe what you are charging for.`;
+      const q = parseQuantity(l.quantity);
+      if (!q) return `Line ${n}: enter a quantity, like 1 or 1.5.`;
+      if (parseDollars(l.rate) === null) return `Line ${n}: enter the price in dollars, like 75 or 75.00.`;
+    }
+    return null;
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const p = problem();
+    if (p) {
+      setError(p);
+      setTimeout(() => errorRef.current?.focus(), 0);
+      return;
+    }
+    setBusy(true);
+    const body = { clientId, invoiceDate, termsDays, billTo, note, lines: parsed };
+    try {
+      if (invoiceId) {
+        await invoices.update(business!.id, invoiceId, body);
+        navigate(`/invoices/${invoiceId}?saved=1`);
+      } else {
+        const r = await invoices.create(business!.id, body);
+        navigate(`/invoices/${r.id}?saved=1`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the invoice.");
+      setTimeout(() => errorRef.current?.focus(), 0);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack" style={{ maxWidth: "44rem" }}>
+      <p>
+        <Link to={invoiceId ? `/invoices/${invoiceId}` : "/invoices"}>
+          <span aria-hidden="true">‹ </span>
+          {invoiceId ? "Back to the invoice" : "Invoices"}
+        </Link>
+      </p>
+      <PageTitle sub={number ? "Change it, then send it again." : "Saved as a draft. It gets its number when you send it."}>
+        {invoiceId ? `Change ${invoiceTitle({ number })}` : "New invoice"}
+      </PageTitle>
+      {error && (
+        <div ref={errorRef} tabIndex={-1}>
+          <Alert kind="error">{error}</Alert>
+        </div>
+      )}
+      {!loaded && !error && <p role="status">Loading…</p>}
+      {loaded && (
+        <form className="stack" onSubmit={save} noValidate>
+          <section className="card stack" aria-labelledby="inv-who">
+            <h2 id="inv-who">Bill to</h2>
+            <div className="field">
+              <label htmlFor="inv-client">Client or organization</label>
+              <span id="inv-client-hint" className="hint">
+                Organizations are clients too. Not in your list? <Link to="/clients">Add them under Clients</Link> first.
+              </span>
+              <select id="inv-client" aria-describedby="inv-client-hint" value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                <option value="">Choose…</option>
+                {(clients ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <TextArea label="Address or attention line (optional)" hint="For example: Attn: Accounts Payable, 100 Lake Rd, Springfield." rows={3} value={billTo} onChange={(e) => setBillTo(e.target.value)} />
+          </section>
+
+          <section className="card stack" aria-labelledby="inv-when">
+            <h2 id="inv-when">Dates</h2>
+            <div className="row">
+              <Field label="Invoice date" type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+              <div className="field">
+                <label htmlFor="inv-terms">Payment terms</label>
+                <select id="inv-terms" value={termsDays} onChange={(e) => setTermsDays(Number(e.target.value))}>
+                  {INVOICE_TERMS.map((t) => (
+                    <option key={t.days} value={t.days}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {invoiceDate && <p className="hint">{termsDays === 0 ? "Due when they receive it." : `Due ${longDate(addDays(invoiceDate, termsDays))}.`}</p>}
+          </section>
+
+          <section className="card stack" aria-labelledby="inv-lines">
+            <h2 id="inv-lines">What you are charging for</h2>
+            <p className="hint">Dates and times are enough. Don't add names of people you saw or anything about their health.</p>
+            {lines.map((l, i) => {
+              const n = i + 1;
+              return (
+                <fieldset key={l.key} className="stack invoice-line">
+                  <legend className="legend">Line {n}</legend>
+                  <Field label={`Description, line ${n}`} hint={i === 0 ? "For example: Chair massage, Monday Dec 7, 9 AM to 1 PM." : undefined} value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} autoComplete="off" />
+                  <div className="row">
+                    <Field label={`Quantity, line ${n}`} hint="Hours, visits or items" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
+                    <Field label={`Price each in dollars, line ${n}`} inputMode="decimal" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
+                  </div>
+                  {taxRateBps > 0 && (
+                    <label className="choice">
+                      <input type="checkbox" checked={l.taxable} onChange={(e) => setLine(l.key, { taxable: e.target.checked })} />
+                      <span>Charge sales tax on line {n}</span>
+                    </label>
+                  )}
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      Line {n} amount: <strong>{formatCents(totals.lineCents[i] ?? 0)}</strong>
+                    </span>
+                    {lines.length > 1 && (
+                      <button type="button" className="btn btn-secondary" onClick={() => setLines(lines.filter((x) => x.key !== l.key))}>
+                        Remove line {n}
+                      </button>
+                    )}
+                  </div>
+                </fieldset>
+              );
+            })}
+            <div>
+              <button type="button" className="btn btn-secondary" onClick={() => setLines([...lines, blankLine()])} disabled={lines.length >= 100}>
+                Add a line
+              </button>
+            </div>
+            <dl className="totals" aria-live="polite">
+              {totals.taxCents > 0 && (
+                <>
+                  <dt>Subtotal</dt>
+                  <dd>{formatCents(totals.subtotalCents)}</dd>
+                  <dt>Sales tax ({(taxRateBps / 100).toFixed(2)}%)</dt>
+                  <dd>{formatCents(totals.taxCents)}</dd>
+                </>
+              )}
+              <dt className="total">Total</dt>
+              <dd className="total">{formatCents(totals.totalCents)}</dd>
+            </dl>
+          </section>
+
+          <section className="card stack" aria-labelledby="inv-note">
+            <h2 id="inv-note">Message (optional)</h2>
+            <TextArea label="Message on the invoice" hint="For example: Thank you! PO number 4471." rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          </section>
+
+          <div className="row">
+            <button className="btn" type="submit" disabled={busy}>
+              {busy ? "Saving…" : invoiceId ? "Save changes" : "Save draft"}
+            </button>
+            <Link className="btn btn-secondary" to={invoiceId ? `/invoices/${invoiceId}` : "/invoices"}>
+              Cancel
+            </Link>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}

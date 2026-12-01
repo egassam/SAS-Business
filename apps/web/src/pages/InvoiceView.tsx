@@ -1,0 +1,425 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, parseDollars, type InvoicePaymentMethod } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { longDate, shortDate } from "../lib/dates";
+import { invoices, type Invoice } from "../lib/invoices";
+import { StatusBadge, invoiceTitle } from "./Invoices";
+
+type Panel = null | "send" | "pay" | "void" | "delete";
+
+/** One invoice. Opening another invoice (for example a copy) starts the page afresh. */
+export function InvoiceView() {
+  const { invoiceId } = useParams();
+  return <InvoicePage key={invoiceId} />;
+}
+
+/** The printable invoice, sending it, payments, copy for next time, and void. */
+function InvoicePage() {
+  const { business } = useCurrentBusiness();
+  const { invoiceId } = useParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [inv, setInv] = useState<Invoice | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(
+    params.get("saved") ? { kind: "success", text: "Saved." } : params.get("copied") ? { kind: "success", text: "Copied as a new draft, dated today. Change what's different this time, then send it." } : null,
+  );
+  const [panel, setPanel] = useState<Panel>(null);
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [payAmount, setPayAmount] = useState("");
+  const [payDate, setPayDate] = useState("");
+  const [payMethod, setPayMethod] = useState<InvoicePaymentMethod>("check");
+  const [payRef, setPayRef] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const messageRef = useRef<HTMLDivElement>(null);
+  const businessId = business?.id;
+
+  const load = useCallback(() => {
+    if (!businessId || !invoiceId) return;
+    invoices
+      .get(businessId, invoiceId)
+      .then((v) => {
+        setInv(v);
+        setTo((t) => t || v.clientEmail);
+      })
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError && e.status !== 404 ? e.message : "This invoice was not found." }));
+  }, [businessId, invoiceId]);
+  useEffect(load, [load]);
+
+  if (!business) return <p role="status">Loading…</p>;
+  if (!inv) {
+    return (
+      <div className="stack">
+        <PageTitle>Invoice</PageTitle>
+        {message ? <Alert kind={message.kind}>{message.text}</Alert> : <p role="status">Loading…</p>}
+        <p>
+          <Link to="/invoices">All invoices</Link>
+        </p>
+      </div>
+    );
+  }
+  const canWrite = business.permissions.includes("finance:write");
+  const title = invoiceTitle(inv);
+  const activePayments = inv.payments.filter((p) => !p.removed);
+
+  function show(kind: "success" | "error" | "info", text: string) {
+    setMessage({ kind, text });
+    setTimeout(() => messageRef.current?.focus(), 0);
+  }
+  async function run(work: () => Promise<string | void>, fallback: string) {
+    setBusy(true);
+    try {
+      const text = await work();
+      setPanel(null);
+      if (text) show("success", text);
+      load();
+    } catch (err) {
+      show("error", err instanceof ApiError ? err.message : fallback);
+      load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const sendEmail = (e: FormEvent) => {
+    e.preventDefault();
+    if (!/^\S+@\S+\.\S+$/.test(to.trim())) return show("error", "Enter the email address to send it to, like billing@example.com.");
+    void run(async () => {
+      const r = await invoices.send(business.id, inv.id, { how: "email", to: to.trim() });
+      return `Invoice INV-${String(r.number).padStart(4, "0")} was emailed to ${to.trim()}.`;
+    }, "The invoice was not sent.");
+  };
+  const markSent = () =>
+    run(async () => {
+      const r = await invoices.send(business.id, inv.id, { how: "mark" });
+      return `Marked as sent: INV-${String(r.number).padStart(4, "0")}. Print it or save it as a PDF to mail or hand over.`;
+    }, "Could not mark it as sent.");
+
+  const openPay = () => {
+    setPayAmount((inv.balanceCents / 100).toFixed(2));
+    setPayDate(inv.today);
+    setPayRef("");
+    setPanel(panel === "pay" ? null : "pay");
+  };
+  const savePayment = (e: FormEvent) => {
+    e.preventDefault();
+    const cents = parseDollars(payAmount);
+    if (!cents) return show("error", "Enter the amount paid.");
+    if (!payDate) return show("error", "Enter the date it was paid.");
+    void run(async () => {
+      await invoices.pay(business.id, inv.id, { paidDate: payDate, amountCents: cents, method: payMethod, reference: payRef });
+      const left = inv.balanceCents - cents;
+      return left > 0 ? `Payment of ${formatCents(cents)} recorded. ${formatCents(left)} is still owed.` : `Payment of ${formatCents(cents)} recorded. ${title} is paid in full.`;
+    }, "The payment was not saved.");
+  };
+  const removePayment = (paymentId: string, cents: number) =>
+    run(async () => {
+      await invoices.removePayment(business.id, inv.id, paymentId);
+      setRemoving(null);
+      return `Removed the ${formatCents(cents)} payment. It stays in the history, marked removed.`;
+    }, "Could not remove the payment.");
+  const copy = () =>
+    run(async () => {
+      const r = await invoices.copy(business.id, inv.id);
+      navigate(`/invoices/${r.id}?copied=1`);
+    }, "Could not copy the invoice.");
+  const voidIt = () => run(async () => (await invoices.void(business.id, inv.id), `${title} is void. It no longer counts as income or as money owed.`), "Could not void the invoice.");
+  const deleteIt = () =>
+    run(async () => {
+      await invoices.remove(business.id, inv.id);
+      navigate("/invoices?show=draft");
+    }, "Could not delete the draft.");
+
+  const lastEmail = inv.emails[0];
+
+  return (
+    <div className="stack" style={{ maxWidth: "44rem" }}>
+      <div className="no-print stack">
+        <p>
+          <Link to="/invoices">
+            <span aria-hidden="true">‹ </span>Invoices
+          </Link>
+        </p>
+        <PageTitle sub={`${inv.clientName} · ${formatCents(inv.totalCents)}`}>{title}</PageTitle>
+        <p className="row">
+          <StatusBadge status={inv.status} daysOverdue={inv.daysOverdue} />
+          {inv.state === "sent" && <span>{inv.balanceCents > 0 ? `${formatCents(inv.balanceCents)} still owed` : "Paid in full"}</span>}
+          {lastEmail && <span className="hint">{lastEmail.status === "sent" ? `Emailed ${shortDate(lastEmail.at.slice(0, 10))}` : lastEmail.status === "failed" ? "The last email did not go out" : ""}</span>}
+        </p>
+        <div ref={messageRef} tabIndex={-1}>
+          {message && <Alert kind={message.kind}>{message.text}</Alert>}
+        </div>
+
+        {canWrite && inv.state !== "void" && (
+          <div className="row">
+            {inv.state === "draft" || inv.balanceCents > 0 ? (
+              <button className="btn" aria-expanded={panel === "send"} onClick={() => setPanel(panel === "send" ? null : "send")}>
+                {inv.state === "draft" ? "Send" : "Send again"}
+              </button>
+            ) : null}
+            {inv.state === "sent" && inv.balanceCents > 0 && (
+              <button className="btn" aria-expanded={panel === "pay"} onClick={openPay}>
+                Record a payment
+              </button>
+            )}
+            <button className="btn btn-secondary" onClick={() => window.print()}>
+              Print or save as PDF
+            </button>
+            {activePayments.length === 0 && (
+              <Link className="btn btn-secondary" to={`/invoices/${inv.id}/edit`}>
+                Change
+              </Link>
+            )}
+            <button className="btn btn-secondary" onClick={copy} disabled={busy}>
+              Copy for next time
+            </button>
+            {inv.state === "draft" ? (
+              <button className="btn btn-secondary" aria-expanded={panel === "delete"} onClick={() => setPanel(panel === "delete" ? null : "delete")}>
+                Delete draft
+              </button>
+            ) : (
+              activePayments.length === 0 && (
+                <button className="btn btn-secondary" aria-expanded={panel === "void"} onClick={() => setPanel(panel === "void" ? null : "void")}>
+                  Void
+                </button>
+              )
+            )}
+          </div>
+        )}
+        {canWrite && inv.state === "void" && (
+          <div className="row">
+            <button className="btn btn-secondary" onClick={() => window.print()}>
+              Print
+            </button>
+            <button className="btn" onClick={copy} disabled={busy}>
+              Copy as a new invoice
+            </button>
+          </div>
+        )}
+
+        {panel === "send" && (
+          <section className="card stack" aria-labelledby="send-title">
+            <h2 id="send-title">Send {title === "Draft invoice" ? "this invoice" : title}</h2>
+            {inv.business.emailReady ? (
+              <form className="stack" onSubmit={sendEmail} noValidate>
+                <Field label="Email it to" type="email" autoComplete="off" hint="Sent from your business email, with the whole invoice in the message." value={to} onChange={(e) => setTo(e.target.value)} />
+                <div>
+                  <button className="btn" type="submit" disabled={busy}>
+                    {busy ? "Sending…" : "Send by email"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p>
+                To email invoices, set up your email first: <Link to="/email">Email and reminders</Link>.
+              </p>
+            )}
+            {inv.state === "draft" && (
+              <div className="stack" style={{ gap: "0.5rem" }}>
+                <p className="hint">Mailing it or handing it over? Mark it as sent, then print it or save it as a PDF.</p>
+                <div>
+                  <button className="btn btn-secondary" onClick={markSent} disabled={busy}>
+                    Mark as sent
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {panel === "pay" && (
+          <form className="card stack" onSubmit={savePayment} noValidate aria-labelledby="pay-title">
+            <h2 id="pay-title">Record a payment</h2>
+            <div className="row">
+              <Field label="Amount in dollars" inputMode="decimal" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} hint={`${formatCents(inv.balanceCents)} is owed.`} />
+              <Field label="Date paid" type="date" value={payDate} max={inv.today} onChange={(e) => setPayDate(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="pay-method">Paid by</label>
+              <select id="pay-method" value={payMethod} onChange={(e) => setPayMethod(e.target.value as InvoicePaymentMethod)}>
+                {INVOICE_PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {INVOICE_PAYMENT_METHOD_LABELS[m]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Field label={payMethod === "check" ? "Check number (optional)" : "Reference (optional)"} value={payRef} onChange={(e) => setPayRef(e.target.value)} autoComplete="off" maxLength={60} />
+            <div>
+              <button className="btn" type="submit" disabled={busy}>
+                Save payment
+              </button>
+            </div>
+          </form>
+        )}
+
+        {panel === "void" && (
+          <div className="card row">
+            <span>Void {title}? It stops counting as income and as money owed. It stays in your list, marked void.</span>
+            <button className="btn btn-danger" onClick={voidIt} disabled={busy}>
+              Yes, void it
+            </button>
+            <button className="btn btn-secondary" onClick={() => setPanel(null)}>
+              Keep it
+            </button>
+          </div>
+        )}
+        {panel === "delete" && (
+          <div className="card row">
+            <span>Delete this draft? This can't be undone.</span>
+            <button className="btn btn-danger" onClick={deleteIt} disabled={busy}>
+              Yes, delete it
+            </button>
+            <button className="btn btn-secondary" onClick={() => setPanel(null)}>
+              Keep it
+            </button>
+          </div>
+        )}
+      </div>
+
+      <article className="card invoice-doc" aria-label={title}>
+        <header className="invoice-head">
+          <div>
+            {inv.business.logoUrl && <img src={inv.business.logoUrl} alt="" className="business-logo" />}
+            <p className="invoice-from">
+              <strong>{inv.business.name}</strong>
+              {inv.business.from && (
+                <>
+                  <br />
+                  <span className="pre-line">{inv.business.from}</span>
+                </>
+              )}
+            </p>
+          </div>
+          <div className="invoice-meta">
+            <p className="invoice-word">{inv.state === "void" ? "VOID" : "Invoice"}</p>
+            <dl className="totals">
+              <dt>Number</dt>
+              <dd>{inv.number ? title : "Draft"}</dd>
+              <dt>Date</dt>
+              <dd>{shortDate(inv.invoiceDate)}</dd>
+              <dt>Due</dt>
+              <dd>{inv.termsDays === 0 ? "On receipt" : shortDate(inv.dueDate)}</dd>
+            </dl>
+          </div>
+        </header>
+        <div>
+          <h2 className="invoice-label">Bill to</h2>
+          <p className="pre-line" style={{ margin: 0 }}>
+            <strong>{inv.clientName}</strong>
+            {inv.billTo && `\n${inv.billTo}`}
+          </p>
+        </div>
+        <table>
+          <caption className="visually-hidden">What is being charged</caption>
+          <thead>
+            <tr>
+              <th scope="col">Description</th>
+              <th scope="col" className="num">
+                Amount
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {inv.lines.map((l, i) => (
+              <tr key={i}>
+                <td>
+                  <span className="pre-line">{l.description}</span>
+                  <br />
+                  <span className="hint">
+                    {formatQuantity(l.quantityHundredths)} × {formatCents(l.unitCents)}
+                    {l.taxable && " · taxed"}
+                  </span>
+                </td>
+                <td className="num">{formatCents(l.amountCents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <dl className="totals">
+          {inv.taxCents > 0 && (
+            <>
+              <dt>Subtotal</dt>
+              <dd>{formatCents(inv.subtotalCents)}</dd>
+              <dt>Sales tax ({(inv.taxRateBps / 100).toFixed(2)}%)</dt>
+              <dd>{formatCents(inv.taxCents)}</dd>
+            </>
+          )}
+          <dt>Total</dt>
+          <dd>{formatCents(inv.totalCents)}</dd>
+          {activePayments.map((p) => (
+            <div key={p.id} style={{ display: "contents" }}>
+              <dt>
+                Paid {shortDate(p.date)} by {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
+                {p.reference && ` (${p.reference})`}
+              </dt>
+              <dd>−{formatCents(p.amountCents)}</dd>
+            </div>
+          ))}
+          <dt className="total">Amount due</dt>
+          <dd className="total">{formatCents(inv.state === "draft" ? inv.totalCents : inv.balanceCents)}</dd>
+        </dl>
+        {inv.note && <p className="pre-line">{inv.note}</p>}
+        {inv.business.howToPay && (
+          <div>
+            <h2 className="invoice-label">How to pay</h2>
+            <p className="pre-line" style={{ margin: 0 }}>
+              {inv.business.howToPay}
+            </p>
+          </div>
+        )}
+        {(inv.business.footer || inv.business.phone) && (
+          <p className="muted" style={{ textAlign: "center", margin: 0 }}>
+            {inv.business.footer}
+            {inv.business.footer && inv.business.phone && " · "}
+            {inv.business.phone && `Questions? Call ${inv.business.phone}.`}
+          </p>
+        )}
+      </article>
+
+      {inv.payments.length > 0 && (
+        <section className="card stack no-print" aria-labelledby="payments-title">
+          <h2 id="payments-title">Payments</h2>
+          <ul className="visit-list">
+            {inv.payments.map((p) => {
+              const what = `${formatCents(p.amountCents)} on ${longDate(p.date)}`;
+              return (
+                <li key={p.id} className="row" style={{ justifyContent: "space-between" }}>
+                  <span>
+                    <strong>{formatCents(p.amountCents)}</strong> · {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
+                    {p.reference && ` · ${p.reference}`} · {shortDate(p.date)}
+                    {p.removed && <span className="badge"> Removed</span>}
+                  </span>
+                  {canWrite && !p.removed && (
+                    <span className="row">
+                      {removing === p.id ? (
+                        <>
+                          <span>Remove it (entered by mistake, or the check bounced)?</span>
+                          <button className="btn btn-danger" onClick={() => removePayment(p.id, p.amountCents)} disabled={busy}>
+                            Yes, remove<span className="visually-hidden"> {what}</span>
+                          </button>
+                          <button className="btn btn-secondary" onClick={() => setRemoving(null)}>
+                            Keep it
+                          </button>
+                        </>
+                      ) : (
+                        <button className="btn btn-secondary" onClick={() => setRemoving(p.id)}>
+                          Remove<span className="visually-hidden"> payment of {what}</span>
+                        </button>
+                      )}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

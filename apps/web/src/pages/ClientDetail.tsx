@@ -109,6 +109,22 @@ export function ClientDetail() {
         )}
       </section>
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
+      {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
+        <section className="card stack" aria-labelledby="client-invoices-title">
+          <h2 id="client-invoices-title">Invoices</h2>
+          <p className="hint">Bill this client or organization and get paid later, by check, bank transfer, Zelle and more.</p>
+          <div className="row">
+            <Link className="btn btn-secondary" to={`/invoices?client=${client.id}`}>
+              See invoices
+            </Link>
+            {business.permissions.includes("finance:write") && (
+              <Link className="btn btn-secondary" to={`/invoices/new?client=${client.id}`}>
+                New invoice
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
       {client.limited && (
         <p className="hint">Front desk view: contact, visits, forms status and payments. Notes, form answers and health details are only for the client's providers.</p>
       )}

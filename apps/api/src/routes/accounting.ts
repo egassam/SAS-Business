@@ -219,7 +219,18 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       )
     ).rows.filter((r) => r.c > 0) as Array<{ d: string; c: number }>;
     const expenses = await loadExpenses(businessId, from, to);
-    return { sales, refunds, packageKept, giftKept, expenses };
+    // Invoices are income on their invoice date; voiding one takes it back on the day it is voided.
+    const invoices = (
+      await db.query(
+        `SELECT invoice_date AS d, subtotal_cents AS sub, taxable_cents AS taxable, tax_cents AS tax, 1 AS sign FROM invoices
+          WHERE business_id = $1 AND number IS NOT NULL AND invoice_date BETWEEN $2 AND $3
+         UNION ALL
+         SELECT voided_date AS d, subtotal_cents, taxable_cents, tax_cents, -1 FROM invoices
+          WHERE business_id = $1 AND state = 'void' AND voided_date BETWEEN $2 AND $3`,
+        [businessId, from, to],
+      )
+    ).rows.map((r) => ({ d: r.d as string, sub: r.sign * r.sub, taxable: r.sign * r.taxable, tax: r.sign * r.tax, count: r.sign as number }));
+    return { sales, refunds, packageKept, giftKept, expenses, invoices };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -236,7 +247,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const refunded = sum(refunds.map((r) => r.parts.incomeCents));
     const packageKept = sum(f.packageKept.filter((k) => keep(k.d)).map((k) => k.c));
     const giftKept = sum(f.giftKept.filter((k) => keep(k.d)).map((k) => k.c));
-    const income = services + products + fees + other - discounts - refunded + packageKept + giftKept;
+    const invoices = f.invoices.filter((v) => keep(v.d));
+    const invoiced = sum(invoices.map((v) => v.sub));
+    const income = services + products + fees + other - discounts - refunded + packageKept + giftKept + invoiced;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -247,8 +260,12 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     }
     const expenseTotal = sum(expenses.map((e) => e.amountCents));
     return {
-      services, products, fees, other, discounts, refunded, packageKept, giftKept, income, byCategory, expenseTotal, profit: income - expenseTotal,
-      tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)),
+      services, products, fees, other, discounts, refunded, packageKept, giftKept, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)),
+      invoiceTaxable: sum(invoices.map((v) => v.taxable)),
+      invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
+      invoiceTax: sum(invoices.map((v) => v.tax)),
+      invoiceCount: sum(invoices.map((v) => v.count)),
       tips: sum(sales.map((s) => s.parts.tipCents)) - sum(refunds.map((r) => r.parts.tipCents)),
       packagesSold: sum(sales.map((s) => s.parts.packagesCents)),
       giftsSold: sum(sales.map((s) => s.parts.giftsCents)),
@@ -279,6 +296,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         { cells: ["Products", p.products] },
         ...(p.fees ? [{ cells: ["No-show and late-cancel fees", p.fees] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.other ? [{ cells: ["Other items", p.other] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.invoiced ? [{ cells: ["Invoices", p.invoiced] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
@@ -315,6 +333,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       doc.notes = [
         "Income is counted when it is earned: a visit paid with a package session or a gift certificate counts on the day of the visit.",
         "Selling a package or gift certificate is money owed to the client until it is used, so it is not income yet.",
+        ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),
         ...(mileage.deductionCents ? ["The mileage deduction is not money spent, so it does not change the profit above. It lowers taxable profit; ask your tax preparer."] : []),
       ];
     }
@@ -344,7 +363,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
 
     if (id === "money-in-out") {
       const rows = new Map<string, { in: number; refunded: number; out: number }>();
-      const label = (method: string) => (method === "card_external" || method === "card" ? "Card" : method === "bank" ? "Bank transfer" : (PAYMENT_METHOD_LABELS as Record<string, string>)[method] ?? "Other");
+      const label = (method: string) => (method === "card_external" || method === "card" ? "Card" : method === "bank" ? "Bank transfer" : method === "zelle" ? "Zelle" : (PAYMENT_METHOD_LABELS as Record<string, string>)[method] ?? "Other");
       const add = (method: string, k: "in" | "refunded" | "out", c: number) => {
         const key = label(method);
         const r = rows.get(key) ?? { in: 0, refunded: 0, out: 0 };
@@ -361,7 +380,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       for (const r of await q(`SELECT f.method, SUM(f.amount_cents) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3 GROUP BY f.method`)) add(r.method, "refunded", Number(r.c));
       for (const r of await q(`SELECT void_method AS method, SUM(void_refund_cents) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3 AND void_refund_cents > 0 GROUP BY void_method`)) add(r.method, "refunded", Number(r.c));
       for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM expenses WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "out", Number(r.c));
-      const order = ["Cash", "Check", "Venmo", "Cash App", "Card", "Bank transfer", "Other"];
+      // Invoice payments come in on the day they are paid (payments removed as mistakes are left out).
+      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND paid_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "in", Number(r.c));
+      const order = ["Cash", "Check", "Venmo", "Cash App", "Zelle", "Card", "Bank transfer", "Other"];
       const list = [...rows.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
       const tot = list.reduce((t, [, r]) => ({ in: t.in + r.in, refunded: t.refunded + r.refunded, out: t.out + r.out }), { in: 0, refunded: 0, out: 0 });
       const net = tot.in - tot.refunded - tot.out;
@@ -394,7 +415,10 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         columns: [{ label: "Date", type: "text" }, { label: "Sales", type: "number" }, { label: "Taken in", type: "money" }],
         rows: daily.length ? daily.map((r) => ({ cells: [r.d, Number(r.n), Number(r.c)] })) : [{ cells: ["No sales", 0, 0] }],
       });
-      doc.notes = ["Visits paid with package sessions or gift certificates bring in no new money; that money came in when the package or certificate was sold."];
+      doc.notes = [
+        "Visits paid with package sessions or gift certificates bring in no new money; that money came in when the package or certificate was sold.",
+        "Invoice payments count on the day they were paid. The daily list below shows sales only.",
+      ];
     }
 
     if (id === "sales-by-item") {
@@ -499,7 +523,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         const nonTaxable = sales.reduce((t, s) => t + s.parts.nonTaxableCents, 0);
         const tax = sales.reduce((t, s) => t + s.parts.taxCents, 0);
         const back = refunds.reduce((t, r) => t + r.parts.taxCents, 0);
-        return { ym, taxable, nonTaxable, tax, back };
+        const inv = pl(f, (d) => d.startsWith(ym));
+        return { ym, taxable: taxable + inv.invoiceTaxable, nonTaxable: nonTaxable + inv.invoiceNonTaxable, tax: tax + inv.invoiceTax, back };
       });
       const t = rows.reduce((a, r) => ({ taxable: a.taxable + r.taxable, nonTaxable: a.nonTaxable + r.nonTaxable, tax: a.tax + r.tax, back: a.back + r.back }), { taxable: 0, nonTaxable: 0, tax: 0, back: 0 });
       doc.summary = [
@@ -520,6 +545,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       doc.notes = [
         `Your sales tax rate is ${(rate / 100).toFixed(2)}%. Change it in Payments, packages and products.`,
         "Packages, gift certificates and tips are never taxed. Refunds return tax in proportion to the sale.",
+        "Invoices count in the month of their invoice date (a voided invoice comes off in the month it was voided).",
       ];
     }
 

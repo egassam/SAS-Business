@@ -7,6 +7,9 @@ import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
+import { Invoices } from "./pages/Invoices";
+import { InvoiceEdit } from "./pages/InvoiceEdit";
+import { InvoiceView } from "./pages/InvoiceView";
 import { Expenses } from "./pages/Expenses";
 import { Report } from "./pages/Report";
 import { Navigate, Route, Routes, useLocation } from "react-router";
@@ -145,6 +148,10 @@ export function App() {
         <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/accounting/expenses" element={<Expenses />} />
+        <Route path="/invoices" element={<Invoices />} />
+        <Route path="/invoices/new" element={<InvoiceEdit />} />
+        <Route path="/invoices/:invoiceId" element={<InvoiceView />} />
+        <Route path="/invoices/:invoiceId/edit" element={<InvoiceEdit key="edit" />} />
         <Route path="/accounting/mileage" element={<Mileage />} />
         <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />

@@ -297,6 +297,20 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .receipt .num { text-align: right; }
 .receipt .powered-by { justify-content: center; }
 
+/* ---- Invoices ---- */
+.invoice-doc { display: grid; gap: 1.25rem; }
+.invoice-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+.invoice-from { margin: 0.5rem 0 0; }
+.invoice-meta { min-width: min(100%, 13rem); }
+.invoice-word { margin: 0 0 0.35rem; font-size: 1.6rem; font-weight: 800; letter-spacing: 0.02em; text-transform: uppercase; color: var(--primary); }
+.invoice-label { margin: 0 0 0.25rem; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.invoice-doc .num { text-align: right; white-space: nowrap; vertical-align: top; }
+.invoice-doc td { vertical-align: top; overflow-wrap: anywhere; }
+.invoice-line { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.invoice-line:first-of-type { border-top: 0; padding-top: 0; }
+.invoice-line .row > .field { flex: 1 1 8rem; }
+.pre-line { white-space: pre-line; }
+
 @media print {
   .no-print, .nav, .topbar, .skip-link { display: none !important; }
   .shell { display: block; height: auto; }

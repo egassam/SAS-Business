@@ -54,6 +54,11 @@ export function Accounting() {
         <Link className="btn" to="/accounting/expenses">
           {canWrite ? "Add or see expenses" : "See expenses"}
         </Link>
+        {canSeeClients && (
+          <Link className="btn btn-secondary" to="/invoices">
+            Invoices
+          </Link>
+        )}
         <Link className="btn btn-secondary" to="/accounting/mileage">
           Mileage log
         </Link>
