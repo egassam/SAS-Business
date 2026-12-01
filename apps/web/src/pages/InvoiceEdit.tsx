@@ -9,11 +9,14 @@ import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, todayIn } from "../lib/dates";
 import { invoices } from "../lib/invoices";
-import { scheduling, type Client } from "../lib/scheduling";
+import { scheduling, type Client, type Service } from "../lib/scheduling";
 import { invoiceTitle } from "./Invoices";
 
 interface LineDraft {
   key: number;
+  date: string;
+  /** A service id, "other" for something typed, or "" before choosing. */
+  service: string;
   description: string;
   quantity: string;
   rate: string;
@@ -21,7 +24,7 @@ interface LineDraft {
 }
 
 let nextKey = 1;
-const blankLine = (): LineDraft => ({ key: nextKey++, description: "", quantity: "1", rate: "", taxable: false });
+const blankLine = (date = ""): LineDraft => ({ key: nextKey++, date, service: "", description: "", quantity: "1", rate: "", taxable: false });
 
 /** Make or change an invoice. Saved as a draft; it is numbered when sent. */
 export function InvoiceEdit() {
@@ -31,12 +34,13 @@ export function InvoiceEdit() {
   const navigate = useNavigate();
   const today = todayIn(business?.timezone);
   const [clients, setClients] = useState<Client[] | null>(null);
+  const [services, setServices] = useState<Service[]>([]);
   const [clientId, setClientId] = useState(params.get("client") ?? "");
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [termsDays, setTermsDays] = useState(15);
   const [billTo, setBillTo] = useState("");
   const [note, setNote] = useState("");
-  const [lines, setLines] = useState<LineDraft[]>([blankLine()]);
+  const [lines, setLines] = useState<LineDraft[]>([blankLine(today)]);
   const [taxRateBps, setTaxRateBps] = useState(0);
   const [number, setNumber] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,9 +51,10 @@ export function InvoiceEdit() {
 
   useEffect(() => {
     if (!businessId) return;
-    Promise.all([scheduling.clients(businessId), invoices.settings(businessId), invoiceId ? invoices.get(businessId, invoiceId) : null])
-      .then(([c, s, inv]) => {
+    Promise.all([scheduling.clients(businessId), invoices.settings(businessId), invoiceId ? invoices.get(businessId, invoiceId) : null, scheduling.services(businessId)])
+      .then(([c, s, inv, sv]) => {
         setClients(c.clients);
+        setServices(sv.services);
         setTaxRateBps(s.taxRateBps);
         if (inv) {
           setClientId(inv.clientId);
@@ -58,7 +63,7 @@ export function InvoiceEdit() {
           setBillTo(inv.billTo);
           setNote(inv.note);
           setNumber(inv.number);
-          setLines(inv.lines.map((l) => ({ key: nextKey++, description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable })));
+          setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable })));
         } else {
           setTermsDays(s.termsDays);
         }
@@ -77,8 +82,18 @@ export function InvoiceEdit() {
     );
   }
 
-  const parsed = lines.map((l) => ({ description: l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable }));
+  const serviceName = (id: string) => services.find((s) => s.id === id)?.name ?? "";
+  const isService = (l: LineDraft) => l.service !== "" && l.service !== "other";
+  const parsed = lines.map((l) => ({
+    serviceDate: l.date || null,
+    serviceId: isService(l) ? l.service : null,
+    description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable }));
   const totals = invoiceTotals(parsed, taxRateBps);
+  /** Choosing a service fills in its price and whether it is taxed (both can be changed). */
+  const chooseService = (l: LineDraft, value: string) => {
+    const s = services.find((x) => x.id === value);
+    setLine(l.key, s ? { service: value, rate: (s.priceCents / 100).toFixed(2), taxable: s.taxable } : { service: value });
+  };
   const setLine = (key: number, change: Partial<LineDraft>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
 
   function problem(): string | null {
@@ -86,10 +101,11 @@ export function InvoiceEdit() {
     if (!invoiceDate) return "Enter the invoice date.";
     for (const [i, l] of lines.entries()) {
       const n = i + 1;
-      if (!l.description.trim()) return `Line ${n}: describe what you are charging for.`;
+      if (!l.service) return `Line ${n}: choose a service.`;
+      if (l.service === "other" && !l.description.trim()) return `Line ${n}: describe what you are charging for.`;
       const q = parseQuantity(l.quantity);
-      if (!q) return `Line ${n}: enter a quantity, like 1 or 1.5.`;
-      if (parseDollars(l.rate) === null) return `Line ${n}: enter the price in dollars, like 75 or 75.00.`;
+      if (!q) return `Line ${n}: enter the quantity or hours, like 1 or 1.5.`;
+      if (parseDollars(l.rate) === null) return `Line ${n}: enter the rate in dollars, like 75 or 75.00.`;
     }
     return null;
   }
@@ -179,17 +195,36 @@ export function InvoiceEdit() {
 
           <section className="card stack" aria-labelledby="inv-lines">
             <h2 id="inv-lines">What you are charging for</h2>
-            <p className="hint">Dates and times are enough. Don't add names of people you saw or anything about their health.</p>
+            <p className="hint">
+              One line for each day. For hours, 1.5 is an hour and a half. Don't add names of people you saw or anything about their health. A service missing? <Link to="/services">Add it under Services</Link>.
+            </p>
             {lines.map((l, i) => {
               const n = i + 1;
               return (
                 <fieldset key={l.key} className="stack invoice-line">
                   <legend className="legend">Line {n}</legend>
-                  <Field label={`Description, line ${n}`} hint={i === 0 ? "For example: Chair massage, Monday Dec 7, 9 AM to 1 PM." : undefined} value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} autoComplete="off" />
-                  <div className="row">
-                    <Field label={`Quantity, line ${n}`} hint="Hours, visits or items" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
-                    <Field label={`Price each in dollars, line ${n}`} inputMode="decimal" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
+                  <div className="field">
+                    <label htmlFor={`inv-svc-${l.key}`}>
+                      Service<span className="visually-hidden">, line {n}</span>
+                    </label>
+                    <select id={`inv-svc-${l.key}`} value={l.service} onChange={(e) => chooseService(l, e.target.value)}>
+                      <option value="">Choose…</option>
+                      {services.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({formatCents(s.priceCents)})
+                        </option>
+                      ))}
+                      <option value="other">Something else (type it)</option>
+                    </select>
                   </div>
+                  {l.service === "other" && (
+                    <Field label={<>What it was<span className="visually-hidden">, line {n}</span></>} hint="For example: Travel, or Supplies." value={l.description} onChange={(e) => setLine(l.key, { description: e.target.value })} autoComplete="off" />
+                  )}
+                  <div className="row">
+                    <Field label={<>Date<span className="visually-hidden">, line {n}</span></>} type="date" value={l.date} onChange={(e) => setLine(l.key, { date: e.target.value })} />
+                    <Field label={<>Quantity or hours<span className="visually-hidden">, line {n}</span></>} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
+                  </div>
+                  <Field label={<>Rate in dollars<span className="visually-hidden">, line {n}</span></>} hint={isService(l) ? "Filled in from the service. You can change it." : undefined} inputMode="decimal" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
                   {taxRateBps > 0 && (
                     <label className="choice">
                       <input type="checkbox" checked={l.taxable} onChange={(e) => setLine(l.key, { taxable: e.target.checked })} />
@@ -210,7 +245,7 @@ export function InvoiceEdit() {
               );
             })}
             <div>
-              <button type="button" className="btn btn-secondary" onClick={() => setLines([...lines, blankLine()])} disabled={lines.length >= 100}>
+              <button type="button" className="btn btn-secondary" onClick={() => setLines([...lines, blankLine(lines.at(-1)?.date ?? invoiceDate)])} disabled={lines.length >= 100}>
                 Add a line
               </button>
             </div>

@@ -2,6 +2,7 @@ import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, format
 import { longDate } from "./email.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const shortDate = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
 const lines = (v: string) => esc(v).replace(/\n/g, "<br>");
 
 export interface InvoiceEmailData {
@@ -17,7 +18,7 @@ export interface InvoiceEmailData {
   clientName: string;
   billTo: string;
   note: string;
-  lines: Array<{ description: string; quantityHundredths: number; unitCents: number; amountCents: number }>;
+  lines: Array<{ serviceDate?: string | null; description: string; quantityHundredths: number; unitCents: number; amountCents: number }>;
   subtotalCents: number;
   taxCents: number;
   taxRateBps: number;
@@ -43,7 +44,7 @@ export function invoiceEmail(v: InvoiceEmailData): { subject: string; text: stri
     `Invoice date: ${longDate(v.invoiceDate)}`,
     due,
     "",
-    ...v.lines.map((l) => `${l.description}  ${formatQuantity(l.quantityHundredths)} x ${formatCents(l.unitCents)} = ${formatCents(l.amountCents)}`),
+    ...v.lines.map((l) => `${l.serviceDate ? `${shortDate(l.serviceDate)}  ` : ""}${l.description}  ${formatQuantity(l.quantityHundredths)} x ${formatCents(l.unitCents)} = ${formatCents(l.amountCents)}`),
     "",
     ...(v.taxCents ? [`Subtotal: ${formatCents(v.subtotalCents)}`, `Sales tax: ${formatCents(v.taxCents)}`] : []),
     `Total: ${formatCents(v.totalCents)}`,
@@ -65,9 +66,9 @@ ${v.from ? `<p style="margin:0 0 16px;color:#4b5563">${lines(v.from)}</p>` : ""}
 <p style="margin:0">Invoice date: ${esc(longDate(v.invoiceDate))}<br><strong>${esc(due)}</strong></p>
 <p style="margin:16px 0"><strong>Bill to</strong><br>${esc(v.clientName)}${v.billTo ? `<br>${lines(v.billTo)}` : ""}</p>
 <table style="width:100%;border-collapse:collapse;font-size:0.95rem">
-<thead><tr><th style="${cell}">Description</th><th style="${num}">Qty</th><th style="${num}">Rate</th><th style="${num}">Amount</th></tr></thead>
+<thead><tr><th style="${cell}">Date</th><th style="${cell}">Service</th><th style="${num}">Qty</th><th style="${num}">Rate</th><th style="${num}">Amount</th></tr></thead>
 <tbody>${v.lines
-    .map((l) => `<tr><td style="${cell}">${lines(l.description)}</td><td style="${num}">${formatQuantity(l.quantityHundredths)}</td><td style="${num}">${formatCents(l.unitCents)}</td><td style="${num}">${formatCents(l.amountCents)}</td></tr>`)
+    .map((l) => `<tr><td style="${cell};white-space:nowrap">${l.serviceDate ? esc(shortDate(l.serviceDate)) : ""}</td><td style="${cell}">${lines(l.description)}</td><td style="${num}">${formatQuantity(l.quantityHundredths)}</td><td style="${num}">${formatCents(l.unitCents)}</td><td style="${num}">${formatCents(l.amountCents)}</td></tr>`)
     .join("")}</tbody>
 </table>
 <table style="margin:12px 0 0 auto;font-size:0.95rem">

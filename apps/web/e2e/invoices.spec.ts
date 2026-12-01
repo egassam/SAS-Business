@@ -20,6 +20,14 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await page.getByRole("button", { name: /^Add / }).click();
   await expect(page.getByRole("status").filter({ hasText: "Lakeside Senior Center was added." })).toBeVisible();
 
+  // The service she bills by the hour.
+  await page.goto("/services");
+  await page.getByLabel("Service name").fill("Chair massage, per hour");
+  await page.getByLabel("Length in minutes").fill("60");
+  await page.getByLabel("Price in dollars (optional)").fill("75");
+  await page.getByRole("button", { name: "Add service" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /Chair massage, per hour/ })).toBeVisible();
+
   // Settings: continue the numbering from QuickBooks, and say how to pay.
   await page.goto("/more");
   await page.getByRole("link", { name: /^Invoices/ }).click();
@@ -38,15 +46,21 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await expect(page.getByRole("heading", { level: 1, name: "New invoice" })).toBeVisible();
   await page.getByLabel("Client or organization").selectOption({ label: "Lakeside Senior Center" });
   await page.getByLabel("Address or attention line (optional)").fill("Attn: Accounts Payable\n100 Lake Rd");
-  // Saving with a missing price says what is wrong.
-  await page.getByLabel("Description, line 1").fill("Chair massage, Monday 9 AM to 1 PM");
-  await page.getByLabel("Quantity, line 1").fill("4");
+  // Each line: the date, a service from the list (its rate fills in), and the hours.
+  const monday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  await expect(page.getByLabel("Date, line 1")).toHaveValue(monday);
+  // Saving without a service says what is wrong.
   await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.getByRole("alert")).toContainText("Line 1: enter the price in dollars");
-  await page.getByLabel("Price each in dollars, line 1").fill("75");
+  await expect(page.getByRole("alert")).toContainText("Line 1: choose a service.");
+  await page.getByLabel("Service, line 1").selectOption({ label: "Chair massage, per hour ($75.00)" });
+  await expect(page.getByLabel("Rate in dollars, line 1")).toHaveValue("75.00");
+  await page.getByLabel("Quantity or hours, line 1").fill("4");
+  // Anything else is typed in; a new line starts on the same date.
   await page.getByRole("button", { name: "Add a line" }).click();
-  await page.getByLabel("Description, line 2").fill("Travel");
-  await page.getByLabel("Price each in dollars, line 2").fill("20");
+  await expect(page.getByLabel("Date, line 2")).toHaveValue(monday);
+  await page.getByLabel("Service, line 2").selectOption({ label: "Something else (type it)" });
+  await page.getByLabel("What it was, line 2").fill("Travel");
+  await page.getByLabel("Rate in dollars, line 2").fill("20");
   await expect(page.locator("dl.totals")).toContainText("$320.00");
   await expectAccessible(page, "new invoice form");
   await noHorizontalScroll(page);
@@ -55,7 +69,8 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await expect(page.getByRole("heading", { level: 1, name: "Draft invoice" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   const doc = page.getByRole("article", { name: "Draft invoice" });
-  await expect(doc).toContainText("Chair massage, Monday 9 AM to 1 PM");
+  await expect(doc).toContainText("Chair massage, per hour");
+  await expect(doc.getByRole("columnheader", { name: "Date" })).toBeVisible();
   await expect(doc).toContainText("4 × $75.00");
   await expect(doc).toContainText("Zelle: pay@healinghands.example");
 
@@ -87,9 +102,9 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await expect(page.getByRole("heading", { level: 1, name: "Draft invoice" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Copied as a new draft" })).toBeVisible();
   await page.getByRole("link", { name: "Change" }).click();
-  await expect(page.getByLabel("Description, line 1")).toHaveValue("Chair massage, Monday 9 AM to 1 PM");
-  await page.getByLabel("Description, line 1").fill("Chair massage, Monday 9 AM to 12 PM");
-  await page.getByLabel("Quantity, line 1").fill("3");
+  await expect(page.getByLabel("Service, line 1")).toHaveValue(/.+/);
+  await expect(page.getByLabel("What it was, line 2")).toHaveValue("Travel");
+  await page.getByLabel("Quantity or hours, line 1").fill("3");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("article", { name: "Draft invoice" })).toContainText("$245.00");
 

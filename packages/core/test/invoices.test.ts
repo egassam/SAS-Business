@@ -26,7 +26,7 @@ describe("invoice totals", () => {
 describe("invoice checks and formats", () => {
   it("explains what is wrong with the lines", () => {
     expect(invoiceLinesProblem([])).toBe("Add at least one line.");
-    expect(invoiceLinesProblem([l(100, 100, false, " ")])).toMatch(/Line 1: describe/);
+    expect(invoiceLinesProblem([l(100, 100, false, " ")])).toMatch(/Line 1: choose a service, or describe/);
     expect(invoiceLinesProblem([l(100, 100), l(0, 100)])).toMatch(/Line 2: enter a quantity/);
     expect(invoiceLinesProblem([l(100, -1)])).toMatch(/Line 1: enter a price/);
     expect(invoiceLinesProblem([l(100, 0)])).toBeNull();

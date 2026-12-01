@@ -10,6 +10,9 @@ import { longDate, shortDate } from "../lib/dates";
 import { invoices, type Invoice } from "../lib/invoices";
 import { StatusBadge, invoiceTitle } from "./Invoices";
 
+/** "Mon, Dec 7" for the date column. */
+const dayDate = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
+
 type Panel = null | "send" | "pay" | "void" | "delete";
 
 /** One invoice. Opening another invoice (for example a copy) starts the page afresh. */
@@ -319,7 +322,8 @@ function InvoicePage() {
           <caption className="visually-hidden">What is being charged</caption>
           <thead>
             <tr>
-              <th scope="col">Description</th>
+              <th scope="col">Date</th>
+              <th scope="col">Service</th>
               <th scope="col" className="num">
                 Amount
               </th>
@@ -328,6 +332,7 @@ function InvoicePage() {
           <tbody>
             {inv.lines.map((l, i) => (
               <tr key={i}>
+                <td className="invoice-date">{l.serviceDate ? dayDate(l.serviceDate) : ""}</td>
                 <td>
                   <span className="pre-line">{l.description}</span>
                   <br />

@@ -22,6 +22,8 @@ export interface InvoiceList {
 }
 
 export interface InvoiceLine {
+  serviceDate: string | null;
+  serviceId: string | null;
   description: string;
   quantityHundredths: number;
   unitCents: number;

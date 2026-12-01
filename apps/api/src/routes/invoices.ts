@@ -34,6 +34,8 @@ const uuidParam = (v: string) => {
 const terms = z.number().int().refine((d) => INVOICE_TERM_DAYS.includes(d), "Choose payment terms.");
 
 const lineBody = z.object({
+  serviceDate: date.nullable().default(null),
+  serviceId: z.uuid().nullable().default(null),
   description: z.string().trim().min(1, "Describe what you are charging for.").max(300),
   quantityHundredths: z.number().int().min(1).max(1_000_000),
   unitCents: z.number().int().min(0).max(100_000_000),
@@ -93,7 +95,12 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     ).rows[0]!;
   }
 
-  function checkLines(lines: z.infer<typeof lineBody>[]) {
+  async function checkLines(businessId: string, lines: z.infer<typeof lineBody>[]) {
+    const ids = [...new Set(lines.map((l) => l.serviceId).filter((v): v is string => Boolean(v)))];
+    if (ids.length) {
+      const found = (await db.query("SELECT COUNT(*)::int AS n FROM services WHERE business_id = $1 AND id = ANY($2)", [businessId, ids])).rows[0]!.n;
+      if (found !== ids.length) throw new HttpError(400, "invalid_input", "One of the services was not found. Choose it again.");
+    }
     const problem = invoiceLinesProblem(lines);
     if (problem) throw new HttpError(400, "invalid_input", problem);
     const t = invoiceTotals(lines, 0);
@@ -105,8 +112,8 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     await q.query("DELETE FROM invoice_lines WHERE invoice_id = $1", [invoiceId]);
     for (const [i, l] of lines.entries()) {
       await q.query(
-        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable],
+        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable, service_id, service_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable, l.serviceId ?? null, l.serviceDate ?? null],
       );
     }
     await q.query("UPDATE invoices SET subtotal_cents = $2, taxable_cents = $3, tax_cents = $4, total_cents = $5, tax_rate_bps = $6, updated_at = now() WHERE id = $1", [
@@ -251,7 +258,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
-      lines: lines.map((l) => ({ description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable })),
+      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable })),
       payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
       emails: emails.map((e) => ({ status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
       business: {
@@ -278,7 +285,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const m = await member(req, req.params.id, "write");
     const b = invoiceBody.parse(req.body);
     await requireFullClient(db, m, b.clientId);
-    checkLines(b.lines);
+    await checkLines(m.businessId, b.lines);
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;
     const id = await tx(async (q) => {
       const id = (
@@ -301,7 +308,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const id = uuidParam(req.params.invoiceId);
     const b = invoiceBody.parse(req.body);
     await requireFullClient(db, m, b.clientId);
-    checkLines(b.lines);
+    await checkLines(m.businessId, b.lines);
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;
     await tx(async (q) => {
       const i = await load(q, m, id, true);
@@ -333,7 +340,11 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const from = await load(db, m, uuidParam(req.params.invoiceId));
     await requireFullClient(db, m, from.client_id);
     const t = await today(m.businessId);
+    // Line dates move forward by as much as the invoice date does (a week later for a weekly invoice).
+    const shift = Math.round((Date.parse(`${t}T00:00:00Z`) - Date.parse(`${from.invoice_date}T00:00:00Z`)) / 86_400_000);
     const lines = (await db.query("SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY position", [from.id])).rows.map((l) => ({
+      serviceDate: l.service_date ? addDays(l.service_date, shift) : null,
+      serviceId: l.service_id as string | null,
       description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, taxable: l.taxable,
     }));
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;

@@ -227,6 +227,38 @@ describe("invoices", () => {
     expect((await t.req("GET", `/invoices/${c.id}`)).statusCode).toBe(404);
   });
 
+  it("keeps each line's service and date, moves the dates forward on a copy, and refuses another business's service", async () => {
+    const t = await setup();
+    const serviceId = (await t.req("POST", "/services", { name: "Chair massage, per hour", durationMinutes: 60 })).json().id;
+    const service = { id: serviceId, name: "Chair massage, per hour" };
+    const lastWeek = addDays(today(), -7);
+    const body = {
+      ...weekly(t.org, lastWeek),
+      lines: [
+        { serviceDate: lastWeek, serviceId: service.id, description: service.name, quantityHundredths: 400, unitCents: 7500, taxable: false },
+        { serviceDate: addDays(lastWeek, 2), serviceId: null, description: "Travel", quantityHundredths: 100, unitCents: 2000, taxable: false },
+      ],
+    };
+    const id = (await t.req("POST", "/invoices", body)).json().id;
+    const inv = (await t.req("GET", `/invoices/${id}`)).json();
+    expect(inv.lines.map((l: { serviceDate: string; serviceId: string | null }) => [l.serviceDate, l.serviceId])).toEqual([
+      [lastWeek, service.id],
+      [addDays(lastWeek, 2), null],
+    ]);
+    // Next week's copy: same services, dates a week later.
+    const copy = (await t.req("GET", `/invoices/${(await t.req("POST", `/invoices/${id}/copy`)).json().id}`)).json();
+    expect(copy.lines.map((l: { serviceDate: string }) => l.serviceDate)).toEqual([today(), addDays(today(), 2)]);
+    expect(copy.lines[0].serviceId).toBe(service.id);
+    // A service from another business is refused.
+    const other = await setup();
+    const foreign = { id: (await other.req("POST", "/services", { name: "Other massage", durationMinutes: 60 })).json().id };
+    const bad = await t.req("POST", "/invoices", { ...body, lines: [{ ...body.lines[0], serviceId: foreign.id }] });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toMatch(/services was not found/);
+    // A bad date is refused.
+    expect((await t.req("POST", "/invoices", { ...body, lines: [{ ...body.lines[0], serviceDate: "12/7/2026" }] })).statusCode).toBe(400);
+  });
+
   it("checks the lines and the client", async () => {
     const t = await setup();
     const empty = await t.req("POST", "/invoices", { ...weekly(t.org), lines: [] });

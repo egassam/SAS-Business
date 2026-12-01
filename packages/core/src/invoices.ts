@@ -36,6 +36,10 @@ export const MAX_INVOICE_LINES = 100;
 export const MAX_INVOICE_CENTS = 100_000_000; // $1,000,000
 
 export interface InvoiceLineInput {
+  /** The date the work was done (YYYY-MM-DD), if given. */
+  serviceDate?: string | null;
+  /** One of the business's services, or null for anything else (described in words). */
+  serviceId?: string | null;
   description: string;
   /** Hundredths: 1 = 100, 1.5 = 150. */
   quantityHundredths: number;
@@ -69,7 +73,8 @@ export function invoiceLinesProblem(lines: readonly InvoiceLineInput[]): string 
   if (lines.length > MAX_INVOICE_LINES) return `An invoice can have up to ${MAX_INVOICE_LINES} lines.`;
   for (const [i, l] of lines.entries()) {
     const n = i + 1;
-    if (!l.description.trim()) return `Line ${n}: describe what you are charging for.`;
+    if (l.serviceDate && !/^\d{4}-\d{2}-\d{2}$/.test(l.serviceDate)) return `Line ${n}: enter the date like 2026-12-07.`;
+    if (!l.description.trim()) return `Line ${n}: choose a service, or describe what you are charging for.`;
     if (l.description.length > 300) return `Line ${n}: keep the description to 300 characters.`;
     if (!Number.isInteger(l.quantityHundredths) || l.quantityHundredths < 1 || l.quantityHundredths > 10_000_00) return `Line ${n}: enter a quantity from 0.01 to 10,000.`;
     if (!Number.isInteger(l.unitCents) || l.unitCents < 0 || l.unitCents > MAX_INVOICE_CENTS) return `Line ${n}: enter a price from $0.00 to $1,000,000.`;

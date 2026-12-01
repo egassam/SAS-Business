@@ -316,6 +316,7 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .invoice-label { margin: 0 0 0.25rem; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .invoice-doc .num { text-align: right; white-space: nowrap; vertical-align: top; }
 .invoice-doc td { vertical-align: top; overflow-wrap: anywhere; }
+.invoice-doc .invoice-date { white-space: nowrap; padding-right: 0.75rem; }
 .invoice-line { border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .invoice-line:first-of-type { border-top: 0; padding-top: 0; }
 .invoice-line .row > .field { flex: 1 1 8rem; }
