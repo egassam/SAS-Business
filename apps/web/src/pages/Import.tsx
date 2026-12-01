@@ -27,7 +27,7 @@ import { useSession } from "../lib/session";
 /**
  * Imports from QuickBooks (customer list) and Google Calendar (export file).
  * Files are read here, in the browser. Only the rows the person approves are
- * sent to SAS Business.
+ * sent to Book Bill Grow.
  */
 export function Import() {
   const { business } = useCurrentBusiness();
@@ -187,7 +187,7 @@ function ClientImport({ businessId, existing, onImported }: { businessId: string
           </fieldset>
           <p role="status">
             <strong>{fresh.length}</strong> new client{fresh.length === 1 ? "" : "s"} found
-            {found.length > fresh.length && `, ${found.length - fresh.length} already in SAS Business (skipped)`}.
+            {found.length > fresh.length && `, ${found.length - fresh.length} already in Book Bill Grow (skipped)`}.
           </p>
           <ul className="visit-list" aria-label="Clients to import">
             {found.slice(0, 50).map((c) => (

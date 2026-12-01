@@ -21,7 +21,7 @@ export function verifyPassword(hash: string, password: string): Promise<boolean>
 
 export function newTotp(label: string, secret?: string): TOTP {
   return new TOTP({
-    issuer: "SAS Business",
+    issuer: "Book Bill Grow",
     label,
     algorithm: "SHA1",
     digits: 6,

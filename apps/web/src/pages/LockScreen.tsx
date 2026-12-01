@@ -18,7 +18,7 @@ export function LockScreen({ firstName }: { firstName: string }) {
   const focusPin = () => document.getElementById("lock-pin")?.focus();
 
   useEffect(() => {
-    document.title = "Locked · SAS Business";
+    document.title = "Locked · Book Bill Grow";
     focusPin();
   }, []);
 

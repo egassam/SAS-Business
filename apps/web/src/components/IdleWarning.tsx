@@ -49,7 +49,7 @@ export function IdleWarning() {
     <dialog ref={dialog} aria-labelledby="idle-title" aria-describedby="idle-desc">
       <h2 id="idle-title">Are you still there?</h2>
       <p id="idle-desc">
-        To protect your information, {hasPin ? "SAS Business will lock" : "you will be signed out"} in{" "}
+        To protect your information, {hasPin ? "Book Bill Grow will lock" : "you will be signed out"} in{" "}
         <strong>
           {minutes > 0 ? `${minutes} minute${minutes === 1 ? "" : "s"} ` : ""}
           {seconds} second{seconds === 1 ? "" : "s"}

@@ -1,4 +1,4 @@
-# Local install: runs SAS Business and its database on your own computer.
+# Local install: runs Book Bill Grow and its database on your own computer.
 # Start with the start script for your computer (see docs/LOCAL_INSTALL.md).
 name: sas-business
 

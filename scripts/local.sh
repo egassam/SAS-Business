@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SAS Business local install for Mac and Linux.
+# Book Bill Grow local install for Mac and Linux.
 #   ./scripts/local.sh start     start (first run creates your keys); keeps phone mode as last set
 #   ./scripts/local.sh phone     start and allow phones on your Wi-Fi (stays on for later starts)
 #   ./scripts/local.sh computer  start for this computer only (turns phone mode off)
@@ -52,9 +52,9 @@ case "${1:-start}" in
     SAS_BIND=$bind docker compose up -d --build
     if [ "$bind" = "0.0.0.0" ]; then
       show_phone_address
-      echo "Phone mode is on. To use SAS Business on this computer only: ./scripts/local.sh computer"
+      echo "Phone mode is on. To use Book Bill Grow on this computer only: ./scripts/local.sh computer"
     else
-      echo "SAS Business is starting at http://localhost:$port (this computer only)."
+      echo "Book Bill Grow is starting at http://localhost:$port (this computer only)."
       echo "To use it on your phone too: ./scripts/local.sh phone"
     fi
     (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
@@ -67,7 +67,7 @@ case "${1:-start}" in
   computer)
     set_bind 127.0.0.1
     SAS_BIND=127.0.0.1 docker compose up -d --build
-    echo "Phone mode is off. SAS Business opens only on this computer: http://localhost:$port"
+    echo "Phone mode is off. Book Bill Grow opens only on this computer: http://localhost:$port"
     (command -v open >/dev/null && sleep 3 && open "http://localhost:$port") || true
     ;;
   stop)
@@ -106,7 +106,7 @@ case "${1:-start}" in
     cp -R "$src/." .
     rm -rf "$tmp"
     docker compose up -d --build
-    echo "SAS Business is up to date."
+    echo "Book Bill Grow is up to date."
     ;;
   *)
     echo "Usage: $0 {start|phone|computer|stop|backup|restore FILE|update}"

@@ -18,7 +18,7 @@ const TOPICS: Array<{ keywords: RegExp; reply: (r: CoachRequest) => string }> = 
   {
     keywords: /\b(hipaa|privacy|patient data|health information|compliance)/i,
     reply: () =>
-      "HIPAA basics in SAS Business:\n1. Turn on two-step sign-in for everyone.\n2. Give each person the lowest role that lets them do their job.\n3. Never put health details in texts, emails or AI messages.\n4. Review the activity log regularly.\nAlso sign a Business Associate Agreement with every vendor that sees health information, and talk to a compliance professional about your policies.",
+      "HIPAA basics in Book Bill Grow:\n1. Turn on two-step sign-in for everyone.\n2. Give each person the lowest role that lets them do their job.\n3. Never put health details in texts, emails or AI messages.\n4. Review the activity log regularly.\nAlso sign a Business Associate Agreement with every vendor that sees health information, and talk to a compliance professional about your policies.",
   },
   {
     keywords: /\b(staff|team|employee|role|permission|invite)/i,

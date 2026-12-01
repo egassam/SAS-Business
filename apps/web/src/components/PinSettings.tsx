@@ -4,7 +4,7 @@ import { useSession } from "../lib/session";
 import { Alert } from "./Alert";
 import { Field } from "./Field";
 
-/** Account and security: set, change or remove the PIN that unlocks SAS Business after inactivity. */
+/** Account and security: set, change or remove the PIN that unlocks Book Bill Grow after inactivity. */
 export function PinSettings() {
   const { me, refresh } = useSession();
   const [open, setOpen] = useState(false);
@@ -27,7 +27,7 @@ export function PinSettings() {
     if (Object.keys(found).length) return;
     try {
       await api("/api/auth/pin", { method: "PUT", body: { pin, password } });
-      setMessage({ kind: "success", text: hasPin ? "Your PIN is changed." : "PIN lock is on. After a while without activity, SAS Business locks and asks for your PIN." });
+      setMessage({ kind: "success", text: hasPin ? "Your PIN is changed." : "PIN lock is on. After a while without activity, Book Bill Grow locks and asks for your PIN." });
       setOpen(false);
       setPin("");
       setConfirm("");
@@ -52,8 +52,8 @@ export function PinSettings() {
       <p style={{ margin: 0 }}>
         <strong>{hasPin ? "On" : "Off"}</strong>
         {hasPin
-          ? ": after a while without activity, SAS Business locks and a short PIN opens it again. After 5 wrong PINs, or 12 hours, you sign in with your password."
-          : ": after a while without activity, you are signed out. With a PIN, SAS Business locks instead, and a short PIN opens it again."}
+          ? ": after a while without activity, Book Bill Grow locks and a short PIN opens it again. After 5 wrong PINs, or 12 hours, you sign in with your password."
+          : ": after a while without activity, you are signed out. With a PIN, Book Bill Grow locks instead, and a short PIN opens it again."}
       </p>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {!open && (

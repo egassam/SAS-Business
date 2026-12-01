@@ -37,6 +37,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - 2026-11-29: Repeating appointments must keep scheduling forever (no silent end), so future double-booking is impossible.
 - 2026-11-30: Owner: stay in the test phase on the local install "until we get it right", keeping the hosted AWS version (`docs/AWS_SETUP.md`) in mind. Build and test features locally; keep new work hosting-ready (encrypted, audited, settings by environment variable, works with several app copies); no AWS setup until the owner says so.
 - 2026-11-30: Owner: "Push all updates from now on." Finished, tested work goes to `foundation` (the branch the Update file downloads) as well as the session branch, without asking each time. Only after typecheck, tests and browser tests pass.
+- 2026-12-01: The app is named **Book Bill Grow, powered by SAS Business** (SAS is the owner's daughter's initials). The app shows "Book Bill Grow" with "powered by SAS Business" under it; each business's branded pages say "Book Bill Grow, powered by SAS Business". Domains bookbillgrow.com / .app and handles on X, YouTube, TikTok and Pinterest were unregistered on 2026-12-01 (not bought yet). Internal names (repository, database, `SAS_*` settings, backup file names) stay as they are so existing installs keep their data.
 - Earlier request (not yet confirmed again): import the practice's Google Calendar and QuickBooks clients. Plan: file imports (.ics, CSV/Excel) first, run on the owner's computer.
 
 ## Done

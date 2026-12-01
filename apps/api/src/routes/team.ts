@@ -301,8 +301,8 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
 export function inviteEmail(v: { business: string; name: string; link: string; days: number }) {
   const first = v.name.split(/\s+/).filter(Boolean)[0] ?? "there";
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const subject = `${v.business} invited you to SAS Business`;
-  const text = `Hi ${first},\n\n${v.business} invited you to join their team on SAS Business, where you will see your schedule, clients and notes.\n\nJoin here (the link works for ${v.days} days):\n${v.link}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p><strong>${esc(v.business)}</strong> invited you to join their team on SAS Business, where you will see your schedule, clients and notes.</p><p><a href="${esc(v.link)}">Join the team</a> (the link works for ${v.days} days)</p><p>${esc(v.business)}</p>`;
+  const subject = `${v.business} invited you to Book Bill Grow`;
+  const text = `Hi ${first},\n\n${v.business} invited you to join their team on Book Bill Grow, where you will see your schedule, clients and notes.\n\nJoin here (the link works for ${v.days} days):\n${v.link}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p><strong>${esc(v.business)}</strong> invited you to join their team on Book Bill Grow, where you will see your schedule, clients and notes.</p><p><a href="${esc(v.link)}">Join the team</a> (the link works for ${v.days} days)</p><p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }

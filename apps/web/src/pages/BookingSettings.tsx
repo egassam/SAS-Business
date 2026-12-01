@@ -74,7 +74,7 @@ export function BookingSettings() {
         </Alert>
       )}
       <Alert kind="info">
-        While SAS Business runs on your computer, this page only opens on your own Wi-Fi (for example on a tablet at your front desk). Clients can book from home once SAS
+        While Book Bill Grow runs on your computer, this page only opens on your own Wi-Fi (for example on a tablet at your front desk). Clients can book from home once SAS
         Business is online.
       </Alert>
 
