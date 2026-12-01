@@ -12,20 +12,17 @@ export function SasMark({ size = 32, title }: { size?: number; title?: string })
   );
 }
 
-/** Mark plus the words "No SAS Business", with "powered by SAS Business" underneath. */
+/** Mark plus the words "No SAS Business". */
 export function SasLogo({ size = 32 }: { size?: number }) {
   return (
     <span className="sas-logo">
       <SasMark size={size} />
-      <span className="sas-logo-text">
-        <span className="sas-logo-name">No SAS Business</span>
-        <span className="sas-logo-by">powered by SAS Business</span>
-      </span>
+      <span className="sas-logo-text">No SAS Business</span>
     </span>
   );
 }
 
-/** Small attribution shown inside every business's branded app. */
+/** Small attribution at the bottom of the screen: the only place "powered by SAS Business" appears. */
 export function PoweredBy() {
   return (
     <p className="powered-by">

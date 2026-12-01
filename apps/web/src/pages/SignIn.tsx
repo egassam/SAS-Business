@@ -39,7 +39,6 @@ export function SignIn() {
       <div className="signin-logo">
         <SasMark size={72} />
         <p className="signin-name">No SAS Business</p>
-        <p className="signin-by">powered by SAS Business</p>
       </div>
       <PageTitle sub="Run your whole business in one place.">Sign in</PageTitle>
       <form className="card stack" onSubmit={submit} noValidate>

@@ -239,8 +239,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 /* ---- Branding ---- */
 .brand { display: inline-flex; align-items: center; min-height: var(--tap); }
 .sas-logo { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.01em; }
-.sas-logo-text { display: flex; flex-direction: column; line-height: 1.15; }
-.sas-logo-by { font-size: 0.75rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .business-brand { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 700; }
 .business-logo { height: 2.25rem; width: auto; max-width: 8rem; object-fit: contain; border-radius: 0.4rem; }
 .powered-by { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.8rem; color: var(--muted); }
@@ -258,7 +256,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .logo-current { max-height: 5rem; max-width: 12rem; object-fit: contain; background: var(--surface-2); padding: 0.5rem; border-radius: var(--radius); }
 .signin-logo { display: flex; flex-direction: column; align-items: center; margin-bottom: 1rem; text-align: center; }
 .signin-name { margin: 0.5rem 0 0; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em; }
-.signin-by { margin: 0; font-size: 0.85rem; color: var(--muted); }
 
 /* ---- Scheduling ---- */
 .visit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }

@@ -1,4 +1,4 @@
-# No SAS Business, powered by SAS Business
+# No SAS Business
 
 **No SAS Business** is the app's name; **SAS Business** is the company behind it.
 One app to run any business, from one person to a large company: marketing and
