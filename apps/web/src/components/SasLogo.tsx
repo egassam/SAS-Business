@@ -20,12 +20,24 @@ export function SasMark({ size = 32, title }: { size?: number; title?: string })
   );
 }
 
+/** The name, with some sass: a light "No", a bold blue "SAS" on a swoosh, and "Business". Reads as plain text. */
+export function Wordmark({ className = "" }: { className?: string }) {
+  return (
+    <span className={`wordmark ${className}`.trim()}>
+      <span className="wm-no">No</span> <span className="wm-sas">SAS</span> <span className="wm-biz">Business</span>
+    </span>
+  );
+}
+
+/** The tagline. */
+export const TAGLINE = "All business. No sass.";
+
 /** Mark plus the words "No SAS Business". */
 export function SasLogo({ size = 32 }: { size?: number }) {
   return (
     <span className="sas-logo">
       <SasMark size={size} />
-      <span className="sas-logo-text">No SAS Business</span>
+      <Wordmark className="sas-logo-text" />
     </span>
   );
 }

@@ -14,6 +14,8 @@ everywhere. At very small sizes the silhouette reads as a plain "!".
 | `no-sas-business-profile-picture-1024.png` | Instagram, Facebook, X, TikTok, YouTube, LinkedIn profile pictures (safe in a circle) |
 | `no-sas-business-mark.svg` / `-mark-1024.png` | The icon alone (printing, stickers, favicon) |
 
+Name: "No" in medium italic, **SAS** in black italic brand blue on a light-blue swoosh, "Business" in extra bold. Tagline: *All business. No sass.*
+
 Colors: blue `#1d4ed8`, light blue `#93c5fd`, text `#111827` (light) or `#f1f5f9` (dark).
 
 The app's own icons are in `apps/web/public` (`icon.svg`, `icon-192.png`, `icon-512.png`,

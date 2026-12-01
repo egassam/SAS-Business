@@ -10,6 +10,7 @@
   --muted: #4b5563;
   --border: #9aa4b2;
   --primary: #1d4ed8;
+  --swoosh: #bfdbfe;
   --primary-text: #ffffff;
   --primary-hover: #1e40af;
   --focus: #b45309;
@@ -43,6 +44,7 @@
     --muted: #c3cad5;
     --border: #6b7a90;
     --primary: #93b4ff;
+    --swoosh: #1e3a8a;
     --primary-text: #0b1220;
     --primary-hover: #b9cfff;
     --focus: #fbbf24;
@@ -70,6 +72,7 @@
   --muted: #c3cad5;
   --border: #6b7a90;
   --primary: #93b4ff;
+  --swoosh: #1e3a8a;
   --primary-text: #0b1220;
   --primary-hover: #b9cfff;
   --focus: #fbbf24;
@@ -255,7 +258,13 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 .color-row .field { flex: 1 1 10rem; }
 .logo-current { max-height: 5rem; max-width: 12rem; object-fit: contain; background: var(--surface-2); padding: 0.5rem; border-radius: var(--radius); }
 .signin-logo { display: flex; flex-direction: column; align-items: center; margin-bottom: 1rem; text-align: center; }
-.signin-name { margin: 0.5rem 0 0; font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em; }
+.signin-name { margin: 0.5rem 0 0; font-size: 1.85rem; line-height: 1.2; }
+.signin-tagline { margin: 0.15rem 0 0; font-size: 1.05rem; font-style: italic; font-weight: 600; color: var(--muted); }
+/* The name with some sass. */
+.wordmark { font-weight: 800; letter-spacing: -0.01em; }
+.wordmark .wm-no { font-weight: 500; font-style: italic; }
+.wordmark .wm-sas { font-weight: 900; font-style: italic; color: var(--primary); padding: 0 0.12em; margin: 0 0.02em; border-radius: 0.2em;
+  background: linear-gradient(to bottom, transparent 62%, var(--swoosh) 62%, var(--swoosh) 92%, transparent 92%); }
 
 /* ---- Scheduling ---- */
 .visit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
