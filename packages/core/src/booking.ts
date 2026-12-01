@@ -63,3 +63,11 @@ export function slugify(name: string): string {
 export function isSlug(v: string): boolean {
   return /^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$/.test(v);
 }
+
+/** Clients may cancel or reschedule a visit from their email link up to this many hours before it starts (owner, 2026-12-01). */
+export const CLIENT_CHANGE_HOURS = 24;
+
+/** Whether a client may still change a visit starting at `startsAtMs` themselves (closer than that, they call). */
+export function clientMayChange(startsAtMs: number, nowMs: number): boolean {
+  return nowMs <= startsAtMs - CLIENT_CHANGE_HOURS * 3_600_000;
+}

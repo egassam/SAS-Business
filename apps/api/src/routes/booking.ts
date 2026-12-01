@@ -13,12 +13,17 @@ import {
   type HoursRange,
   type Recurrence,
   type Schedule,
+  clientMayChange,
+  occurrenceDays,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { appointmentEmail, mailSettings, sendMail } from "../email.js";
+import { appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
+import { emailChangeLink, visitStartsAt } from "../visit-links.js";
+import { sha256 } from "../crypto.js";
+import type * as S from "./scheduling.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
 import { grantProvider, visibleSql } from "../client-access.js";
@@ -34,9 +39,19 @@ type CreateAppointment = (
 
 export function registerBooking(
   app: FastifyInstance,
-  deps: { db: Db; crypto: FieldCrypto; createAppointment: CreateAppointment; conflictsFor: unknown; inTransaction: unknown; publicUrl?: string; bookingLimit?: number },
+  deps: {
+    db: Db;
+    crypto: FieldCrypto;
+    createAppointment: CreateAppointment;
+    conflictsFor: typeof S.conflictsFor;
+    conflictError: typeof S.conflictError;
+    availabilityProblem: typeof S.availabilityProblem;
+    inTransaction: typeof S.inTransaction;
+    publicUrl?: string;
+    bookingLimit?: number;
+  },
 ): void {
-  const { db, crypto, createAppointment, publicUrl, bookingLimit = 5 } = deps;
+  const { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5 } = deps;
 
   // ---- Owner settings ------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
@@ -121,7 +136,14 @@ export function registerBooking(
     return [...map.values()];
   }
 
-  async function slotsFor(b: { id: string; timezone: string; booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number }, staff: { id: string; hours: HoursRange[] }, day: string, duration: number) {
+  /** Open start times for one person on a day. `exclude`: a visit being moved, so its own time counts as free. */
+  async function slotsFor(
+    b: { id: string; timezone: string; booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number },
+    staff: { id: string; hours: HoursRange[] },
+    day: string,
+    duration: number,
+    exclude?: { appointmentId: string; date: string },
+  ) {
     const now = Date.now();
     const today = utcToZoned(now, b.timezone).date;
     if (day < today || toDay(day) > toDay(today) + b.booking_days_ahead) return [];
@@ -130,12 +152,20 @@ export function registerBooking(
     if (earliest.date > day) return [];
     const earliestMinute = earliest.date === day ? earliest.minute : null;
     const booked = (
-      await db.query<{ start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }>(
-        `SELECT start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments
+      await db.query<{ id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }>(
+        `SELECT id, start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments
           WHERE business_id = $1 AND staff_user_id = $2 AND cancelled_at IS NULL AND start_date <= $3 AND ${mayOccurOnOrAfter("", 4)}`,
         [b.id, staff.id, fromDay(toDay(day) + 1), fromDay(toDay(day) - 1)],
       )
-    ).rows.map((a): Schedule => ({ startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates }));
+    ).rows
+      .filter((a) => !(exclude && a.id === exclude.appointmentId && !a.recurrence))
+      .map((a): Schedule => ({
+        startDate: a.start_date,
+        startMinute: a.start_minute,
+        durationMinutes: a.duration_minutes,
+        recurrence: a.recurrence,
+        skipDates: exclude && a.id === exclude.appointmentId ? [...a.skip_dates, exclude.date] : a.skip_dates,
+      }));
     const timeOff = (
       await db.query<{ start_date: string; end_date: string }>("SELECT start_date, end_date FROM staff_time_off WHERE business_id = $1 AND user_id = $2 AND start_date <= $3 AND end_date >= $3", [b.id, staff.id, day])
     ).rows.map((t) => ({ startDate: t.start_date, endDate: t.end_date }));
@@ -249,6 +279,7 @@ export function registerBooking(
 
     // Confirmation email (best effort; the booking stands either way).
     let emailed = false;
+    let changeByLink = false;
     const mail = await mailSettings(db, crypto, b.id);
     if (mail) {
       const log = (
@@ -258,16 +289,203 @@ export function registerBooking(
       ).rows[0]!.id;
       // The forms link when the client still needs forms. Its address never comes from this public request.
       const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink });
+      const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink, changeLink });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
         emailed = true;
+        changeByLink = changeLink !== null;
       } catch {
         await db.query("UPDATE email_log SET status = 'failed', error = 'confirmation could not be sent' WHERE id = $1", [log]);
       }
     }
-    return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed });
+    return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink });
+  });
+
+  // ---- Clients cancel or reschedule one visit from the link in their email -------------------
+  // The token travels in request bodies (the page keeps it after "#"), never in a URL.
+  const tokenBody = z.object({ token: z.string().min(20).max(100) });
+  const gone = () => new HttpError(404, "not_found", "This link no longer works. Your appointment may have been changed already. Please contact the business.");
+
+  interface OpenVisit {
+    linkId: string;
+    appointment: S.AppointmentRow;
+    date: string;
+    startsAt: number;
+    business: {
+      id: string; name: string; display_name: string | null; brand_color: string | null; logo_mime: string | null; logo_version: number; booking_slug: string | null; booking_enabled: boolean;
+      timezone: string; booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number; contact_phone: string | null;
+    };
+    staff: { id: string; name: string; hours: HoursRange[] };
+  }
+
+  async function openVisit(token: string): Promise<OpenVisit> {
+    const row = (
+      await db.query(
+        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
+                b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
+                b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, u.name_enc AS staff_name_enc
+           FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
+          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND a.cancelled_at IS NULL`,
+        [sha256(token)],
+      )
+    ).rows[0];
+    if (!row) throw gone();
+    const appointment: S.AppointmentRow = {
+      id: row.id, staff_user_id: row.staff_user_id, client_id: row.client_id, service_id: row.service_id, start_date: row.start_date,
+      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates,
+    };
+    // The visit must still be on the schedule on that date (staff may have moved or cancelled it).
+    const schedule: Schedule = { startDate: row.start_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: row.recurrence, skipDates: row.skip_dates };
+    if (!occurrenceDays(schedule, toDay(row.visit_date), toDay(row.visit_date) + 1).length) throw gone();
+    const hours = (
+      await db.query<{ weekday: number; start_minute: number; end_minute: number }>("SELECT weekday, start_minute, end_minute FROM staff_hours WHERE business_id = $1 AND user_id = $2", [
+        row.business_id, row.staff_user_id,
+      ])
+    ).rows.map((h): HoursRange => ({ weekday: h.weekday as HoursRange["weekday"], startMinute: h.start_minute, endMinute: h.end_minute }));
+    return {
+      linkId: row.link_id,
+      appointment,
+      date: row.visit_date,
+      startsAt: visitStartsAt(row.visit_date, row.start_minute, row.timezone),
+      business: { ...row, id: row.business_id },
+      staff: { id: row.staff_user_id, name: crypto.decrypt(row.staff_name_enc).split(" ")[0] ?? "", hours },
+    };
+  }
+
+  function tooLate(v: OpenVisit): HttpError {
+    const phone = v.business.contact_phone;
+    return new HttpError(409, "too_late", `It is less than 24 hours before your appointment, so it can't be changed online. Please ${phone ? `call ${phone}` : "contact the business"}.`);
+  }
+
+  /** Emails the client and the business after a change (best effort; the change stands either way). */
+  async function sendChangeEmails(v: OpenVisit, change: { kind: "cancelled" } | { kind: "moved"; appointmentId: string; date: string; minute: number }) {
+    const mail = await mailSettings(db, crypto, v.business.id);
+    if (!mail) return;
+    const business = v.business.display_name || v.business.name;
+    const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [v.appointment.client_id])).rows[0];
+    const send = async (kind: "client_change" | "business_notice", to: string, msg: { subject: string; text: string; html: string }, visitDate: string, appointmentId: string) => {
+      const log = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,$2,$3,$4,$5,'sending',1) RETURNING id", [
+          v.business.id, kind, v.appointment.client_id, appointmentId, visitDate,
+        ])
+      ).rows[0]!.id;
+      try {
+        await sendMail(mail as MailSettings, to, msg.subject, msg.text, msg.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
+      }
+    };
+    if (client?.email_enc) {
+      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone };
+      const msg =
+        change.kind === "cancelled"
+          ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
+          : appointmentEmail("moved", {
+              ...base,
+              date: change.date,
+              minute: change.minute,
+              changeLink: await emailChangeLink(db, { businessId: v.business.id, appointmentId: change.appointmentId, visitDate: change.date, startMinute: change.minute, timezone: v.business.timezone, publicUrl }).catch(() => null),
+            });
+      await send("client_change", crypto.decrypt(client.email_enc), msg, change.kind === "moved" ? change.date : v.date, change.kind === "moved" ? change.appointmentId : v.appointment.id);
+    }
+    const notice = businessNoticeEmail(
+      change.kind === "cancelled"
+        ? { kind: "cancelled", staffName: v.staff.name, date: v.date, minute: v.appointment.start_minute }
+        : { kind: "moved", staffName: v.staff.name, date: v.date, minute: v.appointment.start_minute, newDate: change.date, newMinute: change.minute },
+    );
+    await send("business_notice", mail.fromAddress, notice, v.date, v.appointment.id);
+  }
+
+  app.post("/api/visit/open", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
+    const v = await openVisit(tokenBody.parse(req.body).token);
+    const b = v.business;
+    return {
+      business: b.display_name || b.name,
+      palette: b.brand_color ? brandPalette(b.brand_color) : null,
+      logoUrl: b.logo_mime && b.booking_enabled && b.booking_slug ? `/api/book/${b.booking_slug}/logo?v=${b.logo_version}` : null,
+      phone: b.contact_phone ?? "",
+      date: v.date,
+      startMinute: v.appointment.start_minute,
+      durationMinutes: v.appointment.duration_minutes,
+      staffName: v.staff.name,
+      canChange: clientMayChange(v.startsAt, Date.now()),
+      canReschedule: v.staff.hours.length > 0,
+      today: utcToZoned(Date.now(), b.timezone).date,
+      daysAhead: b.booking_days_ahead,
+    };
+  });
+
+  app.post("/api/visit/slots", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
+    const body = tokenBody.extend({ date }).parse(req.body);
+    const v = await openVisit(body.token);
+    if (!clientMayChange(v.startsAt, Date.now())) throw tooLate(v);
+    const times = await slotsFor(v.business, v.staff, body.date, v.appointment.duration_minutes, { appointmentId: v.appointment.id, date: v.date });
+    // The visit's own time is not a change.
+    return { date: body.date, times: times.filter((t) => !(body.date === v.date && t === v.appointment.start_minute)) };
+  });
+
+  app.post("/api/visit/cancel", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const v = await openVisit(tokenBody.parse(req.body).token);
+    if (!clientMayChange(v.startsAt, Date.now())) throw tooLate(v);
+    await inTransaction(db, async (c) => {
+      const used = await c.query("UPDATE visit_links SET used_at = now() WHERE id = $1 AND used_at IS NULL", [v.linkId]);
+      if (!used.rowCount) throw gone();
+      // Only this visit: a repeating series keeps going (stopping it stays with the business).
+      if (v.appointment.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [v.appointment.id, v.date]);
+      else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [v.appointment.id]);
+    });
+    await recordAudit(db, {
+      action: "appointment.client_cancel", outcome: "success", actorUserId: null, businessId: v.business.id, resourceType: "appointment", resourceId: v.appointment.id, ip: req.ip,
+      metadata: { date: v.date, source: "email_link" },
+    });
+    await sendChangeEmails(v, { kind: "cancelled" });
+    return { ok: true, date: v.date, startMinute: v.appointment.start_minute };
+  });
+
+  app.post("/api/visit/move", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const body = tokenBody.extend({ date, startMinute: z.number().int().min(0).max(1439) }).parse(req.body);
+    const v = await openVisit(body.token);
+    if (!clientMayChange(v.startsAt, Date.now())) throw tooLate(v);
+    const open = await slotsFor(v.business, v.staff, body.date, v.appointment.duration_minutes, { appointmentId: v.appointment.id, date: v.date });
+    if (!open.includes(body.startMinute) || (body.date === v.date && body.startMinute === v.appointment.start_minute)) {
+      throw new HttpError(409, "slot_taken", "Sorry, that time is not available. Please choose another.");
+    }
+    const moved: Schedule = { startDate: body.date, startMinute: body.startMinute, durationMinutes: v.appointment.duration_minutes, recurrence: null };
+    let newId: string;
+    try {
+      newId = await inTransaction(db, async (c) => {
+        const used = await c.query("UPDATE visit_links SET used_at = now() WHERE id = $1 AND used_at IS NULL", [v.linkId]);
+        if (!used.rowCount) throw gone();
+        // Free the old time first (same as a move by staff), then book the new one with the full checks.
+        if (v.appointment.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [v.appointment.id, v.date]);
+        else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [v.appointment.id]);
+        const conflicts = await conflictsFor(c, v.business.id, v.staff.id, v.appointment.client_id, moved);
+        if (conflicts.length) throw conflictError(conflicts);
+        const problem = await availabilityProblem(c, v.business.id, v.staff.id, moved);
+        if (problem) throw problem;
+        return (
+          await c.query<{ id: string }>(
+            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online') RETURNING id`,
+            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes],
+          )
+        ).rows[0]!.id;
+      });
+    } catch (err) {
+      if (err instanceof HttpError && (err.code === "conflict" || err.code === "outside_hours" || err.code === "time_off")) {
+        throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
+      }
+      throw err;
+    }
+    await recordAudit(db, {
+      action: "appointment.client_move", outcome: "success", actorUserId: null, businessId: v.business.id, resourceType: "appointment", resourceId: v.appointment.id, ip: req.ip,
+      metadata: { date: v.date, newAppointmentId: newId, source: "email_link" },
+    });
+    await sendChangeEmails(v, { kind: "moved", appointmentId: newId, date: body.date, minute: body.startMinute });
+    return { ok: true, date: body.date, startMinute: body.startMinute };
   });
 }
 

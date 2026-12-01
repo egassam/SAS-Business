@@ -35,7 +35,7 @@ export function BookingPage() {
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean } | null>(null);
+  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -87,8 +87,8 @@ export function BookingPage() {
     if (minute === null) return;
     setBusy(true);
     try {
-      const r = await api<{ date: string; startMinute: number; emailed: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website } });
-      setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed });
+      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website } });
+      setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
         setMinute(null);
@@ -118,7 +118,11 @@ export function BookingPage() {
             <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
           </p>
           <p>{done.emailed ? `A confirmation was sent to ${email}.` : "Please keep a note of this time."}</p>
-          {info.phone && <p>To change or cancel, call {info.phone}.</p>}
+          {done.changeByLink ? (
+            <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, call ${info.phone}.` : "."}</p>
+          ) : (
+            info.phone && <p>To change or cancel, call {info.phone}.</p>
+          )}
         </section>
       ) : (
         <form className="stack" onSubmit={book} noValidate>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openSlots, slugify, isSlug } from "../src/booking.js";
+import { CLIENT_CHANGE_HOURS, clientMayChange, openSlots, slugify, isSlug } from "../src/booking.js";
 import type { Schedule } from "../src/recurrence.js";
 
 const TUE = "2026-12-01";
@@ -48,5 +48,16 @@ describe("booking page names", () => {
     expect(slugify("Zoë's Studio")).toBe("zoe-s-studio");
     expect(isSlug("healing-hands")).toBe(true);
     expect(isSlug("-bad")).toBe(false);
+  });
+});
+
+describe("client changes by link", () => {
+  it("are allowed up to 24 hours before the visit, not after", () => {
+    const start = Date.parse("2026-12-10T15:00:00Z");
+    expect(CLIENT_CHANGE_HOURS).toBe(24);
+    expect(clientMayChange(start, start - 25 * 3_600_000)).toBe(true);
+    expect(clientMayChange(start, start - 24 * 3_600_000)).toBe(true);
+    expect(clientMayChange(start, start - 24 * 3_600_000 + 1)).toBe(false);
+    expect(clientMayChange(start, start + 1)).toBe(false);
   });
 });

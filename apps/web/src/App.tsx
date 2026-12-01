@@ -15,6 +15,7 @@ import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Availability } from "./pages/Availability";
+import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { BookingSettings } from "./pages/BookingSettings";
 import { Branding } from "./pages/Branding";
@@ -60,6 +61,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/intake" element={<IntakePage />} />
+      </Routes>
+    );
+  }
+
+  // The client's page to cancel or change one visit: no sign-in (the private link is the key), no app menus.
+  if (location.pathname === "/visit") {
+    return (
+      <Routes>
+        <Route path="/visit" element={<VisitPage />} />
       </Routes>
     );
   }

@@ -3,6 +3,7 @@ import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, form
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
+import { emailChangeLink } from "./visit-links.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
 
 /**
@@ -68,20 +69,60 @@ export function longDate(date: string): string {
 
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
-  kind: "reminder" | "confirmation",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null },
+  kind: "reminder" | "confirmation" | "moved" | "cancelled",
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null; changeLink?: string | null },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
-  const subject = kind === "reminder" ? `Reminder: your appointment on ${longDate(v.date)}` : `Your appointment is booked for ${longDate(v.date)}`;
-  const lead = kind === "reminder" ? "This is a reminder of your appointment with" : "Thank you for booking. Your appointment with";
-  const tail = kind === "reminder" ? "is" : "is confirmed for";
-  const contact = v.phone ? `If you need to change it, please call ${v.phone} or reply to this email.` : "If you need to change it, please reply to this email.";
+  const subject = {
+    reminder: `Reminder: your appointment on ${longDate(v.date)}`,
+    confirmation: `Your appointment is booked for ${longDate(v.date)}`,
+    moved: `Your appointment is now on ${longDate(v.date)}`,
+    cancelled: `Your appointment on ${longDate(v.date)} is cancelled`,
+  }[kind];
+  const [lead, tail] = {
+    reminder: ["This is a reminder of your appointment with", "on"],
+    confirmation: ["Thank you for booking. Your appointment with", "is confirmed for"],
+    moved: ["Your appointment with", "is now on"],
+    cancelled: ["Your appointment with", "is cancelled. It was on"],
+  }[kind] as [string, string];
+  // The private link to cancel or change the visit (until 24 hours before); after that, call.
+  const contact =
+    kind === "cancelled"
+      ? v.phone
+        ? `To book again, please call ${v.phone} or reply to this email.`
+        : "To book again, please reply to this email."
+      : v.changeLink
+        ? `Need to cancel or change the time? You can do it here until 24 hours before your appointment:\n${v.changeLink}\n\nAfter that, please ${v.phone ? `call ${v.phone} or ` : ""}reply to this email.`
+        : v.phone
+          ? `If you need to change it, please call ${v.phone} or reply to this email.`
+          : "If you need to change it, please reply to this email.";
+  const contactHtml =
+    kind !== "cancelled" && v.changeLink
+      ? `<p>Need to cancel or change the time? You can do it until 24 hours before your appointment: <a href="${esc(v.changeLink)}">Cancel or change my appointment</a></p><p>After that, please ${v.phone ? `call ${esc(v.phone)} or ` : ""}reply to this email.</p>`
+      : `<p>${esc(contact)}</p>`;
   // When the client still needs forms: a private link (works once). Wording stays general.
   const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
   const formsHtml = v.formsLink ? `<p>Before your visit, please fill in your forms (about 5 minutes): <a href="${esc(v.formsLink)}">Fill in my forms</a></p>` : "";
   const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}<p>${esc(contact)}</p><p>${esc(v.business)}</p>`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}<p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
+/**
+ * The notice to the business when a client cancels or moves a visit from their link.
+ * Sent to the business's own mailbox. No client name, service or health details:
+ * only the date and time and who it was with; the schedule shows the rest.
+ */
+export function businessNoticeEmail(v: { kind: "cancelled" | "moved"; staffName: string; date: string; minute: number; newDate?: string; newMinute?: number }) {
+  const old = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
+  const subject = v.kind === "cancelled" ? `A client cancelled a visit on ${longDate(v.date)}` : `A client moved a visit from ${longDate(v.date)}`;
+  const line =
+    v.kind === "cancelled"
+      ? `A client cancelled their visit with ${v.staffName} on ${old}, using the link in their email.`
+      : `A client moved their visit with ${v.staffName} from ${old} to ${longDate(v.newDate!)} at ${formatMinute(v.newMinute!)}, using the link in their email.`;
+  const text = `${line}\n\nOpen SAS Business to see who it was. Your schedule is up to date.`;
+  const html = `<p>${esc(line)}</p><p>Open SAS Business to see who it was. Your schedule is up to date.</p>`;
   return { subject, text, html };
 }
 
@@ -135,8 +176,10 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
         if (!row) continue; // already sent, being sent, or given up
         // The forms link, if the client still needs forms (the reminder goes out either way).
         const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
+        const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: a.id, visitDate: date, startMinute: a.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null);
         const message = appointmentEmail("reminder", {
           formsLink,
+          changeLink,
           clientName: crypto.decrypt(a.name_enc),
           business: b.display_name || b.name,
           date,

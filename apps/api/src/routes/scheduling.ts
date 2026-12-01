@@ -44,7 +44,7 @@ const recurrenceSchema = z.object({
   ]),
 });
 
-interface AppointmentRow {
+export interface AppointmentRow {
   id: string;
   staff_user_id: string;
   client_id: string;
@@ -56,11 +56,11 @@ interface AppointmentRow {
   skip_dates: string[];
 }
 
-function toSchedule(r: AppointmentRow): Schedule {
+export function toSchedule(r: AppointmentRow): Schedule {
   return { startDate: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes, recurrence: r.recurrence, skipDates: r.skip_dates };
 }
 
-function checkSchedule(s: Schedule): void {
+export function checkSchedule(s: Schedule): void {
   const problem = validateSchedule(s);
   if (problem) throw new HttpError(400, "invalid_input", problem);
 }
@@ -78,7 +78,7 @@ interface ConflictReport {
  * across all future dates. Two people booking the same slot at the same time
  * cannot both succeed: the second waits for the first and then sees it.
  */
-async function conflictsFor(
+export async function conflictsFor(
   client: PoolClient,
   businessId: string,
   staffUserId: string,
@@ -112,7 +112,7 @@ async function conflictsFor(
   return reports.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
 }
 
-function conflictError(conflicts: ConflictReport[]): HttpError & { conflicts: ConflictReport[] } {
+export function conflictError(conflicts: ConflictReport[]): HttpError & { conflicts: ConflictReport[] } {
   const first = conflicts[0]!;
   const who = first.with === "staff" ? "This staff member is already booked" : "This client already has an appointment";
   const err = new HttpError(409, "conflict", `${who} at that time on ${first.date}. Choose another time.`) as HttpError & { conflicts: ConflictReport[] };
@@ -126,7 +126,7 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
  * Working hours and time off. Returns a refusal unless the person chose to book
  * anyway (allowed for anyone who can book, and recorded in the audit log).
  */
-async function availabilityProblem(c: PoolClient, businessId: string, staffUserId: string, schedule: Schedule): Promise<HttpError | null> {
+export async function availabilityProblem(c: PoolClient, businessId: string, staffUserId: string, schedule: Schedule): Promise<HttpError | null> {
   const hours = (
     await c.query<{ weekday: number; start_minute: number; end_minute: number }>(
       "SELECT weekday, start_minute, end_minute FROM staff_hours WHERE business_id = $1 AND user_id = $2",
@@ -149,7 +149,7 @@ async function availabilityProblem(c: PoolClient, businessId: string, staffUserI
   return null;
 }
 
-async function inTransaction<T>(db: Db, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(db: Db, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -762,5 +762,5 @@ export async function registerScheduling(
   });
 
   // ---- Online booking ----------------------------------------------------------------
-  registerBooking(app, { db, crypto, createAppointment, conflictsFor, inTransaction, publicUrl, bookingLimit });
+  registerBooking(app, { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit });
 }
