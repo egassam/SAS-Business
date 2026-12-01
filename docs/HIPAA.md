@@ -72,6 +72,24 @@ and email still pass through the email provider, so for a covered entity the pro
 BAA (for example Google Workspace, not a free Gmail account). The SMTP password is stored encrypted
 and never returned by the API; send errors are redacted before they are logged.
 
+## Clients cancel or change a visit by link
+
+Confirmation, reminder and "your appointment is now" emails carry a private link that lets the
+client cancel or move that one visit, up to 24 hours before it (owner's rule, `CLIENT_CHANGE_HOURS`).
+- The link's token is random (32 bytes), sits after "#" (so it never reaches server logs or other
+  sites), travels to the API only in request bodies, and only its SHA-256 is stored (`visit_links`).
+- One live link per visit; it stops working when used, when the visit starts, when staff move or
+  cancel the visit, or when a newer link for it is sent. Public endpoints are rate-limited.
+- The page shows only the business, date, time, length and the provider's first name: no client
+  name, service or health details. A move stays with the same provider (no new access to the client).
+- A repeating series is never stopped from the link: only that one date changes.
+- The business is told by email from its own mailbox with no client name or service: only the date,
+  time and provider. Client and business emails follow the email rules above.
+- Each change is audited (`appointment.client_cancel`, `appointment.client_move`, `visit_link.create`)
+  with ids only and no signed-in actor.
+- Links are only put in emails when the app has an address clients can open (the hosted address, or
+  one learned from staff); a Tailscale or this-computer-only address is never used.
+
 ## Intake forms
 
 Health history and consent answers, and the typed signature, are encrypted (`intake_forms.content_enc`,

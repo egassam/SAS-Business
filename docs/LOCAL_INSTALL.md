@@ -59,6 +59,12 @@ password", which the screen explains how to make. Send yourself a test email, th
 on and choose when they go out (for example 1 day before). Reminders are only sent while the
 computer is on and Docker Desktop is running.
 
+Booking confirmations and reminders include a link clients can use to **cancel or change the time**
+of that visit themselves, up to 24 hours before it (after that, the email tells them to call). You
+get an email each time a client does this, and your schedule updates on its own. For a repeating
+client, only that one visit changes. The link only works where clients can reach SAS Business: while
+it runs on your computer, that means your own Wi-Fi; from home, once SAS Business is online.
+
 ## Online booking
 
 **More → Online booking**: set your working hours first, choose which services clients can book,
