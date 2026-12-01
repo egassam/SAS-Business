@@ -245,7 +245,7 @@ function mapRrule(rrule: string, start: When, businessTz: string): { recurrence:
     end = { type: "until", date: until.date };
   }
   const unsupported = ["BYSETPOS", "BYYEARDAY", "BYWEEKNO", "BYHOUR", "BYMINUTE"].find((k) => parts[k]);
-  if (unsupported) return { problem: "It uses a repeat pattern No Sass Business does not support yet." };
+  if (unsupported) return { problem: "It uses a repeat pattern No SAS Business does not support yet." };
   const startWeekday = new Date(`${start.date}T00:00:00Z`).getUTCDay() as Weekday;
   switch (parts.FREQ) {
     case "DAILY":
@@ -262,7 +262,7 @@ function mapRrule(rrule: string, start: When, businessTz: string): { recurrence:
       if (parts.BYMONTH && parts.FREQ === "MONTHLY") return { problem: "It repeats only in some months, which is not supported." };
       if (parts.BYDAY) {
         const m = /^([+-]?\d)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(parts.BYDAY);
-        if (!m || !m[1]) return { problem: "It uses a repeat pattern No Sass Business does not support yet." };
+        if (!m || !m[1]) return { problem: "It uses a repeat pattern No SAS Business does not support yet." };
         const nth = Number(m[1]);
         const startNth = Math.ceil(Number(start.date.slice(8, 10)) / 7);
         const lastOfMonth = Number(start.date.slice(8, 10)) + 7 > new Date(Date.UTC(Number(start.date.slice(0, 4)), Number(start.date.slice(5, 7)), 0)).getUTCDate();
@@ -274,7 +274,7 @@ function mapRrule(rrule: string, start: When, businessTz: string): { recurrence:
       return { recurrence: { freq: "monthly", interval: months, monthlyBy: "dayOfMonth", end } };
     }
     default:
-      return { problem: "It uses a repeat pattern No Sass Business does not support yet." };
+      return { problem: "It uses a repeat pattern No SAS Business does not support yet." };
   }
 }
 

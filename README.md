@@ -1,6 +1,6 @@
-# No Sass Business, powered by SAS Business
+# No SAS Business, powered by SAS Business
 
-**No Sass Business** is the app's name; **SAS Business** is the company behind it.
+**No SAS Business** is the app's name; **SAS Business** is the company behind it.
 One app to run any business, from one person to a large company: marketing and
 advertising, scheduling, point of sale, customer retention and accounting, with
 an AI coach throughout. Built to be HIPAA compliant and accessible (WCAG 2.2 AA),

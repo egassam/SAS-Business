@@ -1,4 +1,4 @@
-# Local install: runs No Sass Business and its database on your own computer.
+# Local install: runs No SAS Business and its database on your own computer.
 # Start with the start script for your computer (see docs/LOCAL_INSTALL.md).
 name: sas-business
 

@@ -18,7 +18,7 @@ const PROVIDERS: Record<Provider, { label: string; host: string; port: number; s
     steps: [
       "Go to myaccount.google.com and choose Security.",
       "Turn on 2-Step Verification if it is not on already (Google requires it for the next step).",
-      "Search for “App passwords” at the top of the page, create one named No Sass Business, and copy the 16-letter password it shows.",
+      "Search for “App passwords” at the top of the page, create one named No SAS Business, and copy the 16-letter password it shows.",
       "Paste that app password below. Your normal Gmail password will not work here.",
     ],
   },
@@ -27,14 +27,14 @@ const PROVIDERS: Record<Provider, { label: string; host: string; port: number; s
     host: "smtp.mail.yahoo.com",
     port: 465,
     secure: true,
-    steps: ["Go to your Yahoo Account Info, then Account security.", "Choose Generate app password, name it No Sass Business, and copy the password.", "Paste that app password below."],
+    steps: ["Go to your Yahoo Account Info, then Account security.", "Choose Generate app password, name it No SAS Business, and copy the password.", "Paste that app password below."],
   },
   icloud: {
     label: "iCloud Mail",
     host: "smtp.mail.me.com",
     port: 587,
     secure: false,
-    steps: ["Go to account.apple.com and sign in.", "Under Sign-In and Security, choose App-Specific Passwords and create one named No Sass Business.", "Paste that password below."],
+    steps: ["Go to account.apple.com and sign in.", "Under Sign-In and Security, choose App-Specific Passwords and create one named No SAS Business.", "Paste that password below."],
   },
   outlook: {
     label: "Outlook or Hotmail",
@@ -231,7 +231,7 @@ export function EmailSettings() {
           </select>
         </div>
         <Alert kind="info">
-          Reminders say only your business name, the date and time, and your phone number: never the service or anything about health. While No Sass Business runs on your
+          Reminders say only your business name, the date and time, and your phone number: never the service or anything about health. While No SAS Business runs on your
           computer, reminders are sent only while it is on and Docker Desktop is running.
         </Alert>
         <button className="btn" type="submit" disabled={busy}>

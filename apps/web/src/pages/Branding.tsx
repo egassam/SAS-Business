@@ -85,7 +85,7 @@ export function Branding() {
 
   return (
     <div className="stack">
-      <PageTitle sub="Make No Sass Business look like your business. Colors are adjusted automatically when needed so everyone can read them.">
+      <PageTitle sub="Make No SAS Business look like your business. Colors are adjusted automatically when needed so everyone can read them.">
         Branding
       </PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
@@ -139,7 +139,7 @@ export function Branding() {
             </p>
           )}
           <button type="button" className="btn btn-secondary" onClick={() => setColor(SAS_BRAND_COLOR)}>
-            Use No Sass Business blue
+            Use No SAS Business blue
           </button>
         </fieldset>
 

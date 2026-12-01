@@ -1,5 +1,5 @@
 /**
- * Module registry. Every feature area of No Sass Business is a module that plugs
+ * Module registry. Every feature area of No SAS Business is a module that plugs
  * into the shared core. A business turns modules on according to its template.
  */
 export type ModuleId =

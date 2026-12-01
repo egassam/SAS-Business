@@ -175,7 +175,7 @@ export function Team() {
             <Field label="Their email" type="email" hint="They sign in with this email." value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
             {pick.kind === "specialty" && (
               <div className="field">
-                <label htmlFor="invite-role">What they can do in No Sass Business</label>
+                <label htmlFor="invite-role">What they can do in No SAS Business</label>
                 <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Exclude<TeamRole, "owner">)}>
                   {(["staff", "manager", "admin"] as const).map((r) => (
                     <option key={r} value={r}>
@@ -195,7 +195,7 @@ export function Team() {
             </div>
             {onThisComputerOnly && (
               <p className="hint" style={{ margin: 0 }}>
-                To email an invitation they can open, use No Sass Business from its Wi-Fi address (the one Phone mode shows), not localhost. Until No Sass Business is online, invitations open only on your Wi-Fi.
+                To email an invitation they can open, use No SAS Business from its Wi-Fi address (the one Phone mode shows), not localhost. Until No SAS Business is online, invitations open only on your Wi-Fi.
               </p>
             )}
             {link && (

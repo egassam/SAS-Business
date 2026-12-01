@@ -338,7 +338,7 @@ function ClientPackages({ businessId, clientId, canManage, canSell }: { business
       )}
       {canManage && !adding && (
         <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setAdding(true)}>
-          Add a package bought before No Sass Business
+          Add a package bought before No SAS Business
         </button>
       )}
       {adding && (

@@ -1,4 +1,4 @@
-/** The No Sass Business mark: a rounded square with rising bars and a check, for growth and trust. */
+/** The No SAS Business mark: a rounded square with rising bars and a check, for growth and trust. */
 export function SasMark({ size = 32, title }: { size?: number; title?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" role={title ? "img" : undefined} aria-hidden={title ? undefined : true} aria-label={title} focusable="false">
@@ -11,13 +11,13 @@ export function SasMark({ size = 32, title }: { size?: number; title?: string })
   );
 }
 
-/** Mark plus the words "No Sass Business", with "powered by SAS Business" underneath. */
+/** Mark plus the words "No SAS Business", with "powered by SAS Business" underneath. */
 export function SasLogo({ size = 32 }: { size?: number }) {
   return (
     <span className="sas-logo">
       <SasMark size={size} />
       <span className="sas-logo-text">
-        <span className="sas-logo-name">No Sass Business</span>
+        <span className="sas-logo-name">No SAS Business</span>
         <span className="sas-logo-by">powered by SAS Business</span>
       </span>
     </span>
@@ -29,7 +29,7 @@ export function PoweredBy() {
   return (
     <p className="powered-by">
       <SasMark size={18} />
-      <span>No Sass Business, powered by SAS Business</span>
+      <span>No SAS Business, powered by SAS Business</span>
     </p>
   );
 }

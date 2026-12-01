@@ -1,4 +1,4 @@
-# No Sass Business: one image that serves the web app and the API.
+# No SAS Business: one image that serves the web app and the API.
 FROM node:22-slim AS build
 WORKDIR /app
 RUN corepack enable

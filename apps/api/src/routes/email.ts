@@ -69,7 +69,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
     const s = await mailSettings(db, crypto, m.businessId);
     if (!s) throw new HttpError(400, "invalid_input", "Save the email account first.");
     try {
-      await sendMail(s, to, "No Sass Business test email", "Your email is set up. Appointment reminders can now be sent from this address.", "<p>Your email is set up. Appointment reminders can now be sent from this address.</p>");
+      await sendMail(s, to, "No SAS Business test email", "Your email is set up. Appointment reminders can now be sent from this address.", "<p>Your email is set up. Appointment reminders can now be sent from this address.</p>");
     } catch (err) {
       await recordAudit(db, { action: "email.test", outcome: "failure", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
       throw new HttpError(400, "email_failed", `The email could not be sent: ${redactPhi(String((err as Error).message)).text.slice(0, 200)}`);

@@ -780,7 +780,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
 
   /**
    * Corrects a client's open package: its name, the sessions left, the services it
-   * covers and, for a package entered as bought before No Sass Business, the value left.
+   * covers and, for a package entered as bought before No SAS Business, the value left.
    * A package sold here keeps the value the client paid (refunds change money).
    * Sessions already used are never changed; the correction is recorded.
    */
@@ -854,7 +854,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     return { packages: await packagesOf(m.businessId, clientId) };
   });
 
-  /** Adds a package a client bought before No Sass Business (sessions left and what they are worth). */
+  /** Adds a package a client bought before No SAS Business (sessions left and what they are worth). */
   app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/packages", async (req, reply) => {
     const m = await member(req, req.params.id, "manage");
     const clientId = z.uuid().parse(req.params.clientId);
