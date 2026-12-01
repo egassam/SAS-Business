@@ -1,8 +1,10 @@
 # No SAS Business logo
 
-The mark is the initials **SAS** (the owner's daughter's initials) on a blue rounded square,
-with a light-blue check underneath for "done right". The letters are Inter Black, saved as
-shapes so the logo looks the same everywhere.
+The mark is **SAS!** on a blue rounded square: the initials of the owner's daughter, with
+her silhouette as the exclamation mark (traced from a photo: outline only, no features;
+the photo itself is not kept anywhere in the project). A light-blue check underneath means
+"done right". The letters are Inter Black, saved as shapes so the logo looks the same
+everywhere. At very small sizes the silhouette reads as a plain "!".
 
 | File | Use it for |
 | --- | --- |
