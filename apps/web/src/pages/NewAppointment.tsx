@@ -132,7 +132,8 @@ export function NewAppointment() {
     try {
       let cid = clientId;
       if (newClient) {
-        const created = await api<{ id: string }>(`/api/businesses/${business!.id}/clients`, { body: { name: newClientName, phone: newClientPhone } });
+        // The new client belongs to the provider being booked (the front desk never owns clients).
+        const created = await api<{ id: string }>(`/api/businesses/${business!.id}/clients`, { body: { name: newClientName, phone: newClientPhone, providerId: staffId } });
         cid = created.id;
         setClients((cs) => [...cs, { id: cid, name: newClientName, phone: newClientPhone, email: "" }]);
         setClientId(cid);

@@ -1,3 +1,4 @@
+import { AgreementPrompt } from "../components/AgreementPrompt";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { CoachPanel } from "../components/CoachPanel";
@@ -24,6 +25,7 @@ export function Dashboard() {
   return (
     <div className="stack">
       <PageTitle sub={`${business.branding.displayName} · ${template?.name ?? "Business"}`}>{`Welcome, ${firstName}`}</PageTitle>
+      <AgreementPrompt />
       {business.mfaRequired && (
         <Alert kind="error">
           <strong>Action needed:</strong> this business handles health information. <Link to="/account/two-step">Turn on two-step sign-in</Link> to use it.

@@ -1,15 +1,16 @@
+import { TextArea } from "../components/TextArea";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { SPECIALTIES, getSpecialty } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
-import { ApiError } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
 import { ROLE_LABELS, ROLE_SHORT, joinLink, team, type TeamInvite, type TeamMember, type TeamRole } from "../lib/team";
 
-type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" };
+type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" } | { kind: "front_desk" };
 
 const specialtyTitle = (id: string | null) => getSpecialty(id)?.title ?? "";
 
@@ -44,13 +45,13 @@ export function Team() {
 
   function choose(p: Pick) {
     setPick(p);
-    setRole(p.kind === "bookkeeper" ? "bookkeeper" : "staff");
+    setRole(p.kind === "bookkeeper" ? "bookkeeper" : p.kind === "front_desk" ? "front_desk" : "staff");
     setLink(null);
     setMessage(null);
     setTimeout(() => formTitle.current?.focus(), 0);
   }
 
-  const pickTitle = pick ? (pick.kind === "bookkeeper" ? "Bookkeeper or accountant" : specialtyTitle(pick.id)) : "";
+  const pickTitle = pick ? (pick.kind === "bookkeeper" ? "Bookkeeper or accountant" : pick.kind === "front_desk" ? "Front desk person" : specialtyTitle(pick.id)) : "";
 
   async function invite(e: FormEvent, sendEmail: boolean) {
     e.preventDefault();
@@ -93,7 +94,7 @@ export function Team() {
   async function saveChange(m: TeamMember) {
     if (!changing) return;
     try {
-      const r = await team.update(business!.id, m.userId, { role: changing.role, specialty: changing.role === "bookkeeper" ? null : changing.specialty });
+      const r = await team.update(business!.id, m.userId, { role: changing.role, specialty: changing.role === "bookkeeper" || changing.role === "front_desk" ? null : changing.specialty });
       setMessage({ kind: "success", text: `Saved for ${m.name}.${r.servicesAdded ? ` ${r.servicesAdded} services were added: set their prices in Services.` : ""}` });
       setChanging(null);
       load();
@@ -137,6 +138,14 @@ export function Team() {
             </li>
           ))}
           <li>
+            <button className="specialty-card" aria-pressed={pick?.kind === "front_desk"} onClick={() => choose({ kind: "front_desk" })}>
+              <span aria-hidden="true" className="specialty-icon">
+                🛎️
+              </span>
+              <span>Front desk / scheduler</span>
+            </button>
+          </li>
+          <li>
             <button className="specialty-card" aria-pressed={pick?.kind === "bookkeeper"} onClick={() => choose({ kind: "bookkeeper" })}>
               <span aria-hidden="true" className="specialty-icon">
                 🧮
@@ -154,6 +163,12 @@ export function Team() {
             {pick.kind === "specialty" && (getSpecialty(pick.id)?.services.length ?? 0) > 0 && (
               <p className="hint" style={{ margin: 0 }}>
                 Adds the usual {getSpecialty(pick.id)!.field.toLowerCase()} services ({getSpecialty(pick.id)!.services.map((s) => s.name.toLowerCase()).join(", ")}) if you do not have them yet. You set the prices.
+              </p>
+            )}
+            {pick.kind === "front_desk" && (
+              <p className="hint" style={{ margin: 0 }}>
+                They book, send reminders and forms, and check out for every provider. They see client names and contact details only after signing the
+                confidentiality agreement, and never notes, form answers or health details.
               </p>
             )}
             <Field label="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
@@ -241,6 +256,7 @@ export function Team() {
                     <br />
                     <span className="hint">
                       {[m.specialty ? specialtyTitle(m.specialty) : null, ROLE_SHORT[m.role], m.email].filter(Boolean).join(" · ")}
+                      {m.role === "front_desk" && (m.agreementSignedAt ? ` · Agreement signed ${shortDate(m.agreementSignedAt.slice(0, 10))}` : " · Agreement not signed yet")}
                     </span>
                   </span>
                   <span className="row">
@@ -264,7 +280,7 @@ export function Team() {
                       <div className="field">
                         <label htmlFor={`role-${m.userId}`}>What they can do</label>
                         <select id={`role-${m.userId}`} value={changing.role} onChange={(e) => setChanging({ ...changing, role: e.target.value as TeamRole })}>
-                          {(["admin", "manager", "staff", "bookkeeper"] as const).map((r) => (
+                          {(["admin", "manager", "staff", "front_desk", "bookkeeper"] as const).map((r) => (
                             <option key={r} value={r}>
                               {ROLE_LABELS[r]}
                             </option>
@@ -272,7 +288,7 @@ export function Team() {
                         </select>
                       </div>
                     )}
-                    {changing.role !== "bookkeeper" && (
+                    {changing.role !== "bookkeeper" && changing.role !== "front_desk" && (
                       <div className="field">
                         <label htmlFor={`spec-${m.userId}`}>What they do</label>
                         <select id={`spec-${m.userId}`} value={changing.specialty ?? ""} onChange={(e) => setChanging({ ...changing, specialty: e.target.value || null })}>
@@ -305,10 +321,55 @@ export function Team() {
             ))}
           </ul>
         )}
+        <AgreementWording businessId={business.id} />
         <p className="hint">
           New people need <Link to="/availability">working hours</Link> before clients can book them online, and their services need prices in <Link to="/services">Services</Link>.
         </p>
       </section>
+    </div>
+  );
+}
+
+/** The owner's wording for the front desk's confidentiality agreement. */
+function AgreementWording({ businessId }: { businessId: string }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [note, setNote] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  async function start() {
+    const r = await api<{ text: string }>(`/api/businesses/${businessId}/agreement`);
+    setText(r.text);
+    setOpen(true);
+  }
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api(`/api/businesses/${businessId}/agreement/text`, { method: "PUT", body: { text } });
+      setNote({ kind: "success", text: "Saved. New signatures use this wording; people who already signed keep the wording they signed." });
+      setOpen(false);
+    } catch (err) {
+      setNote({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
+  return (
+    <div className="stack">
+      {note && <Alert kind={note.kind}>{note.text}</Alert>}
+      {!open ? (
+        <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => void start()}>
+          Front desk confidentiality agreement wording
+        </button>
+      ) : (
+        <form className="card stack" onSubmit={save}>
+          <TextArea label="Confidentiality agreement" hint="Front desk people read and sign this before seeing client details. Leave a blank line between paragraphs. Have it checked for your practice." rows={12} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="row">
+            <button className="btn" type="submit">
+              Save wording
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

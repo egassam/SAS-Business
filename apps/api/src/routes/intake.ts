@@ -24,7 +24,7 @@ import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
-import { requireClient } from "../client-access.js";
+import { requireFullClient, seesFullClient, requireClient } from "../client-access.js";
 
 const kindSchema = z.enum(["health_history", "consent"]);
 const healthHistorySchema = z.object({
@@ -177,6 +177,11 @@ export async function registerIntake(
     const clientId = clientIdParam(req.params.clientId);
     await assertClient(m, clientId);
     const summary = await clientSummary(m.businessId, clientId);
+    // The front desk sees whether forms are signed or needed, not what is in them.
+    if (!(await seesFullClient(db, m.businessId, m.userId, clientId))) {
+      summary.cautions = [];
+      (summary as { limited?: boolean }).limited = true;
+    }
     await recordAudit(db, { action: "intake.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { count: summary.forms.length } });
     return summary;
   });
@@ -188,6 +193,8 @@ export async function registerIntake(
       await db.query("SELECT id, client_id, kind, content_enc, signature_enc, signed_at, signed_date, mode FROM intake_forms WHERE id = $1 AND business_id = $2", [formId, m.businessId])
     ).rows[0];
     if (!f) throw new HttpError(404, "not_found");
+    // Form answers are clinical: only people who see the client's whole record (never the front desk).
+    await requireFullClient(db, m, f.client_id);
     const client = await assertClient(m, f.client_id);
     await recordAudit(db, { action: "intake.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: f.id, ip: req.ip });
     return {
@@ -276,7 +283,7 @@ export async function registerIntake(
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
                 b.intake_consent_text, b.intake_privacy_notice, b.contact_phone,
-                (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role <> 'bookkeeper') > 1 AS several_providers
+                (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','front_desk')) > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now()`,
         [sha256(token)],

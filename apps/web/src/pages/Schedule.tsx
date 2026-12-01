@@ -1,3 +1,4 @@
+import { AgreementPrompt } from "../components/AgreementPrompt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { formatCents, formatMinute, zonedToUtc, type Weekday } from "@sas/core";
@@ -186,6 +187,7 @@ export function Schedule() {
   return (
     <div className="stack schedule">
       <PageTitle>Schedule</PageTitle>
+      <AgreementPrompt />
       <QuickLinks permissions={business.permissions} />
 
       <div className="cal-toolbar">

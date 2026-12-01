@@ -23,6 +23,8 @@ export interface ClientDetail {
   phone: string;
   email: string;
   emailReminders: boolean;
+  /** Front desk view: no notes or clinical details. */
+  limited?: boolean;
   noShows: string[];
   lateCancels: string[];
   fees: Array<{ id: string; kind: "no_show" | "late_cancel"; date: string; cents: number; status: "owed" | "paid" | "waived" }>;

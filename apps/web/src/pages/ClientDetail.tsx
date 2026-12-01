@@ -109,6 +109,10 @@ export function ClientDetail() {
         )}
       </section>
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
+      {client.limited && (
+        <p className="hint">Front desk view: contact, visits, forms status and payments. Notes, form answers and health details are only for the client's providers.</p>
+      )}
+      {!client.limited && (
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>
         {canWrite && (
@@ -133,6 +137,7 @@ export function ClientDetail() {
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

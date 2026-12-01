@@ -1,6 +1,6 @@
 import { api, type BrandPalette } from "./api";
 
-export type TeamRole = "owner" | "admin" | "manager" | "staff" | "bookkeeper";
+export type TeamRole = "owner" | "admin" | "manager" | "staff" | "bookkeeper" | "front_desk";
 
 export interface TeamMember {
   userId: string;
@@ -10,6 +10,7 @@ export interface TeamMember {
   specialty: string | null;
   joinedAt: string;
   isYou: boolean;
+  agreementSignedAt: string | null;
 }
 
 export interface TeamInvite {
@@ -37,8 +38,9 @@ export const ROLE_LABELS: Record<TeamRole, string> = {
   manager: "Manager (schedule, sales and reports; their own clients only)",
   staff: "Staff (their own clients, schedule and notes; checkout)",
   bookkeeper: "Bookkeeper (money and reports only, no client details)",
+  front_desk: "Front desk (books and checks out for everyone; names and contact only, after signing the confidentiality agreement)",
 };
-export const ROLE_SHORT: Record<TeamRole, string> = { owner: "Owner", admin: "Admin", manager: "Manager", staff: "Staff", bookkeeper: "Bookkeeper" };
+export const ROLE_SHORT: Record<TeamRole, string> = { owner: "Owner", admin: "Admin", manager: "Manager", staff: "Staff", bookkeeper: "Bookkeeper", front_desk: "Front desk" };
 
 const b = (id: string) => `/api/businesses/${id}`;
 

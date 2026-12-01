@@ -24,7 +24,7 @@ export async function registerSharing(app: FastifyInstance, { db, crypto }: { db
       await db.query(
         `SELECT u.id, u.name_enc, m.specialty, a.kind, a.source FROM memberships m JOIN users u ON u.id = m.user_id
            LEFT JOIN client_access a ON a.client_id = $2 AND a.user_id = m.user_id AND a.revoked_at IS NULL
-          WHERE m.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
+          WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at`,
         [businessId, clientId],
       )
     ).rows;

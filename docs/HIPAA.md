@@ -134,3 +134,16 @@ provider only). Booking a client with a provider who cannot see them is refused 
 Online booking matches a returning client only among the chosen provider's clients; otherwise that provider
 gets a separate record. Upgrade (027): existing clients stay visible to the owner and to anyone who already
 has appointments or notes with them. Staff can now add and edit their own clients (`phi:write`).
+
+## Front desk (schedules for everyone, limited details)
+
+A "Front desk" role (`front_desk`) is for someone who books, reminds and checks out for every provider. They
+are not a provider (never own clients, not on the booking list). Until they sign the business's
+confidentiality agreement in the app (typed name and "I agree"; 028: `staff_agreements`, append-only, keeps the
+exact wording signed; `memberships.agreement_signed_at`), they see no client: other visits are "Busy". After
+signing they see every client's name and contact details, the full schedule, intake forms status only (never
+answers or cautions), and payments/checkout. They never see SOAP notes, form answers or health details (those
+routes answer "not found"). A client they add belongs to the provider being booked. Changing someone to front
+desk clears their signature (they sign again). The owner can change the wording (Team page); people who signed
+keep the wording they signed, and the Team page shows who signed and when. Signing is audited
+(`team.agreement_sign`, ids only). The default wording is a starting point; the practice should have it checked.

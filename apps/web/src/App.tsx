@@ -1,3 +1,4 @@
+import { AgreementPage } from "./pages/AgreementPage";
 import { LockScreen } from "./pages/LockScreen";
 import { JoinPage } from "./pages/JoinPage";
 import { Team } from "./pages/Team";
@@ -139,6 +140,7 @@ export function App() {
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
         <Route path="/intake-settings" element={<IntakeSettingsPage />} />
         <Route path="/team" element={<Team />} />
+        <Route path="/agreement" element={<AgreementPage />} />
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />

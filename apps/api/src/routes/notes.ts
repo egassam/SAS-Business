@@ -5,7 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { canSeeClient, requireClient } from "../client-access.js";
+import { seesFullClient, requireFullClient, canSeeClient, requireClient } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -52,7 +52,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
   /** A note whose client the person may see (otherwise "not found"). */
   async function loadVisibleNote(m: { businessId: string; userId: string }, noteId: string) {
     const n = await loadNote(m.businessId, noteId);
-    await requireClient(db, m, n.client_id);
+    // SOAP notes are clinical: only people who see the client's whole record (never the front desk).
+    await requireFullClient(db, m, n.client_id);
     return n;
   }
 
@@ -60,7 +61,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/notes", async (req, reply) => {
     const m = await writer(req, req.params.id);
     const b = z.object({ clientId: z.uuid(), appointmentId: z.uuid().nullable().optional(), visitDate: date.nullable().optional(), content: z.unknown().optional() }).parse(req.body);
-    if (!(await canSeeClient(db, m.businessId, m.userId, b.clientId))) {
+    if (!(await seesFullClient(db, m.businessId, m.userId, b.clientId))) {
       throw new HttpError(400, "invalid_input", "Choose a client from this business.");
     }
     if (b.appointmentId) {
@@ -158,10 +159,14 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const clientId = z.uuid().safeParse(req.params.clientId);
     if (!clientId.success) throw new HttpError(404, "not_found");
     await requireClient(db, m, clientId.data);
+    // The front desk sees name, contact and attendance; never the notes.
+    const full = await seesFullClient(db, m.businessId, m.userId, clientId.data);
     const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (
-      await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
+      full
+        ? await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
+        : { rows: [] as Array<{ id: string; visit_date: string | null; created_at: Date; signed_at: Date | null; content_enc: string }> }
     ).rows;
     // No-shows and late cancellations, newest first (dates only).
     const outcomes = (
@@ -178,6 +183,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       phone: dec(c.phone_enc),
       email: dec(c.email_enc),
       emailReminders: c.email_reminders,
+      /** Front desk view: name, contact, attendance and payments only. */
+      limited: !full,
       noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),
       lateCancels: outcomes.filter((o) => o.kind === "late_cancel").map((o) => o.visit_date),
       fees: outcomes.filter((o) => o.fee_status !== "none").map((o) => ({ id: o.id, kind: o.kind, date: o.visit_date, cents: o.fee_cents, status: o.fee_status })),

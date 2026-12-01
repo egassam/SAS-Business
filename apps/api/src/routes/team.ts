@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
+import { DEFAULT_STAFF_AGREEMENT, SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
@@ -10,7 +10,9 @@ import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 
 const INVITE_DAYS = 14;
-const roleSchema = z.enum(["admin", "manager", "staff", "bookkeeper"], { message: "Choose a role." });
+const roleSchema = z.enum(["admin", "manager", "staff", "bookkeeper", "front_desk"], { message: "Choose a role." });
+/** Roles without a specialty (not providers). */
+const noSpecialty = (role: string) => role === "bookkeeper" || role === "front_desk";
 const specialtySchema = z.enum(SPECIALTY_IDS as [string, ...string[]], { message: "Choose what they do." });
 const uuidParam = (v: string) => {
   const r = z.uuid().safeParse(v);
@@ -41,7 +43,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     const m = await requireMembership(db, req, req.params.id, "members:manage");
     const members = (
       await db.query(
-        "SELECT u.id, u.name_enc, u.email_enc, m.role, m.specialty, m.created_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 ORDER BY m.created_at",
+        "SELECT u.id, u.name_enc, u.email_enc, m.role, m.specialty, m.created_at, m.agreement_signed_at FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 ORDER BY m.created_at",
         [m.businessId],
       )
     ).rows;
@@ -52,7 +54,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
       )
     ).rows;
     return {
-      members: members.map((r) => ({ userId: r.id, name: dec(r.name_enc), email: dec(r.email_enc), role: r.role, specialty: r.specialty, joinedAt: new Date(r.created_at).toISOString(), isYou: r.id === m.userId })),
+      members: members.map((r) => ({ userId: r.id, name: dec(r.name_enc), email: dec(r.email_enc), role: r.role, specialty: r.specialty, joinedAt: new Date(r.created_at).toISOString(), isYou: r.id === m.userId, agreementSignedAt: r.agreement_signed_at ? new Date(r.agreement_signed_at).toISOString() : null })),
       invites: invites.map((r) => ({ id: r.id, email: dec(r.email_enc), name: dec(r.name_enc), role: r.role, specialty: r.specialty, expiresAt: new Date(r.expires_at).toISOString() })),
     };
   });
@@ -69,13 +71,13 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
         emailTo: z.object({ base: z.url().max(300) }).optional(),
       })
       .parse(req.body);
-    if (b.role !== "bookkeeper" && !b.specialty) throw new HttpError(400, "invalid_input", "Choose what they do.");
+    if (!noSpecialty(b.role) && !b.specialty) throw new HttpError(400, "invalid_input", "Choose what they do.");
     const email = b.email.trim().toLowerCase();
     const lookup = crypto.lookup(email);
     const already = await db.query("SELECT 1 FROM memberships ms JOIN users u ON u.id = ms.user_id WHERE ms.business_id = $1 AND u.email_lookup = $2", [m.businessId, lookup]);
     if (already.rowCount) throw new HttpError(409, "already_member", "That person is already on your team.");
     const token = randomToken(32);
-    const specialty = b.role === "bookkeeper" ? null : (b.specialty ?? null);
+    const specialty = noSpecialty(b.role) ? null : (b.specialty ?? null);
     const client = await db.connect();
     let id: string;
     let expiresAt: Date;
@@ -138,17 +140,21 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
   app.put<{ Params: { id: string; userId: string } }>("/api/businesses/:id/team/members/:userId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "members:manage");
     const userId = uuidParam(req.params.userId);
-    const b = z.object({ role: z.enum(["owner", "admin", "manager", "staff", "bookkeeper"]), specialty: specialtySchema.nullable() }).parse(req.body);
+    const b = z.object({ role: z.enum(["owner", "admin", "manager", "staff", "bookkeeper", "front_desk"]), specialty: specialtySchema.nullable() }).parse(req.body);
     const cur = (await db.query<{ role: string }>("SELECT role FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId])).rows[0];
     if (!cur) throw new HttpError(404, "not_found");
     if ((cur.role === "owner") !== (b.role === "owner")) throw new HttpError(400, "invalid_input", "The owner stays the owner.");
     if (m.role !== "owner" && b.role === "admin" && cur.role !== "admin") throw new HttpError(403, "forbidden", "Only the owner can make someone an admin.");
-    const specialty = b.role === "bookkeeper" ? null : b.specialty;
+    const specialty = noSpecialty(b.role) ? null : b.specialty;
     const client = await db.connect();
     let servicesAdded = 0;
     try {
       await client.query("BEGIN");
-      await client.query("UPDATE memberships SET role = $3, specialty = $4 WHERE business_id = $1 AND user_id = $2", [m.businessId, userId, b.role, specialty]);
+      // Someone newly made front desk signs the confidentiality agreement before seeing any client.
+      await client.query(
+        "UPDATE memberships SET role = $3, specialty = $4, agreement_signed_at = CASE WHEN $3 = 'front_desk' AND role <> 'front_desk' THEN NULL ELSE agreement_signed_at END WHERE business_id = $1 AND user_id = $2",
+        [m.businessId, userId, b.role, specialty],
+      );
       if (specialty) servicesAdded = await addSpecialtyServices(client, m.businessId, specialty);
       if (specialty && getSpecialty(specialty)?.healthcare) await client.query("UPDATE businesses SET healthcare = true WHERE id = $1", [m.businessId]);
       await client.query("COMMIT");
@@ -184,6 +190,44 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     await db.query("DELETE FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId]);
     await db.query("DELETE FROM staff_hours WHERE business_id = $1 AND user_id = $2", [m.businessId, userId]);
     await recordAudit(db, { action: "team.member_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "user", resourceId: userId, ip: req.ip, metadata: { role: cur.role } });
+    return { ok: true };
+  });
+
+  // ---- Confidentiality agreement (front desk) -----------------------------------------------
+  const agreementText = async (businessId: string) =>
+    (await db.query<{ t: string | null }>("SELECT staff_agreement_text AS t FROM businesses WHERE id = $1", [businessId])).rows[0]!.t ?? DEFAULT_STAFF_AGREEMENT;
+
+  /** The agreement and whether this person has signed it (any member can read it). */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/agreement", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, null);
+    const mine = (await db.query("SELECT agreement_signed_at FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, m.userId])).rows[0];
+    const last = (await db.query("SELECT text, signed_name, signed_at FROM staff_agreements WHERE business_id = $1 AND user_id = $2 ORDER BY signed_at DESC LIMIT 1", [m.businessId, m.userId])).rows[0];
+    return {
+      required: m.role === "front_desk",
+      signedAt: mine.agreement_signed_at ? new Date(mine.agreement_signed_at).toISOString() : null,
+      text: await agreementText(m.businessId),
+      signed: last ? { text: last.text, name: last.signed_name, at: new Date(last.signed_at).toISOString() } : null,
+    };
+  });
+
+  /** Signs the agreement (typed full name). Front desk members see client details only after this. */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/agreement/sign", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, null);
+    const { name, agreed } = z.object({ name: z.string().trim().min(2, "Type your full name to sign.").max(120), agreed: z.literal(true, { message: "Check the box to agree." }) }).parse(req.body);
+    void agreed;
+    const text = await agreementText(m.businessId);
+    await db.query("INSERT INTO staff_agreements (business_id, user_id, text, signed_name) VALUES ($1,$2,$3,$4)", [m.businessId, m.userId, text, name]);
+    await db.query("UPDATE memberships SET agreement_signed_at = now() WHERE business_id = $1 AND user_id = $2", [m.businessId, m.userId]);
+    await recordAudit(db, { action: "team.agreement_sign", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "user", resourceId: m.userId, ip: req.ip, metadata: { role: m.role } });
+    return { ok: true };
+  });
+
+  /** The owner's wording. New signatures use it; signatures already given keep the wording that was signed. */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/agreement/text", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { text } = z.object({ text: z.string().trim().min(40, "Write the agreement (at least a sentence or two).").max(10_000) }).parse(req.body);
+    await db.query("UPDATE businesses SET staff_agreement_text = $2 WHERE id = $1", [m.businessId, text === DEFAULT_STAFF_AGREEMENT ? null : text]);
+    await recordAudit(db, { action: "team.agreement_text_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { custom: text !== DEFAULT_STAFF_AGREEMENT } });
     return { ok: true };
   });
 

@@ -108,7 +108,7 @@ export function registerBooking(
       await db.query(
         `SELECT u.id, u.name_enc, h.weekday, h.start_minute, h.end_minute, m.specialty FROM staff_hours h JOIN users u ON u.id = h.user_id
            JOIN memberships m ON m.user_id = u.id AND m.business_id = h.business_id
-          WHERE h.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
+          WHERE h.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at`,
         [businessId],
       )
     ).rows;

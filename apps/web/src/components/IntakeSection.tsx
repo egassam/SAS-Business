@@ -171,14 +171,23 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           <ul className="visit-list">
             {summary.forms.map((f) => (
               <li key={f.id}>
-                <Link className="card more-link" to={`/intake-forms/${f.id}`}>
-                  <strong>
-                    {INTAKE_LABELS[f.kind]} · {longDate(f.date)}
-                  </strong>
-                  <span className="hint">
-                    Signed by {f.signedBy}, {f.mode === "in_person" ? "at the front desk" : "by link"}
-                  </span>
-                </Link>
+                {summary.limited ? (
+                  <div className="card more-link">
+                    <strong>
+                      {INTAKE_LABELS[f.kind]} · {longDate(f.date)}
+                    </strong>
+                    <span className="hint">Signed. The answers are only for the client's providers.</span>
+                  </div>
+                ) : (
+                  <Link className="card more-link" to={`/intake-forms/${f.id}`}>
+                    <strong>
+                      {INTAKE_LABELS[f.kind]} · {longDate(f.date)}
+                    </strong>
+                    <span className="hint">
+                      Signed by {f.signedBy}, {f.mode === "in_person" ? "at the front desk" : "by link"}
+                    </span>
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

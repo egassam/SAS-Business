@@ -182,7 +182,7 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
       `SELECT u.id, u.name_enc, m.role, m.specialty FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.business_id = $1 AND m.role <> 'bookkeeper' ORDER BY m.created_at`,
+        WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at`,
       [m.businessId],
     );
     return { staff: rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), role: r.role, specialty: r.specialty })) };
@@ -222,12 +222,21 @@ export async function registerScheduling(
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     const b = clientBody.parse(req.body);
+    const { providerId } = z.object({ providerId: uuid.optional() }).parse(req.body);
+    // The front desk is never a client's provider: they add the client for the provider they book with.
+    let provider = m.userId;
+    if (m.role === "front_desk") {
+      if (!providerId) throw new HttpError(400, "invalid_input", "Choose which provider this client is for.");
+      const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')`, [m.businessId, providerId]);
+      if (!ok.rowCount) throw new HttpError(400, "invalid_input", "Choose a provider from this business.");
+      provider = providerId;
+    }
     const { rows } = await db.query<{ id: string }>(
       "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
       [m.businessId, crypto.encrypt(b.name), b.phone ? crypto.encrypt(b.phone) : null, b.email ? crypto.encrypt(b.email) : null],
     );
     // The person who adds a client is their provider (the only one who sees them, until the client agrees to share).
-    await grantProvider(db, m.businessId, rows[0]!.id, m.userId, "created", m.userId);
+    await grantProvider(db, m.businessId, rows[0]!.id, provider, "created", m.userId);
     await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
   });
@@ -235,6 +244,7 @@ export async function registerScheduling(
   /** Adds many clients at once (for example from QuickBooks), skipping names that already exist. */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients/import", { bodyLimit: 5_000_000 }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
+    if (m.role === "front_desk") throw new HttpError(403, "forbidden", "Imports are done by a provider, so the clients become theirs.");
     const { clients } = z.object({ clients: z.array(clientBody).min(1).max(5000) }).parse(req.body);
     const key = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     // Duplicates are looked for among this person's own clients only.
@@ -322,7 +332,7 @@ export async function registerScheduling(
   async function assertBelongs(businessId: string, staffUserId: string, clientId: string, serviceId: string | null | undefined) {
     const { rows } = await db.query(
       `SELECT
-         EXISTS(SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role <> 'bookkeeper') AS staff_ok,
+         EXISTS(SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')) AS staff_ok,
          EXISTS(SELECT 1 FROM clients WHERE business_id = $1 AND id = $3 AND archived_at IS NULL) AS client_ok,
          ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM services WHERE business_id = $1 AND id = $4)) AS service_ok`,
       [businessId, staffUserId, clientId, serviceId ?? null],

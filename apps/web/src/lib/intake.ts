@@ -8,6 +8,8 @@ export interface IntakeSummary {
   cautions: string[];
   forms: Array<{ id: string; kind: IntakeKind; date: string; mode: "link" | "in_person"; signedBy: string }>;
   openLinks: Array<{ id: string; kinds: IntakeKind[]; expiresAt: string }>;
+  /** Front desk: status only (no answers). */
+  limited?: boolean;
 }
 
 export interface IntakeFormDetail {

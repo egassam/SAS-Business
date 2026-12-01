@@ -14,7 +14,33 @@ type Q = Pick<Db, "query"> | Pick<PoolClient, "query">;
 
 /** SQL: the client row `alias` is visible to the user in parameter `$n`. */
 export function visibleSql(alias: string, n: number): string {
+  return `(${fullSql(alias, n)} OR ${frontDeskSql(alias, n)})`;
+}
+
+/** SQL: the user sees the client's whole record (their provider, or shared with them). */
+function fullSql(alias: string, n: number): string {
   return `(${alias}.share_all OR EXISTS (SELECT 1 FROM client_access ca WHERE ca.client_id = ${alias}.id AND ca.user_id = $${n} AND ca.revoked_at IS NULL))`;
+}
+
+/** SQL: the user is front desk in the client's business and signed the confidentiality agreement (limited view). */
+function frontDeskSql(alias: string, n: number): string {
+  return `EXISTS (SELECT 1 FROM memberships fm WHERE fm.business_id = ${alias}.business_id AND fm.user_id = $${n} AND fm.role = 'front_desk' AND fm.agreement_signed_at IS NOT NULL)`;
+}
+
+/**
+ * Throws "not found" unless the user sees the client's whole record. For clinical
+ * information (SOAP notes, form answers, health history), which the front desk never sees.
+ */
+export async function requireFullClient(db: Q, m: { businessId: string; userId: string }, clientId: string | null | undefined): Promise<void> {
+  if (!clientId || !/^[0-9a-f-]{36}$/i.test(clientId)) throw new HttpError(404, "not_found");
+  const { rowCount } = await db.query(`SELECT 1 FROM clients c WHERE c.id = $1 AND c.business_id = $2 AND ${fullSql("c", 3)}`, [clientId, m.businessId, m.userId]);
+  if (!rowCount) throw new HttpError(404, "not_found");
+}
+
+/** Whether the user sees the client's whole record (not only the front desk's limited view). */
+export async function seesFullClient(db: Q, businessId: string, userId: string, clientId: string): Promise<boolean> {
+  const { rowCount } = await db.query(`SELECT 1 FROM clients c WHERE c.id = $1 AND c.business_id = $2 AND ${fullSql("c", 3)}`, [clientId, businessId, userId]);
+  return (rowCount ?? 0) > 0;
 }
 
 export async function canSeeClient(db: Q, businessId: string, userId: string, clientId: string): Promise<boolean> {
