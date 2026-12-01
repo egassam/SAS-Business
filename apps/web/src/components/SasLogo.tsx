@@ -30,7 +30,7 @@ export function Wordmark({ className = "" }: { className?: string }) {
 }
 
 /** The tagline. */
-export const TAGLINE = "All business. No sass.";
+export const TAGLINE = "All business. No SAS.";
 
 /** Mark plus the words "No SAS Business". */
 export function SasLogo({ size = 32 }: { size?: number }) {

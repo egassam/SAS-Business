@@ -1,7 +1,7 @@
 {
   "name": "No SAS Business",
   "short_name": "No SAS Business",
-  "description": "All business. No sass. Run your whole business in one place.",
+  "description": "All business. No SAS. Run your whole business in one place.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
