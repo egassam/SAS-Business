@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatCents, parseDollars } from "@sas/core";
-import { SERVICE_GROUPS, SPECIALTIES, getSpecialty, suggestedServiceGroups, type ServiceGroup } from "@sas/core";
+import { SERVICE_GROUPS, getSpecialty, suggestedServiceGroups, teamSpecialtyChoices, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -33,7 +33,7 @@ export function Services() {
   }, [business]);
   useEffect(load, [load]);
 
-  const groups = useMemo(() => (business ? suggestedServiceGroups(business.templateId, teamSpecialties) : { yours: [], more: [] }), [business, teamSpecialties]);
+  const groups = useMemo(() => (business ? suggestedServiceGroups(business.templateId, teamSpecialties) : []), [business, teamSpecialties]);
   const have = useMemo(() => new Set((services ?? []).map((s) => s.name.trim().toLowerCase())), [services]);
 
   if (!business) return <p role="status">Loading…</p>;
@@ -80,8 +80,8 @@ export function Services() {
     }
   }
 
-  const options = (g: ServiceGroup, more: boolean) => (
-    <optgroup key={g.id} label={more ? `More ideas: ${g.title}` : g.title}>
+  const options = (g: ServiceGroup) => (
+    <optgroup key={g.id} label={g.title}>
       {g.services.map((svc, i) => {
         const added = have.has(svc.name.toLowerCase());
         return (
@@ -108,7 +108,7 @@ export function Services() {
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
-            {canManage && <ServicePrice businessId={business.id} service={s} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />}
+            {canManage && <ServicePrice businessId={business.id} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />}
           </li>
         ))}
       </ul>
@@ -118,12 +118,11 @@ export function Services() {
           <div className="field">
             <label htmlFor="service-pick">Choose a service</label>
             <span id="service-pick-hint" className="hint">
-              Pick a usual one for your kind of business, or make your own. You can change the name and length before adding it.
+              Usual services for your business and the people on your team, or make your own. You can change the name and length before adding it.
             </span>
             <select id="service-pick" aria-describedby="service-pick-hint" value={pick} onChange={(e) => choose(e.target.value)}>
               <option value={CUSTOM}>Make my own service</option>
-              {groups.yours.map((g) => options(g, false))}
-              {groups.more.map((g) => options(g, true))}
+              {groups.map((g) => options(g))}
             </select>
           </div>
           <Field
@@ -142,7 +141,7 @@ export function Services() {
             </span>
             <select id="service-who" aria-describedby="service-who-hint" value={who} onChange={(e) => setWho(e.target.value)}>
               <option value="">Anyone on the team</option>
-              {SPECIALTIES.map((x) => (
+              {teamSpecialtyChoices(teamSpecialties, [who]).map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.title}
                 </option>
@@ -158,7 +157,7 @@ export function Services() {
   );
 }
 
-function ServicePrice({ businessId, service, onSaved }: { businessId: string; service: Service; onSaved: (text: string) => void }) {
+function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { businessId: string; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
@@ -200,7 +199,7 @@ function ServicePrice({ businessId, service, onSaved }: { businessId: string; se
         </span>
         <select id={`who-${service.id}`} aria-describedby={`who-${service.id}-hint`} value={specialty} onChange={(e) => setSpecialty(e.target.value)}>
           <option value="">Anyone on the team</option>
-          {SPECIALTIES.map((x) => (
+          {teamSpecialtyChoices(teamSpecialties, [service.specialty]).map((x) => (
             <option key={x.id} value={x.id}>
               {x.title}
             </option>

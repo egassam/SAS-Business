@@ -59,6 +59,10 @@ test("team: add a chiropractor in one click; they join with their own account; b
   // Their services are there to price, and the booking form offers them only with Casey.
   await page.goto("/services");
   await expect(page.getByText("Chiropractic adjustment", { exact: true })).toBeVisible();
+  // With a chiropractor on the team, chiropractic suggestions and "who does it" appear.
+  await expect(page.getByLabel("Choose a service").locator("optgroup")).toHaveCount(2);
+  await expect(page.getByLabel("Choose a service").locator("option", { hasText: "Spinal decompression" })).toHaveCount(1);
+  await expect(page.getByLabel("Who does it", { exact: true }).locator("option")).toHaveText(["Anyone on the team", "Massage therapist", "Chiropractor"]);
   await page.goto("/schedule/new");
   await page.getByLabel("With").selectOption({ label: "Casey Chiro (Chiropractor)" });
   const service = page.getByLabel("Service");

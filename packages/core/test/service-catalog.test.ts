@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SERVICE_GROUPS, SPECIALTIES, TEMPLATES, suggestedServiceGroups } from "../src/index.js";
+import { SERVICE_GROUPS, SPECIALTIES, TEMPLATES, suggestedServiceGroups, teamSpecialtyChoices } from "../src/index.js";
 
 describe("suggested services", () => {
   it("every group has distinct names and bookable lengths", () => {
@@ -24,18 +24,20 @@ describe("suggested services", () => {
     }
   });
 
-  it("every business type gets suggestions of its own, and the rest are more ideas", () => {
-    for (const t of TEMPLATES) {
-      const { yours, more } = suggestedServiceGroups(t.id);
-      expect(yours.length, t.id).toBeGreaterThan(0);
-      expect(yours.length + more.length).toBe(SERVICE_GROUPS.length);
-    }
-    expect(suggestedServiceGroups("massage").yours.map((g) => g.id)).toEqual(["massage"]);
-    expect(suggestedServiceGroups("unknown").yours.map((g) => g.id)).toEqual(["general"]);
+  it("every business type gets only its own suggestions", () => {
+    for (const t of TEMPLATES) expect(suggestedServiceGroups(t.id).length, t.id).toBeGreaterThan(0);
+    expect(suggestedServiceGroups("massage").map((g) => g.id)).toEqual(["massage"]);
+    expect(suggestedServiceGroups("salon").map((g) => g.id)).toEqual(["hair_stylist", "esthetician", "nail_tech"]);
+    expect(suggestedServiceGroups("unknown").map((g) => g.id)).toEqual(["general"]);
   });
 
-  it("adds the team's specialties after the business type, once each", () => {
-    const { yours } = suggestedServiceGroups("massage", ["chiropractic", "massage", "other", "chiropractic"]);
-    expect(yours.map((g) => g.id)).toEqual(["massage", "chiropractic"]);
+  it("other kinds appear only once someone of that kind is on the team", () => {
+    expect(suggestedServiceGroups("massage", ["massage"]).map((g) => g.id)).toEqual(["massage"]);
+    expect(suggestedServiceGroups("massage", ["chiropractic", "massage", "other", "chiropractic"]).map((g) => g.id)).toEqual(["massage", "chiropractic"]);
+  });
+
+  it("who-does-it choices are the team's specialties plus any already in use", () => {
+    expect(teamSpecialtyChoices(["massage"]).map((x) => x.id)).toEqual(["massage"]);
+    expect(teamSpecialtyChoices(["massage"], ["hair_stylist", null]).map((x) => x.id)).toEqual(["massage", "hair_stylist"]);
   });
 });

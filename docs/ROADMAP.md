@@ -7,7 +7,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log, AI coach.
   - Branding.
-  - Services: pick from suggested services for the business type and team, or make your own.
+  - Services: pick from suggested services for the exact business type and the specialties on the team, or make your own.
   - Scheduling: repeating visits that never run out, double-booking checks, working hours and time off, calendar view.
   - Imports from QuickBooks and Google Calendar.
   - Online booking and email reminders.
@@ -17,7 +17,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-01):** core 134, API 179, browser 54.
+- **Latest tests (2026-12-01):** core 135, API 179, browser 54.
 - **Next up:** see "Next" below. Recommended order: clients cancel or reschedule by link, then insurance billing (printable CMS-1500).
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
@@ -132,3 +132,4 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - 2026-12-01: Front desk agreement wording (owner: use a standard confidentiality agreement with the business name). New default `defaultStaffAgreement(name)`: title with the business name, then 9 numbered sections (what is confidential, minimum necessary, clinical information, sharing incl. social media, security, reporting, monitoring, consequences under HIPAA and state law, after leaving) and a signature statement; the business's display name is filled in. Owners who edited the wording keep theirs. Written for the app rather than copied from a website (copyright); practice should have it reviewed. Tests: core 130, API 178 (front desk test checks the name is in the wording), browser 52.
 - 2026-12-01: Team notes for new people (owner: other people may join to build this and should see where we are). Added `docs/ONBOARDING.md` (what to read, ground rules incl. fake data only, setup, code map, branch and test workflow, how to update the roadmap), a "Where we are now" summary at the top of this file, and refreshed "Next" (removed finished items: packages, gift cards). README status and links updated. Docs only; no code changed.
 - 2026-12-01: Suggested services (owner: "when adding services, a pre-determined list of available services for the type of business and a custom field users can make their own"). Core `service-catalog.ts`: groups per specialty (its one-click services plus more, e.g. massage: hot stone, prenatal, deep tissue 60/90, lymphatic, cupping add-on) and groups for other business types (medical, dental, wellness, home and professional services, general); `suggestedServiceGroups(templateId, teamSpecialties)` puts the business type's groups and the team's specialties first, the rest as "More ideas". Services screen: "Choose a service" list (already-added ones disabled) fills in name, length and who does it, all still editable; "Make my own service" for any name; new "Who does it" on adding; same name twice refused with a clear message. API: adding a service accepts `specialty`; the services list returns `teamSpecialties`. Tests: core 134 (new catalog tests), API 179 (new: suggested and custom with who does it), browser 54 (new services test x2: order, disabled duplicates, prefill, custom, duplicate message; axe light and dark; checked no horizontal scroll at 320px).
+- 2026-12-01: Services specific to the business (owner: "as a massage therapist I do not need to see chiropractic or anything else unless I add a chiropractor"). Suggestions now show only the business type's own groups (massage: massage only; salon: hair, skin care, nails; wellness: wellness, training; medical: medical, dental) plus the groups of specialties of people who have joined the team; the "More ideas" groups are gone. "Who does it" (adding and changing a service) lists only the team's specialties, plus one a service already uses, so a setting is never hidden. Core `teamSpecialtyChoices`. Tests: core 135, API 179, browser 54 (services test: one group, no chiropractic, who-does-it = anyone or massage therapist; team test: after a chiropractor joins, chiropractic suggestions and Chiropractor appear).

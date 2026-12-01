@@ -11,7 +11,10 @@ test("services: add a suggested service for the business, or make your own", asy
   // Massage suggestions come first; the ones the practice already has can't be added twice.
   await expect(pick.locator("optgroup").first()).toHaveAttribute("label", "Massage therapy");
   await expect(pick.locator("option", { hasText: "60-minute massage (60 min) (already added)" })).toBeDisabled();
-  await expect(pick.locator("optgroup", { hasText: "Haircut" })).toHaveAttribute("label", "More ideas: Hair");
+  // Only massage: nothing from other kinds of business until someone of that kind joins the team.
+  await expect(pick.locator("optgroup")).toHaveCount(1);
+  await expect(pick.locator("option", { hasText: "Chiropractic adjustment" })).toHaveCount(0);
+  await expect(page.getByLabel("Who does it", { exact: true }).locator("option")).toHaveText(["Anyone on the team", "Massage therapist"]);
 
   // A suggestion fills in the name, length and who does it; the name can still be changed.
   await pick.selectOption({ label: "Hot stone massage (90 min)" });
