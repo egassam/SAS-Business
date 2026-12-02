@@ -8,6 +8,9 @@ import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 
 /** Tools that have screens today, and where their button goes. The rest say "Coming soon". */
+/** Short names, so every tool fits in one row across, even on a phone. */
+const SHORT_NAMES: Record<string, string> = { scheduling: "Schedule", retention: "Retention", pos: "Sales", accounting: "Accounting", marketing: "Marketing" };
+
 const OPEN_LINKS: Partial<Record<ModuleId, { to: string }>> = {
   scheduling: { to: "/schedule" },
   pos: { to: "/sales" },
@@ -48,21 +51,22 @@ export function Dashboard() {
               return (
                 <li key={id}>
                   {open ? (
-                    <Link className="tool-row" to={open.to} title={m.summary}>
-                      <span aria-hidden="true">{MODULE_ICONS[m.id]}</span>
+                    <Link className="tool-row" to={open.to} title={`${m.name}: ${m.summary}`}>
+                      <span className="tool-icon" aria-hidden="true">
+                        {MODULE_ICONS[m.id]}
+                      </span>
                       <span className="tool-name">
                         <span className="visually-hidden">Open </span>
-                        {m.name}
-                      </span>
-                      <span className="tool-arrow" aria-hidden="true">
-                        ›
+                        {SHORT_NAMES[m.id] ?? m.name}
                       </span>
                     </Link>
                   ) : (
-                    <div className="tool-row is-soon" title={m.summary}>
-                      <span aria-hidden="true">{MODULE_ICONS[m.id]}</span>
-                      <span className="tool-name">{m.name}</span>
-                      <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
+                    <div className="tool-row is-soon" title={`${m.name}: ${m.summary}`}>
+                      <span className="tool-icon" aria-hidden="true">
+                        {MODULE_ICONS[m.id]}
+                      </span>
+                      <span className="tool-name">{SHORT_NAMES[m.id] ?? m.name}</span>
+                      <span className="tool-soon">{m.status === "available" ? "Ready" : "Soon"}</span>
                     </div>
                   )}
                 </li>
