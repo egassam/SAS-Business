@@ -76,6 +76,7 @@ function feeLine(f: OwedFee): Line {
 /** Checkout: what was bought, then how it was paid. Opened from a visit or on its own. */
 export function Checkout() {
   const { business } = useCurrentBusiness();
+  const businessId = business?.id;
   const [params] = useSearchParams();
   const navigate = useNavigate();
   // A cart handed over from Quick sale.
@@ -108,8 +109,8 @@ export function Checkout() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    if (!business) return;
-    const b = business.id;
+    if (!businessId) return;
+    const b = businessId;
     Promise.all([pos.settings(b), scheduling.services(b), pos.products(b), scheduling.clients(b), appointmentId && visitDate ? scheduling.visits(b, visitDate, visitDate) : null])
       .then(([st, sv, pr, cl, vs]) => {
         setSettings(st);
@@ -144,7 +145,9 @@ export function Checkout() {
         setLoaded(true);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
-  }, [business, appointmentId, visitDate]);
+    // Only a different business or visit starts the sale over; a refresh of the business's details must never undo prices typed in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessId, appointmentId, visitDate]);
 
   // The client's account credit, offered as a way to pay.
   const [creditBalance, setCreditBalance] = useState(0);
