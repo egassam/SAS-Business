@@ -16,3 +16,4 @@ export * from "./specialties.js";
 export * from "./service-catalog.js";
 export * from "./invoices.js";
 export * from "./marketing.js";
+export * from "./campaigns.js";

@@ -48,6 +48,7 @@ export async function sendMail(
   text: string,
   html: string,
   attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [],
+  headers: Record<string, string> = {},
 ): Promise<void> {
   const transport = nodemailer.createTransport({
     host: s.host,
@@ -62,7 +63,7 @@ export async function sendMail(
     tls: { rejectUnauthorized: !["localhost", "127.0.0.1"].includes(s.host) },
   });
   try {
-    await transport.sendMail({ from: { name: s.fromName, address: s.fromAddress }, to, subject, text, html, ...(attachments.length ? { attachments } : {}) });
+    await transport.sendMail({ from: { name: s.fromName, address: s.fromAddress }, to, subject, text, html, ...(attachments.length ? { attachments } : {}), ...(Object.keys(headers).length ? { headers } : {}) });
   } finally {
     transport.close();
   }

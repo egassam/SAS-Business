@@ -23,6 +23,7 @@ export interface ClientDetail {
   phone: string;
   email: string;
   emailReminders: boolean;
+  marketingEmails: boolean;
   /** Front desk view: no notes or clinical details. */
   limited?: boolean;
   noShows: string[];

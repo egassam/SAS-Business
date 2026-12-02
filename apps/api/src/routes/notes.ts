@@ -161,7 +161,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     await requireClient(db, m, clientId.data);
     // The front desk sees name, contact and attendance; never the notes.
     const full = await seesFullClient(db, m.businessId, m.userId, clientId.data);
-    const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
+    const c = (await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (
       full
@@ -183,6 +183,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       phone: dec(c.phone_enc),
       email: dec(c.email_enc),
       emailReminders: c.email_reminders,
+      marketingEmails: c.marketing_emails,
       /** Front desk view: name, contact, attendance and payments only. */
       limited: !full,
       noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),

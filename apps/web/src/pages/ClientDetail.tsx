@@ -61,6 +61,23 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      {client.email && business.permissions.includes("phi:write") && (
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={client.marketingEmails}
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              await api(`/api/businesses/${business.id}/clients/${client.id}/marketing`, { method: "PUT", body: { enabled } });
+              setClient({ ...client, marketingEmails: enabled });
+            }}
+          />
+          <span>
+            <strong>Specials and news by email</strong>
+            <span className="hint">Turn off if they asked not to get these (for example, they replied "unsubscribe").</span>
+          </span>
+        </label>
+      )}
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}

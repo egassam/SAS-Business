@@ -309,6 +309,14 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 
 .credit-balance { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 
+/* ---- Email campaign preview ---- */
+.email-preview { display: grid; gap: 0.75rem; }
+.email-preview-subject { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.email-preview-head { background: var(--primary); color: var(--primary-text); padding: 0.75rem 1rem; border-radius: 0.5rem 0.5rem 0 0; font-weight: 700; }
+.email-preview-body { border: 1px solid var(--border); border-top: 0; border-radius: 0 0 0.5rem 0.5rem; padding: 1rem; margin-top: -0.75rem; overflow-wrap: anywhere; }
+.email-preview-body p { margin: 0 0 0.75rem; }
+.email-preview-button { display: inline-block; background: var(--primary); color: var(--primary-text); font-weight: 700; padding: 0.5rem 1rem; border-radius: 1.5rem; }
+
 /* ---- Design studio ---- */
 .design-studio { display: grid; gap: 1rem; align-items: start; }
 @media (min-width: 900px) { .design-studio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .design-preview-col { position: sticky; top: 1rem; } }

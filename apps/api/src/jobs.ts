@@ -5,6 +5,7 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders } from "./email.js";
 import { sendDueGifts } from "./gifts.js";
+import { sendCampaignBatch } from "./campaigns.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -77,6 +78,8 @@ export function startJobs(opts: {
       }
       const r = await sendDueReminders(db, crypto, Date.now(), { publicUrl });
       if (r.sent || r.failed) log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");
+      const c = await sendCampaignBatch(db, crypto);
+      if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
     } catch (err) {
