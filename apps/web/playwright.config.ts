@@ -19,5 +19,6 @@ export default defineConfig({
   webServer: external ? [] : [
     { command: "node e2e/start-api.mjs", url: "http://localhost:3101/api/health", reuseExistingServer: false, timeout: 60_000 },
     { command: "pnpm exec vite --port 5174 --strictPort", url: "http://localhost:5174", env: { API_URL: "http://localhost:3101" }, reuseExistingServer: false },
+    { command: "node e2e/serve-site.mjs", url: "http://localhost:5175", reuseExistingServer: false },
   ],
 });

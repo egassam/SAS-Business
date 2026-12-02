@@ -1,0 +1,14 @@
+{
+  "name": "@sas/site",
+  "private": true,
+  "type": "module",
+  "description": "nosasbusiness.com: the public website (Cloudflare Pages, with a function for the early list).",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
