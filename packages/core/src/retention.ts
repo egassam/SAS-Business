@@ -144,3 +144,119 @@ export function retentionNumbers(histories: ClientHistory[], today: string): Ret
 
 /** A whole percent, or null with nothing to measure. */
 export const percent = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : null);
+
+// ---- Part 2: birthdays, automatic emails, rewards -----------------------------------
+
+/** A birthday as "MM-DD" (month and day only), from "MM-DD", "M/D" or a full "YYYY-MM-DD". Null if it isn't a real day. */
+export function parseBirthday(input: string): string | null {
+  const s = input.trim();
+  const m = /^(?:\d{4}-)?(\d{1,2})[-/](\d{1,2})$/.exec(s);
+  if (!m) return null;
+  const month = Number(m[1]);
+  const day = Number(m[2]);
+  const days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (!days || day < 1 || day > days) return null;
+  return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/** Is today their birthday? A February 29 birthday is on February 28 in other years. */
+export function isBirthday(birthday: string, today: string): boolean {
+  const md = today.slice(5);
+  return birthday === md || (birthday === "02-29" && md === "02-28" && !isLeap(Number(today.slice(0, 4))));
+}
+
+/** "March 14" for a "03-14" birthday. */
+export function birthdayText(birthday: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(`2000-${birthday}T00:00:00Z`));
+}
+
+export const AUTO_EMAIL_KINDS = ["miss_you", "first_visit", "birthday"] as const;
+export type AutoEmailKind = (typeof AUTO_EMAIL_KINDS)[number];
+
+export interface AutoEmailSetting {
+  kind: AutoEmailKind;
+  enabled: boolean;
+  /** miss_you: days past their usual time; first_visit: days after the visit; birthday: unused. */
+  days: number;
+  subject: string;
+  body: string;
+  buttonText: string;
+  buttonUrl: string;
+}
+
+export const AUTO_EMAIL_INFO: Record<AutoEmailKind, { title: string; when: string; daysLabel: string | null; dayChoices: number[] }> = {
+  miss_you: { title: "We miss you", when: "When a client is past their usual time and hasn't booked.", daysLabel: "Days past their usual time", dayChoices: [0, 3, 7, 14, 21, 30] },
+  first_visit: { title: "Thanks for your first visit", when: "A few days after a new client's first visit.", daysLabel: "Days after the first visit", dayChoices: [1, 2, 3, 5, 7] },
+  birthday: { title: "Happy birthday", when: "On the client's birthday (if you've added it to their page).", daysLabel: null, dayChoices: [0] },
+};
+
+/** The wording an automatic email starts with. {first name} and {business} are filled in. */
+export function autoEmailDefaults(kind: AutoEmailKind, business: string, thing = "visit"): Omit<AutoEmailSetting, "buttonUrl" | "enabled"> {
+  switch (kind) {
+    case "miss_you":
+      return {
+        kind, days: 7, subject: "We miss you, {first name}!",
+        body: `Hi {first name},\n\nIt's been a little while since your last ${thing}, and we'd love to see you again. Booking takes just a minute.\n\nSee you soon,\n{business}`,
+        buttonText: "Book a visit",
+      };
+    case "first_visit":
+      return {
+        kind, days: 2, subject: `Thank you for coming in, {first name}`,
+        body: `Hi {first name},\n\nThank you for choosing ${business}! We hope you enjoyed your first ${thing}.\n\nWhenever you're ready for the next one, we'd love to see you again.`,
+        buttonText: "Book your next visit",
+      };
+    case "birthday":
+      return {
+        kind, days: 0, subject: "Happy birthday, {first name}!",
+        body: `Hi {first name},\n\nHappy birthday from all of us at ${business}! We hope your day is wonderful.\n\nTreat yourself: we'd love to see you this month.`,
+        buttonText: "Book a birthday treat",
+      };
+  }
+}
+
+/** Someone more than this far past the send day isn't emailed when the email is first turned on. */
+export const AUTO_EMAIL_CATCH_UP_DAYS = 14;
+
+/**
+ * Whether an automatic email is due for a client today, and for which occasion (each
+ * occasion is emailed once): their last visit for "we miss you", "first" for the first
+ * visit thank-you, the year for a birthday. Consent and an email address are checked
+ * by the caller.
+ */
+export function autoEmailDue(kind: AutoEmailKind, days: number, h: ClientHistory & { birthday?: string | null }, today: string): string | null {
+  const t = toDay(today);
+  if (kind === "birthday") return h.birthday && isBirthday(h.birthday, today) ? today.slice(0, 4) : null;
+  const s = retentionStatus(h, today);
+  if (s.state === "off") return null;
+  if (kind === "miss_you") {
+    if (s.state !== "late" || s.daysLate! < Math.max(1, days) || s.daysLate! > Math.max(1, days) + AUTO_EMAIL_CATCH_UP_DAYS) return null;
+    return s.lastVisit;
+  }
+  const visits = uniqueDays(h.visits).filter((d) => d <= t);
+  if (visits.length !== 1) return null;
+  const since = t - visits[0]!;
+  return since >= days && since <= days + AUTO_EMAIL_CATCH_UP_DAYS ? "first" : null;
+}
+
+export interface RewardSettings {
+  /** Every this many visits earns loyaltyCreditCents; null for off. */
+  loyaltyVisits: number | null;
+  loyaltyCreditCents: number | null;
+  /** Credit for the client who referred someone, at that person's first visit; null for off. */
+  referralCreditCents: number | null;
+}
+
+/** A loyalty reward is earned on every Nth visit. */
+export const loyaltyEarned = (visitNumber: number, every: number | null) => !!every && visitNumber > 0 && visitNumber % every === 0;
+
+export function rewardProblem(r: RewardSettings): string | null {
+  if ((r.loyaltyVisits === null) !== (r.loyaltyCreditCents === null)) return "Choose both how many visits and the reward amount, or turn the loyalty reward off.";
+  if (r.loyaltyVisits !== null && (r.loyaltyVisits < 2 || r.loyaltyVisits > 50)) return "Choose 2 to 50 visits.";
+  for (const c of [r.loyaltyCreditCents, r.referralCreditCents]) if (c !== null && (c < 1 || c > 100000)) return "Rewards can be $0.01 to $1,000.";
+  return null;
+}
+
+/** What one visit is called for each kind of business, for ready-written wording. */
+export const VISIT_WORD: Record<string, string> = { massage: "massage", medical: "visit", wellness: "session", salon: "appointment", restaurant: "meal" };

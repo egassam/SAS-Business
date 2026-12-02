@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RETENTION, percent, retentionNumbers, retentionStatus, suggestedNextVisit, usualGapDays, type ClientHistory } from "../src/retention.js";
+import { RETENTION, autoEmailDefaults, autoEmailDue, birthdayText, isBirthday, loyaltyEarned, parseBirthday, percent, rewardProblem, retentionNumbers, retentionStatus, suggestedNextVisit, usualGapDays, type ClientHistory } from "../src/retention.js";
 
 const TODAY = "2026-12-02";
 const h = (visits: string[], bookings: ClientHistory["bookings"] = [], extra: Partial<ClientHistory> = {}): ClientHistory => ({ visits, bookings, ...extra });
@@ -67,5 +67,63 @@ describe("retention numbers", () => {
     expect(n).toEqual({ periodDays: 90, activeClients: 4, visits: 6, rebooked: 1, newClients: 2, cameBack: 1, due: 1, late: 2 });
     expect(percent(n.rebooked, n.visits)).toBe(17);
     expect(percent(0, 0)).toBeNull();
+  });
+});
+
+describe("birthdays", () => {
+  it("keeps month and day only, and checks it's a real day", () => {
+    expect(parseBirthday("3/14")).toBe("03-14");
+    expect(parseBirthday("1985-03-14")).toBe("03-14");
+    expect(parseBirthday("02-29")).toBe("02-29");
+    expect(parseBirthday("02-30")).toBeNull();
+    expect(parseBirthday("13/01")).toBeNull();
+    expect(parseBirthday("March")).toBeNull();
+    expect(birthdayText("03-14")).toBe("March 14");
+  });
+  it("February 29 is on the 28th in other years", () => {
+    expect(isBirthday("03-14", "2026-03-14")).toBe(true);
+    expect(isBirthday("02-29", "2027-02-28")).toBe(true);
+    expect(isBirthday("02-29", "2028-02-28")).toBe(false);
+    expect(isBirthday("02-29", "2028-02-29")).toBe(true);
+  });
+});
+
+describe("automatic emails", () => {
+  const monthly = ["2026-09-02", "2026-09-30", "2026-10-28"]; // due 11-25
+  it("we miss you: the set number of days past their usual time, once per last visit, not for very old ones", () => {
+    expect(autoEmailDue("miss_you", 7, h(monthly), "2026-12-01")).toBeNull(); // 6 days late
+    expect(autoEmailDue("miss_you", 7, h(monthly), "2026-12-02")).toBe("2026-10-28");
+    expect(autoEmailDue("miss_you", 7, h(monthly), "2026-12-16")).toBe("2026-10-28");
+    expect(autoEmailDue("miss_you", 7, h(monthly), "2026-12-17")).toBeNull(); // more than 2 weeks after: the list covers them
+    expect(autoEmailDue("miss_you", 7, h(monthly, [{ date: "2026-12-20", bookedOn: "2026-12-01" }]), "2026-12-02")).toBeNull(); // booked
+    expect(autoEmailDue("miss_you", 7, h(monthly, [], { off: true }), "2026-12-02")).toBeNull();
+    expect(autoEmailDue("miss_you", 0, h(monthly), "2026-11-26")).toBe("2026-10-28"); // "0" means the first day late
+  });
+  it("first visit: some days after, only if it's still their only visit", () => {
+    expect(autoEmailDue("first_visit", 2, h(["2026-11-30"]), "2026-12-01")).toBeNull();
+    expect(autoEmailDue("first_visit", 2, h(["2026-11-30"]), TODAY)).toBe("first");
+    expect(autoEmailDue("first_visit", 2, h(["2026-11-30", TODAY]), TODAY)).toBeNull();
+    expect(autoEmailDue("first_visit", 2, h(["2026-10-01"]), TODAY)).toBeNull(); // long ago: not when first turned on
+  });
+  it("birthday: on the day, once a year", () => {
+    expect(autoEmailDue("birthday", 0, { ...h([]), birthday: "12-02" }, TODAY)).toBe("2026");
+    expect(autoEmailDue("birthday", 0, { ...h([]), birthday: "12-03" }, TODAY)).toBeNull();
+    expect(autoEmailDue("birthday", 0, h([]), TODAY)).toBeNull();
+  });
+  it("starts with wording in the business's words, with no health details", () => {
+    const d = autoEmailDefaults("first_visit", "Healing Hands", "massage");
+    expect(d.body).toContain("Healing Hands");
+    expect(d.body).toContain("first massage");
+    expect(d.subject).toContain("{first name}");
+  });
+});
+
+describe("rewards", () => {
+  it("every Nth visit, and checks the settings", () => {
+    expect([1, 2, 5, 10, 20].map((n) => loyaltyEarned(n, 10))).toEqual([false, false, false, true, true]);
+    expect(loyaltyEarned(10, null)).toBe(false);
+    expect(rewardProblem({ loyaltyVisits: 10, loyaltyCreditCents: 2000, referralCreditCents: null })).toBeNull();
+    expect(rewardProblem({ loyaltyVisits: 10, loyaltyCreditCents: null, referralCreditCents: null })).toMatch(/both/);
+    expect(rewardProblem({ loyaltyVisits: 1, loyaltyCreditCents: 100, referralCreditCents: null })).toMatch(/2 to 50/);
   });
 });

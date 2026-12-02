@@ -40,6 +40,8 @@ import { GiftCertificates } from "./pages/GiftCertificates";
 import { Import } from "./pages/Import";
 import { EarlyList } from "./pages/EarlyList";
 import { BringBack } from "./pages/BringBack";
+import { AutoEmails } from "./pages/AutoEmails";
+import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
@@ -173,6 +175,8 @@ export function App() {
         <Route path="/marketing" element={<Marketing />} />
         <Route path="/marketing/designs" element={<Designs />} />
         <Route path="/marketing/campaigns" element={<Campaigns />} />
+        <Route path="/marketing/automatic" element={<AutoEmails />} />
+        <Route path="/marketing/rewards" element={<Rewards />} />
         <Route path="/marketing/page" element={<BusinessPageSettings />} />
         <Route path="/marketing/planner" element={<Planner />} />
         <Route path="/marketing/campaigns/new" element={<CampaignEditor />} />

@@ -232,7 +232,11 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         [businessId, from, to],
       )
     ).rows.map((r) => ({ d: r.d as string, sub: r.sign * r.sub, taxable: r.sign * r.taxable, tax: r.sign * r.tax, count: r.sign as number }));
-    return { sales, refunds, packageKept, giftKept, expenses, invoices };
+    // Rewards paid as account credit: a discount on the day they're given (when used, the credit becomes income like any other).
+    const rewards = (
+      await db.query("SELECT entry_date AS d, amount_cents AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'reward' AND entry_date BETWEEN $2 AND $3", [businessId, from, to])
+    ).rows as Array<{ d: string; c: number }>;
+    return { sales, refunds, packageKept, giftKept, expenses, invoices, rewards };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -251,7 +255,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const giftKept = sum(f.giftKept.filter((k) => keep(k.d)).map((k) => k.c));
     const invoices = f.invoices.filter((v) => keep(v.d));
     const invoiced = sum(invoices.map((v) => v.sub));
-    const income = services + products + fees + other - discounts - refunded + packageKept + giftKept + invoiced;
+    const rewards = sum(f.rewards.filter((r) => keep(r.d)).map((r) => r.c));
+    const income = services + products + fees + other - discounts - rewards - refunded + packageKept + giftKept + invoiced;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -262,7 +267,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     }
     const expenseTotal = sum(expenses.map((e) => e.amountCents));
     return {
-      services, products, fees, other, discounts, refunded, packageKept, giftKept, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, other, discounts, rewards, refunded, packageKept, giftKept, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -300,6 +305,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.other ? [{ cells: ["Other items", p.other] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.invoiced ? [{ cells: ["Invoices", p.invoiced] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.giftKept ? [{ cells: ["Gift certificate balances kept (voided)", p.giftKept] as ReportTable["rows"][number]["cells"] }] : []),
@@ -607,7 +613,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       const giftBack = await q(`SELECT COALESCE(SUM(void_refund_cents), 0) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3`);
       const creditOwed = await q(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM client_credit_entries WHERE business_id = $1`, [m.businessId]);
       const creditSum = (kinds: string[]) => q(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM client_credit_entries WHERE business_id = $1 AND entry_date BETWEEN $2 AND $3 AND kind = ANY($4)`, [m.businessId, from, to, kinds]);
-      const creditIn = await creditSum(["opening", "received", "returned"]);
+      const creditIn = await creditSum(["opening", "received", "returned", "reward"]);
       const creditUsed = -(await creditSum(["used"]));
       const creditBack = -(await creditSum(["paid_back"]));
       const creditFixed = await creditSum(["adjusted"]);

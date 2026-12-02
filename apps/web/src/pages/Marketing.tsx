@@ -6,6 +6,8 @@ import { useCurrentBusiness } from "../lib/business";
 const TOOLS = [
   { to: "/marketing/designs", icon: "🎨", title: "Design studio", text: "Social posts, stories, flyers and business cards with your logo and colors. Download or print.", ready: true },
   { to: "/marketing/campaigns", icon: "✉️", title: "Email campaigns", text: "Specials, holiday promos and \"we miss you\" emails to your customers.", ready: true },
+  { to: "/marketing/automatic", icon: "⏰", title: "Automatic emails", text: "\"We miss you\", a thank-you after a first visit, and birthdays: sent on their own.", ready: true },
+  { to: "/marketing/rewards", icon: "🎁", title: "Rewards", text: "Account credit for loyal clients and for clients who refer someone.", ready: true },
   { to: "/marketing/page", icon: "🌐", title: "Business page", text: "A simple page about your business, services and prices, with online booking.", ready: true },
   { to: "/bring-back", icon: "🔁", title: "Bring clients back", text: "Who's past their usual time and hasn't booked, and how many clients come back.", ready: true },
   { to: "/marketing/planner", icon: "🗓️", title: "Post planner", text: "What to post and when, with ready-written ideas for every month.", ready: true },

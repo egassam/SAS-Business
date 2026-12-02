@@ -24,6 +24,9 @@ export interface ClientDetail {
   email: string;
   emailReminders: boolean;
   marketingEmails: boolean;
+  /** "MM-DD", or "" when not added. */
+  birthday: string;
+  referredBy: { id: string; name: string } | null;
   /** Front desk view: no notes or clinical details. */
   limited?: boolean;
   noShows: string[];

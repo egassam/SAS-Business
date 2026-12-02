@@ -18,6 +18,7 @@ export const retention = {
   list: (businessId: string) =>
     api<{ today: string; clients: BringBackClient[]; notSuggested: Array<{ clientId: string; name: string }>; numbers: RetentionNumbers }>(`/api/businesses/${businessId}/retention`),
   client: (businessId: string, clientId: string) => api<NextVisit>(`/api/businesses/${businessId}/retention/${clientId}`),
+  summary: (businessId: string) => api<{ due: number; late: number }>(`/api/businesses/${businessId}/retention/summary`),
   set: (businessId: string, clientId: string, action: "skip" | "off" | "on") => api(`/api/businesses/${businessId}/retention/${clientId}`, { body: { action } }),
 };
 

@@ -231,7 +231,7 @@ export type GiftDesign = (typeof GIFT_DESIGNS)[number]["id"];
 
 // ---- Account credit -----------------------------------------------------------------
 
-export const CREDIT_KINDS = ["opening", "received", "used", "returned", "paid_back", "adjusted"] as const;
+export const CREDIT_KINDS = ["opening", "received", "used", "returned", "paid_back", "adjusted", "reward"] as const;
 export type CreditKind = (typeof CREDIT_KINDS)[number];
 export const CREDIT_KIND_LABELS: Record<CreditKind, string> = {
   opening: "Balance brought over",
@@ -240,6 +240,7 @@ export const CREDIT_KIND_LABELS: Record<CreditKind, string> = {
   returned: "Put back on account",
   paid_back: "Paid back",
   adjusted: "Correction",
+  reward: "Reward",
 };
 /** How money comes in or goes out for account credit (sales methods plus bank transfer and Zelle). */
 export const CREDIT_MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "bank", "zelle", "other"] as const;

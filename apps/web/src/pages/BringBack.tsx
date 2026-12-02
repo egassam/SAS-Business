@@ -129,7 +129,7 @@ export function BringBack() {
             Someone not seen in over a year isn't listed here.{" "}
             {business.permissions.includes("marketing:write") && (
               <>
-                Send them a <Link to="/marketing/campaigns">"we miss you" email</Link> instead.
+                Send them a <Link to="/marketing/campaigns">"we miss you" email</Link> instead, or let <Link to="/marketing/automatic">automatic emails</Link> reach out for you.
               </>
             )}
           </p>

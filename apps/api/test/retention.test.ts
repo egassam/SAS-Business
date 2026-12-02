@@ -36,7 +36,7 @@ async function setup() {
     await db.query("INSERT INTO memberships (business_id, user_id, role, agreement_signed_at) VALUES ($1,$2,$3, now())", [businessId, uid, role]);
     return { cookie: u.cookie, id: uid as string };
   };
-  return { businessId, ownerId, req, client, service, book, member };
+  return { businessId, ownerId, cookie, req, client, service, book, member };
 }
 
 describe("bring clients back", () => {
@@ -103,5 +103,33 @@ describe("bring clients back", () => {
     // Another business can't reach it.
     const other = await setup();
     expect((await other.req("GET", `/retention/${mine}`)).statusCode).toBe(404);
+  });
+});
+
+describe("birthday, referral and the home screen count", () => {
+  it("keeps the birthday (month and day, encrypted) and who referred them", async () => {
+    const t = await setup();
+    const sam = await t.client("Sam Lee");
+    const jamie = await t.client("Jamie Rivera");
+    const put = (id: string, body: object) => app.inject({ method: "PUT", url: `/api/businesses/${t.businessId}/clients/${id}/details`, headers: { ...H, cookie: t.cookie }, payload: body });
+    expect((await put(jamie, { birthday: "3/14", referredById: sam })).json()).toEqual({ birthday: "03-14", referredById: sam });
+    const stored = (await db.query("SELECT birthday_enc FROM clients WHERE id = $1", [jamie])).rows[0].birthday_enc;
+    expect(stored).not.toContain("03-14");
+    const view = (await t.req("GET", `/clients/${jamie}`)).json();
+    expect(view).toMatchObject({ birthday: "03-14", referredBy: { id: sam, name: "Sam Lee" } });
+    expect((await put(jamie, { birthday: "2/30" })).statusCode).toBe(400);
+    expect((await put(jamie, { birthday: "", referredById: jamie })).statusCode).toBe(400);
+    const other = await setup();
+    const stranger = await other.client("Not Yours");
+    expect((await put(jamie, { referredById: stranger })).statusCode).toBe(400);
+    expect((await put(jamie, { birthday: "" })).json()).toEqual({ birthday: "", referredById: null });
+  });
+
+  it("counts who to bring back for the home screen, without names", async () => {
+    const t = await setup();
+    const a = await t.client("Riley Park");
+    await t.book(a, -60);
+    const r = (await t.req("GET", "/retention/summary")).json();
+    expect(r).toEqual({ due: 0, late: 1 });
   });
 });

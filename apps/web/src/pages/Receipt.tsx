@@ -70,6 +70,17 @@ export function Receipt() {
         </p>
       )}
 
+      {r.rewards.map((w, i) =>
+        w.forThisClient ? (
+          <p key={i} className="card" style={{ margin: 0 }}>
+            🎉 {r.clientName ? `${r.clientName} earned` : "Earned"} a {formatCents(w.cents)} loyalty reward, added to their account credit.
+          </p>
+        ) : (
+          <p key={i} className="muted no-print" style={{ margin: 0 }}>
+            The client who referred them earned a {formatCents(w.cents)} referral reward (added to their account credit).
+          </p>
+        ),
+      )}
       {params.get("new") && r.clientId && r.clientName && business.permissions.includes("schedule:write") && (
         <NextVisit businessId={business.id} clientId={r.clientId} clientName={r.clientName} />
       )}

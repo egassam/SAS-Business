@@ -27,6 +27,7 @@ import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
+import { grantRewards, type GrantedReward } from "../rewards.js";
 import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -336,6 +337,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     let saleId: string;
     let receiptNumber: number;
     const giftIds: string[] = [];
+    let rewards: GrantedReward[] = [];
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`sales:${m.businessId}`]);
@@ -454,12 +456,22 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           pk.id, saleId, value, saleDate, m.userId,
         ]);
       }
+      rewards = await grantRewards(client, crypto, {
+        businessId: m.businessId, clientId: clientId ?? null, saleId, date: saleDate, userId: m.userId,
+        isVisit: !!b.appointmentId || b.lines.some((l) => l.kind === "service"),
+      });
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
     } finally {
       client.release();
+    }
+    for (const r of rewards) {
+      await recordAudit(db, {
+        action: "client.reward", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: r.clientId, ip: req.ip,
+        metadata: { kind: r.kind, cents: r.cents },
+      });
     }
     await recordAudit(db, {
       action: "sale.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip,
@@ -496,6 +508,12 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       )
     ).rows;
     const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
+    const rewards = (
+      await db.query<{ kind: "loyalty" | "referral"; client_id: string; cents: number }>(
+        "SELECT r.kind, r.client_id, e.amount_cents AS cents FROM client_rewards r JOIN client_credit_entries e ON e.id = r.credit_entry_id WHERE r.sale_id = $1 ORDER BY r.created_at",
+        [s.id],
+      )
+    ).rows;
     const showNames = can(m.role, "phi:read");
     await recordAudit(db, { action: "sale.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: s.id, ip: req.ip });
     const refundedCents = refunds.reduce((t, r) => t + r.amount_cents, 0);
@@ -524,6 +542,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         giftLast4: p.gift_code_enc ? crypto.decrypt(p.gift_code_enc).slice(-4) : null,
       })),
       refunds: refunds.map((r) => ({ method: r.method, amountCents: r.amount_cents, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", date: r.refund_date })),
+      /** Rewards this visit earned: for this client (loyalty), or for whoever referred them (no name). */
+      rewards: rewards.map((r) => ({ kind: r.kind, cents: r.cents, forThisClient: r.client_id === s.client_id })),
       giftCertificates: gifts.map((g) => ({ id: g.id, amountCents: g.initial_cents, recipient: crypto.decrypt(g.recipient_name_enc) })),
     };
   });

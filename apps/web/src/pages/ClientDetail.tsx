@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
 import { ClientBalance } from "../components/ClientBalance";
+import { ClientExtras } from "../components/ClientExtras";
 import { ClientCredit } from "../components/ClientCredit";
 import { ClientPrices } from "../components/ClientPrices";
 import { Field } from "../components/Field";
@@ -87,6 +88,15 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      <ClientExtras
+        businessId={business.id}
+        clientId={client.id}
+        clientName={client.name}
+        birthday={client.birthday}
+        referredBy={client.referredBy}
+        canEdit={business.permissions.includes("phi:write")}
+        onSaved={(v) => setClient({ ...client, ...v })}
+      />
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}

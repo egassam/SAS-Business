@@ -21,6 +21,7 @@ import { registerClientCredit } from "./routes/client-credit.js";
 import { registerBalances } from "./routes/balances.js";
 import { registerEarlyList } from "./routes/early-list.js";
 import { registerRetention } from "./routes/retention.js";
+import { registerAutoEmails } from "./routes/auto-emails.js";
 import { registerCampaigns } from "./routes/campaigns.js";
 import { registerBusinessPage } from "./routes/business-page.js";
 import { registerPlanner } from "./routes/planner.js";
@@ -519,6 +520,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerBalances(app, { db, crypto });
   await registerEarlyList(app, { db, crypto, url: config.EARLY_LIST_URL });
   await registerRetention(app, { db, crypto });
+  await registerAutoEmails(app, { db, crypto });
   await registerCampaigns(app, { db, crypto });
   await registerBusinessPage(app, { db });
   await registerPlanner(app, { db, crypto });

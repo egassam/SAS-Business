@@ -74,6 +74,8 @@ export interface Receipt {
   payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null; giftLast4: string | null }>;
   giftCertificates: Array<{ id: string; amountCents: number; recipient: string }>;
   refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
+  /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
+  rewards: Array<{ kind: "loyalty" | "referral"; cents: number; forThisClient: boolean }>;
 }
 
 export const pos = {
