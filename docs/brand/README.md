@@ -21,3 +21,7 @@ Colors: blue `#1d4ed8`, light blue `#93c5fd`, text `#111827` (light) or `#f1f5f9
 The app's own icons are in `apps/web/public` (`icon.svg`, `icon-192.png`, `icon-512.png`,
 `icon-maskable-512.png`, `apple-touch-icon.png`), and the in-app mark is `SasMark` in
 `apps/web/src/components/SasLogo.tsx`.
+
+## Facebook
+- `no-sas-business-facebook-cover.png`: cover photo, 1640×856 (Facebook's size). Logo, tagline and features sit in the middle so phones and computers both show them.
+- `no-sas-business-profile-picture-1024.png`: profile picture (Facebook shows it as a circle).
