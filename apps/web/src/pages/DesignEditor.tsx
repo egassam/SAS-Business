@@ -48,6 +48,8 @@ function DesignPage() {
   const [savedId, setSavedId] = useState<string | null>(designId ?? null);
   const [png, setPng] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // The boxes show only once the design (or its starting words) has loaded, so nothing typed is ever replaced.
+  const [ready, setReady] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
   const businessId = business?.id;
@@ -71,6 +73,7 @@ function DesignPage() {
           const contact = [p.phone, booking ? booking.replace(/^https?:\/\//, "") : ""].filter(Boolean).join("  ·  ");
           setF({ ...EMPTY, ...idea, contact, qr: k === "business-card" && Boolean(booking), qrUrl: booking, ...(k === "business-card" ? { headline: "", body: "", badge: "" } : {}) });
         }
+        setReady(true);
       })
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load the design studio." }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,10 +91,10 @@ function DesignPage() {
   const name = profile?.name ?? business?.branding.displayName ?? "";
   // Draw the preview whenever anything changes.
   useEffect(() => {
-    if (!canvas.current || !profile) return;
+    if (!canvas.current || !profile || !ready) return;
     renderDesign(canvas.current, { format, theme, fields: f, business: name, brandColor: profile.brandColor, logo, qr: f.qr ? qrRows : null });
     setPng(null);
-  }, [format, theme, f, name, profile, logo, qrRows]);
+  }, [format, theme, f, name, profile, logo, qrRows, ready]);
 
   const ideas = useMemo(() => (profile ? designIdeas(kind, profile.templateId, profile.name) : []), [kind, profile]);
   const alt = designAltText(name, f);
@@ -187,6 +190,8 @@ function DesignPage() {
         </div>
       </div>
 
+      {!ready && !message && <p role="status">Loading…</p>}
+      {ready && (
       <div className="design-studio no-print">
         <div className="stack design-controls">
           <section className="card stack" aria-labelledby="design-what">
@@ -298,6 +303,8 @@ function DesignPage() {
           </div>
         </section>
       </div>
+
+      )}
 
       {png && (
         <div className={`design-print ${isCard ? "is-cards" : "is-flyer"}`} aria-hidden="true">
