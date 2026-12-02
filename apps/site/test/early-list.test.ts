@@ -74,3 +74,16 @@ describe("POST /api/early-list", () => {
     expect(res.status).toBe(503);
   });
 });
+
+describe("the Worker", async () => {
+  const worker = (await import("../src/worker.js")).default;
+  const assets = { fetch: async (r: Request) => new Response(`asset ${new URL(r.url).pathname}`) };
+  it("sends the early list form to the list and everything else to the pages", async () => {
+    const kv = new MemoryKV();
+    const res = await worker.fetch(postJson(good), { EARLY_LIST: kv, ASSETS: assets });
+    expect(res.status).toBe(200);
+    expect(kv.data.size).toBe(1);
+    expect(await (await worker.fetch(new Request("https://nosasbusiness.com/privacy"), { ASSETS: assets })).text()).toBe("asset /privacy");
+    expect((await worker.fetch(new Request("https://nosasbusiness.com/api/early-list"), { ASSETS: assets })).status).toBe(405);
+  });
+});

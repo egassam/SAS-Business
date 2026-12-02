@@ -1,0 +1,9 @@
+// nosasbusiness.com on Cloudflare Workers (the "sas-business" Worker, built from this
+// repository's foundation branch). The site itself is apps/site; see apps/site/README.md.
+{
+  "name": "sas-business",
+  "main": "apps/site/src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "apps/site/public", "binding": "ASSETS" },
+  "observability": { "enabled": true }
+}
