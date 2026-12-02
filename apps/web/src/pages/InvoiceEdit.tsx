@@ -9,6 +9,7 @@ import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, todayIn } from "../lib/dates";
 import { invoices } from "../lib/invoices";
+import { clientPrices } from "../lib/pos";
 import { scheduling, type Client, type Service } from "../lib/scheduling";
 import { invoiceTitle } from "./Invoices";
 
@@ -36,6 +37,7 @@ export function InvoiceEdit() {
   const today = todayIn(business?.timezone);
   const [clients, setClients] = useState<Client[] | null>(null);
   const [services, setServices] = useState<Service[]>([]);
+  const [ownPrices, setOwnPrices] = useState<Map<string, number>>(new Map());
   const [clientId, setClientId] = useState(params.get("client") ?? "");
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [termsDays, setTermsDays] = useState(15);
@@ -73,6 +75,15 @@ export function InvoiceEdit() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the invoice."));
   }, [businessId, invoiceId]);
 
+  // The client's own prices, for the service drop-down.
+  useEffect(() => {
+    if (!businessId || !clientId) return setOwnPrices(new Map());
+    clientPrices
+      .map(businessId, clientId)
+      .then(setOwnPrices)
+      .catch(() => setOwnPrices(new Map()));
+  }, [businessId, clientId]);
+
   if (!business) return <p role="status">Loading…</p>;
   if (!business.permissions.includes("finance:write") || !business.permissions.includes("phi:read")) {
     return (
@@ -90,10 +101,11 @@ export function InvoiceEdit() {
     serviceId: isService(l) ? l.service : null,
     description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable, privateNote: l.note.trim() }));
   const totals = invoiceTotals(parsed, taxRateBps);
-  /** Choosing a service fills in its price and whether it is taxed (both can be changed). */
+  /** Choosing a service fills in its price (this client's own price if they have one) and whether it is taxed; both can be changed. */
   const chooseService = (l: LineDraft, value: string) => {
     const s = services.find((x) => x.id === value);
-    setLine(l.key, s ? { service: value, rate: (s.priceCents / 100).toFixed(2), taxable: s.taxable } : { service: value });
+    const price = s ? (ownPrices.get(`service:${s.id}`) ?? s.priceCents) : 0;
+    setLine(l.key, s ? { service: value, rate: (price / 100).toFixed(2), taxable: s.taxable } : { service: value });
   };
   const setLine = (key: number, change: Partial<LineDraft>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...change } : l)));
 
@@ -212,7 +224,8 @@ export function InvoiceEdit() {
                       <option value="">Choose…</option>
                       {services.map((s) => (
                         <option key={s.id} value={s.id}>
-                          {s.name} ({formatCents(s.priceCents)})
+                          {s.name} ({formatCents(ownPrices.get(`service:${s.id}`) ?? s.priceCents)}
+                          {ownPrices.has(`service:${s.id}`) ? ", their price" : ""})
                         </option>
                       ))}
                       <option value="other">Something else (type it)</option>

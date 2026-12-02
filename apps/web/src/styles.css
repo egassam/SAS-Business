@@ -307,6 +307,8 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .powered-by .wordmark { white-space: nowrap; }
 .receipt .powered-by { justify-content: center; }
 
+.credit-balance { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+
 /* ---- Design studio ---- */
 .design-studio { display: grid; gap: 1rem; align-items: start; }
 @media (min-width: 900px) { .design-studio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .design-preview-col { position: sticky; top: 1rem; } }

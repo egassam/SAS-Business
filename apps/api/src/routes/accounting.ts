@@ -10,6 +10,7 @@ import {
   REPORTS,
   can,
   expenseCategoryLabel,
+  formatCents,
   formatMiles,
   formatRate,
   isReportId,
@@ -381,7 +382,10 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       for (const r of await q(`SELECT void_method AS method, SUM(void_refund_cents) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3 AND void_refund_cents > 0 GROUP BY void_method`)) add(r.method, "refunded", Number(r.c));
       for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM expenses WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "out", Number(r.c));
       // Invoice payments come in on the day they are paid (payments removed as mistakes are left out).
-      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND paid_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "in", Number(r.c));
+      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND paid_date BETWEEN $2 AND $3 AND method <> 'credit' GROUP BY method`)) add(r.method, "in", Number(r.c));
+      // Account credit: money paid ahead comes in; credit paid back to a client goes out.
+      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'received' AND entry_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "in", Number(r.c));
+      for (const r of await q(`SELECT method, SUM(-amount_cents) AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'paid_back' AND entry_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "refunded", Number(r.c));
       const order = ["Cash", "Check", "Venmo", "Cash App", "Zelle", "Card", "Bank transfer", "Other"];
       const list = [...rows.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
       const tot = list.reduce((t, [, r]) => ({ in: t.in + r.in, refunded: t.refunded + r.refunded, out: t.out + r.out }), { in: 0, refunded: 0, out: 0 });
@@ -600,10 +604,17 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       const pkgBack = await q(`SELECT COALESCE(SUM(f.amount_cents), 0) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3`);
       const giftUsed = await q(`SELECT COALESCE(SUM(r.amount_cents), 0) AS c FROM gift_redemptions r JOIN gift_certificates g ON g.id = r.gift_id WHERE g.business_id = $1 AND r.redeemed_date BETWEEN $2 AND $3`);
       const giftBack = await q(`SELECT COALESCE(SUM(void_refund_cents), 0) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3`);
+      const creditOwed = await q(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM client_credit_entries WHERE business_id = $1`, [m.businessId]);
+      const creditSum = (kinds: string[]) => q(`SELECT COALESCE(SUM(amount_cents), 0) AS c FROM client_credit_entries WHERE business_id = $1 AND entry_date BETWEEN $2 AND $3 AND kind = ANY($4)`, [m.businessId, from, to, kinds]);
+      const creditIn = await creditSum(["opening", "received", "returned"]);
+      const creditUsed = -(await creditSum(["used"]));
+      const creditBack = -(await creditSum(["paid_back"]));
+      const creditFixed = await creditSum(["adjusted"]);
       doc.summary = [
-        { label: "Owed now, total", cents: pkgOwed + giftOwed },
+        { label: "Owed now, total", cents: pkgOwed + giftOwed + creditOwed },
         { label: "Unused packages", cents: pkgOwed },
         { label: "Gift certificate balances", cents: giftOwed },
+        { label: "Account credit", cents: creditOwed },
       ];
       doc.tables = [
         moneyTable(
@@ -612,6 +623,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
           [
             { cells: ["Packages", p.packagesSold + pkgEntered, pkgUsed, pkgBack, p.packageKept] },
             { cells: ["Gift certificates", p.giftsSold, giftUsed, giftBack, p.giftKept] },
+            { cells: [creditFixed ? `Account credit (corrections ${creditFixed > 0 ? "+" : "-"}${formatCents(Math.abs(creditFixed))})` : "Account credit", creditIn, creditUsed, creditBack, 0] },
           ],
           ["Sold or entered", "Used (became income)", "Paid back", "Kept as income"],
         ),

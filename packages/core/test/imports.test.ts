@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseAmountCents,
+  parseCustomerBalances,
   detectClientColumns,
   findHeaderRow,
   matchClientByTitle,
@@ -162,5 +164,42 @@ describe("matching events to clients", () => {
     expect(matchClientByTitle("jamie rivera", clients)?.name).toBe("Jamie Rivera");
     expect(matchClientByTitle("Dentist", clients)).toBeNull();
     expect(matchClientByTitle("Morganite order", clients)).toBeNull();
+  });
+});
+
+describe("customer balances from QuickBooks", () => {
+  it("reads amounts the ways QuickBooks writes them", () => {
+    expect(parseAmountCents("-125.00")).toBe(-12500);
+    expect(parseAmountCents("(125.00)")).toBe(-12500);
+    expect(parseAmountCents("$1,250.5")).toBe(125050);
+    expect(parseAmountCents("-$5")).toBe(-500);
+    expect(parseAmountCents("$-5.25")).toBe(-525);
+    expect(parseAmountCents("0.00")).toBe(0);
+    expect(parseAmountCents("Dec 1, 26")).toBeNull();
+    expect(parseAmountCents("")).toBeNull();
+  });
+  it("reads the QuickBooks Online Customer Balance Summary (titles, blank rows, total)", () => {
+    const rows = [
+      ["Healing Hands Massage"],
+      ["Customer Balance Summary"],
+      ["All Dates"],
+      [""],
+      ["", "Total"],
+      ["Jamie Rivera", "-125.00"],
+      ["Lakeside Senior Center", "640.00"],
+      ["Sam Lee", "(40.00)"],
+      ["Paid Up Person", "0.00"],
+      ["TOTAL", "$475.00"],
+    ];
+    expect(parseCustomerBalances(rows)).toEqual([
+      { name: "Jamie Rivera", cents: -12500 },
+      { name: "Lakeside Senior Center", cents: 64000 },
+      { name: "Sam Lee", cents: -4000 },
+    ]);
+  });
+  it("reads QuickBooks Desktop (the column is headed with the date) and customer lists with Open balance", () => {
+    expect(parseCustomerBalances([["Customer Balance Summary"], ["As of December 1, 2026"], ["", "Dec 1, 26"], ["Jamie Rivera", "-125.00"], ["Total", "-125.00"]])).toEqual([{ name: "Jamie Rivera", cents: -12500 }]);
+    expect(parseCustomerBalances([["Name", "Phone", "Email", "Open balance"], ["Jamie Rivera", "555-0100", "j@example.com", "-75.50"], ["Sam Lee", "", "", "0"]])).toEqual([{ name: "Jamie Rivera", cents: -7550 }]);
+    expect(parseCustomerBalances([["Name", "Phone"], ["Jamie Rivera", "call me"]])).toBeNull();
   });
 });

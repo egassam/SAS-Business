@@ -14,6 +14,9 @@ import {
   type ClientColumns,
   type ImportedClient,
   type ImportedEvent,
+  formatCents,
+  parseCustomerBalances,
+  type CustomerBalance,
 } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -21,6 +24,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
+import { credit as creditApi } from "../lib/pos";
 import { scheduling, type Client, type StaffMember } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
@@ -43,6 +47,9 @@ export function Import() {
       <PageTitle sub="Your files are read on this device. Nothing is saved until you choose Import, and only the rows you keep are saved.">Import</PageTitle>
       <ClientImport businessId={business.id} existing={clients} onImported={reloadClients} />
       <CalendarImport businessId={business.id} timezone={business.timezone} clients={clients} onImported={reloadClients} />
+      {(business.permissions.includes("business:manage") || business.permissions.includes("finance:write")) && (
+        <CreditImport businessId={business.id} timezone={business.timezone} clients={clients} />
+      )}
     </div>
   );
 }
@@ -201,6 +208,105 @@ function ClientImport({ businessId, existing, onImported }: { businessId: string
           {found.length > 50 && <p className="hint">Showing the first 50 of {found.length}.</p>}
           <button className="btn" type="button" disabled={busy || fresh.length === 0} onClick={importClients}>
             {busy ? "Importing…" : `Import ${fresh.length} client${fresh.length === 1 ? "" : "s"}`}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+// ---- Account credit from QuickBooks ---------------------------------------------------
+
+function CreditImport({ businessId, timezone, clients }: { businessId: string; timezone: string; clients: Client[] }) {
+  const [balances, setBalances] = useState<CustomerBalance[] | null>(null);
+  const [asOf, setAsOf] = useState(todayIn(timezone));
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function choose(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    setMessage(null);
+    setBalances(null);
+    if (!file) return;
+    try {
+      const found = parseCustomerBalances(await readSpreadsheet(file));
+      if (!found) return setMessage({ kind: "error", text: "No balance column was found. Use the Customer Balance Summary report from QuickBooks (see the steps above)." });
+      setBalances(found);
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof Error ? err.message : "That file could not be read." });
+    }
+  }
+
+  const credits = (balances ?? []).filter((b) => b.cents < 0);
+  const owing = (balances ?? []).filter((b) => b.cents > 0);
+  const matched = credits.map((b) => ({ ...b, client: clients.find((c) => sameClientName(c.name, b.name)) ?? null }));
+  const ready = matched.filter((m) => m.client);
+  const missing = matched.filter((m) => !m.client);
+  const total = ready.reduce((t, m) => t - m.cents, 0);
+
+  async function importCredits() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const r = await creditApi.import(businessId, { asOf, entries: ready.map((m) => ({ clientId: m.client!.id, amountCents: -m.cents })) });
+      setMessage({
+        kind: "success",
+        text: `${r.imported} credit${r.imported === 1 ? "" : "s"} imported (${formatCents(r.totalCents)})${r.skipped.length ? `; ${r.skipped.length} skipped because those clients already have a balance brought over` : ""}. They show on each client's page under Account credit.`,
+      });
+      setBalances(null);
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The import did not finish. Nothing was changed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="import-credit-title">
+      <h2 id="import-credit-title">Account credit from QuickBooks</h2>
+      <p className="hint" style={{ margin: 0 }}>
+        Clients with a credit (a minus balance in QuickBooks) get that amount as account credit here, to use at checkout or on invoices. Import your clients first.
+      </p>
+      <details>
+        <summary>How to get the file from QuickBooks</summary>
+        <ol>
+          <li>QuickBooks Online: Reports, then search for Customer Balance Summary. Open it, then choose Export (the arrow icon) and Export to Excel.</li>
+          <li>QuickBooks Desktop: Reports, Customers &amp; Receivables, Customer Balance Summary. Choose Excel, then Create New Worksheet, and save it.</li>
+        </ol>
+      </details>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      <div className="field">
+        <label htmlFor="credit-file">Customer balance file (Excel or CSV)</label>
+        <input id="credit-file" type="file" accept=".csv,.txt,.xlsx,.xls,.xml,.htm,.html" onChange={choose} />
+      </div>
+      {balances && (
+        <>
+          <p role="status">
+            <strong>{ready.length}</strong> client{ready.length === 1 ? "" : "s"} with credit found ({formatCents(total)})
+            {missing.length > 0 && `; ${missing.length} not in your client list`}.
+          </p>
+          {ready.length > 0 && (
+            <ul className="visit-list" aria-label="Credits to import">
+              {ready.slice(0, 100).map((m) => (
+                <li key={m.name} className="card">
+                  <strong>{m.client!.name}</strong>: {formatCents(-m.cents)} credit
+                </li>
+              ))}
+            </ul>
+          )}
+          {missing.length > 0 && (
+            <Alert kind="info">
+              Not in your client list, so not imported: {missing.map((m) => `${m.name} (${formatCents(-m.cents)})`).join(", ")}. Import or add those clients, then choose the file again.
+            </Alert>
+          )}
+          {owing.length > 0 && (
+            <p className="hint">
+              {owing.length} customer{owing.length === 1 ? " owes" : "s owe"} you money in QuickBooks. That isn't imported as credit; make an invoice for it if you'd like to track it here.
+            </p>
+          )}
+          <Field label="Balance as of" type="date" hint="The date of your QuickBooks report." value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+          <button className="btn" type="button" disabled={busy || ready.length === 0 || !asOf} onClick={importCredits}>
+            {busy ? "Importing…" : `Import ${ready.length} credit${ready.length === 1 ? "" : "s"} (${formatCents(total)})`}
           </button>
         </>
       )}

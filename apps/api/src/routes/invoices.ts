@@ -18,6 +18,7 @@ import {
   type InvoiceState,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { returnCredit, useCredit } from "../credit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -480,12 +481,15 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       if (i.state !== "sent") throw new HttpError(409, "invoice_not_sent", i.state === "void" ? "This invoice is void." : "Send the invoice (or mark it as sent) before recording a payment.");
       const balance = i.total_cents - i.paid_cents;
       if (b.amountCents > balance) throw new HttpError(400, "invalid_input", `That is more than the ${formatCents(balance)} still owed.`);
-      return (
+      const pid = (
         await q.query<{ id: string }>(
           "INSERT INTO invoice_payments (invoice_id, business_id, paid_date, method, amount_cents, reference_enc, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
           [id, m.businessId, b.paidDate, b.method, b.amountCents, enc(b.reference), m.userId],
         )
       ).rows[0]!.id;
+      // Paid from the client's account credit: spent from their balance (refused if not enough).
+      if (b.method === "credit") await useCredit(q, { businessId: m.businessId, clientId: i.client_id, amountCents: b.amountCents, date: b.paidDate, userId: m.userId, invoicePaymentId: pid });
+      return pid;
     });
     await recordAudit(db, { action: "invoice.payment", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { paymentId, amountCents: b.amountCents, method: b.method } });
     return reply.status(201).send({ id: paymentId });
@@ -496,9 +500,18 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const m = await member(req, req.params.id, "write");
     const id = uuidParam(req.params.invoiceId);
     const paymentId = uuidParam(req.params.paymentId);
-    await load(db, m, id);
-    const r = await db.query("UPDATE invoice_payments SET removed_at = now() WHERE id = $1 AND invoice_id = $2 AND removed_at IS NULL", [paymentId, id]);
-    if (!r.rowCount) throw new HttpError(404, "not_found");
+    const t = await today(m.businessId);
+    await tx(async (q) => {
+      const i = await load(q, m, id, true);
+      const r = await q.query<{ method: string; amount_cents: number }>(
+        "UPDATE invoice_payments SET removed_at = now() WHERE id = $1 AND invoice_id = $2 AND removed_at IS NULL RETURNING method, amount_cents",
+        [paymentId, id],
+      );
+      const p = r.rows[0];
+      if (!p) throw new HttpError(404, "not_found");
+      // A payment made with account credit goes back on the client's account.
+      if (p.method === "credit") await returnCredit(q, { businessId: m.businessId, clientId: i.client_id, amountCents: p.amount_cents, date: t, userId: m.userId, invoicePaymentId: paymentId });
+    });
     await recordAudit(db, { action: "invoice.payment_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { paymentId } });
     return { ok: true };
   });

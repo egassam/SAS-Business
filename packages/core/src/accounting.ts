@@ -224,7 +224,7 @@ export const REPORTS = [
   { id: "expenses", title: "Expenses by category", icon: "🧮", description: "Where the money went, ready for your taxes.", period: "this-month" },
   { id: "sales-tax", title: "Sales tax", icon: "🏛️", description: "Taxable sales and tax collected, for filing.", period: "this-quarter" },
   { id: "tips", title: "Tips", icon: "🙏", description: "Tips collected for each person.", period: "this-month" },
-  { id: "owed", title: "What you owe clients", icon: "🎁", description: "Unused packages and gift certificates.", period: "this-month" },
+  { id: "owed", title: "What you owe clients", icon: "🎁", description: "Unused packages, gift certificates and account credit.", period: "this-month" },
   { id: "top-clients", title: "Top clients", icon: "⭐", description: "Who spent the most, and how often they came.", period: "this-year" },
   { id: "mileage", title: "Mileage log", icon: "🚗", description: "Business trips, miles and the standard mileage deduction.", period: "this-year" },
 ] as const;

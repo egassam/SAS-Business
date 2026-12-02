@@ -16,6 +16,8 @@ import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerMarketing } from "./routes/marketing.js";
+import { registerClientPrices } from "./routes/client-prices.js";
+import { registerClientCredit } from "./routes/client-credit.js";
 import { registerTeam } from "./routes/team.js";
 import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
@@ -506,6 +508,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerAccountingExtras(app, { db, crypto });
   await registerInvoices(app, { db, crypto });
   await registerMarketing(app, { db, crypto });
+  await registerClientPrices(app, { db });
+  await registerClientCredit(app, { db, crypto });
   await registerTeam(app, { db, crypto });
   await registerSharing(app, { db, crypto });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });

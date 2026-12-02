@@ -8,7 +8,7 @@
  * is money the client owes the business.
  */
 
-export const INVOICE_PAYMENT_METHODS = ["check", "bank", "zelle", "venmo", "cashapp", "cash", "card_external", "other"] as const;
+export const INVOICE_PAYMENT_METHODS = ["check", "bank", "zelle", "venmo", "cashapp", "cash", "card_external", "other", "credit"] as const;
 export type InvoicePaymentMethod = (typeof INVOICE_PAYMENT_METHODS)[number];
 export const INVOICE_PAYMENT_METHOD_LABELS: Record<InvoicePaymentMethod, string> = {
   check: "Check",
@@ -19,6 +19,7 @@ export const INVOICE_PAYMENT_METHOD_LABELS: Record<InvoicePaymentMethod, string>
   cash: "Cash",
   card_external: "Card (other device)",
   other: "Other",
+  credit: "Account credit",
 };
 
 /** Payment terms: days from the invoice date to the due date. */

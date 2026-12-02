@@ -3,7 +3,7 @@
  * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
  */
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift"] as const;
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -17,6 +17,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   other: "Other",
   package: "Package session",
   gift: "Gift certificate",
+  credit: "Account credit",
 };
 
 export interface SaleLine {
@@ -227,3 +228,29 @@ export const GIFT_DESIGNS = [
   { id: "celebrate", label: "Celebrate", accent: "#b45309" },
 ] as const;
 export type GiftDesign = (typeof GIFT_DESIGNS)[number]["id"];
+
+// ---- Account credit -----------------------------------------------------------------
+
+export const CREDIT_KINDS = ["opening", "received", "used", "returned", "paid_back", "adjusted"] as const;
+export type CreditKind = (typeof CREDIT_KINDS)[number];
+export const CREDIT_KIND_LABELS: Record<CreditKind, string> = {
+  opening: "Balance brought over",
+  received: "Paid ahead",
+  used: "Used",
+  returned: "Put back on account",
+  paid_back: "Paid back",
+  adjusted: "Correction",
+};
+/** How money comes in or goes out for account credit (sales methods plus bank transfer and Zelle). */
+export const CREDIT_MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "bank", "zelle", "other"] as const;
+export type CreditMoneyMethod = (typeof CREDIT_MONEY_METHODS)[number];
+export const CREDIT_MONEY_METHOD_LABELS: Record<CreditMoneyMethod, string> = {
+  cash: "Cash",
+  check: "Check",
+  venmo: "Venmo",
+  cashapp: "Cash App",
+  card_external: "Card (other device)",
+  bank: "Bank transfer",
+  zelle: "Zelle",
+  other: "Other",
+};

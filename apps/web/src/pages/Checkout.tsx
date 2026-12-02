@@ -20,7 +20,7 @@ import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
-import { feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type PackageType, type PosSettings, type Product } from "../lib/pos";
+import { clientPrices, credit as creditApi, feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
 interface Line extends SaleLine {
@@ -33,7 +33,11 @@ interface Line extends SaleLine {
   gift?: GiftDetails;
   /** Set when one session of this client package pays for this line. */
   coveredBy?: string | null;
+  /** The price was typed in at checkout, so the client's own price doesn't replace it. */
+  typed?: boolean;
   originalCents?: number;
+  /** The price came from this client's own prices. */
+  ownPrice?: boolean;
 }
 
 interface PaymentRow {
@@ -142,6 +146,40 @@ export function Checkout() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
   }, [business, appointmentId, visitDate]);
 
+  // The client's account credit, offered as a way to pay.
+  const [creditBalance, setCreditBalance] = useState(0);
+  useEffect(() => {
+    if (!business || !clientId) return setCreditBalance(0);
+    creditApi
+      .get(business.id, clientId)
+      .then((r) => setCreditBalance(r.balanceCents))
+      .catch(() => setCreditBalance(0));
+  }, [business, clientId]);
+  const methods: PaymentMethod[] = creditBalance > 0 ? [...METHODS, "credit"] : METHODS;
+
+  // The client's own prices (if they pay something other than the usual price), filled in on services and packages.
+  const [ownPrices, setOwnPrices] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!business || !clientId) return setOwnPrices(new Map());
+    clientPrices
+      .map(business.id, clientId)
+      .then(setOwnPrices)
+      .catch(() => setOwnPrices(new Map()));
+  }, [business, clientId]);
+  const ownPrice = (l: Pick<Line, "kind" | "serviceId" | "packageTypeId">): number | null =>
+    (l.kind === "service" && l.serviceId ? ownPrices.get(`service:${l.serviceId}`) : l.kind === "package" && l.packageTypeId ? ownPrices.get(`package:${l.packageTypeId}`) : undefined) ?? null;
+  useEffect(() => {
+    setLines((ls) =>
+      ls.map((l) => {
+        if (l.typed || l.coveredBy) return l;
+        const own = ownPrice(l);
+        if (own === null || own === l.unitCents) return l;
+        return { ...l, unitCents: own, priceText: (own / 100).toFixed(2), ownPrice: true };
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownPrices]);
+
   // Fees the client still owes; one named in the address (from the schedule or client page) is added.
   useEffect(() => {
     if (!business || !clientId) return setOwedFees([]);
@@ -230,7 +268,11 @@ export function Checkout() {
 
   if (!business || (!loaded && !error)) return <p role="status">Loading…</p>;
 
-  const addLine = (l: Omit<Line, "key" | "priceText">) => setLines([...lines, { ...l, key: ++seq, priceText: (l.unitCents / 100).toFixed(2) }]);
+  const addLine = (l: Omit<Line, "key" | "priceText">) => {
+    const own = ownPrice(l);
+    const unitCents = own ?? l.unitCents;
+    setLines([...lines, { ...l, unitCents, ownPrice: own !== null, key: ++seq, priceText: (unitCents / 100).toFixed(2) }]);
+  };
   const updateLine = (key: number, patch: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const updatePayment = (key: number, patch: Partial<PaymentRow>) => setPayments(payments.map((p) => (p.key === key ? { ...p, ...patch } : p)));
   const servicesSubtotal = lines.filter((l) => l.kind === "service").reduce((s, l) => s + l.unitCents * l.quantity, 0);
@@ -335,8 +377,8 @@ export function Checkout() {
                     inputMode="decimal"
                     value={l.priceText}
                     readOnly={!!l.coveredBy || l.kind === "fee"}
-                    hint={l.kind === "fee" ? "The amount owed. To charge less, use a discount below." : undefined}
-                    onChange={(e) => updateLine(l.key, { priceText: e.target.value, unitCents: parseDollars(e.target.value) ?? l.unitCents })}
+                    hint={l.kind === "fee" ? "The amount owed. To charge less, use a discount below." : l.ownPrice && !l.typed ? "This client's price." : undefined}
+                    onChange={(e) => updateLine(l.key, { priceText: e.target.value, unitCents: parseDollars(e.target.value) ?? l.unitCents, typed: true })}
                   />
                   {l.kind !== "fee" && (
                   <div className="field">
@@ -568,10 +610,13 @@ export function Checkout() {
                 <fieldset>
                   <legend className="legend">{payments.length > 1 ? `Payment ${i + 1}: how is it paid?` : "How is it paid?"}</legend>
                   <div className="method-grid">
-                    {METHODS.map((mth) => (
+                    {methods.map((mth) => (
                       <label key={mth} className="choice">
                         <input type="radio" name={`method-${p.key}`} checked={p.method === mth} onChange={() => updatePayment(p.key, { method: mth })} />
-                        <span>{PAYMENT_METHOD_LABELS[mth]}</span>
+                        <span>
+                          {PAYMENT_METHOD_LABELS[mth]}
+                          {mth === "credit" && ` (${formatCents(creditBalance)})`}
+                        </span>
                       </label>
                     ))}
                   </div>
@@ -588,6 +633,12 @@ export function Checkout() {
                       </p>
                     )}
                   </>
+                )}
+                {p.method === "credit" && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {formatCents(creditBalance)} is on this client's account.
+                    {amount > creditBalance && ` That's ${formatCents(amount - creditBalance)} short: split the rest into another payment.`}
+                  </p>
                 )}
                 {p.method === "check" && <Field label={payments.length > 1 ? `Check number for payment ${i + 1} (optional)` : "Check number (optional)"} value={p.reference} maxLength={60} onChange={(e) => updatePayment(p.key, { reference: e.target.value })} />}
                 {(p.method === "venmo" || p.method === "cashapp") && amount > 0 && <PayQr businessId={business.id} method={p.method} cents={amount} />}

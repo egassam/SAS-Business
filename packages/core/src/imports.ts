@@ -395,3 +395,75 @@ export function matchClientByTitle<T extends { name: string }>(title: string, cl
   }
   return best;
 }
+
+// ---- Customer balances (QuickBooks "Customer Balance Summary" or customer list) --------
+
+/** "-125.00", "(125.00)", "$1,250.50", "-$5" -> signed cents; null when it is not an amount. */
+export function parseAmountCents(text: string): number | null {
+  let t = String(text ?? "").trim().replace(/\s/g, "");
+  if (!t) return null;
+  let negative = false;
+  if (/^\(.*\)$/.test(t)) {
+    negative = true;
+    t = t.slice(1, -1);
+  }
+  t = t.replace(/^\$-/, "-").replace(/^-\$/, "-").replace(/^\$/, "").replace(/,/g, "");
+  if (t.startsWith("-")) {
+    negative = !negative;
+    t = t.slice(1);
+  }
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const [w, f = ""] = t.split(".");
+  const cents = Number(w) * 100 + Number(f.padEnd(2, "0"));
+  return negative ? -cents : cents;
+}
+
+export interface CustomerBalance {
+  name: string;
+  /** Signed: below zero is credit the customer has (they paid ahead); above zero is what they owe. */
+  cents: number;
+}
+
+/**
+ * Reads customer balances from a QuickBooks export: the Customer Balance Summary report
+ * (Online or Desktop) or a customer list with a Balance / Open balance column.
+ * Skips titles, blank rows and totals. Returns null when no balance column is found.
+ */
+export function parseCustomerBalances(rows: string[][]): CustomerBalance[] | null {
+  const isBalance = (s: string) => ["total", "balance", "open balance", "balance total", "customer balance", "amount"].includes(norm(s));
+  let headerRow = -1;
+  let balanceCol: number | null = null;
+  for (let i = 0; i < Math.min(rows.length, 15) && headerRow === -1; i++) {
+    const idx = (rows[i] ?? []).findIndex((c) => isBalance(String(c ?? "")));
+    if (idx > 0) {
+      headerRow = i;
+      balanceCol = idx;
+    }
+  }
+  // QuickBooks Desktop heads the column with the report date ("Dec 1, 26"): use the rightmost column of amounts.
+  if (balanceCol === null) {
+    const width = Math.max(0, ...rows.map((r) => r.length));
+    for (let c = width - 1; c > 0 && balanceCol === null; c--) {
+      const vals = rows.map((r) => String(r[c] ?? "").trim()).filter(Boolean);
+      if (vals.length && vals.filter((v) => parseAmountCents(v) !== null).length >= Math.max(1, vals.length * 0.6)) balanceCol = c;
+    }
+    if (balanceCol === null) return null;
+    headerRow = rows.findIndex((r) => parseAmountCents(String(r[balanceCol!] ?? "")) !== null) - 1;
+  }
+  const header = rows[headerRow] ?? [];
+  const named = headerRow >= 0 ? detectClientColumns(header).name : null;
+  const nameCol = named !== null && named !== balanceCol ? named : 0;
+  const out: CustomerBalance[] = [];
+  const seen = new Set<string>();
+  for (const r of rows.slice(headerRow + 1)) {
+    const name = String(r[nameCol] ?? "").replace(/\s+/g, " ").trim();
+    if (!name || /^total\b/i.test(name)) continue;
+    const cents = parseAmountCents(String(r[balanceCol!] ?? ""));
+    if (cents === null || cents === 0) continue;
+    const key = norm(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name: name.slice(0, 120), cents });
+  }
+  return out;
+}

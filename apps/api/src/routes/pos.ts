@@ -25,6 +25,7 @@ import {
 } from "@sas/core";
 import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
+import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
 import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
@@ -294,6 +295,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       types.set(l.packageTypeId!, t);
     }
     if (packagePayments.some((p) => !p.clientPackageId)) throw new HttpError(400, "invalid_input", "Choose which package pays.");
+    const creditCents = b.payments.filter((p) => p.method === "credit").reduce((t, p) => t + p.amountCents, 0);
+    if (creditCents && !clientId) throw new HttpError(400, "invalid_input", "Choose the client whose account credit pays.");
     const giftLines = b.lines.filter((l) => l.kind === "gift");
     const giftPayments = b.payments.filter((p) => p.method === "gift");
     for (const l of giftLines) {
@@ -377,6 +380,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null,
         ]);
       }
+      // Account credit used: spent from the client's balance (refused if they don't have enough).
+      if (creditCents) await useCredit(client, { businessId: m.businessId, clientId: clientId!, amountCents: creditCents, date: saleDate, userId: m.userId, saleId });
       // Packages sold: each becomes the client's prepaid balance (a liability).
       for (const l of packageLines) {
         const t = types.get(l.packageTypeId!)!;
@@ -553,6 +558,12 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           }
           left -= back;
         }
+      }
+      if (b.method === "credit") {
+        // Put the money back on the client's account instead of handing it back.
+        const c = (await client.query<{ client_id: string | null }>("SELECT client_id FROM sales WHERE id = $1", [saleId])).rows[0]!;
+        if (!c.client_id) throw new HttpError(400, "invalid_input", "This sale has no client, so there's no account to put credit on.");
+        await returnCredit(client, { businessId: m.businessId, clientId: c.client_id, amountCents: b.amountCents, date: await businessToday(m.businessId), userId: m.userId, saleId });
       }
       if (b.method === "package") {
         // Put a session back on the package it came from.

@@ -141,3 +141,50 @@ export const fees = {
   owed: (businessId: string, clientId: string) => api<{ fees: OwedFee[] }>(`/api/businesses/${businessId}/clients/${clientId}/fees`),
   waive: (businessId: string, outcomeId: string) => api(`/api/businesses/${businessId}/fees/${outcomeId}/waive`, { body: {} }),
 };
+
+export interface ClientPriceItem {
+  kind: "service" | "package";
+  itemId: string;
+  name: string;
+  standardCents: number;
+  /** This client's own price, or null for the usual price. */
+  priceCents: number | null;
+}
+
+/** A client's own prices for services and packages. */
+export const clientPrices = {
+  get: (businessId: string, clientId: string) => api<{ items: ClientPriceItem[]; canChange: boolean }>(`/api/businesses/${businessId}/clients/${clientId}/prices`),
+  save: (businessId: string, clientId: string, prices: Array<{ kind: "service" | "package"; itemId: string; priceCents: number }>) =>
+    api(`/api/businesses/${businessId}/clients/${clientId}/prices`, { method: "PUT", body: { prices } }),
+  /** "service:<id>" or "package:<id>" -> this client's price. */
+  map: async (businessId: string, clientId: string): Promise<Map<string, number>> => {
+    const r = await clientPrices.get(businessId, clientId);
+    return new Map(r.items.filter((i) => i.priceCents !== null).map((i) => [`${i.kind}:${i.itemId}`, i.priceCents!]));
+  },
+};
+
+export interface CreditEntry {
+  id: string;
+  date: string;
+  kind: "opening" | "received" | "used" | "returned" | "paid_back" | "adjusted";
+  amountCents: number;
+  method: string | null;
+  note: string;
+  saleId: string | null;
+  receiptNumber: number | null;
+  invoiceId: string | null;
+  invoiceNumber: number | null;
+}
+
+/** Account credit: money a client has on account to spend later. */
+export const credit = {
+  get: (businessId: string, clientId: string) =>
+    api<{ balanceCents: number; canTakeMoney: boolean; canCorrect: boolean; entries: CreditEntry[] }>(`/api/businesses/${businessId}/clients/${clientId}/credit`),
+  add: (
+    businessId: string,
+    clientId: string,
+    body: { kind: "received" | "paid_back"; amountCents: number; method: string; note: string } | { kind: "adjusted"; amountCents: number; note: string },
+  ) => api<{ id: string }>(`/api/businesses/${businessId}/clients/${clientId}/credit`, { body }),
+  import: (businessId: string, body: { asOf: string; entries: Array<{ clientId: string; amountCents: number }> }) =>
+    api<{ imported: number; skipped: string[]; totalCents: number }>(`/api/businesses/${businessId}/credits/import`, { body }),
+};

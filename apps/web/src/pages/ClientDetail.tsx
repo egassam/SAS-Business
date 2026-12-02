@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
+import { ClientCredit } from "../components/ClientCredit";
+import { ClientPrices } from "../components/ClientPrices";
 import { Field } from "../components/Field";
 import { feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
@@ -108,6 +110,8 @@ export function ClientDetail() {
           </ul>
         )}
       </section>
+      {canSeeMoney && <ClientCredit businessId={business.id} clientId={client.id} clientName={client.name} />}
+      {canSeeMoney && <ClientPrices businessId={business.id} clientId={client.id} clientName={client.name} />}
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
       {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
         <section className="card stack" aria-labelledby="client-invoices-title">
