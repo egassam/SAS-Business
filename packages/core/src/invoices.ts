@@ -45,6 +45,8 @@ export interface InvoiceLineInput {
   quantityHundredths: number;
   unitCents: number;
   taxable: boolean;
+  /** Only for the business (for example, which therapist to pay); never printed or emailed. */
+  privateNote?: string;
 }
 
 export interface InvoiceTotals {
@@ -75,6 +77,7 @@ export function invoiceLinesProblem(lines: readonly InvoiceLineInput[]): string 
     const n = i + 1;
     if (l.serviceDate && !/^\d{4}-\d{2}-\d{2}$/.test(l.serviceDate)) return `Line ${n}: enter the date like 2026-12-07.`;
     if (!l.description.trim()) return `Line ${n}: choose a service, or describe what you are charging for.`;
+    if ((l.privateNote ?? "").length > 1000) return `Line ${n}: keep the private notes to 1,000 characters.`;
     if (l.description.length > 300) return `Line ${n}: keep the description to 300 characters.`;
     if (!Number.isInteger(l.quantityHundredths) || l.quantityHundredths < 1 || l.quantityHundredths > 10_000_00) return `Line ${n}: enter a quantity from 0.01 to 10,000.`;
     if (!Number.isInteger(l.unitCents) || l.unitCents < 0 || l.unitCents > MAX_INVOICE_CENTS) return `Line ${n}: enter a price from $0.00 to $1,000,000.`;

@@ -21,10 +21,11 @@ interface LineDraft {
   quantity: string;
   rate: string;
   taxable: boolean;
+  note: string;
 }
 
 let nextKey = 1;
-const blankLine = (date = ""): LineDraft => ({ key: nextKey++, date, service: "", description: "", quantity: "1", rate: "", taxable: false });
+const blankLine = (date = ""): LineDraft => ({ key: nextKey++, date, service: "", description: "", quantity: "1", rate: "", taxable: false, note: "" });
 
 /** Make or change an invoice. Saved as a draft; it is numbered when sent. */
 export function InvoiceEdit() {
@@ -63,7 +64,7 @@ export function InvoiceEdit() {
           setBillTo(inv.billTo);
           setNote(inv.note);
           setNumber(inv.number);
-          setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable })));
+          setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable, note: l.privateNote ?? "" })));
         } else {
           setTermsDays(s.termsDays);
         }
@@ -87,7 +88,7 @@ export function InvoiceEdit() {
   const parsed = lines.map((l) => ({
     serviceDate: l.date || null,
     serviceId: isService(l) ? l.service : null,
-    description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable }));
+    description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable, privateNote: l.note.trim() }));
   const totals = invoiceTotals(parsed, taxRateBps);
   /** Choosing a service fills in its price and whether it is taxed (both can be changed). */
   const chooseService = (l: LineDraft, value: string) => {
@@ -225,6 +226,14 @@ export function InvoiceEdit() {
                     <Field label={<>Quantity or hours<span className="visually-hidden">, line {n}</span></>} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} />
                   </div>
                   <Field label={<>Rate in dollars<span className="visually-hidden">, line {n}</span></>} hint={isService(l) ? "Filled in from the service. You can change it." : undefined} inputMode="decimal" value={l.rate} onChange={(e) => setLine(l.key, { rate: e.target.value })} />
+                  <TextArea
+                    label={<>Private notes<span className="visually-hidden">, line {n}</span></>}
+                    hint="Only you see this. It's never on the invoice. For example: which therapist did it, to pay them."
+                    rows={2}
+                    maxLength={1000}
+                    value={l.note}
+                    onChange={(e) => setLine(l.key, { note: e.target.value })}
+                  />
                   {taxRateBps > 0 && (
                     <label className="choice">
                       <input type="checkbox" checked={l.taxable} onChange={(e) => setLine(l.key, { taxable: e.target.checked })} />

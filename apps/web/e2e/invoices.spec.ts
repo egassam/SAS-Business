@@ -55,6 +55,7 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await page.getByLabel("Service, line 1").selectOption({ label: "Chair massage, per hour ($75.00)" });
   await expect(page.getByLabel("Rate in dollars, line 1")).toHaveValue("75.00");
   await page.getByLabel("Quantity or hours, line 1").fill("4");
+  await page.getByLabel("Private notes, line 1").fill("Pay Dana 2 hrs, Lee 2 hrs");
   // Anything else is typed in; a new line starts on the same date.
   await page.getByRole("button", { name: "Add a line" }).click();
   await expect(page.getByLabel("Date, line 2")).toHaveValue(monday);
@@ -71,6 +72,9 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   const doc = page.getByRole("article", { name: "Draft invoice" });
   await expect(doc).toContainText("Chair massage, per hour");
   await expect(doc.getByRole("columnheader", { name: "Date" })).toBeVisible();
+  // Private notes show in the app only, never on the invoice itself.
+  await expect(page.getByRole("region", { name: "Private notes" })).toContainText("Pay Dana 2 hrs, Lee 2 hrs");
+  await expect(doc).not.toContainText("Pay Dana");
   await expect(doc).toContainText("4 × $75.00");
   await expect(doc).toContainText("Zelle: pay@healinghands.example");
 

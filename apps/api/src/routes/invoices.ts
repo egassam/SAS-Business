@@ -40,6 +40,7 @@ const lineBody = z.object({
   quantityHundredths: z.number().int().min(1).max(1_000_000),
   unitCents: z.number().int().min(0).max(100_000_000),
   taxable: z.boolean().default(false),
+  privateNote: z.string().trim().max(1000).default(""),
 });
 const invoiceBody = z.object({
   clientId: z.uuid({ message: "Choose who the invoice is for." }),
@@ -112,8 +113,8 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     await q.query("DELETE FROM invoice_lines WHERE invoice_id = $1", [invoiceId]);
     for (const [i, l] of lines.entries()) {
       await q.query(
-        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable, service_id, service_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable, l.serviceId ?? null, l.serviceDate ?? null],
+        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable, service_id, service_date, private_note_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable, l.serviceId ?? null, l.serviceDate ?? null, enc(l.privateNote ?? "")],
       );
     }
     await q.query("UPDATE invoices SET subtotal_cents = $2, taxable_cents = $3, tax_cents = $4, total_cents = $5, tax_rate_bps = $6, updated_at = now() WHERE id = $1", [
@@ -258,7 +259,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
-      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable })),
+      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
       payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
       emails: emails.map((e) => ({ status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
       business: {
@@ -346,6 +347,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       serviceDate: l.service_date ? addDays(l.service_date, shift) : null,
       serviceId: l.service_id as string | null,
       description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, taxable: l.taxable,
+      privateNote: dec(l.private_note_enc),
     }));
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;
     const id = await tx(async (q) => {
@@ -400,7 +402,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const msg = invoiceEmail({
       business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
       number, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
-      lines: v.lines, subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
+      lines: v.lines.map(({ privateNote: _private, ...l }) => l), subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
       payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
     });
     try {

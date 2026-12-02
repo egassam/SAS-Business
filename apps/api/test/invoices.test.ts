@@ -259,6 +259,29 @@ describe("invoices", () => {
     expect((await t.req("POST", "/invoices", { ...body, lines: [{ ...body.lines[0], serviceDate: "12/7/2026" }] })).statusCode).toBe(400);
   });
 
+  it("keeps private notes on each line: encrypted, copied, and never in the email", async () => {
+    const t = await setup();
+    await t.req("PUT", "/email/settings", {
+      host: "127.0.0.1", port, secure: false, user: "owner@example.com", password: "app-password",
+      fromName: "Healing Hands Massage", fromAddress: "owner@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24,
+    });
+    const body = weekly(t.org);
+    body.lines = body.lines.map((l, i) => ({ ...l, privateNote: i === 0 ? "Pay Dana Whitfield 2 hrs, Lee Ortega 2 hrs" : "" }));
+    const id = (await t.req("POST", "/invoices", body)).json().id;
+    const inv = (await t.req("GET", `/invoices/${id}`)).json();
+    expect(inv.lines.map((l: { privateNote: string }) => l.privateNote)).toEqual(["Pay Dana Whitfield 2 hrs, Lee Ortega 2 hrs", ""]);
+    expect(JSON.stringify((await db.query("SELECT * FROM invoice_lines WHERE invoice_id = $1", [id])).rows)).not.toContain("Whitfield");
+    const before = inbox.length;
+    expect((await t.req("POST", `/invoices/${id}/send`, { how: "email", to: "billing@lakeside.example" })).statusCode).toBe(200);
+    expect(inbox.length).toBe(before + 1);
+    expect(inbox.at(-1)!.raw).toContain("Chair massage");
+    expect(inbox.at(-1)!.raw).not.toContain("Whitfield");
+    const copy = (await t.req("GET", `/invoices/${(await t.req("POST", `/invoices/${id}/copy`)).json().id}`)).json();
+    expect(copy.lines[0].privateNote).toBe("Pay Dana Whitfield 2 hrs, Lee Ortega 2 hrs");
+    const tooLong = await t.req("POST", "/invoices", { ...body, lines: [{ ...body.lines[0], privateNote: "x".repeat(1001) }] });
+    expect(tooLong.statusCode).toBe(400);
+  });
+
   it("checks the lines and the client", async () => {
     const t = await setup();
     const empty = await t.req("POST", "/invoices", { ...weekly(t.org), lines: [] });

@@ -29,6 +29,8 @@ export interface InvoiceLine {
   unitCents: number;
   amountCents?: number;
   taxable: boolean;
+  /** Only for the business; never printed or emailed. */
+  privateNote?: string;
 }
 
 export interface Invoice {

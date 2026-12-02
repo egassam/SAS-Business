@@ -387,6 +387,27 @@ function InvoicePage() {
         )}
       </article>
 
+      {inv.lines.some((l) => l.privateNote) && (
+        <section className="card stack no-print" aria-labelledby="private-notes-title">
+          <h2 id="private-notes-title">Private notes</h2>
+          <p className="hint">Only you see these. They're not on the invoice you send or print.</p>
+          <ul className="visit-list">
+            {inv.lines.map((l, i) =>
+              l.privateNote ? (
+                <li key={i}>
+                  <strong>
+                    Line {i + 1}
+                    {l.serviceDate ? ` · ${dayDate(l.serviceDate)}` : ""} · {l.description}
+                  </strong>
+                  <br />
+                  <span className="pre-line">{l.privateNote}</span>
+                </li>
+              ) : null,
+            )}
+          </ul>
+        </section>
+      )}
+
       {inv.payments.length > 0 && (
         <section className="card stack no-print" aria-labelledby="payments-title">
           <h2 id="payments-title">Payments</h2>
