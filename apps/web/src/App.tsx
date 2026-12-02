@@ -8,6 +8,8 @@ import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
 import { Marketing } from "./pages/Marketing";
+import { BusinessPageSettings } from "./pages/BusinessPageSettings";
+import { PublicBusinessPage } from "./pages/PublicBusinessPage";
 import { Campaigns } from "./pages/Campaigns";
 import { CampaignEditor } from "./pages/CampaignEditor";
 import { Designs } from "./pages/Designs";
@@ -78,6 +80,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/visit" element={<VisitPage />} />
+      </Routes>
+    );
+  }
+
+  // The public business page: no sign-in, no app menus.
+  if (location.pathname.startsWith("/p/")) {
+    return (
+      <Routes>
+        <Route path="/p/:slug" element={<PublicBusinessPage />} />
       </Routes>
     );
   }
@@ -157,6 +168,7 @@ export function App() {
         <Route path="/marketing" element={<Marketing />} />
         <Route path="/marketing/designs" element={<Designs />} />
         <Route path="/marketing/campaigns" element={<Campaigns />} />
+        <Route path="/marketing/page" element={<BusinessPageSettings />} />
         <Route path="/marketing/campaigns/new" element={<CampaignEditor />} />
         <Route path="/marketing/campaigns/:campaignId" element={<CampaignEditor />} />
         <Route path="/marketing/designs/new" element={<DesignEditor />} />

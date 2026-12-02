@@ -17,3 +17,4 @@ export * from "./service-catalog.js";
 export * from "./invoices.js";
 export * from "./marketing.js";
 export * from "./campaigns.js";
+export * from "./business-page.js";
