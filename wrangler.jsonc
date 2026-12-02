@@ -5,5 +5,7 @@
   "main": "apps/site/src/worker.ts",
   "compatibility_date": "2026-11-01",
   "assets": { "directory": "apps/site/public", "binding": "ASSETS" },
+  // The early list (Storage & Databases, KV, "early-list"): one entry per email.
+  "kv_namespaces": [{ "binding": "EARLY_LIST", "id": "37afe0bd37174e8e95cf21322cd959e1" }],
   "observability": { "enabled": true }
 }

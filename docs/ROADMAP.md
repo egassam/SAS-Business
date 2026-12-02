@@ -170,7 +170,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Early list: `POST /api/early-list` (Pages Function) saves name, email and kind of business (the same eight kinds as the app's setup) to a KV namespace, one entry per email; a hidden bot field; works without script (plain form post to /thanks). Contact: nosasbusiness@gmail.com. No prices shown yet. The words speak to every kind of business, not one trade.
 - Tests: `apps/site/test` (10, sign-up checks and the function); `apps/web/e2e/site.spec.ts` (axe light and dark on phone and desktop, no sideways scroll at 320px and at 200% text, form errors announced and focused, thank-you focused). The browser tests serve the site with `e2e/serve-site.mjs`.
 - Setup steps for Cloudflare are in `apps/site/README.md`.
-- Runs as the Cloudflare Worker `sas-business` (`wrangler.jsonc` at the root; `apps/site/src/worker.ts` serves the pages and the early list). The early list needs a KV namespace ID added to `wrangler.jsonc`.
+- Runs as the Cloudflare Worker `sas-business` (`wrangler.jsonc` at the root; `apps/site/src/worker.ts` serves the pages and the early list). The early list is connected to the `early-list` KV namespace in `wrangler.jsonc`.
 - Search: `robots.txt`, `sitemap.xml`, a canonical link on each page, `noindex` on /thanks, and app details for search results (JSON-LD). Google Search Console steps are in `apps/site/README.md`.
 
 ### 2026-12-02: Client balances, and owed balances from QuickBooks
