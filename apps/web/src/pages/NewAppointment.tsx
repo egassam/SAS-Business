@@ -84,7 +84,16 @@ export function NewAppointment() {
         setClients(c.clients);
         setServices(s.services);
         setStaff(st.staff);
-        setStaffId((cur) => cur || st.staff.find((x) => x.id === me?.user.id)?.id || st.staff[0]?.id || "");
+        // Booking someone's next visit (from a receipt or the bring-back list) starts filled in.
+        const want = { client: params.get("client"), service: params.get("service"), staff: params.get("staff") };
+        if (want.client && c.clients.some((x) => x.id === want.client)) setClientId(want.client);
+        const svc = s.services.find((x) => x.id === want.service);
+        if (svc) {
+          setServiceId(svc.id);
+          setDuration(svc.durationMinutes);
+        }
+        const who = st.staff.find((x) => x.id === want.staff)?.id;
+        setStaffId((cur) => cur || who || st.staff.find((x) => x.id === me?.user.id)?.id || st.staff[0]?.id || "");
         if (c.clients.length === 0) setNewClient(true);
         setLoaded(true);
       })

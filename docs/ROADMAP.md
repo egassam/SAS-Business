@@ -14,13 +14,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Intake forms and SOAP notes.
   - Point of sale: packages, gift certificates, quick sale, no-show and late-cancel fees; each client's own prices; account credit (incl. balances imported from QuickBooks).
   - Accounting and reports: repeating expenses, receipt photos, mileage.
+  - Customer retention, part 1: Bring clients back (who's past their usual time), booking the next visit right after checkout, and retention numbers.
   - Marketing (all 4 parts): design studio (social posts, stories, covers, flyers, business cards), email campaigns, a public business page, and a post planner.
   - Invoices: bill a client or organization, email or print, part payments (check, bank transfer, Zelle, Venmo, Cash App, cash, card), overdue tracking, copy for next week.
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
 - **Latest tests (2026-12-02):** see the last session log entry.
-- **Next up:** insurance billing (for customers who bill insurance), or the owner's next request. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
+- **Next up:** Retention, part 2 (automatic "we miss you" and after-first-visit emails, birthdays), insurance billing, or the owner's next request. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
@@ -91,7 +92,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 2. **Scheduling, continued**: group the online-booking time list (morning/afternoon); deposits; rooms; text-message reminders (needs a texting vendor with a BAA).
 3. **Intake forms, next steps**: a drawn signature option; custom questions; SOAP note templates for other specialties (chiropractic, PT, acupuncture).
 4. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
-5. **Customer Retention, Marketing & Ads.** Accounting next steps: bank/card import, quarterly estimated tax helper, accountant access (bookkeeper invitations), QuickBooks export. POS next steps: card processing (Square or Stripe; card data never on our servers), emailed receipts.
+5. **Customer Retention, part 2** (owner chose Retention 2026-12-02; part 1 done): automatic "we miss you" email when someone passes their usual time (marketing consent, opt-out), a thank-you or check-in email after a first visit, birthdays (needs a birthday field), a loyalty or referral reward, and a home-screen card with how many are due. **Ads** later. Accounting next steps: bank/card import, quarterly estimated tax helper, accountant access (bookkeeper invitations), QuickBooks export. POS next steps: card processing (Square or Stripe; card data never on our servers), emailed receipts.
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
@@ -187,3 +188,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Website: `GET /api/early-list/export` (`apps/site/src/export.ts`) gives the list only with `Authorization: Bearer <EARLY_LIST_KEY>` (constant-time compare; 404 with no secret or one under 32 characters). Each sign-up is now also kept as the KV key's metadata so the list reads in one pass; older entries fall back to a read.
 - API: `GET /api/businesses/:id/early-list`, `POST`/`DELETE …/early-list/key` (`apps/api/src/routes/early-list.ts`). Audited as `early_list.view` (count only, no emails), `early_list.key_create`, `early_list.key_remove`. A key the website doesn't accept gives a plain 409 message; the website down gives 502. These are business sign-ups, not client health information.
 - Tests: site 15, `apps/api/test/early-list.test.ts` (3), `e2e/early-list.spec.ts` (axe, phone and desktop, with a stand-in website in `e2e/start-api.mjs`). Full run: site 15, core 161, API 223, browser 78, all passing.
+
+### 2026-12-02: Customer retention, part 1 (owner: "Retention")
+- Owner sold their first real gift certificate through the app today.
+- **Bring clients back** (More, and a Marketing tile; `/bring-back`): clients past their usual time who haven't booked, most overdue first. Each shows "Usually every 4 weeks · last in …" and "7 days past their usual time" (or "Due in 3 days" in the week before), with Book (opens New appointment with the client filled in), Call, Text and Email (the phone's own apps), Skip for 30 days, and Don't suggest (with "Suggest again" under "Not suggested"). Anyone not seen in over a year is left out (the "we miss you" campaign covers them).
+- **How clients come back** numbers (last 90 days): booked their next visit before leaving (visits where a later visit was already booked by the end of that day), new clients who came back (first visit 30 to 120 days ago), and clients seen.
+- **After checkout**, the receipt offers "Book Jamie's next visit" on the day their usual gap suggests (whole weeks, so the same weekday; 4 weeks for a first visit), with the same service and provider filled in. Hidden when the next visit is already booked; shows the booked date instead. New appointment now takes `client`, `service` and `staff` in the address.
+- Rules in core `retention.ts`: the usual gap is the middle gap between visits (7 to 180 days); a visit is a past booked visit that wasn't a no-show or late cancel, or a checkout with a service; today's visit counts once checked out.
+- API `routes/retention.ts`: `GET /api/businesses/:id/retention`, `GET` and `POST …/retention/:clientId` (skip, off, on). For anyone who books (schedule:write; not the bookkeeper), only clients they may see. Audited as `retention.view` (count only) and `client.retention_update`. Migration 041: `clients.retention_snooze_until`, `clients.retention_off` (no health information). Receipts now include `clientId` only for someone who may see that client.
+- Found and fixed while testing: at 200% text on a phone, the top bar and the bottom menu were wider than the screen on every page (the whole page scrolled sideways). The top bar now wraps and the menu labels wrap (hyphenated where the browser can).
+- Tests: core `retention.test.ts` (7), API `retention.test.ts` (3), `e2e/bring-back.spec.ts` (checkout → next visit booked; the list, skip, don't suggest, suggest again; axe, phone and desktop, light and dark; no sideways scroll at 320px or 200% text).

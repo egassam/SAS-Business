@@ -4,6 +4,7 @@ import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, formatCents, parseDollars, type
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { NextVisit } from "../components/NextVisit";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -67,6 +68,10 @@ export function Receipt() {
         <p className="change-due no-print" role="status">
           Give change: <strong>{formatCents(r.changeCents)}</strong>
         </p>
+      )}
+
+      {params.get("new") && r.clientId && r.clientName && business.permissions.includes("schedule:write") && (
+        <NextVisit businessId={business.id} clientId={r.clientId} clientName={r.clientName} />
       )}
 
       <article className="card receipt" aria-label={`Receipt number ${r.receiptNumber}`}>

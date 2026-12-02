@@ -499,12 +499,15 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     const showNames = can(m.role, "phi:read");
     await recordAudit(db, { action: "sale.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: s.id, ip: req.ip });
     const refundedCents = refunds.reduce((t, r) => t + r.amount_cents, 0);
+    const seesClient = s.client_id ? await canSeeClient(db, m.businessId, m.userId, s.client_id) : false;
     return {
       id: s.id,
       receiptNumber: s.receipt_number,
       saleDate: s.sale_date,
       createdAt: s.created_at,
-      clientName: s.client_name_enc && showNames ? ((await canSeeClient(db, m.businessId, m.userId, s.client_id)) ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
+      clientName: s.client_name_enc && showNames ? (seesClient ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
+      /** Only for someone who may see the client (to book their next visit). */
+      clientId: s.client_id && showNames && seesClient ? (s.client_id as string) : null,
       visitDate: s.visit_date,
       subtotalCents: s.subtotal_cents,
       discountCents: s.discount_cents,

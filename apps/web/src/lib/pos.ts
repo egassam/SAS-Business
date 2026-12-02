@@ -59,6 +59,8 @@ export interface Receipt {
   saleDate: string;
   createdAt: string;
   clientName: string | null;
+  /** Set when you may see the client. */
+  clientId: string | null;
   visitDate: string | null;
   subtotalCents: number;
   discountCents: number;

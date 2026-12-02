@@ -8,6 +8,7 @@ import { earlyListEnabled } from "../lib/earlyList";
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
   { to: "/accounting", label: "Accounting and reports", hint: "Profit, expenses, sales tax and more: every report is one tap." },
+  { to: "/bring-back", label: "Bring clients back", hint: "Who's past their usual time and hasn't booked, with one tap to book, call or text." },
   { to: "/marketing", label: "Marketing", hint: "Design social posts, flyers and business cards with your logo and colors." },
   { to: "/invoices", label: "Invoices", hint: "Bill a client or organization, send by email or print, and track who still owes you." },
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
@@ -34,7 +35,7 @@ export function More() {
   useEffect(() => {
     earlyListEnabled().then(setEarly);
   }, []);
-  const items = early && business?.permissions.includes("business:manage") ? [...ITEMS.slice(0, 3), EARLY_LIST, ...ITEMS.slice(3)] : ITEMS;
+  const items = early && business?.permissions.includes("business:manage") ? [...ITEMS.slice(0, 4), EARLY_LIST, ...ITEMS.slice(4)] : ITEMS;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>
