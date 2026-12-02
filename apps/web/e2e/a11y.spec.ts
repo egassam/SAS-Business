@@ -133,8 +133,10 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await page.getByLabel("Name shown in the app").fill("Sunrise Massage & Wellness");
   await page.getByLabel("Color code").fill("#ffeb3b");
   await expect(page.getByText(/This color is light/)).toBeVisible();
+  // The message shows where you can see it, even on a phone scrolled down to the Save button.
+  await page.getByRole("button", { name: "Save branding" }).scrollIntoViewIfNeeded();
   await page.getByRole("button", { name: "Save branding" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Your branding was saved." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Your branding was saved." })).toBeInViewport();
   await expect(page.getByRole("banner")).toContainText("Sunrise Massage & Wellness");
   await expectAccessible(page, "branding with custom color");
   await snap(page, info, "5-branding");
