@@ -188,3 +188,26 @@ export const credit = {
   import: (businessId: string, body: { asOf: string; entries: Array<{ clientId: string; amountCents: number }> }) =>
     api<{ imported: number; skipped: string[]; totalCents: number }>(`/api/businesses/${businessId}/credits/import`, { body }),
 };
+
+/** What a client has on account (credit) and owes (unpaid invoices and fees). */
+export interface ClientBalance {
+  clientId: string;
+  creditCents: number;
+  owedCents: number;
+  invoicesOwedCents: number;
+  openInvoices: number;
+  feesOwedCents: number;
+  openFees: number;
+}
+
+/** Tells balance views on screen to load again (after credit or a fee changes). */
+export const BALANCES_CHANGED = "sas:balances-changed";
+export const balancesChanged = () => window.dispatchEvent(new Event(BALANCES_CHANGED));
+
+export const balances = {
+  /** Every client with credit or something owed. */
+  list: (businessId: string) => api<{ balances: ClientBalance[] }>(`/api/businesses/${businessId}/client-balances`),
+  one: (businessId: string, clientId: string) => api<{ balances: ClientBalance[] }>(`/api/businesses/${businessId}/client-balances?clientId=${encodeURIComponent(clientId)}`),
+  importOwed: (businessId: string, body: { asOf: string; entries: Array<{ clientId: string; amountCents: number }> }) =>
+    api<{ imported: number; skipped: string[]; totalCents: number }>(`/api/businesses/${businessId}/balances/import-owed`, { body }),
+};

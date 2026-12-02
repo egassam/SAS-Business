@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { CREDIT_KIND_LABELS, CREDIT_MONEY_METHODS, CREDIT_MONEY_METHOD_LABELS, formatCents, formatInvoiceNumber, parseDollars, type CreditMoneyMethod } from "@sas/core";
 import { ApiError } from "../lib/api";
 import { shortDate } from "../lib/dates";
-import { credit, type CreditEntry } from "../lib/pos";
+import { credit, type CreditEntry, balancesChanged } from "../lib/pos";
 import { Alert } from "./Alert";
 import { Field } from "./Field";
 
@@ -50,6 +50,7 @@ export function ClientCredit({ businessId, clientId, clientName }: { businessId:
       }
       setAction(null);
       load();
+      balancesChanged();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
     }

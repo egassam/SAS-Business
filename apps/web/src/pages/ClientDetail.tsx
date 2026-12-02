@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
+import { ClientBalance } from "../components/ClientBalance";
 import { ClientCredit } from "../components/ClientCredit";
 import { ClientPrices } from "../components/ClientPrices";
 import { Field } from "../components/Field";
-import { feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
+import { balancesChanged, feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -44,6 +45,14 @@ export function ClientDetail() {
   return (
     <div className="stack">
       <PageTitle sub={[client.phone, client.email].filter(Boolean).join(" · ") || undefined}>{client.name}</PageTitle>
+      {canSeeMoney && (
+        <ClientBalance
+          businessId={business.id}
+          clientId={client.id}
+          clientName={client.name}
+          canSeeInvoices={!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read")}
+        />
+      )}
       {client.email && business.permissions.includes("phi:write") && (
         <label className="choice">
           <input
@@ -116,6 +125,7 @@ export function ClientDetail() {
                       onClick={async () => {
                         await feesApi.waive(business.id, f.id).catch(() => {});
                         setClient({ ...client, fees: client.fees.map((x) => (x.id === f.id ? { ...x, status: "waived" } : x)) });
+                        balancesChanged();
                       }}
                     >
                       Waive <span className="visually-hidden">{`${feeName(f.kind).toLowerCase()} from ${shortDate(f.date)}`}</span>

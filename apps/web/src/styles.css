@@ -675,3 +675,12 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 
 /* Another provider's visit on the calendar: time only. */
 .cal-event.is-busy, .cal-chip.is-busy { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--border); border-left-width: 4px; cursor: default; }
+
+/* ---- Client balances ---- */
+.balance-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 0.75rem; margin: 0; }
+.balance-figures > div { border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.6rem 0.8rem; }
+.balance-figures dt { font-size: 0.9rem; color: var(--muted); }
+.balance-figures dd { margin: 0; font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.balance-figures .owes { border-color: var(--t2-line); background: var(--t2-bg); }
+.balance-figures .owes dt, .balance-figures .owes dd { color: var(--t2-text); }
+.client-balances { display: flex; flex-wrap: wrap; gap: 0.35rem; }

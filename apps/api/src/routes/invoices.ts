@@ -187,7 +187,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     const clientId = req.query.client ? uuidParam(req.query.client) : null;
     const rows = (
       await db.query(
-        `SELECT i.id, i.state, i.number, i.client_id, i.invoice_date, i.due_date, i.total_cents, i.sent_by_email, c.name_enc,
+        `SELECT i.id, i.state, i.number, i.client_id, i.invoice_date, i.due_date, i.total_cents, i.sent_by_email, i.opening, c.name_enc,
                 COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0)::int AS paid_cents
            FROM invoices i JOIN clients c ON c.id = i.client_id
           WHERE i.business_id = $1 AND ${visibleSql("c", 2)} ${clientId ? "AND i.client_id = $3" : ""}
@@ -207,6 +207,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
         totalCents: r.total_cents,
         paidCents: r.paid_cents,
         balanceCents: r.state === "sent" ? Math.max(0, r.total_cents - r.paid_cents) : 0,
+        opening: r.opening as boolean,
         status,
         daysOverdue: status === "overdue" ? daysOverdue(r.due_date, t) : 0,
       };
@@ -259,6 +260,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       totalCents: i.total_cents,
       paidCents: i.paid_cents,
       balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
+      opening: i.opening as boolean,
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
       lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
@@ -316,6 +318,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     await tx(async (q) => {
       const i = await load(q, m, id, true);
       if (i.state === "void") throw new HttpError(409, "invoice_void", "This invoice is void. Copy it to make a new one.");
+      if (i.opening) throw new HttpError(409, "invoice_opening", "This is a balance brought over from QuickBooks, so it can't be changed. If it's wrong, void it and import the balance again.");
       if (i.paid_cents > 0) throw new HttpError(409, "invoice_paid", "This invoice has payments, so it can't be changed. Remove the payments first, or void it and make a new one.");
       await q.query("UPDATE invoices SET client_id = $2, invoice_date = $3, terms_days = $4, due_date = $5, bill_to_enc = $6, note_enc = $7 WHERE id = $1", [
         id, b.clientId, b.invoiceDate, b.termsDays, addDays(b.invoiceDate, b.termsDays), enc(b.billTo), enc(b.note),

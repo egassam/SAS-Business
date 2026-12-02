@@ -221,13 +221,14 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     ).rows.filter((r) => r.c > 0) as Array<{ d: string; c: number }>;
     const expenses = await loadExpenses(businessId, from, to);
     // Invoices are income on their invoice date; voiding one takes it back on the day it is voided.
+    // Balances carried over from QuickBooks (opening) were income in the old books, so they are left out.
     const invoices = (
       await db.query(
         `SELECT invoice_date AS d, subtotal_cents AS sub, taxable_cents AS taxable, tax_cents AS tax, 1 AS sign FROM invoices
-          WHERE business_id = $1 AND number IS NOT NULL AND invoice_date BETWEEN $2 AND $3
+          WHERE business_id = $1 AND number IS NOT NULL AND NOT opening AND invoice_date BETWEEN $2 AND $3
          UNION ALL
          SELECT voided_date AS d, subtotal_cents, taxable_cents, tax_cents, -1 FROM invoices
-          WHERE business_id = $1 AND state = 'void' AND voided_date BETWEEN $2 AND $3`,
+          WHERE business_id = $1 AND state = 'void' AND NOT opening AND voided_date BETWEEN $2 AND $3`,
         [businessId, from, to],
       )
     ).rows.map((r) => ({ d: r.d as string, sub: r.sign * r.sub, taxable: r.sign * r.taxable, tax: r.sign * r.tax, count: r.sign as number }));

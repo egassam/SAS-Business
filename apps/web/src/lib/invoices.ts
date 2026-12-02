@@ -11,6 +11,8 @@ export interface InvoiceRow {
   totalCents: number;
   paidCents: number;
   balanceCents: number;
+  /** A balance carried over from QuickBooks (not income here). */
+  opening: boolean;
   status: InvoiceStatus;
   daysOverdue: number;
 }
@@ -53,6 +55,7 @@ export interface Invoice {
   totalCents: number;
   paidCents: number;
   balanceCents: number;
+  opening: boolean;
   sentAt: string | null;
   voidedDate: string | null;
   lines: Array<Required<InvoiceLine>>;

@@ -149,6 +149,7 @@ function InvoicePage() {
           </Link>
         </p>
         <PageTitle sub={`${inv.clientName} · ${formatCents(inv.totalCents)}`}>{title}</PageTitle>
+        {inv.opening && <p className="hint">This balance was carried over from QuickBooks. It counts in what {inv.clientName} owes, but not as income here, since it was income in QuickBooks. If it&rsquo;s wrong, void it and import the balance again.</p>}
         <p className="row">
           <StatusBadge status={inv.status} daysOverdue={inv.daysOverdue} />
           {inv.state === "sent" && <span>{inv.balanceCents > 0 ? `${formatCents(inv.balanceCents)} still owed` : "Paid in full"}</span>}
@@ -176,7 +177,7 @@ function InvoicePage() {
             <button className="btn btn-secondary" onClick={() => window.print()}>
               Print
             </button>
-            {activePayments.length === 0 && (
+            {activePayments.length === 0 && !inv.opening && (
               <Link className="btn btn-secondary" to={`/invoices/${inv.id}/edit`}>
                 Change
               </Link>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { formatCents } from "@sas/core";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -6,12 +7,15 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { getTemplate } from "../lib/meta";
+import { balances as balanceApi, type ClientBalance } from "../lib/pos";
 import { scheduling, type Client } from "../lib/scheduling";
 
 export function Clients() {
   const { business } = useCurrentBusiness();
   const [clients, setClients] = useState<Client[] | null>(null);
   const [search, setSearch] = useState("");
+  const [show, setShow] = useState<"all" | "owes" | "credit">("all");
+  const [balances, setBalances] = useState<Map<string, ClientBalance> | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -26,6 +30,12 @@ export function Clients() {
       .clients(business.id)
       .then((r) => setClients(r.clients))
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load." }));
+    if (business.permissions.includes("sales:write") || business.permissions.includes("finance:read")) {
+      balanceApi
+        .list(business.id)
+        .then((r) => setBalances(new Map(r.balances.map((b) => [b.clientId, b]))))
+        .catch(() => setBalances(null));
+    }
   }, [business]);
   useEffect(load, [load]);
 
@@ -48,7 +58,10 @@ export function Clients() {
     }
   }
 
-  const shown = (clients ?? []).filter((c) => `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const shown = (clients ?? [])
+    .filter((c) => `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter((c) => show === "all" || (show === "owes" ? (balances?.get(c.id)?.owedCents ?? 0) > 0 : (balances?.get(c.id)?.creditCents ?? 0) > 0));
+  const shownTotal = show === "all" ? 0 : shown.reduce((t, c) => t + ((show === "owes" ? balances?.get(c.id)?.owedCents : balances?.get(c.id)?.creditCents) ?? 0), 0);
 
   return (
     <div className="stack">
@@ -66,12 +79,24 @@ export function Clients() {
       <section className="stack" aria-labelledby="client-list-title">
         <h2 id="client-list-title">All {words.customers}</h2>
         <Field label="Search" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {balances && (
+          <div className="field">
+            <label htmlFor="client-show">Show</label>
+            <select id="client-show" value={show} onChange={(e) => setShow(e.target.value as typeof show)}>
+              <option value="all">All {words.customers}</option>
+              <option value="owes">Owes you money</option>
+              <option value="credit">Has account credit</option>
+            </select>
+          </div>
+        )}
         {!clients ? (
           <p role="status">Loading…</p>
         ) : (
           <>
             <p className="muted" role="status">
               {shown.length} of {clients.length} shown
+              {show === "owes" && `, owing you ${formatCents(shownTotal)} in all`}
+              {show === "credit" && `, with ${formatCents(shownTotal)} in credit in all`}
             </p>
             <ul className="visit-list">
               {shown.map((c) => (
@@ -79,6 +104,7 @@ export function Clients() {
                   <Link className="card more-link" to={`/clients/${c.id}`}>
                     <strong>{c.name}</strong>
                     {(c.phone || c.email) && <span className="hint">{[c.phone, c.email].filter(Boolean).join(" · ")}</span>}
+                    <BalanceBadges b={balances?.get(c.id)} />
                   </Link>
                 </li>
               ))}
@@ -87,5 +113,16 @@ export function Clients() {
         )}
       </section>
     </div>
+  );
+}
+
+/** "Owes $40.00" and "Credit $25.00" under a client's name, when they have either. */
+function BalanceBadges({ b }: { b: ClientBalance | undefined }) {
+  if (!b || (b.owedCents <= 0 && b.creditCents <= 0)) return null;
+  return (
+    <span className="client-balances">
+      {b.owedCents > 0 && <span className="badge badge-warn">Owes {formatCents(b.owedCents)}</span>}
+      {b.creditCents > 0 && <span className="badge">Credit {formatCents(b.creditCents)}</span>}
+    </span>
   );
 }

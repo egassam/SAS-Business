@@ -31,16 +31,16 @@ test("joining the early list: problems are announced, then a thank-you", async (
   const join = page.getByRole("button", { name: "Join the early list" });
   await join.click();
   await expect(page.getByRole("alert")).toHaveText("Enter your name.");
-  await expect(page.getByLabel("Your name")).toBeFocused();
-  await expect(page.getByLabel("Your name")).toHaveAttribute("aria-invalid", "true");
-  await page.getByLabel("Your name").fill("Jamie Rivera");
-  await page.getByLabel("Email").fill("jamie@");
+  await expect(page.getByLabel("Your name", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Your name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await page.getByLabel("Your name", { exact: true }).fill("Jamie Rivera");
+  await page.getByLabel("Email", { exact: true }).fill("jamie@");
   await join.click();
   await expect(page.getByRole("alert")).toHaveText("Enter an email address like name@example.com.");
-  await page.getByLabel("Email").fill("jamie@example.com");
+  await page.getByLabel("Email", { exact: true }).fill("jamie@example.com");
   await join.click();
   await expect(page.getByRole("alert")).toHaveText("Choose your kind of business.");
-  await page.getByLabel("Kind of business").selectOption("Massage or bodywork");
+  await page.getByLabel("Kind of business", { exact: true }).selectOption("Massage or bodywork");
   await expectAccessible(page, "website early list form");
   await join.click();
   await expect(page.getByRole("heading", { name: "You're on the list" })).toBeFocused();
@@ -50,9 +50,9 @@ test("joining the early list: problems are announced, then a thank-you", async (
 test("a problem from the server is shown in plain words", async ({ page }) => {
   await page.route("**/api/early-list", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"The early list isn\'t open yet. Email us instead."}' }));
   await page.goto(`${SITE}/#early-list`);
-  await page.getByLabel("Your name").fill("Jamie Rivera");
-  await page.getByLabel("Email").fill("jamie@example.com");
-  await page.getByLabel("Kind of business").selectOption("Restaurant or food");
+  await page.getByLabel("Your name", { exact: true }).fill("Jamie Rivera");
+  await page.getByLabel("Email", { exact: true }).fill("jamie@example.com");
+  await page.getByLabel("Kind of business", { exact: true }).selectOption("Restaurant or food");
   await page.getByRole("button", { name: "Join the early list" }).click();
   await expect(page.getByRole("alert")).toHaveText("The early list isn't open yet. Email us instead.");
   await expect(page.getByRole("button", { name: "Join the early list" })).toBeEnabled();

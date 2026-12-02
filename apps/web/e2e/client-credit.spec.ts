@@ -27,6 +27,9 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
   await page.getByLabel("Name").fill("Jamie Rivera");
   await page.getByRole("button", { name: /^Add / }).click();
   await expect(page.getByRole("status").filter({ hasText: "Jamie Rivera was added." })).toBeVisible();
+  await page.getByLabel("Name").fill("Lakeside Senior Center");
+  await page.getByRole("button", { name: /^Add / }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Lakeside Senior Center was added." })).toBeVisible();
   await page.getByRole("link", { name: "Jamie Rivera" }).click();
   const prices = page.getByRole("region", { name: "This client's prices" });
   await expect(prices).toContainText("Jamie Rivera pays the usual prices.");
@@ -36,21 +39,41 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
   await expect(prices).toContainText("Signature massage: $55.00 (usually $70.00)");
   const clientUrl = page.url();
 
-  // Credit brought over from QuickBooks: only clients already in the app; owed balances aren't credit.
+  // Balances brought over from QuickBooks: credit, and what an organization owes; only clients already in the app.
   await page.goto("/import");
   await page.getByLabel("Customer balance file (Excel or CSV)").setInputFiles({ name: "Customer Balance Summary.csv", mimeType: "text/csv", buffer: Buffer.from(BALANCES) });
-  const imp = page.getByRole("region", { name: "Account credit from QuickBooks" });
-  await expect(imp.getByRole("status").filter({ hasText: "with credit found" })).toContainText("1 client with credit found ($125.00); 1 not in your client list.");
-  await expect(imp).toContainText("Pat Morgan ($40.00)");
-  await expect(imp).toContainText("1 customer owes you money in QuickBooks");
+  const imp = page.getByRole("region", { name: "Balances from QuickBooks" });
+  await expect(imp.getByRole("status").filter({ hasText: "Found" })).toHaveText("Found 1 credit ($125.00) and 1 owed balance ($640.00); 1 not in your client list.");
+  await expect(imp).toContainText("Pat Morgan ($40.00 credit)");
+  await expect(imp).toContainText("Lakeside Senior Center: owes you $640.00");
   await expectAccessible(page, "credit import");
   await noHorizontalScroll(page);
-  await imp.getByRole("button", { name: "Import 1 credit ($125.00)" }).click();
-  await expect(imp.getByRole("status").filter({ hasText: "1 credit imported ($125.00)" })).toBeVisible();
+  await imp.getByRole("button", { name: "Import 1 credit ($125.00) and 1 owed balance ($640.00)" }).click();
+  await expect(imp.getByRole("status").filter({ hasText: "1 credit imported ($125.00); 1 owed balance imported ($640.00)" })).toBeVisible();
+
+  // The client list shows balances, and can show just who owes you.
+  await page.goto("/clients");
+  const lakeside = page.getByRole("link", { name: /Lakeside Senior Center/ });
+  await expect(lakeside).toContainText("Owes $640.00");
+  await expect(page.getByRole("link", { name: /Jamie Rivera/ })).toContainText("Credit $125.00");
+  await page.getByLabel("Show").selectOption({ label: "Owes you money" });
+  await expect(page.getByRole("status").filter({ hasText: "shown" })).toHaveText("1 of 2 shown, owing you $640.00 in all");
+  await expect(page.getByRole("link", { name: /Jamie Rivera/ })).toHaveCount(0);
+  await expectAccessible(page, "client list with balances");
+  await noHorizontalScroll(page);
+  await lakeside.click();
+  const balance = page.getByRole("region", { name: "Balance" });
+  await expect(balance.getByRole("definition").first()).toHaveText("$640.00");
+  await expect(balance).toContainText("$640.00 on 1 unpaid invoice.");
+  await balance.getByRole("link", { name: "See unpaid invoices" }).click();
+  await expect(page.getByText(/Carried over from QuickBooks/)).toBeVisible();
 
   await page.goto(clientUrl);
   const credit = page.getByRole("region", { name: "Account credit" });
   await expect(credit).toContainText("$125.00 on Jamie Rivera's account");
+  const jamieBalance = page.getByRole("region", { name: "Balance" });
+  await expect(jamieBalance).toContainText("Account credit$125.00");
+  await expect(jamieBalance).toContainText("Owes you$0.00");
   await expectAccessible(page, "client page with prices and credit");
   await noHorizontalScroll(page);
 

@@ -131,6 +131,7 @@ export function Invoices() {
                     <StatusBadge status={i.status} daysOverdue={i.daysOverdue} />
                   </span>
                   <span className="hint">
+                    {i.opening ? "Carried over from QuickBooks · " : ""}
                     {shortDate(i.invoiceDate)} · {formatCents(i.totalCents)}
                     {i.status === "partly_paid" || (i.status === "overdue" && i.paidCents > 0) ? ` · ${formatCents(i.balanceCents)} left` : ""}
                     {["unpaid", "partly_paid", "overdue"].includes(i.status) ? ` · Due ${shortDate(i.dueDate)}` : ""}
