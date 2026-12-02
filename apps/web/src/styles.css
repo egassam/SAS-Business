@@ -330,6 +330,14 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
   .tool-soon { margin-left: auto; }
 }
 
+/* ---- Post planner ---- */
+.planner-bar { justify-content: space-between; flex-wrap: nowrap; }
+.planner-month { margin: 0; text-align: center; flex: 1; }
+.planner-day-title { margin: 0.5rem 0 0; font-size: 1rem; }
+.post-caption { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.badge-done { background: var(--success-bg, var(--surface-2)); }
+.badge-idea { border-style: dashed; }
+
 /* ---- Public business page ---- */
 .biz-hero { display: grid; justify-items: center; gap: 0.5rem; text-align: center; padding: 1rem 0 0.5rem; }
 .biz-hero h1 { margin: 0; }

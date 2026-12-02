@@ -7,7 +7,7 @@ const TOOLS = [
   { to: "/marketing/designs", icon: "🎨", title: "Design studio", text: "Social posts, stories, flyers and business cards with your logo and colors. Download or print.", ready: true },
   { to: "/marketing/campaigns", icon: "✉️", title: "Email campaigns", text: "Specials, holiday promos and \"we miss you\" emails to your customers.", ready: true },
   { to: "/marketing/page", icon: "🌐", title: "Business page", text: "A simple page about your business, services and prices, with online booking.", ready: true },
-  { to: "", icon: "🗓️", title: "Post planner", text: "What to post and when, with ideas, and which promos brought people in.", ready: false },
+  { to: "/marketing/planner", icon: "🗓️", title: "Post planner", text: "What to post and when, with ready-written ideas for every month.", ready: true },
 ];
 
 /** Marketing and advertising: the tools that help a business grow. */

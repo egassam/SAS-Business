@@ -16,7 +16,7 @@ test("design studio: make a special-offer post, save it, download it, and a busi
   // From the home screen to marketing.
   await page.getByRole("link", { name: "Open Marketing" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Marketing" })).toBeVisible();
-  await expect(page.getByText("Coming next").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /Post planner/ })).toBeVisible();
   await expectAccessible(page, "marketing home");
   await page.getByRole("link", { name: /Design studio/ }).click();
   await expect(page.getByText("Nothing saved yet.")).toBeVisible();

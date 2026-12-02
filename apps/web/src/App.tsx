@@ -8,6 +8,7 @@ import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
 import { Marketing } from "./pages/Marketing";
+import { Planner } from "./pages/Planner";
 import { BusinessPageSettings } from "./pages/BusinessPageSettings";
 import { PublicBusinessPage } from "./pages/PublicBusinessPage";
 import { Campaigns } from "./pages/Campaigns";
@@ -169,6 +170,7 @@ export function App() {
         <Route path="/marketing/designs" element={<Designs />} />
         <Route path="/marketing/campaigns" element={<Campaigns />} />
         <Route path="/marketing/page" element={<BusinessPageSettings />} />
+        <Route path="/marketing/planner" element={<Planner />} />
         <Route path="/marketing/campaigns/new" element={<CampaignEditor />} />
         <Route path="/marketing/campaigns/:campaignId" element={<CampaignEditor />} />
         <Route path="/marketing/designs/new" element={<DesignEditor />} />
