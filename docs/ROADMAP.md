@@ -19,7 +19,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-01):** core 144, API 192, browser 58.
+- **Latest tests (2026-12-02):** core 149, API 199, browser 60.
 - **Next up:** marketing part 2 (email campaigns), then business page and post planner; insurance billing after. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
