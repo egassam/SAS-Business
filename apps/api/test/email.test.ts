@@ -135,6 +135,27 @@ describe("reminders", () => {
     await t.req("PUT", "/email/settings", t.settings);
     expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000)).toEqual({ sent: 0, failed: 0 });
   });
+  it("one visit or business it can't read never stops the others' reminders", async () => {
+    const broken = await setup("UTC");
+    const good = await setup("UTC");
+    const visit = async (t: Awaited<ReturnType<typeof setup>>, email: string) => {
+      await t.req("PUT", "/email/settings", t.settings);
+      const client = (await t.req("POST", "/clients", { name: "Sam Lee", email })).json().id;
+      await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: "2027-03-02", startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
+      return client;
+    };
+    const unreadable = await visit(broken, "broken@example.com");
+    await visit(good, "good@example.com");
+    // Damage the first client's stored name, as if saved under another key.
+    const enc = (await db.query("SELECT name_enc FROM clients WHERE id = $1", [unreadable])).rows[0].name_enc as string;
+    await db.query("UPDATE clients SET name_enc = $2 WHERE id = $1", [unreadable, enc.slice(0, -4) + (enc.endsWith("AAAA") ? "BBBB" : "AAAA")]);
+    const before = inbox.length;
+    const r = await sendDueReminders(db, crypto, Date.UTC(2027, 2, 1, 12, 0)); // other tests' weekly visits may also be due
+    expect(r.failed).toBeGreaterThanOrEqual(1);
+    const to = inbox.slice(before).map((m) => m.to);
+    expect(to).toContain("good@example.com");
+    expect(to).not.toContain("broken@example.com");
+  });
 });
 
 describe("message wording", () => {

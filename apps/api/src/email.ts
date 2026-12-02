@@ -169,7 +169,8 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
     )
   ).rows;
   for (const b of businesses) {
-    const settings = await mailSettings(db, crypto, b.id);
+    // One business's unreadable settings never stop the others' reminders.
+    const settings = await mailSettings(db, crypto, b.id).catch(() => null);
     if (!settings) continue;
     const today = toDay(utcToZoned(now, b.timezone).date);
     const appts = (
@@ -206,16 +207,16 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
         // The forms link, if the client still needs forms (the reminder goes out either way).
         const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
         const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: a.id, visitDate: date, startMinute: a.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null);
-        const message = appointmentEmail("reminder", {
-          formsLink,
-          changeLink,
-          clientName: crypto.decrypt(a.name_enc),
-          business: b.display_name || b.name,
-          date,
-          minute: a.start_minute,
-          phone: b.contact_phone,
-        });
         try {
+          const message = appointmentEmail("reminder", {
+            formsLink,
+            changeLink,
+            clientName: crypto.decrypt(a.name_enc),
+            business: b.display_name || b.name,
+            date,
+            minute: a.start_minute,
+            phone: b.contact_phone,
+          });
           await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);
           sent++;
