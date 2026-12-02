@@ -84,6 +84,10 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await expect(page.getByRole("status").filter({ hasText: "Marked as sent: INV-1042." })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "INV-1042" })).toBeVisible();
   await expect(page.getByText("$320.00 still owed")).toBeVisible();
+  // The invoice as a PDF, to mail or attach.
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download PDF" }).click();
+  expect((await download).suggestedFilename()).toBe("INV-1042.pdf");
 
   // A check for part of it, then Zelle for the rest.
   await page.getByRole("button", { name: "Record a payment" }).click();

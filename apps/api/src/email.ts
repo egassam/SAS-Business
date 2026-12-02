@@ -41,7 +41,14 @@ export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: stri
   };
 }
 
-export async function sendMail(s: MailSettings, to: string, subject: string, text: string, html: string): Promise<void> {
+export async function sendMail(
+  s: MailSettings,
+  to: string,
+  subject: string,
+  text: string,
+  html: string,
+  attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [],
+): Promise<void> {
   const transport = nodemailer.createTransport({
     host: s.host,
     port: s.port,
@@ -55,7 +62,7 @@ export async function sendMail(s: MailSettings, to: string, subject: string, tex
     tls: { rejectUnauthorized: !["localhost", "127.0.0.1"].includes(s.host) },
   });
   try {
-    await transport.sendMail({ from: { name: s.fromName, address: s.fromAddress }, to, subject, text, html });
+    await transport.sendMail({ from: { name: s.fromName, address: s.fromAddress }, to, subject, text, html, ...(attachments.length ? { attachments } : {}) });
   } finally {
     transport.close();
   }

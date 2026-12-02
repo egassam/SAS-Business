@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { SMTPServer } from "smtp-server";
 import type { Db } from "../src/db.js";
+import { pdfSafe } from "../src/invoice-pdf.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -280,6 +281,38 @@ describe("invoices", () => {
     expect(copy.lines[0].privateNote).toBe("Pay Dana Whitfield 2 hrs, Lee Ortega 2 hrs");
     const tooLong = await t.req("POST", "/invoices", { ...body, lines: [{ ...body.lines[0], privateNote: "x".repeat(1001) }] });
     expect(tooLong.statusCode).toBe(400);
+  });
+
+  it("makes a PDF of the invoice to download, and attaches it to the email", async () => {
+    const t = await setup();
+    const id = (await t.req("POST", "/invoices", weekly(t.org))).json().id;
+    const draft = await t.req("GET", `/invoices/${id}/pdf`);
+    expect(draft.statusCode).toBe(200);
+    expect(draft.headers["content-type"]).toBe("application/pdf");
+    expect(draft.headers["content-disposition"]).toBe('attachment; filename="Draft-invoice.pdf"');
+    expect(draft.rawPayload.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await t.req("PUT", "/email/settings", {
+      host: "127.0.0.1", port, secure: false, user: "owner@example.com", password: "app-password",
+      fromName: "Healing Hands Massage", fromAddress: "owner@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24,
+    });
+    const before = inbox.length;
+    expect((await t.req("POST", `/invoices/${id}/send`, { how: "email", to: "billing@lakeside.example" })).statusCode).toBe(200);
+    expect(inbox.length).toBe(before + 1);
+    const raw = inbox.at(-1)!.raw;
+    expect(raw).toMatch(/Content-Type: application\/pdf; name=INV-0001\.pdf/);
+    expect(raw).toContain("The invoice is attached as a PDF (INV-0001.pdf).");
+    const sent = await t.req("GET", `/invoices/${id}/pdf`);
+    expect(sent.headers["content-disposition"]).toBe('attachment; filename="INV-0001.pdf"');
+    // Only people who can see invoices can get the PDF.
+    const staff = await t.member("staff");
+    expect((await t.req("GET", `/invoices/${id}/pdf`, undefined, staff)).statusCode).toBe(403);
+  });
+
+  it("keeps PDF text to characters the PDF fonts have", () => {
+    expect(pdfSafe("PO 4471 — thank you! ✨")).toBe("PO 4471 — thank you!");
+    expect(pdfSafe("Café “Zoë” 9–11 · €20")).toBe("Café “Zoë” 9–11 · €20");
+    expect(pdfSafe("Line one 👍\nLine two")).toBe("Line one\nLine two");
+    expect(pdfSafe("东京")).toBe("??");
   });
 
   it("checks the lines and the client", async () => {

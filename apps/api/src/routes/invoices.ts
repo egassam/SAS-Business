@@ -23,7 +23,8 @@ import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
-import { invoiceEmail } from "../invoice-email.js";
+import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
+import { invoicePdf } from "../invoice-pdf.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuidParam = (v: string) => {
@@ -365,6 +366,35 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     return reply.status(201).send({ id });
   });
 
+  /** What the client sees on the invoice (email and PDF): never the private notes. */
+  function clientCopy(v: Awaited<ReturnType<typeof view>>): InvoiceEmailData {
+    return {
+      business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
+      number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
+      lines: v.lines.map((l) => ({ serviceDate: l.serviceDate, description: l.description, quantityHundredths: l.quantityHundredths, unitCents: l.unitCents, amountCents: l.amountCents })),
+      subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
+      payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
+    };
+  }
+  async function pdfOf(businessId: string, v: Awaited<ReturnType<typeof view>>): Promise<Buffer> {
+    const logo = (await db.query<{ logo: Buffer | null; logo_mime: string | null }>("SELECT logo, logo_mime FROM businesses WHERE id = $1", [businessId])).rows[0];
+    return invoicePdf({ ...clientCopy(v), state: v.state, logo: logo?.logo && logo.logo_mime ? { bytes: logo.logo, mime: logo.logo_mime } : null });
+  }
+  const pdfName = (v: { number: number | null }) => `${v.number ? formatInvoiceNumber(v.number) : "Draft-invoice"}.pdf`;
+
+  /** The invoice as a PDF, to save, print or send yourself. */
+  app.get<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/pdf", async (req, reply) => {
+    const m = await member(req, req.params.id, "read");
+    const v = await view(m, uuidParam(req.params.invoiceId));
+    const pdf = await pdfOf(m.businessId, v);
+    await recordAudit(db, { action: "invoice.pdf", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: v.id, ip: req.ip });
+    return reply
+      .header("content-type", "application/pdf")
+      .header("content-disposition", `attachment; filename="${pdfName(v)}"`)
+      .header("cache-control", "no-store")
+      .send(pdf);
+  });
+
   /**
    * Sends the invoice: by email from the business's mailbox, or marked as sent (printed,
    * mailed or handed over). The first time, it gets the next invoice number.
@@ -399,14 +429,10 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     }
     const v = await view(m, id);
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [m.businessId, v.clientId, id])).rows[0]!.id;
-    const msg = invoiceEmail({
-      business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
-      number, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
-      lines: v.lines.map(({ privateNote: _private, ...l }) => l), subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
-      payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
-    });
+    const msg = invoiceEmail({ ...clientCopy(v), number });
+    const pdf = await pdfOf(m.businessId, v);
     try {
-      await sendMail(settings!, b.to, msg.subject, msg.text, msg.html);
+      await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);
       await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
       await db.query("UPDATE invoices SET sent_by_email = true WHERE id = $1", [id]);
       await recordAudit(db, { action: "invoice.send", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "email", number } });

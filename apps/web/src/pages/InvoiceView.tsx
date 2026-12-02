@@ -100,7 +100,7 @@ function InvoicePage() {
   const markSent = () =>
     run(async () => {
       const r = await invoices.send(business.id, inv.id, { how: "mark" });
-      return `Marked as sent: INV-${String(r.number).padStart(4, "0")}. Print it or save it as a PDF to mail or hand over.`;
+      return `Marked as sent: INV-${String(r.number).padStart(4, "0")}. Download the PDF or print it to mail or hand over.`;
     }, "Could not mark it as sent.");
 
   const openPay = () => {
@@ -170,8 +170,11 @@ function InvoicePage() {
                 Record a payment
               </button>
             )}
+            <a className="btn btn-secondary" href={`/api/businesses/${business.id}/invoices/${inv.id}/pdf`} download>
+              Download PDF
+            </a>
             <button className="btn btn-secondary" onClick={() => window.print()}>
-              Print or save as PDF
+              Print
             </button>
             {activePayments.length === 0 && (
               <Link className="btn btn-secondary" to={`/invoices/${inv.id}/edit`}>
@@ -210,7 +213,7 @@ function InvoicePage() {
             <h2 id="send-title">Send {title === "Draft invoice" ? "this invoice" : title}</h2>
             {inv.business.emailReady ? (
               <form className="stack" onSubmit={sendEmail} noValidate>
-                <Field label="Email it to" type="email" autoComplete="off" hint="Sent from your business email, with the whole invoice in the message." value={to} onChange={(e) => setTo(e.target.value)} />
+                <Field label="Email it to" type="email" autoComplete="off" hint="Sent from your business email, with the invoice as a PDF attachment and in the message." value={to} onChange={(e) => setTo(e.target.value)} />
                 <div>
                   <button className="btn" type="submit" disabled={busy}>
                     {busy ? "Sending…" : "Send by email"}
@@ -224,7 +227,7 @@ function InvoicePage() {
             )}
             {inv.state === "draft" && (
               <div className="stack" style={{ gap: "0.5rem" }}>
-                <p className="hint">Mailing it or handing it over? Mark it as sent, then print it or save it as a PDF.</p>
+                <p className="hint">Mailing it or handing it over? Mark it as sent, then download the PDF or print it.</p>
                 <div>
                   <button className="btn btn-secondary" onClick={markSent} disabled={busy}>
                     Mark as sent

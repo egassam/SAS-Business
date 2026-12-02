@@ -40,6 +40,8 @@ export function invoiceEmail(v: InvoiceEmailData): { subject: string; text: stri
     `Invoice ${no} from ${v.business}`,
     v.from,
     "",
+    `The invoice is attached as a PDF (${no}.pdf).`,
+    "",
     `Bill to: ${v.clientName}${v.billTo ? `\n${v.billTo}` : ""}`,
     `Invoice date: ${longDate(v.invoiceDate)}`,
     due,
@@ -63,6 +65,7 @@ export function invoiceEmail(v: InvoiceEmailData): { subject: string; text: stri
 <h1 style="font-size:1.4rem;margin:0 0 4px">${esc(v.business)}</h1>
 ${v.from ? `<p style="margin:0 0 16px;color:#4b5563">${lines(v.from)}</p>` : ""}
 <h2 style="font-size:1.2rem;margin:16px 0 4px">Invoice ${esc(no)}</h2>
+<p style="margin:0 0 8px;color:#4b5563">The invoice is attached as a PDF (${esc(no)}.pdf).</p>
 <p style="margin:0">Invoice date: ${esc(longDate(v.invoiceDate))}<br><strong>${esc(due)}</strong></p>
 <p style="margin:16px 0"><strong>Bill to</strong><br>${esc(v.clientName)}${v.billTo ? `<br>${lines(v.billTo)}` : ""}</p>
 <table style="width:100%;border-collapse:collapse;font-size:0.95rem">
