@@ -31,8 +31,8 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
   marketing: {
     id: "marketing",
     name: "Marketing & Ads",
-    summary: "Business profile, landing pages, social posts and ad campaigns.",
-    status: "planned",
+    summary: "Design studio (social posts, flyers, business cards); email campaigns, business page and post planner next.",
+    status: "in-development",
     handlesPhi: false,
   },
   pos: {

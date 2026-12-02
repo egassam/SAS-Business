@@ -7,6 +7,9 @@ import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
+import { Marketing } from "./pages/Marketing";
+import { Designs } from "./pages/Designs";
+import { DesignEditor } from "./pages/DesignEditor";
 import { Invoices } from "./pages/Invoices";
 import { InvoiceEdit } from "./pages/InvoiceEdit";
 import { InvoiceView } from "./pages/InvoiceView";
@@ -149,6 +152,10 @@ export function App() {
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/accounting/expenses" element={<Expenses />} />
         <Route path="/invoices" element={<Invoices />} />
+        <Route path="/marketing" element={<Marketing />} />
+        <Route path="/marketing/designs" element={<Designs />} />
+        <Route path="/marketing/designs/new" element={<DesignEditor />} />
+        <Route path="/marketing/designs/:designId" element={<DesignEditor />} />
         <Route path="/invoices/new" element={<InvoiceEdit />} />
         <Route path="/invoices/:invoiceId" element={<InvoiceView />} />
         <Route path="/invoices/:invoiceId/edit" element={<InvoiceEdit key="edit" />} />

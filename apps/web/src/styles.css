@@ -307,6 +307,27 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .powered-by .wordmark { white-space: nowrap; }
 .receipt .powered-by { justify-content: center; }
 
+/* ---- Design studio ---- */
+.design-studio { display: grid; gap: 1rem; align-items: start; }
+@media (min-width: 900px) { .design-studio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .design-preview-col { position: sticky; top: 1rem; } }
+.design-preview { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); }
+.design-preview canvas { display: block; width: 100%; height: 100%; }
+.choice-chip { display: inline-flex; align-items: center; gap: 0.45rem; }
+.choice-chip:has(input:checked) { border-color: var(--primary); font-weight: 700; }
+.choice-chip:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.report-tile.is-soon strong { color: var(--text); }
+.design-print { display: none; }
+@page design { size: letter; margin: 0.4in; }
+@media print {
+  .design-print { display: grid; page: design; justify-content: center; margin: 0 !important; }
+  .design-print.is-flyer img { width: 7.5in; height: auto; }
+  .design-print.is-cards { grid-template-columns: repeat(2, 3.5in); grid-auto-rows: 2in; }
+  .design-print.is-cards img { width: 3.5in; height: 2in; outline: 1px dashed #bbb; }
+  /* Printing a design: only the design, with none of the app's spacing. */
+  body:has(.design-print) .shell > :not(main), body:has(.design-print) main > * > :not(.design-print) { display: none !important; }
+  body:has(.design-print) main, body:has(.design-print) main > * { padding: 0 !important; margin: 0 !important; gap: 0 !important; border: 0 !important; }
+}
+
 /* ---- Invoices ---- */
 .invoice-doc { display: grid; gap: 1.25rem; }
 .invoice-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }

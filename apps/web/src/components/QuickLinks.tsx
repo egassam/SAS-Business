@@ -19,6 +19,7 @@ const LINKS: QuickLink[] = [
   { to: "/sales", label: "Sales", icon: "💵", allowed: canReport },
   { to: "/clients", label: "Clients", icon: "👥", allowed: (has) => has("phi:read") },
   { to: "/accounting", label: "Accounting", icon: "📊", allowed: (has) => has("finance:read") },
+  { to: "/marketing/designs", label: "Design studio", icon: "🎨", allowed: (has) => has("marketing:write") },
   { to: "/invoices", label: "Invoices", icon: "📨", allowed: (has) => has("finance:read") && has("phi:read") },
   { to: "/accounting/expenses", label: "Add expense", icon: "🧾", allowed: (has) => has("finance:write") },
   { to: "/accounting/mileage", label: "Log a trip", icon: "🚗", allowed: (has) => has("finance:write") },

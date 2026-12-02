@@ -12,6 +12,7 @@ const OPEN_LINKS: Partial<Record<ModuleId, { to: string; label: string }>> = {
   scheduling: { to: "/schedule", label: "Open schedule" },
   pos: { to: "/sales", label: "Open sales" },
   accounting: { to: "/accounting", label: "Open accounting" },
+  marketing: { to: "/marketing", label: "Open marketing" },
 };
 
 export function Dashboard() {
