@@ -14,7 +14,7 @@ test("design studio: make a special-offer post, save it, download it, and a busi
   await massagePractice(page);
 
   // From the home screen to marketing.
-  await page.getByRole("link", { name: "Open marketing" }).click();
+  await page.getByRole("link", { name: "Open Marketing" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Marketing" })).toBeVisible();
   await expect(page.getByText("Coming next").first()).toBeVisible();
   await expectAccessible(page, "marketing home");

@@ -8,11 +8,11 @@ import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 
 /** Tools that have screens today, and where their button goes. The rest say "Coming soon". */
-const OPEN_LINKS: Partial<Record<ModuleId, { to: string; label: string }>> = {
-  scheduling: { to: "/schedule", label: "Open schedule" },
-  pos: { to: "/sales", label: "Open sales" },
-  accounting: { to: "/accounting", label: "Open accounting" },
-  marketing: { to: "/marketing", label: "Open marketing" },
+const OPEN_LINKS: Partial<Record<ModuleId, { to: string }>> = {
+  scheduling: { to: "/schedule" },
+  pos: { to: "/sales" },
+  accounting: { to: "/accounting" },
+  marketing: { to: "/marketing" },
 };
 
 export function Dashboard() {
@@ -39,23 +39,31 @@ export function Dashboard() {
             No tools are turned on. <Link to="/modules">Choose your tools</Link>.
           </p>
         ) : (
-          <ul className="grid" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          <ul className="tool-list">
             {business.modules.map((id) => {
               const m = MODULES[id as ModuleId];
               if (!m) return null;
+              const open = OPEN_LINKS[m.id];
+              // One line per tool: the whole line opens it. The summary is a tooltip.
               return (
-                <li key={id} className="card stack">
-                  <h3>
-                    <span aria-hidden="true">{MODULE_ICONS[m.id]} </span>
-                    {m.name}
-                  </h3>
-                  <p className="muted">{m.summary}</p>
-                  {OPEN_LINKS[m.id] ? (
-                    <Link className="btn btn-secondary" to={OPEN_LINKS[m.id]!.to}>
-                      {OPEN_LINKS[m.id]!.label}
+                <li key={id}>
+                  {open ? (
+                    <Link className="tool-row" to={open.to} title={m.summary}>
+                      <span aria-hidden="true">{MODULE_ICONS[m.id]}</span>
+                      <span className="tool-name">
+                        <span className="visually-hidden">Open </span>
+                        {m.name}
+                      </span>
+                      <span className="tool-arrow" aria-hidden="true">
+                        ›
+                      </span>
                     </Link>
                   ) : (
-                    <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
+                    <div className="tool-row is-soon" title={m.summary}>
+                      <span aria-hidden="true">{MODULE_ICONS[m.id]}</span>
+                      <span className="tool-name">{m.name}</span>
+                      <span className="badge">{m.status === "available" ? "Ready" : "Coming soon"}</span>
+                    </div>
                   )}
                 </li>
               );
