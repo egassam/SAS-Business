@@ -1,6 +1,9 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
+import { useCurrentBusiness } from "../lib/business";
+import { earlyListEnabled } from "../lib/earlyList";
 
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
@@ -22,12 +25,21 @@ const ITEMS = [
   { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
 ];
 
+/** Only on an install connected to the No SAS Business website, for the owner. */
+const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
+
 export function More() {
+  const { business } = useCurrentBusiness();
+  const [early, setEarly] = useState(false);
+  useEffect(() => {
+    earlyListEnabled().then(setEarly);
+  }, []);
+  const items = early && business?.permissions.includes("business:manage") ? [...ITEMS.slice(0, 3), EARLY_LIST, ...ITEMS.slice(3)] : ITEMS;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>
       <ul className="visit-list">
-        {ITEMS.map((i) => (
+        {items.map((i) => (
           <li key={i.to}>
             <Link className="card more-link" to={i.to}>
               <strong>{i.label}</strong>

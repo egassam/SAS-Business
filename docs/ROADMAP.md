@@ -19,7 +19,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-02):** core 161, API 215, browser 68.
+- **Latest tests (2026-12-02):** see the last session log entry.
 - **Next up:** insurance billing (for customers who bill insurance), or the owner's next request. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
@@ -180,3 +180,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - **QuickBooks import** ("Balances from QuickBooks" on Import) now brings both: minus balances as account credit (as before) and plus balances as owed. Each owed balance becomes a sent invoice marked `opening` (migration 039) with one line, "Balance carried over from QuickBooks", numbered in order with the other invoices. It can be paid like any invoice, can't be changed (void and import again), and is left out of income in the reports because it was income in QuickBooks; payments on it still count as money in. One open carried-over balance per client, so importing the same file twice doesn't double it. `POST /api/businesses/:id/balances/import-owed` (owner or bookkeeper; audited as `client.owed_import`).
 - Tests: `apps/api/test/balances.test.ts` (4); `e2e/client-credit.spec.ts` now imports a credit and an owed balance, checks the list filter, the Balance box and the invoice label (axe, phone and desktop).
 - Known flaky test (2026-12-02): `apps/api/test/intake-links.test.ts` "reminders carry a fresh link…" failed once in a full run and passed 5 times alone and in 3 more full API runs. Not touched by recent work; look into it (likely another test file's reminder run picking up the visit).
+
+### 2026-12-02: Early list page in the app
+- **More → Early list** (owner only, business:manage; only on installs with `EARLY_LIST_URL` set, which docker-compose sets to https://nosasbusiness.com). Shows the people who joined the early list on the website: name, email, kind of business, date joined; search, download as a spreadsheet (CSV, formula-safe), refresh.
+- Connecting: the owner chooses **Make a key** (shown once, stored encrypted in `businesses.early_list_key_enc`, migration 040), saves it in Cloudflare as the Worker secret `EARLY_LIST_KEY`, redeploys, then chooses Load the list. "Make a new key" replaces it.
+- Website: `GET /api/early-list/export` (`apps/site/src/export.ts`) gives the list only with `Authorization: Bearer <EARLY_LIST_KEY>` (constant-time compare; 404 with no secret or one under 32 characters). Each sign-up is now also kept as the KV key's metadata so the list reads in one pass; older entries fall back to a read.
+- API: `GET /api/businesses/:id/early-list`, `POST`/`DELETE …/early-list/key` (`apps/api/src/routes/early-list.ts`). Audited as `early_list.view` (count only, no emails), `early_list.key_create`, `early_list.key_remove`. A key the website doesn't accept gives a plain 409 message; the website down gives 502. These are business sign-ups, not client health information.
+- Tests: site 15, `apps/api/test/early-list.test.ts` (3), `e2e/early-list.spec.ts` (axe, phone and desktop, with a stand-in website in `e2e/start-api.mjs`).

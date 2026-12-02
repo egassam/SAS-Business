@@ -45,6 +45,11 @@ const schema = z.object({
   /** Intake forms sent per IP address per minute (the client's form page). */
   INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
   AI_DAILY_LIMIT_PER_BUSINESS: z.coerce.number().default(200),
+  /**
+   * The No SAS Business website (https://nosasbusiness.com). When set, owners on this
+   * install get the Early list page, which reads the website's sign-ups with a secret key.
+   */
+  EARLY_LIST_URL: z.url().optional(),
 });
 
 export type Config = z.infer<typeof schema>;

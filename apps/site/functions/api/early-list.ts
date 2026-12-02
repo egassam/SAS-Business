@@ -7,7 +7,8 @@ import { LIMITS, checkSignup, signupKey } from "../../src/early-list.js";
 
 export interface KV {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
+  put(key: string, value: string, options?: { metadata?: unknown }): Promise<void>;
+  list(options: { prefix: string; cursor?: string; limit?: number }): Promise<{ keys: Array<{ name: string; metadata?: unknown }>; list_complete: boolean; cursor?: string }>;
 }
 export interface Env {
   EARLY_LIST?: KV;
@@ -38,6 +39,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
   if (!env.EARLY_LIST) return fail(503, "The early list isn't open yet. Email us instead.");
 
   const key = signupKey(result.signup.email);
-  if (!(await env.EARLY_LIST.get(key))) await env.EARLY_LIST.put(key, JSON.stringify(result.signup));
+  // The sign-up is also kept as the key's metadata, so the list can be read in one go.
+  if (!(await env.EARLY_LIST.get(key))) await env.EARLY_LIST.put(key, JSON.stringify(result.signup), { metadata: result.signup });
   return done();
 }

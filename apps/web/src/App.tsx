@@ -38,6 +38,7 @@ import { Clients } from "./pages/Clients";
 import { GiftCertificate } from "./pages/GiftCertificate";
 import { GiftCertificates } from "./pages/GiftCertificates";
 import { Import } from "./pages/Import";
+import { EarlyList } from "./pages/EarlyList";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
 import { NewAppointment } from "./pages/NewAppointment";
@@ -153,6 +154,7 @@ export function App() {
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
         <Route path="/import" element={<Import />} />
+        <Route path="/early-list" element={<EarlyList />} />
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/sales" element={<Sales />} />
         <Route path="/quick-sale" element={<QuickSale />} />

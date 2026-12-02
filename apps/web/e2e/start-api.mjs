@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { SMTPServer } from "smtp-server";
@@ -27,6 +28,31 @@ const smtp = new SMTPServer({
 });
 smtp.listen(2526, "127.0.0.1");
 
+// A stand-in for the No SAS Business website's early list (fake people). A test tells it
+// which key to accept by posting the key to /__key.
+let siteKey = "";
+createServer((req, res) => {
+  if (req.method === "POST" && req.url === "/__key") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      siteKey = body;
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (req.url !== "/api/early-list/export") return res.writeHead(404).end();
+  if (!siteKey || req.headers.authorization !== `Bearer ${siteKey}`) return res.writeHead(401).end();
+  res.writeHead(200, { "content-type": "application/json" }).end(
+    JSON.stringify({
+      signups: [
+        { name: "Sam Lee", email: "sam@example.com", businessType: "Shop or retail", joinedAt: "2026-12-02T15:00:00.000Z" },
+        { name: "Jamie Rivera", email: "jamie@example.com", businessType: "Massage or bodywork", joinedAt: "2026-12-01T15:00:00.000Z" },
+      ],
+    }),
+  );
+}).listen(3198, "127.0.0.1");
+
 const admin = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
 const name = "sas_business_e2e";
 const client = new pg.Client({ connectionString: admin });
@@ -39,7 +65,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

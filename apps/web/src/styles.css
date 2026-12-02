@@ -684,3 +684,4 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .balance-figures .owes { border-color: var(--t2-line); background: var(--t2-bg); }
 .balance-figures .owes dt, .balance-figures .owes dd { color: var(--t2-text); }
 .client-balances { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.early-email { overflow-wrap: anywhere; }

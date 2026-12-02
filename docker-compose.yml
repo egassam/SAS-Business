@@ -30,6 +30,8 @@ services:
       # Plain http on your own computer or Wi-Fi, so cookies cannot require HTTPS.
       COOKIE_SECURE: "false"
       AI_PROVIDER: mock
+      # The No SAS Business website: gives the owner the Early list page (More, then Early list).
+      EARLY_LIST_URL: https://nosasbusiness.com
     ports:
       # 127.0.0.1 = only this computer. The start script can open it to your Wi-Fi for your phone.
       - "${SAS_BIND:-127.0.0.1}:${SAS_PORT:-8080}:3001"

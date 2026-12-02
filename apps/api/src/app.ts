@@ -19,6 +19,7 @@ import { registerMarketing } from "./routes/marketing.js";
 import { registerClientPrices } from "./routes/client-prices.js";
 import { registerClientCredit } from "./routes/client-credit.js";
 import { registerBalances } from "./routes/balances.js";
+import { registerEarlyList } from "./routes/early-list.js";
 import { registerCampaigns } from "./routes/campaigns.js";
 import { registerBusinessPage } from "./routes/business-page.js";
 import { registerPlanner } from "./routes/planner.js";
@@ -140,7 +141,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
 
   app.get("/api/health", async () => ({ ok: true }));
 
-  app.get("/api/meta", async () => ({ templates: TEMPLATES, modules: Object.values(MODULES), roles: ROLE_PERMISSIONS }));
+  app.get("/api/meta", async () => ({ templates: TEMPLATES, modules: Object.values(MODULES), roles: ROLE_PERMISSIONS, earlyList: !!config.EARLY_LIST_URL }));
 
   // ---- Accounts -----------------------------------------------------------
 
@@ -515,6 +516,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerClientPrices(app, { db });
   await registerClientCredit(app, { db, crypto });
   await registerBalances(app, { db, crypto });
+  await registerEarlyList(app, { db, crypto, url: config.EARLY_LIST_URL });
   await registerCampaigns(app, { db, crypto });
   await registerBusinessPage(app, { db });
   await registerPlanner(app, { db, crypto });
