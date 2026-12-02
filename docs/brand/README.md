@@ -23,6 +23,6 @@ The app's own icons are in `apps/web/public` (`icon.svg`, `icon-192.png`, `icon-
 `apps/web/src/components/SasLogo.tsx`.
 
 ## Facebook
-- `no-sas-business-facebook-cover.png`: cover photo, 1640×856 (Facebook's size). Logo, tagline and features sit in the middle so phones and computers both show them.
+- `no-sas-business-facebook-cover.png`: cover photo, 1640×856 (Facebook's size). Name, tagline and features sit on the right, clear of the profile picture that Facebook places over the lower left.
 - `no-sas-business-profile-picture-1024.png`: profile picture (Facebook shows it as a circle).
 - `.jpg` copies of both (smaller files; Facebook accepts JPG most reliably).

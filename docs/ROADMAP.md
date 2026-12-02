@@ -163,3 +163,4 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ### 2026-12-02: Facebook cover photo
 - Added `docs/brand/no-sas-business-facebook-cover.png` (1640×856) for the No SAS Business Facebook page, and noted it with the profile picture in `docs/brand/README.md`. Image only, no code changes.
+- Moved the cover's words to the right and took the logo off it: on phones Facebook puts the profile picture over the lower left of the cover.
