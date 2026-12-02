@@ -8,7 +8,7 @@ test.skip(!!process.env.E2E_BASE_URL, "The website is tested against its own ser
 test("home page is accessible and fits a small phone", async ({ page }) => {
   await page.goto(`${SITE}/`);
   await expect(page.getByRole("heading", { level: 1, name: "All business. No SAS." })).toBeVisible();
-  await expect(page.getByRole("img", { name: /today's schedule/ })).toBeVisible();
+  await expect(page.getByRole("img", { name: /today's sales/ })).toBeVisible();
   await expectAccessible(page, "website home");
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
@@ -52,7 +52,7 @@ test("a problem from the server is shown in plain words", async ({ page }) => {
   await page.goto(`${SITE}/#early-list`);
   await page.getByLabel("Your name").fill("Jamie Rivera");
   await page.getByLabel("Email").fill("jamie@example.com");
-  await page.getByLabel("Kind of business").selectOption("Spa or wellness");
+  await page.getByLabel("Kind of business").selectOption("Restaurant or food");
   await page.getByRole("button", { name: "Join the early list" }).click();
   await expect(page.getByRole("alert")).toHaveText("The early list isn't open yet. Email us instead.");
   await expect(page.getByRole("button", { name: "Join the early list" })).toBeEnabled();

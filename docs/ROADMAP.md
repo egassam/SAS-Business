@@ -167,6 +167,6 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ### 2026-12-02: Website (nosasbusiness.com)
 - New `apps/site`: a static website for Cloudflare Pages (home, privacy, thank-you pages), phone first, light and dark, with security headers (`_headers`).
-- Early list: `POST /api/early-list` (Pages Function) saves name, email and kind of business to a KV namespace, one entry per email; a hidden bot field; works without script (plain form post to /thanks). Contact: nosasbusiness@gmail.com. No prices shown yet.
+- Early list: `POST /api/early-list` (Pages Function) saves name, email and kind of business (the same eight kinds as the app's setup) to a KV namespace, one entry per email; a hidden bot field; works without script (plain form post to /thanks). Contact: nosasbusiness@gmail.com. No prices shown yet. The words speak to every kind of business, not one trade.
 - Tests: `apps/site/test` (10, sign-up checks and the function); `apps/web/e2e/site.spec.ts` (axe light and dark on phone and desktop, no sideways scroll at 320px and at 200% text, form errors announced and focused, thank-you focused). The browser tests serve the site with `e2e/serve-site.mjs`.
 - Setup steps for Cloudflare are in `apps/site/README.md`.

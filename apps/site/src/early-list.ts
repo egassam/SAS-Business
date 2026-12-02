@@ -3,12 +3,15 @@
  * Business opens. Only a name, an email and the kind of business; no health details.
  */
 
+/** The same kinds as the app offers when a business is set up. */
 export const BUSINESS_TYPES = [
+  "Health or medical",
   "Massage or bodywork",
-  "Salon, barber or beauty",
-  "Spa or wellness",
-  "Fitness or coaching",
-  "Medical or therapy",
+  "Wellness or fitness",
+  "Salon or beauty",
+  "Restaurant or food",
+  "Shop or retail",
+  "Services or trades",
   "Something else",
 ] as const;
 
