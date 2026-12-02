@@ -12,7 +12,7 @@ Read `docs/ROADMAP.md` (current state and next step) and `docs/HIPAA.md` before 
   Only vendors with a signed BAA may receive PHI.
 - **Accessibility: WCAG 2.2 AA.** Every new screen gets a Playwright + axe check
   in `apps/web/e2e`, on phone and desktop, light and dark. Labels on every
-  input, errors announced, 24px+ targets (44px for main controls), keyboard reachable,
+  input, errors announced, 24px+ targets (buttons 32px; full-width main actions, menus and form fields 44px, owner 2026-12-02), keyboard reachable,
   no horizontal scroll at 320px or 200% text.
 - **Phone first.** Design for a phone, then widen for desktop.
 - **Fake data only** in development and tests.

@@ -21,7 +21,8 @@
   --info-bg: #eff6ff;
   --radius: 0.75rem;
   --space: 1rem;
-  --tap: 2.75rem; /* 44px minimum touch target */
+  --tap: 2.75rem; /* 44px: main controls (full-width actions, menus, form fields) */
+  --tap-sm: 2rem; /* 32px: buttons and chips (WCAG 2.2 AA asks for 24px) */
   --t0-bg: #dbeafe; --t0-text: #1e3a8a; --t0-line: #2563eb;
   --t1-bg: #dcfce7; --t1-text: #14532d; --t1-line: #16a34a;
   --t2-bg: #fef3c7; --t2-text: #78350f; --t2-line: #d97706;
@@ -160,13 +161,13 @@ main:focus { outline: none; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space); }
 .stack > * + * { margin-top: var(--space); }
 .grid { display: grid; gap: var(--space); grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-.row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .muted { color: var(--muted); }
 .narrow { max-width: 30rem; margin-inline: auto; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
-  min-height: var(--tap); min-width: var(--tap); padding: 0.5rem 1.1rem;
+  min-height: var(--tap-sm); min-width: var(--tap-sm); padding: 0.2rem 0.75rem; font-size: 0.9rem; line-height: 1.2;
   border-radius: var(--radius); border: 2px solid var(--primary);
   background: var(--primary); color: var(--primary-text);
   font: inherit; font-weight: 600; cursor: pointer; text-decoration: none;
@@ -176,7 +177,7 @@ main:focus { outline: none; }
 .topbar .btn { white-space: nowrap; }
 .btn-secondary:hover { background: var(--surface-2); color: var(--primary); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
-.btn-block { width: 100%; }
+.btn-block { width: 100%; min-height: var(--tap); font-size: 1rem; }
 
 .field { display: flex; flex-direction: column; gap: 0.35rem; }
 .field label, .legend { font-weight: 600; }
@@ -545,7 +546,7 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .summary-card.is-good dd { color: var(--success); }
 .summary-card.is-bad dd { color: var(--danger); }
 .chip-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.chip { font: inherit; min-height: var(--tap); padding: 0 0.9rem; border-radius: 1.5rem; border: 2px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+.chip { font: inherit; font-size: 0.9rem; min-height: var(--tap-sm); padding: 0 0.75rem; border-radius: 1.5rem; border: 2px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); font-weight: 700; }
 .btn-danger { background: var(--danger); border-color: var(--danger); color: var(--bg); }
 .table-wrap { overflow-x: auto; border-radius: 0.25rem; }

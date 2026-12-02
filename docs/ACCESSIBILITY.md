@@ -8,7 +8,7 @@ Target: **WCAG 2.2 level AA** on phones and desktops, in light and dark mode.
 - Every input has a visible label; hints and errors are tied to it with
   `aria-describedby`, errors set `aria-invalid` and are announced (`role="alert"`).
 - Focus moves to the new screen's content on navigation; visible 3px focus ring.
-- Touch targets: 44px for buttons, fields and tabs; 24px minimum for checkboxes and radios.
+- Touch targets: 32px for buttons and chips (owner, 2026-12-02: buttons took too much space); 44px for full-width main actions (Sign in, Complete sale), menus and form fields; 24px minimum for checkboxes and radios (WCAG 2.2 AA asks for 24px).
 - Colors meet 4.5:1 for text and 3:1 for controls in both themes; never color alone.
 - Text uses rem and works at 200% zoom with no horizontal scrolling (320px wide).
 - Honors reduced motion, dark mode and Windows High Contrast (forced colors).
