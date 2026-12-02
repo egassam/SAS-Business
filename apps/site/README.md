@@ -33,3 +33,15 @@ information goes on this site.
 To see who joined: **Storage & Databases**, **KV**, `early-list`. Each entry is one email.
 
 Every push to `foundation` updates the site on its own.
+
+## Show up on Google
+
+A new site isn't found by Google for days or weeks unless you tell it.
+
+1. Go to search.google.com/search-console and sign in with the Gmail you want to manage it.
+2. **Add property**, choose **Domain**, type `nosasbusiness.com`, **Continue**.
+3. Choose **Start verification** with Cloudflare (Search Console offers it for Cloudflare domains), sign in to Cloudflare and **Authorize**. Otherwise copy the TXT record into Cloudflare, **DNS**, **Records**, **Add record** (type TXT, name `@`), then **Verify**.
+4. In Search Console: **Sitemaps**, enter `sitemap.xml`, **Submit**.
+5. **URL inspection**: paste `https://nosasbusiness.com/`, then **Request indexing**.
+
+Bing (also used by DuckDuckGo and Yahoo): bing.com/webmasters, **Import from Google Search Console**.
