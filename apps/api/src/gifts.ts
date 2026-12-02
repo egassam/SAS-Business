@@ -1,7 +1,7 @@
 import { GIFT_DESIGNS, formatCents, redactPhi } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { mailSettings, sendMail } from "./email.js";
+import { mailErrorText, mailSettings, sendMail } from "./email.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -63,7 +63,7 @@ export async function sendGiftEmail(db: Db, crypto: FieldCrypto, giftId: string)
     await db.query("UPDATE gift_certificates SET delivered_at = now() WHERE id = $1", [g.id]);
     return { ok: true };
   } catch (err) {
-    const error = redactPhi(String((err as Error).message ?? err)).text.slice(0, 200);
+    const error = mailErrorText(err).slice(0, 400);
     await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [log, error]);
     return { ok: false, error };
   }

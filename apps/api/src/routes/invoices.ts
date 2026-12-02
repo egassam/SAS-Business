@@ -23,7 +23,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
 import { invoicePdf } from "../invoice-pdf.js";
 
@@ -439,10 +439,10 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       await recordAudit(db, { action: "invoice.send", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "email", number } });
       return { ok: true, number };
     } catch (err) {
-      const error = redactPhi(String((err as Error).message ?? err)).text.slice(0, 200);
+      const error = mailErrorText(err).slice(0, 400);
       await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [log, error]);
       await recordAudit(db, { action: "invoice.send", outcome: "failure", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "email", number } });
-      throw new HttpError(502, "email_failed", `${formatInvoiceNumber(number)} is saved, but the email did not go out (${error}). Check Email and reminders, then choose Send again.`);
+      throw new HttpError(502, "email_failed", `${formatInvoiceNumber(number)} is saved, but the email did not go out. ${error} Then choose Send again.`);
     }
   });
 

@@ -69,6 +69,27 @@ export async function sendMail(
   }
 }
 
+/**
+ * What went wrong sending an email, in plain words with what to do. Common problems
+ * (an untrusted certificate, a wrong password, an unreachable server) are explained;
+ * anything else keeps the provider's message (with health details removed).
+ */
+export function mailErrorText(err: unknown): string {
+  const e = err as { code?: string; responseCode?: number; message?: string };
+  const code = e?.code ?? "";
+  const msg = String(e?.message ?? err ?? "");
+  if (/SELF_SIGNED|CERT_|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER|ALTNAME/i.test(code) || /self[- ]signed|certificate/i.test(msg)) {
+    return "The email server's security certificate couldn't be trusted, so nothing was sent. This usually means antivirus software on this computer (for example Avast, AVG, Norton or McAfee) is checking outgoing email. Turn off its outgoing email scanning (often called Mail Shield or Email protection), or try on another network.";
+  }
+  if (code === "EAUTH" || e?.responseCode === 535 || /auth|username and password|invalid login/i.test(msg)) {
+    return "Your email provider didn't accept the sign-in. Check the email address and the app password in More, Email and reminders.";
+  }
+  if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "ENOTFOUND", "ECONNREFUSED", "EDNS"].includes(code) || /timeout|ENOTFOUND|ECONNREFUSED/i.test(msg)) {
+    return "Couldn't reach the email server. Check the outgoing mail server and port in More, Email and reminders, and that this computer is online.";
+  }
+  return `The email could not be sent (${redactPhi(msg).text.slice(0, 160)}).`;
+}
+
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function longDate(date: string): string {
@@ -199,7 +220,7 @@ export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.n
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);
           sent++;
         } catch (err) {
-          await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [row.id, redactPhi(String((err as Error).message ?? err)).text.slice(0, 300)]);
+          await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [row.id, mailErrorText(err).slice(0, 300)]);
           failed++;
         }
       }

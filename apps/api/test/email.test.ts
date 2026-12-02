@@ -76,7 +76,7 @@ describe("email settings", () => {
     await t.req("PUT", "/email/settings", { ...t.settings, port: 1, remindersEnabled: false });
     const res = await t.req("POST", "/email/test", { to: "owner@example.com" });
     expect(res.statusCode).toBe(400);
-    expect(res.json().message).toMatch(/could not be sent/);
+    expect(res.json().message).toMatch(/Couldn't reach the email server/);
   });
 
   it("will not turn reminders on without an account", async () => {

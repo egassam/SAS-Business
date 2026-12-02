@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { personalize, redactPhi } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { mailSettings, sendMail, type MailSettings } from "./email.js";
+import { mailErrorText, mailSettings, sendMail, type MailSettings } from "./email.js";
 import { takeLease } from "./jobs.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -120,7 +120,7 @@ async function sendBatch(db: Db, crypto: FieldCrypto, limit: number): Promise<{ 
         await db.query("UPDATE campaign_recipients SET status = 'sent', sent_at = now(), error = NULL WHERE campaign_id = $1 AND client_id = $2", [camp.id, client_id]);
         sent++;
       } catch (err) {
-        const error = redactPhi(String((err as Error).message ?? err)).text.slice(0, 200);
+        const error = mailErrorText(err).slice(0, 400);
         await db.query("UPDATE campaign_recipients SET status = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'pending' END, error = $3 WHERE campaign_id = $1 AND client_id = $2", [
           camp.id, client_id, error,
         ]);

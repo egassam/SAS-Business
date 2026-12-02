@@ -5,7 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { HIDDEN_CLIENT, requireClient, visibleClientIds } from "../client-access.js";
 
 export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
@@ -72,7 +72,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       await sendMail(s, to, "No SAS Business test email", "Your email is set up. Appointment reminders can now be sent from this address.", "<p>Your email is set up. Appointment reminders can now be sent from this address.</p>");
     } catch (err) {
       await recordAudit(db, { action: "email.test", outcome: "failure", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
-      throw new HttpError(400, "email_failed", `The email could not be sent: ${redactPhi(String((err as Error).message)).text.slice(0, 200)}`);
+      throw new HttpError(400, "email_failed", mailErrorText(err));
     }
     await recordAudit(db, { action: "email.test", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     return { ok: true };
