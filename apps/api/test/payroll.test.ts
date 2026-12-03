@@ -212,4 +212,33 @@ describe("payroll", () => {
     expect(audit.map((a) => a.action)).toEqual(["payroll.tax_tables_view", "payroll.tax_table_approve", "payroll.tax_tables_view", ...(offered ? ["payroll.tax_table_keep", "payroll.tax_tables_view"] : [])]);
     expect(audit[1]).toMatchObject({ resource_id: "IL-2026", metadata: { revision: 1 } });
   });
+  it("a sole owner can use their Social Security number to pay contractors; employees need an EIN", async () => {
+    const t = await setup();
+    const owner = { ...settings, legalName: "Pat Example DBA Healing Hands", taxIdKind: "ssn" };
+    expect((await t.req("PUT", "/payroll/settings", { ...owner, ein: "12-3456789" })).json().message).toMatch(/That looks like an EIN/);
+    expect((await t.req("PUT", "/payroll/settings", { ...owner, ein: "000-12-3456" })).json().message).toMatch(/Social Security number/);
+    expect((await t.req("PUT", "/payroll/settings", { ...owner, ein: "345-67-8901" })).statusCode).toBe(200);
+    const row = (await db.query("SELECT ein_enc, tax_id_kind FROM payroll_settings WHERE business_id = $1", [t.businessId])).rows[0];
+    expect(row.tax_id_kind).toBe("ssn");
+    expect(row.ein_enc).not.toContain("345678901");
+    expect(crypto.decrypt(row.ein_enc)).toBe("345678901");
+    const view = await t.req("GET", "/payroll");
+    expect(view.body).not.toContain("345678901");
+    expect(view.body).not.toContain("345-67-8901");
+    expect(view.json().settings).toMatchObject({ taxIdKind: "ssn", ein: "", taxIdMasked: "•••-••-8901" });
+    // Saving again without the number keeps it.
+    expect((await t.req("PUT", "/payroll/settings", { ...owner, ein: "" })).statusCode).toBe(200);
+    expect(crypto.decrypt((await db.query("SELECT ein_enc FROM payroll_settings WHERE business_id = $1", [t.businessId])).rows[0].ein_enc)).toBe("345678901");
+
+    await t.req("POST", "/payroll/tax-tables/US-2026/approve", { revision: 1 });
+    const sam = (await t.req("POST", "/payroll/people", { kind: "contractor", name: "Sam Ortiz", tin: "98-7654321", workState: "TX", perServiceCents: 4500 })).json().id as string;
+    expect(sam).toBeTruthy();
+    expect((await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).statusCode).toBe(201);
+    await t.req("POST", "/payroll/people", employee({ name: "Avery Moss", tin: "234-56-7890" }));
+    const blocked = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-14", periodEnd: "2026-12-20", payDate: "2026-12-24" })).json();
+    expect(blocked.error).toBe("payroll_needs_ein");
+    // Switching to an EIN shows it in full.
+    expect((await t.req("PUT", "/payroll/settings", { ...settings, taxIdKind: "ein" })).statusCode).toBe(200);
+    expect((await t.req("GET", "/payroll")).json().settings).toMatchObject({ taxIdKind: "ein", ein: "12-3456789", taxIdMasked: "" });
+  });
 });

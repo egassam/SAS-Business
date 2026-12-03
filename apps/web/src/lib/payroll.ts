@@ -3,7 +3,12 @@ import { api } from "./api";
 
 export interface PayrollSettings {
   legalName: string;
+  /** "ssn": a sole owner paying only contractors, with their own Social Security number. */
+  taxIdKind: "ein" | "ssn";
+  /** The EIN, or a new Social Security number being entered (never sent back from the server). */
   ein: string;
+  /** The owner's Social Security number on file, masked. */
+  taxIdMasked?: string;
   address: string;
   payFrequency: PayFrequency;
   depositSchedule: "monthly" | "semiweekly";

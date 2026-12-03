@@ -176,7 +176,7 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 
 ## Payroll
 
-- Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.
+- Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs, and a sole owner's own Social Security number used as the business tax ID), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.
 - Every view and change of a person or pay run is audited with ids only; no names, numbers or amounts in audit metadata.
 - Payroll holds no client health information; pay runs read only counts and totals from checkouts (services, sales, tips) for the linked team member.
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.

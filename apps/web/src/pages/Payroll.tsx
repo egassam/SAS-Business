@@ -75,10 +75,17 @@ export function Payroll() {
             ) : (
               <>
                 <p style={{ margin: 0 }}>
-                  <strong>{data.settings.legalName}</strong> · EIN {data.settings.ein}
+                  <strong>{data.settings.legalName}</strong> · {data.settings.taxIdKind === "ssn" ? `Owner's Social Security number ${data.settings.taxIdMasked}` : `EIN ${data.settings.ein}`}
                   <br />
                   Pays {PAY_FREQUENCY_LABELS[data.settings.payFrequency].toLowerCase()} · Federal taxes deposited {data.settings.depositSchedule === "monthly" ? "monthly" : "semiweekly"}
                 </p>
+                {data.settings.taxIdKind === "ssn" && (
+                  <p className="hint" style={{ margin: 0 }}>
+                    {data.people.some((p) => p.active && p.kind === "employee")
+                      ? "To pay employees you need an EIN: the IRS doesn't accept a Social Security number on Form 941 or W-2s. Apply free at irs.gov, then enter it here."
+                      : "Fine for paying contractors. If you hire employees, you'll need an EIN (free at irs.gov)."}
+                  </p>
+                )}
                 <div>
                   <button className="btn btn-secondary" onClick={() => setEditing(true)}>
                     Change business details
@@ -204,8 +211,42 @@ function BusinessForm({ businessId, initial, onSaved, onCancel }: { businessId: 
   return (
     <form className="stack" onSubmit={save} noValidate>
       {error && <Alert kind="error">{error}</Alert>}
-      <Field label="Legal business name" value={f.legalName} maxLength={160} onChange={(e) => setF({ ...f, legalName: e.target.value })} hint="As it appears on your IRS letter." />
-      <Field label="EIN (Employer Identification Number)" value={f.ein} inputMode="numeric" autoComplete="off" onChange={(e) => setF({ ...f, ein: e.target.value })} hint="Like 12-3456789. Apply free at irs.gov if you don't have one." />
+      <Field
+        label="Legal business name"
+        value={f.legalName}
+        maxLength={160}
+        onChange={(e) => setF({ ...f, legalName: e.target.value })}
+        hint={f.taxIdKind === "ssn" ? "Your own name, then DBA and your business name, like Pat Lee DBA Healing Hands." : "As it appears on your IRS letter."}
+      />
+      <fieldset className="stack">
+        <legend className="legend">Business tax ID</legend>
+        <label className="choice">
+          <input type="radio" name="pr-taxid" checked={f.taxIdKind === "ein"} onChange={() => setF({ ...f, taxIdKind: "ein", ein: initial.taxIdKind === "ein" ? initial.ein : "" })} />
+          <span>
+            <strong>EIN (Employer Identification Number)</strong>
+            <span className="hint">Needed to pay employees. Free from the IRS at irs.gov, in about 10 minutes.</span>
+          </span>
+        </label>
+        <label className="choice">
+          <input type="radio" name="pr-taxid" checked={f.taxIdKind === "ssn"} onChange={() => setF({ ...f, taxIdKind: "ssn", ein: "" })} />
+          <span>
+            <strong>My Social Security number</strong>
+            <span className="hint">For a sole owner (including a DBA) who pays only contractors. It goes on their 1099-NECs.</span>
+          </span>
+        </label>
+      </fieldset>
+      {f.taxIdKind === "ein" ? (
+        <Field label="EIN" value={f.ein} inputMode="numeric" autoComplete="off" onChange={(e) => setF({ ...f, ein: e.target.value })} hint="Like 12-3456789." />
+      ) : (
+        <Field
+          label="Your Social Security number"
+          value={f.ein}
+          inputMode="numeric"
+          autoComplete="off"
+          onChange={(e) => setF({ ...f, ein: e.target.value })}
+          hint={initial.taxIdKind === "ssn" && initial.taxIdMasked ? `On file: ${initial.taxIdMasked}. Leave empty to keep it.` : "Kept encrypted, and never shown in full again."}
+        />
+      )}
       <TextArea label="Business address" rows={2} maxLength={300} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} />
       <div className="field-pair">
         <div className="field">

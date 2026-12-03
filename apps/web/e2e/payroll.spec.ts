@@ -25,12 +25,12 @@ test("payroll: set up, add an employee and a contractor, run payroll, approve, a
 
   // Business details first; the EIN is checked.
   await page.getByLabel("Legal business name").fill("Healing Hands LLC");
-  await page.getByLabel(/^EIN/).fill("123");
+  await page.getByLabel("EIN", { exact: true }).fill("123");
   await page.getByLabel("Business address").fill("1 Main St, Austin, TX 78701");
   await check(page, "payroll setup");
   await page.getByRole("button", { name: "Save business details" }).click();
   await expect(page.getByRole("alert")).toContainText("9-digit EIN");
-  await page.getByLabel(/^EIN/).fill("12-3456789");
+  await page.getByLabel("EIN", { exact: true }).fill("12-3456789");
   await page.getByRole("button", { name: "Save business details" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
   await expect(page.getByText("EIN 12-3456789")).toBeVisible();
@@ -135,7 +135,7 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await massagePractice(page);
   await page.goto("/payroll");
   await page.getByLabel("Legal business name").fill("Healing Hands LLC");
-  await page.getByLabel(/^EIN/).fill("12-3456789");
+  await page.getByLabel("EIN", { exact: true }).fill("12-3456789");
   await page.getByLabel("Business address").fill("1 Main St, Chicago, IL 60601");
   await page.getByRole("button", { name: "Save business details" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
@@ -209,4 +209,32 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await page.goto("/payroll");
   await page.getByRole("link", { name: /Morgan Diaz/ }).click();
   await expect(page.getByLabel("Basic allowances (line 1)")).toHaveValue("1");
+});
+
+test("payroll: a sole owner (DBA) uses their Social Security number to pay contractors", async ({ page }) => {
+  test.setTimeout(60_000);
+  await massagePractice(page);
+  await page.goto("/payroll");
+  await page.getByRole("radio", { name: /My Social Security number/ }).check();
+  await expect(page.getByLabel("Legal business name")).toHaveAccessibleDescription(/DBA/);
+  await page.getByLabel("Legal business name").fill("Pat Example DBA Healing Hands");
+  await page.getByLabel("Your Social Security number").fill("12-3456789");
+  await page.getByLabel("Business address").fill("1 Main St, Austin, TX 78701");
+  await check(page, "payroll setup ssn");
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByRole("alert")).toContainText("That looks like an EIN");
+  await page.getByLabel("Your Social Security number").fill("345-67-8901");
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
+  await expect(page.getByText("Owner's Social Security number •••-••-8901")).toBeVisible();
+  await expect(page.getByText("345-67-8901")).toHaveCount(0);
+  await expect(page.getByText(/Fine for paying contractors/)).toBeVisible();
+  await check(page, "payroll ssn saved");
+
+  // Changing details keeps the number on file without showing it.
+  await page.getByRole("button", { name: "Change business details" }).click();
+  await expect(page.getByLabel("Your Social Security number")).toHaveValue("");
+  await expect(page.getByLabel("Your Social Security number")).toHaveAccessibleDescription(/On file: •••-••-8901\. Leave empty to keep it\./);
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByText("Owner's Social Security number •••-••-8901")).toBeVisible();
 });

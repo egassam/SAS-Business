@@ -142,7 +142,10 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     const s = (await q.query("SELECT * FROM payroll_settings WHERE business_id = $1", [businessId])).rows[0];
     return {
       legalName: dec(s?.legal_name_enc),
-      ein: dec(s?.ein_enc),
+      taxIdKind: (s?.tax_id_kind ?? "ein") as "ein" | "ssn",
+      // An EIN is shown in full; the owner's Social Security number is never sent back, only masked.
+      ein: s?.tax_id_kind === "ssn" ? "" : dec(s?.ein_enc),
+      taxIdMasked: s?.tax_id_kind === "ssn" && s?.ein_enc ? maskSsn(dec(s.ein_enc)) : "",
       address: dec(s?.address_enc),
       payFrequency: (s?.pay_frequency ?? "biweekly") as PayFrequency,
       depositSchedule: (s?.deposit_schedule ?? "monthly") as "monthly" | "semiweekly",
@@ -307,18 +310,33 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     const b = z
       .object({
         legalName: z.string().trim().min(1, "Enter the business's legal name.").max(160),
+        taxIdKind: z.enum(["ein", "ssn"]).default("ein"),
         ein: z.string().trim().max(20),
         address: z.string().trim().min(1, "Enter the business's address.").max(300),
         payFrequency: z.enum(PAY_FREQUENCIES),
         depositSchedule: z.enum(["monthly", "semiweekly"]),
       })
       .parse(req.body);
-    const ein = normalizeEin(b.ein);
-    if (!ein) throw new HttpError(400, "invalid_input", "Enter the business's 9-digit EIN, like 12-3456789. It's on the IRS letter that assigned it.");
+    let taxIdEnc: string;
+    if (b.taxIdKind === "ein") {
+      const ein = normalizeEin(b.ein);
+      if (!ein) throw new HttpError(400, "invalid_input", "Enter the business's 9-digit EIN, like 12-3456789. It's on the IRS letter that assigned it.");
+      taxIdEnc = crypto.encrypt(ein);
+    } else {
+      const current = (await db.query<{ tax_id_kind: string; ein_enc: string | null }>("SELECT tax_id_kind, ein_enc FROM payroll_settings WHERE business_id = $1", [m.businessId])).rows[0];
+      if (!b.ein && current?.tax_id_kind === "ssn" && current.ein_enc) {
+        taxIdEnc = current.ein_enc; // Left empty: keep the number on file.
+      } else {
+        if (/^\d{2}-\d{7}$/.test(b.ein)) throw new HttpError(400, "invalid_input", "That looks like an EIN (12-3456789). Choose EIN above, or enter your Social Security number (123-45-6789).");
+        const ssn = normalizeSsn(b.ein);
+        if (!ssn) throw new HttpError(400, "invalid_input", "Enter your 9-digit Social Security number, like 123-45-6789.");
+        taxIdEnc = crypto.encrypt(ssn);
+      }
+    }
     await db.query(
-      `INSERT INTO payroll_settings (business_id, legal_name_enc, ein_enc, address_enc, pay_frequency, deposit_schedule) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (business_id) DO UPDATE SET legal_name_enc = $2, ein_enc = $3, address_enc = $4, pay_frequency = $5, deposit_schedule = $6, updated_at = now()`,
-      [m.businessId, crypto.encrypt(b.legalName), crypto.encrypt(ein), crypto.encrypt(b.address), b.payFrequency, b.depositSchedule],
+      `INSERT INTO payroll_settings (business_id, legal_name_enc, ein_enc, tax_id_kind, address_enc, pay_frequency, deposit_schedule) VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (business_id) DO UPDATE SET legal_name_enc = $2, ein_enc = $3, tax_id_kind = $4, address_enc = $5, pay_frequency = $6, deposit_schedule = $7, updated_at = now()`,
+      [m.businessId, crypto.encrypt(b.legalName), taxIdEnc, b.taxIdKind, crypto.encrypt(b.address), b.payFrequency, b.depositSchedule],
     );
     await recordAudit(db, { action: "payroll.settings", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     return { ok: true };
@@ -442,6 +460,9 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       await db.query<PersonRow>("SELECT * FROM payroll_people WHERE business_id = $1 AND (hire_date IS NULL OR hire_date <= $3) AND (end_date IS NULL OR end_date >= $2)", [m.businessId, b.periodStart, b.periodEnd])
     ).rows;
     if (!people.length) throw new HttpError(409, "payroll_empty", "Add the people you pay first.");
+    if (settings.taxIdKind === "ssn" && people.some((p) => p.kind === "employee")) {
+      throw new HttpError(409, "payroll_needs_ein", "Paying employees needs an EIN: the IRS doesn't accept a Social Security number on Form 941 or W-2s. Apply free at irs.gov (it takes about 10 minutes), then enter it under Your business. Contractors can still be paid with your Social Security number.");
+    }
     const approvals = await taxApprovals(db, m.businessId);
     const payYear = Number(b.payDate.slice(0, 4));
     const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, (code, d) =>
