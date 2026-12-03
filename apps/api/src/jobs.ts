@@ -7,6 +7,7 @@ import { sendDueReminders } from "./email.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendAutoEmails } from "./auto-emails.js";
+import { runInvoiceFollowUps } from "./invoice-jobs.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -83,6 +84,8 @@ export function startJobs(opts: {
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
       const a = await sendAutoEmails(db, crypto);
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
+      const inv = await runInvoiceFollowUps(db, crypto);
+      if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
     } catch (err) {

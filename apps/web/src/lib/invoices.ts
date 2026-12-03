@@ -1,4 +1,4 @@
-import type { InvoicePaymentMethod, InvoiceStatus } from "@sas/core";
+import type { AgingBucket, InvoicePaymentMethod, InvoiceRepeat, InvoiceRepeatMode, InvoiceStatus } from "@sas/core";
 import { api } from "./api";
 
 export interface InvoiceRow {
@@ -60,9 +60,40 @@ export interface Invoice {
   voidedDate: string | null;
   lines: Array<Required<InvoiceLine>>;
   payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; reference: string; removed: boolean }>;
-  emails: Array<{ status: "sending" | "sent" | "failed"; at: string }>;
+  emails: Array<{ kind: "invoice" | "reminder"; status: "sending" | "sent" | "failed"; at: string }>;
+  /** Where it was emailed; reminders go here. */
+  emailTo: string;
+  sentByEmail: boolean;
+  remindersOff: boolean;
+  /** The business's automatic reminder steps, in days past due (empty: off). */
+  reminderDays: number[];
+  madeBySchedule: boolean;
+  repeat: InvoiceRepeatSettings | null;
   business: { name: string; phone: string | null; logoUrl: string | null; from: string; howToPay: string; footer: string; emailReady: boolean };
   today: string;
+}
+
+export interface InvoiceRepeatSettings {
+  every: InvoiceRepeat;
+  nextDate: string;
+  mode: InvoiceRepeatMode;
+  emailTo: string;
+  active: boolean;
+  lastError: string | null;
+}
+
+export interface RepeatRow extends Omit<InvoiceRepeatSettings, "emailTo"> {
+  invoiceId: string;
+  clientId: string;
+  clientName: string;
+  totalCents: number;
+}
+
+export interface Aging {
+  today: string;
+  rows: Array<{ clientId: string; clientName: string; buckets: Record<AgingBucket, number>; totalCents: number; invoiceCount: number; oldestDaysPastDue: number }>;
+  totals: Record<AgingBucket, number>;
+  totalCents: number;
 }
 
 export interface InvoiceSettings {
@@ -74,6 +105,7 @@ export interface InvoiceSettings {
   footer: string;
   taxRateBps: number;
   emailReady: boolean;
+  reminderDays: number[];
 }
 
 export interface InvoiceInput {
@@ -100,5 +132,13 @@ export const invoices = {
     api<{ id: string }>(`${b(id)}/invoices/${invoiceId}/payments`, { body }),
   removePayment: (id: string, invoiceId: string, paymentId: string) => api(`${b(id)}/invoices/${invoiceId}/payments/${paymentId}`, { method: "DELETE" }),
   settings: (id: string) => api<InvoiceSettings>(`${b(id)}/invoice-settings`),
-  saveSettings: (id: string, body: { nextNumber: number; termsDays: number; from: string; howToPay: string; footer: string }) => api(`${b(id)}/invoice-settings`, { method: "PUT", body }),
+  saveSettings: (id: string, body: { nextNumber: number; termsDays: number; from: string; howToPay: string; footer: string; reminderDays?: number[] }) =>
+    api(`${b(id)}/invoice-settings`, { method: "PUT", body }),
+  remind: (id: string, invoiceId: string, to: string) => api(`${b(id)}/invoices/${invoiceId}/remind`, { body: { to } }),
+  setReminders: (id: string, invoiceId: string, off: boolean) => api(`${b(id)}/invoices/${invoiceId}/reminders`, { method: "PUT", body: { off } }),
+  setRepeat: (id: string, invoiceId: string, body: { every: InvoiceRepeat; startDate: string; mode: InvoiceRepeatMode; emailTo: string; active?: boolean }) =>
+    api(`${b(id)}/invoices/${invoiceId}/repeat`, { method: "PUT", body }),
+  stopRepeat: (id: string, invoiceId: string) => api(`${b(id)}/invoices/${invoiceId}/repeat`, { method: "DELETE" }),
+  repeats: (id: string) => api<{ repeats: RepeatRow[] }>(`${b(id)}/invoice-repeats`),
+  aging: (id: string) => api<Aging>(`${b(id)}/invoices/aging`),
 };

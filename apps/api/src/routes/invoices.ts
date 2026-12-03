@@ -3,7 +3,12 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
   INVOICE_PAYMENT_METHODS,
+  INVOICE_REMINDER_DAY_CHOICES,
+  INVOICE_REPEATS,
+  INVOICE_REPEAT_MODES,
   INVOICE_TERM_DAYS,
+  MAX_INVOICE_REMINDER_STEPS,
+  invoiceAging,
   addDays,
   can,
   daysOverdue,
@@ -26,6 +31,7 @@ import type { Db } from "../db.js";
 import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
 import { invoicePdf } from "../invoice-pdf.js";
+import { sendReminder } from "../invoice-jobs.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuidParam = (v: string) => {
@@ -59,12 +65,12 @@ const invoiceBody = z.object({
  * payments needs finance:write and phi:read. Each person sees only invoices for
  * clients they may see. Every read and change is audited with ids and amounts only.
  */
-export async function registerInvoices(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
-  const member = async (req: FastifyRequest, businessId: string, need: "read" | "write") => {
-    const m = await requireMembership(db, req, businessId, null);
-    if (!can(m.role, "phi:read") || !can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden", "Your role can't use invoices.");
-    return m;
-  };
+/**
+ * Invoice helpers shared by the routes and the background jobs (repeating invoices,
+ * overdue reminders). With a userId, only invoices of clients that user may see are
+ * found; the background jobs pass null.
+ */
+export function invoiceCore(db: Db, crypto: FieldCrypto) {
   const today = async (businessId: string) => {
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
     return utcToZoned(Date.now(), tz).date;
@@ -73,14 +79,14 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
   const enc = (v: string) => (v ? crypto.encrypt(v) : null);
 
   /** The invoice row, if this user may see its client; otherwise "not found". */
-  async function load(q: Pick<Db, "query"> | PoolClient, m: { businessId: string; userId: string }, invoiceId: string, lock = false) {
+  async function load(q: Pick<Db, "query"> | PoolClient, m: { businessId: string; userId: string | null }, invoiceId: string, lock = false) {
     const row = (
       await q.query(
         `SELECT i.*, c.name_enc AS client_name_enc, c.email_enc AS client_email_enc,
                 COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0)::int AS paid_cents
            FROM invoices i JOIN clients c ON c.id = i.client_id
-          WHERE i.id = $1 AND i.business_id = $2 AND ${visibleSql("c", 3)} ${lock ? "FOR UPDATE OF i" : ""}`,
-        [invoiceId, m.businessId, m.userId],
+          WHERE i.id = $1 AND i.business_id = $2 ${m.userId ? `AND ${visibleSql("c", 3)}` : ""} ${lock ? "FOR UPDATE OF i" : ""}`,
+        m.userId ? [invoiceId, m.businessId, m.userId] : [invoiceId, m.businessId],
       )
     ).rows[0];
     if (!row) throw new HttpError(404, "not_found");
@@ -91,7 +97,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     return (
       await db.query(
         `SELECT name, display_name, contact_phone, logo_mime, logo_version, tax_rate_bps, invoice_next_number, invoice_terms_days,
-                invoice_from_enc, invoice_how_to_pay_enc, invoice_footer_enc, smtp_host
+                invoice_from_enc, invoice_how_to_pay_enc, invoice_footer_enc, invoice_reminder_days, smtp_host
            FROM businesses WHERE id = $1`,
         [businessId],
       )
@@ -140,6 +146,99 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     }
   }
 
+  async function view(m: { businessId: string; userId: string | null }, invoiceId: string) {
+    const i = await load(db, m, invoiceId);
+    const t = await today(m.businessId);
+    const b = await settingsRow(m.businessId);
+    const lines = (await db.query("SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY position", [i.id])).rows;
+    const payments = (await db.query("SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY paid_date, created_at", [i.id])).rows;
+    const emails = (await db.query("SELECT kind, status, created_at, sent_at FROM email_log WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 10", [i.id])).rows;
+    const sched = (await db.query("SELECT * FROM invoice_schedules WHERE invoice_id = $1", [i.id])).rows[0];
+    const status = invoiceStatus({ state: i.state, totalCents: i.total_cents, paidCents: i.paid_cents, dueDate: i.due_date }, t);
+    return {
+      id: i.id,
+      state: i.state as InvoiceState,
+      status,
+      number: i.number as number | null,
+      clientId: i.client_id,
+      clientName: crypto.decrypt(i.client_name_enc),
+      clientEmail: dec(i.client_email_enc),
+      invoiceDate: i.invoice_date,
+      termsDays: i.terms_days,
+      dueDate: i.due_date,
+      daysOverdue: status === "overdue" ? daysOverdue(i.due_date, t) : 0,
+      billTo: dec(i.bill_to_enc),
+      note: dec(i.note_enc),
+      taxRateBps: i.tax_rate_bps,
+      subtotalCents: i.subtotal_cents,
+      taxCents: i.tax_cents,
+      totalCents: i.total_cents,
+      paidCents: i.paid_cents,
+      balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
+      opening: i.opening as boolean,
+      sentAt: i.sent_at,
+      voidedDate: i.voided_date,
+      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
+      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
+      emails: emails.map((e) => ({ kind: (e.kind === "invoice_reminder" ? "reminder" : "invoice") as "invoice" | "reminder", status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
+      emailTo: dec(i.email_to_enc),
+      sentByEmail: i.sent_by_email as boolean,
+      remindersOff: i.reminders_off as boolean,
+      reminderDays: b.invoice_reminder_days as number[],
+      madeBySchedule: Boolean(i.schedule_id),
+      repeat: sched
+        ? { every: sched.every as (typeof INVOICE_REPEATS)[number], nextDate: sched.next_date as string, mode: sched.mode as (typeof INVOICE_REPEAT_MODES)[number], emailTo: dec(sched.email_to_enc), active: sched.active as boolean, lastError: sched.last_error as string | null }
+        : null,
+      business: {
+        name: b.display_name || b.name,
+        phone: b.contact_phone as string | null,
+        logoUrl: b.logo_mime ? `/api/businesses/${m.businessId}/logo?v=${b.logo_version}` : null,
+        from: dec(b.invoice_from_enc),
+        howToPay: dec(b.invoice_how_to_pay_enc),
+        footer: dec(b.invoice_footer_enc),
+        emailReady: Boolean(b.smtp_host),
+      },
+      today: t,
+    };
+  }
+
+  /** What the client sees on the invoice (email and PDF): never the private notes. */
+  function clientCopy(v: Awaited<ReturnType<typeof view>>): InvoiceEmailData {
+    return {
+      business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
+      number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
+      lines: v.lines.map((l) => ({ serviceDate: l.serviceDate, description: l.description, quantityHundredths: l.quantityHundredths, unitCents: l.unitCents, amountCents: l.amountCents })),
+      subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
+      payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
+    };
+  }
+  async function pdfOf(businessId: string, v: Awaited<ReturnType<typeof view>>): Promise<Buffer> {
+    const logo = (await db.query<{ logo: Buffer | null; logo_mime: string | null }>("SELECT logo, logo_mime FROM businesses WHERE id = $1", [businessId])).rows[0];
+    return invoicePdf({ ...clientCopy(v), state: v.state, logo: logo?.logo && logo.logo_mime ? { bytes: logo.logo, mime: logo.logo_mime } : null });
+  }
+  const pdfName = (v: { number: number | null }) => `${v.number ? formatInvoiceNumber(v.number) : "Draft-invoice"}.pdf`;
+
+
+  /** Numbers go up by one, with no gaps; the business row is locked so two sends can't take the same number. Marks the invoice sent. */
+  async function assignNumber(q: PoolClient, businessId: string, id: string): Promise<number> {
+    const used = (await q.query<{ n: number | null }>("SELECT MAX(number) AS n FROM invoices WHERE business_id = $1", [businessId])).rows[0]!.n ?? 0;
+    const next = (await q.query<{ n: number }>("SELECT invoice_next_number AS n FROM businesses WHERE id = $1 FOR UPDATE", [businessId])).rows[0]!.n;
+    const n = Math.max(next, used + 1);
+    await q.query("UPDATE businesses SET invoice_next_number = $2 WHERE id = $1", [businessId, n + 1]);
+    await q.query("UPDATE invoices SET state = 'sent', number = $2, sent_at = now(), updated_at = now() WHERE id = $1", [id, n]);
+    return n;
+  }
+
+  return { today, dec, enc, load, settingsRow, checkLines, writeLines, tx, view, clientCopy, pdfOf, pdfName, assignNumber };
+}
+
+export async function registerInvoices(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+  const member = async (req: FastifyRequest, businessId: string, need: "read" | "write") => {
+    const m = await requireMembership(db, req, businessId, null);
+    if (!can(m.role, "phi:read") || !can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden", "Your role can't use invoices.");
+    return m;
+  };
+  const { today, dec, enc, load, settingsRow, checkLines, writeLines, tx, view, clientCopy, pdfOf, pdfName, assignNumber } = invoiceCore(db, crypto);
   // ---- Settings ---------------------------------------------------------------------------
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/invoice-settings", async (req) => {
@@ -155,6 +254,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       footer: dec(b.invoice_footer_enc),
       taxRateBps: b.tax_rate_bps,
       emailReady: Boolean(b.smtp_host),
+      reminderDays: b.invoice_reminder_days as number[],
     };
   });
 
@@ -167,6 +267,10 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
         from: z.string().trim().max(400).default(""),
         howToPay: z.string().trim().max(1000).default(""),
         footer: z.string().trim().max(400).default(""),
+        reminderDays: z
+          .array(z.number().int().refine((d) => (INVOICE_REMINDER_DAY_CHOICES as readonly number[]).includes(d), "Choose reminder days from the list."))
+          .max(MAX_INVOICE_REMINDER_STEPS, `Choose up to ${MAX_INVOICE_REMINDER_STEPS} reminders.`)
+          .optional(),
       })
       .parse(req.body);
     const used = (await db.query<{ n: number | null }>("SELECT MAX(number) AS n FROM invoices WHERE business_id = $1", [m.businessId])).rows[0]!.n ?? 0;
@@ -175,7 +279,11 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       "UPDATE businesses SET invoice_next_number = $2, invoice_terms_days = $3, invoice_from_enc = $4, invoice_how_to_pay_enc = $5, invoice_footer_enc = $6 WHERE id = $1",
       [m.businessId, b.nextNumber, b.termsDays, enc(b.from), enc(b.howToPay), enc(b.footer)],
     );
-    await recordAudit(db, { action: "invoice_settings.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, metadata: { nextNumber: b.nextNumber, termsDays: b.termsDays } });
+    if (b.reminderDays) {
+      if (b.reminderDays.length && !(await settingsRow(m.businessId)).smtp_host) throw new HttpError(400, "email_not_set_up", "Set up email first (More, then Email and reminders), then turn on reminders.");
+      await db.query("UPDATE businesses SET invoice_reminder_days = $2 WHERE id = $1", [m.businessId, [...new Set(b.reminderDays)].sort((x, y) => x - y)]);
+    }
+    await recordAudit(db, { action: "invoice_settings.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, metadata: { nextNumber: b.nextNumber, termsDays: b.termsDays, ...(b.reminderDays ? { reminderDays: b.reminderDays.join(",") } : {}) } });
     return { ok: true };
   });
 
@@ -231,53 +339,6 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
   });
 
   // ---- One invoice ----------------------------------------------------------------------------
-
-  async function view(m: { businessId: string; userId: string }, invoiceId: string) {
-    const i = await load(db, m, invoiceId);
-    const t = await today(m.businessId);
-    const b = await settingsRow(m.businessId);
-    const lines = (await db.query("SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY position", [i.id])).rows;
-    const payments = (await db.query("SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY paid_date, created_at", [i.id])).rows;
-    const emails = (await db.query("SELECT status, created_at, sent_at FROM email_log WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 10", [i.id])).rows;
-    const status = invoiceStatus({ state: i.state, totalCents: i.total_cents, paidCents: i.paid_cents, dueDate: i.due_date }, t);
-    return {
-      id: i.id,
-      state: i.state as InvoiceState,
-      status,
-      number: i.number as number | null,
-      clientId: i.client_id,
-      clientName: crypto.decrypt(i.client_name_enc),
-      clientEmail: dec(i.client_email_enc),
-      invoiceDate: i.invoice_date,
-      termsDays: i.terms_days,
-      dueDate: i.due_date,
-      daysOverdue: status === "overdue" ? daysOverdue(i.due_date, t) : 0,
-      billTo: dec(i.bill_to_enc),
-      note: dec(i.note_enc),
-      taxRateBps: i.tax_rate_bps,
-      subtotalCents: i.subtotal_cents,
-      taxCents: i.tax_cents,
-      totalCents: i.total_cents,
-      paidCents: i.paid_cents,
-      balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
-      opening: i.opening as boolean,
-      sentAt: i.sent_at,
-      voidedDate: i.voided_date,
-      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
-      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
-      emails: emails.map((e) => ({ status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
-      business: {
-        name: b.display_name || b.name,
-        phone: b.contact_phone as string | null,
-        logoUrl: b.logo_mime ? `/api/businesses/${m.businessId}/logo?v=${b.logo_version}` : null,
-        from: dec(b.invoice_from_enc),
-        howToPay: dec(b.invoice_how_to_pay_enc),
-        footer: dec(b.invoice_footer_enc),
-        emailReady: Boolean(b.smtp_host),
-      },
-      today: t,
-    };
-  }
 
   app.get<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId", async (req) => {
     const m = await member(req, req.params.id, "read");
@@ -370,22 +431,6 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     return reply.status(201).send({ id });
   });
 
-  /** What the client sees on the invoice (email and PDF): never the private notes. */
-  function clientCopy(v: Awaited<ReturnType<typeof view>>): InvoiceEmailData {
-    return {
-      business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
-      number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
-      lines: v.lines.map((l) => ({ serviceDate: l.serviceDate, description: l.description, quantityHundredths: l.quantityHundredths, unitCents: l.unitCents, amountCents: l.amountCents })),
-      subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
-      payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
-    };
-  }
-  async function pdfOf(businessId: string, v: Awaited<ReturnType<typeof view>>): Promise<Buffer> {
-    const logo = (await db.query<{ logo: Buffer | null; logo_mime: string | null }>("SELECT logo, logo_mime FROM businesses WHERE id = $1", [businessId])).rows[0];
-    return invoicePdf({ ...clientCopy(v), state: v.state, logo: logo?.logo && logo.logo_mime ? { bytes: logo.logo, mime: logo.logo_mime } : null });
-  }
-  const pdfName = (v: { number: number | null }) => `${v.number ? formatInvoiceNumber(v.number) : "Draft-invoice"}.pdf`;
-
   /** The invoice as a PDF, to save, print or send yourself. */
   app.get<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/pdf", async (req, reply) => {
     const m = await member(req, req.params.id, "read");
@@ -419,13 +464,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       if (i.state === "void") throw new HttpError(409, "invoice_void", "This invoice is void.");
       if (i.total_cents === 0 && i.state === "draft") throw new HttpError(400, "invalid_input", "This invoice is for $0.00. Add an amount first.");
       if (i.number) return i.number as number;
-      // Numbers go up by one, with no gaps; the business row is locked so two sends can't take the same number.
-      const used = (await q.query<{ n: number | null }>("SELECT MAX(number) AS n FROM invoices WHERE business_id = $1", [m.businessId])).rows[0]!.n ?? 0;
-      const next = (await q.query<{ n: number }>("SELECT invoice_next_number AS n FROM businesses WHERE id = $1 FOR UPDATE", [m.businessId])).rows[0]!.n;
-      const n = Math.max(next, used + 1);
-      await q.query("UPDATE businesses SET invoice_next_number = $2 WHERE id = $1", [m.businessId, n + 1]);
-      await q.query("UPDATE invoices SET state = 'sent', number = $2, sent_at = now(), updated_at = now() WHERE id = $1", [id, n]);
-      return n;
+      return assignNumber(q, m.businessId, id);
     });
     if (b.how === "mark") {
       await recordAudit(db, { action: "invoice.send", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "mark", number } });
@@ -438,7 +477,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     try {
       await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);
       await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
-      await db.query("UPDATE invoices SET sent_by_email = true WHERE id = $1", [id]);
+      await db.query("UPDATE invoices SET sent_by_email = true, email_to_enc = $2 WHERE id = $1", [id, crypto.encrypt(b.to)]);
       await recordAudit(db, { action: "invoice.send", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "email", number } });
       return { ok: true, number };
     } catch (err) {
@@ -517,5 +556,132 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     });
     await recordAudit(db, { action: "invoice.payment_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { paymentId } });
     return { ok: true };
+  });
+
+  // ---- Follow-ups: reminders, repeating invoices, unpaid by age ------------------------------
+
+  /** Emails the client a reminder now, with the invoice attached. */
+  app.post<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/remind", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = uuidParam(req.params.invoiceId);
+    const b = z.object({ to: z.email({ message: "Enter an email address like name@example.com." }).max(254) }).parse(req.body);
+    const i = await load(db, m, id);
+    if (i.state !== "sent") throw new HttpError(409, "invoice_not_sent", i.state === "void" ? "This invoice is void." : "Send the invoice first.");
+    if (i.paid_cents >= i.total_cents) throw new HttpError(409, "invoice_paid", "This invoice is paid. There is nothing to remind about.");
+    if (!(await mailSettings(db, crypto, m.businessId))) throw new HttpError(400, "email_not_set_up", "Set up email first: More, then Email and reminders.");
+    try {
+      await sendReminder(db, crypto, m.businessId, id, { step: null, to: b.to, actorUserId: m.userId, ip: req.ip });
+    } catch (err) {
+      throw new HttpError(502, "email_failed", `The reminder did not go out. ${mailErrorText(err).slice(0, 300)}`);
+    }
+    if (!i.email_to_enc) await db.query("UPDATE invoices SET email_to_enc = $2 WHERE id = $1", [id, crypto.encrypt(b.to)]);
+    return { ok: true };
+  });
+
+  /** Stops (or restarts) automatic reminders for one invoice. */
+  app.put<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/reminders", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = uuidParam(req.params.invoiceId);
+    const b = z.object({ off: z.boolean() }).parse(req.body);
+    await load(db, m, id);
+    await db.query("UPDATE invoices SET reminders_off = $2, updated_at = now() WHERE id = $1", [id, b.off]);
+    await recordAudit(db, { action: "invoice.reminders", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { off: b.off } });
+    return { ok: true };
+  });
+
+  /** Repeats this invoice: a copy is made on the start date, then every week, 2 weeks or month. */
+  app.put<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/repeat", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = uuidParam(req.params.invoiceId);
+    const b = z
+      .object({
+        every: z.enum(INVOICE_REPEATS, { message: "Choose how often." }),
+        startDate: date,
+        mode: z.enum(INVOICE_REPEAT_MODES, { message: "Choose what happens to each new invoice." }),
+        emailTo: z.union([z.literal(""), z.email({ message: "Enter an email address like name@example.com." }).max(254)]).default(""),
+        active: z.boolean().default(true),
+      })
+      .parse(req.body);
+    const i = await load(db, m, id);
+    await requireFullClient(db, m, i.client_id);
+    if (i.state === "void") throw new HttpError(409, "invoice_void", "This invoice is void. Repeat a different one.");
+    if (i.opening) throw new HttpError(409, "invoice_opening", "An opening balance can't repeat.");
+    const t = await today(m.businessId);
+    const current = (await db.query("SELECT next_date FROM invoice_schedules WHERE invoice_id = $1", [id])).rows[0] as { next_date: string } | undefined;
+    if (b.startDate < t && b.startDate !== current?.next_date) throw new HttpError(400, "invalid_input", "Choose today or a later date for the next invoice.");
+    if (b.mode === "email") {
+      if (!b.emailTo) throw new HttpError(400, "invalid_input", "Enter the email address to send each invoice to.");
+      if (!(await settingsRow(m.businessId)).smtp_host) throw new HttpError(400, "email_not_set_up", "Set up email first (More, then Email and reminders), or choose Make a draft.");
+    }
+    const anchor = Number(b.startDate.slice(8, 10));
+    await db.query(
+      `INSERT INTO invoice_schedules (business_id, invoice_id, every, anchor_day, next_date, mode, email_to_enc, active, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (invoice_id) DO UPDATE SET every = EXCLUDED.every, anchor_day = EXCLUDED.anchor_day, next_date = EXCLUDED.next_date, mode = EXCLUDED.mode,
+         email_to_enc = EXCLUDED.email_to_enc, active = EXCLUDED.active, last_error = NULL, updated_at = now()`,
+      [m.businessId, id, b.every, anchor, b.startDate, b.mode, b.mode === "email" ? crypto.encrypt(b.emailTo) : null, b.active, m.userId],
+    );
+    await recordAudit(db, { action: "invoice.repeat", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { every: b.every, mode: b.mode, active: b.active } });
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string; invoiceId: string } }>("/api/businesses/:id/invoices/:invoiceId/repeat", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = uuidParam(req.params.invoiceId);
+    await load(db, m, id);
+    await db.query("DELETE FROM invoice_schedules WHERE invoice_id = $1", [id]);
+    await recordAudit(db, { action: "invoice.repeat_stop", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip });
+    return { ok: true };
+  });
+
+  /** Every repeating invoice (for clients this person may see). */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/invoice-repeats", async (req) => {
+    const m = await member(req, req.params.id, "read");
+    const rows = (
+      await db.query(
+        `SELECT s.*, i.client_id, i.total_cents, c.name_enc FROM invoice_schedules s JOIN invoices i ON i.id = s.invoice_id JOIN clients c ON c.id = i.client_id
+          WHERE s.business_id = $1 AND ${visibleSql("c", 2)} ORDER BY s.active DESC, s.next_date`,
+        [m.businessId, m.userId],
+      )
+    ).rows;
+    await recordAudit(db, { action: "invoice.repeat_list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", ip: req.ip, metadata: { count: rows.length } });
+    return {
+      repeats: rows.map((r) => ({
+        invoiceId: r.invoice_id as string,
+        clientId: r.client_id as string,
+        clientName: crypto.decrypt(r.name_enc),
+        totalCents: r.total_cents as number,
+        every: r.every as (typeof INVOICE_REPEATS)[number],
+        nextDate: r.next_date as string,
+        mode: r.mode as (typeof INVOICE_REPEAT_MODES)[number],
+        active: r.active as boolean,
+        lastError: r.last_error as string | null,
+      })),
+    };
+  });
+
+  /** Money still owed, by client and by how late it is. */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/invoices/aging", async (req) => {
+    const m = await member(req, req.params.id, "read");
+    const t = await today(m.businessId);
+    const rows = (
+      await db.query(
+        `SELECT i.client_id, i.due_date, c.name_enc,
+                i.total_cents - COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0)::int AS balance
+           FROM invoices i JOIN clients c ON c.id = i.client_id
+          WHERE i.business_id = $1 AND i.state = 'sent' AND ${visibleSql("c", 2)}`,
+        [m.businessId, m.userId],
+      )
+    ).rows.filter((r) => r.balance > 0);
+    const names = new Map<string, string>();
+    const aging = invoiceAging(
+      rows.map((r) => {
+        if (!names.has(r.client_id)) names.set(r.client_id, crypto.decrypt(r.name_enc));
+        return { clientId: r.client_id, clientName: names.get(r.client_id)!, balanceCents: Number(r.balance), dueDate: r.due_date };
+      }),
+      t,
+    );
+    await recordAudit(db, { action: "invoice.aging", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", ip: req.ip, metadata: { count: aging.rows.length } });
+    return { today: t, ...aging };
   });
 }

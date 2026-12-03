@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, parseDollars, type InvoicePaymentMethod } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
+import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -286,6 +287,17 @@ function InvoicePage() {
               Keep it
             </button>
           </div>
+        )}
+        {canWrite && (
+          <InvoiceFollowUps
+            key={`${inv.repeat?.nextDate ?? ""}${inv.remindersOff}`}
+            inv={inv}
+            businessId={business.id}
+            onDone={(kind, text) => {
+              show(kind, text);
+              load();
+            }}
+          />
         )}
       </div>
 

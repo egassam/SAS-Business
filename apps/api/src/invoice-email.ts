@@ -31,14 +31,23 @@ export interface InvoiceEmailData {
  * The invoice as an email to the client it is billed to: everything on the printed
  * invoice. The wording comes from the business; nothing about health is added.
  */
-export function invoiceEmail(v: InvoiceEmailData): { subject: string; text: string; html: string } {
+export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: number }): { subject: string; text: string; html: string } {
   const no = formatInvoiceNumber(v.number);
+  const late = reminder ? (reminder.daysPastDue > 0 ? `${reminder.daysPastDue} ${reminder.daysPastDue === 1 ? "day" : "days"} past due` : "a reminder") : "";
+  const intro = reminder
+    ? reminder.daysPastDue > 0
+      ? `A friendly reminder: invoice ${no} was due ${longDate(v.dueDate)} and ${formatCents(v.balanceCents)} is still open. If you have already paid, thank you, and please ignore this email.`
+      : `A friendly reminder about invoice ${no}: ${formatCents(v.balanceCents)} is open. If you have already paid, thank you, and please ignore this email.`
+    : "";
   const due = v.termsDays === 0 ? "Due on receipt" : `Due ${longDate(v.dueDate)}`;
   const paid = v.payments.reduce((t, p) => t + p.amountCents, 0);
-  const subject = `Invoice ${no} from ${v.business}: ${formatCents(v.balanceCents)} ${v.balanceCents > 0 ? "due" : "(paid)"}`;
+  const subject = reminder
+    ? `Reminder: invoice ${no} from ${v.business}, ${formatCents(v.balanceCents)} ${reminder.daysPastDue > 0 ? `(${late})` : "due"}`
+    : `Invoice ${no} from ${v.business}: ${formatCents(v.balanceCents)} ${v.balanceCents > 0 ? "due" : "(paid)"}`;
   const text = [
     `Invoice ${no} from ${v.business}`,
     v.from,
+    ...(intro ? ["", intro] : []),
     "",
     `The invoice is attached as a PDF (${no}.pdf).`,
     "",
@@ -64,6 +73,7 @@ export function invoiceEmail(v: InvoiceEmailData): { subject: string; text: stri
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:640px;margin:0 auto">
 <h1 style="font-size:1.4rem;margin:0 0 4px">${esc(v.business)}</h1>
 ${v.from ? `<p style="margin:0 0 16px;color:#4b5563">${lines(v.from)}</p>` : ""}
+${intro ? `<p style="margin:16px 0;padding:12px;border-left:4px solid #b45309;background:#fffbeb">${esc(intro)}</p>` : ""}
 <h2 style="font-size:1.2rem;margin:16px 0 4px">Invoice ${esc(no)}</h2>
 <p style="margin:0 0 8px;color:#4b5563">The invoice is attached as a PDF (${esc(no)}.pdf).</p>
 <p style="margin:0">Invoice date: ${esc(longDate(v.invoiceDate))}<br><strong>${esc(due)}</strong></p>

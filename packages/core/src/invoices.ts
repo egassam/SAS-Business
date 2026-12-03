@@ -135,3 +135,103 @@ export function invoiceStatus(v: { state: InvoiceState; totalCents: number; paid
 export function daysOverdue(dueDate: string, today: string): number {
   return Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${dueDate}T00:00:00Z`)) / 86_400_000));
 }
+
+// ---- Repeating invoices ------------------------------------------------------------------
+
+export const INVOICE_REPEATS = ["week", "2weeks", "month"] as const;
+export type InvoiceRepeat = (typeof INVOICE_REPEATS)[number];
+export const INVOICE_REPEAT_LABELS: Record<InvoiceRepeat, string> = {
+  week: "Every week",
+  "2weeks": "Every 2 weeks",
+  month: "Every month",
+};
+export const INVOICE_REPEAT_MODES = ["draft", "email"] as const;
+export type InvoiceRepeatMode = (typeof INVOICE_REPEAT_MODES)[number];
+
+/**
+ * The date after `date` for a repeating invoice. Monthly ones keep their day of the
+ * month (`anchorDay`), moved to the last day in shorter months: the 31st gives
+ * Jan 31, Feb 28, Mar 31.
+ */
+export function nextRepeatDate(date: string, every: InvoiceRepeat, anchorDay?: number): string {
+  if (every === "week") return addDays(date, 7);
+  if (every === "2weeks") return addDays(date, 14);
+  const [y, mo] = date.split("-").map(Number) as [number, number];
+  const year = mo === 12 ? y + 1 : y;
+  const month = mo === 12 ? 1 : mo + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const day = Math.min(anchorDay ?? Number(date.slice(8, 10)), last);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+// ---- Overdue reminders -------------------------------------------------------------------
+
+/** Days past due to choose from for automatic reminders. */
+export const INVOICE_REMINDER_DAY_CHOICES = [1, 3, 7, 14, 30, 60] as const;
+export const MAX_INVOICE_REMINDER_STEPS = 4;
+
+/**
+ * Which reminder step is due now, if any: the latest step the invoice has reached.
+ * Each step is sent once. Steps passed while reminders were off are skipped, so
+ * turning reminders on sends at most one email per invoice.
+ */
+export function reminderStepDue(daysPastDue: number, steps: readonly number[], sentSteps: readonly number[]): number | null {
+  const reached = steps.filter((s) => s <= daysPastDue);
+  if (!reached.length) return null;
+  const step = Math.max(...reached);
+  if (sentSteps.some((s) => s >= step)) return null;
+  return step;
+}
+
+// ---- Unpaid invoices by age --------------------------------------------------------------
+
+export const AGING_BUCKETS = ["current", "d1_30", "d31_60", "d61_90", "d90_plus"] as const;
+export type AgingBucket = (typeof AGING_BUCKETS)[number];
+export const AGING_BUCKET_LABELS: Record<AgingBucket, string> = {
+  current: "Not yet due",
+  d1_30: "1–30 days late",
+  d31_60: "31–60 days late",
+  d61_90: "61–90 days late",
+  d90_plus: "Over 90 days late",
+};
+
+export function agingBucket(daysPastDue: number): AgingBucket {
+  if (daysPastDue <= 0) return "current";
+  if (daysPastDue <= 30) return "d1_30";
+  if (daysPastDue <= 60) return "d31_60";
+  if (daysPastDue <= 90) return "d61_90";
+  return "d90_plus";
+}
+
+export interface AgingRow {
+  clientId: string;
+  clientName: string;
+  buckets: Record<AgingBucket, number>;
+  totalCents: number;
+  invoiceCount: number;
+  oldestDaysPastDue: number;
+}
+
+/** Money still owed, by client and by how late it is. Clients owing the most come first. */
+export function invoiceAging(
+  invoices: ReadonlyArray<{ clientId: string; clientName: string; balanceCents: number; dueDate: string }>,
+  today: string,
+): { rows: AgingRow[]; totals: Record<AgingBucket, number>; totalCents: number } {
+  const empty = (): Record<AgingBucket, number> => ({ current: 0, d1_30: 0, d31_60: 0, d61_90: 0, d90_plus: 0 });
+  const byClient = new Map<string, AgingRow>();
+  const totals = empty();
+  for (const i of invoices) {
+    if (i.balanceCents <= 0) continue;
+    const late = daysOverdue(i.dueDate, today);
+    const b = agingBucket(late);
+    let r = byClient.get(i.clientId);
+    if (!r) byClient.set(i.clientId, (r = { clientId: i.clientId, clientName: i.clientName, buckets: empty(), totalCents: 0, invoiceCount: 0, oldestDaysPastDue: 0 }));
+    r.buckets[b] += i.balanceCents;
+    r.totalCents += i.balanceCents;
+    r.invoiceCount += 1;
+    r.oldestDaysPastDue = Math.max(r.oldestDaysPastDue, late);
+    totals[b] += i.balanceCents;
+  }
+  const rows = [...byClient.values()].sort((a, b) => b.totalCents - a.totalCents || a.clientName.localeCompare(b.clientName));
+  return { rows, totals, totalCents: rows.reduce((s, r) => s + r.totalCents, 0) };
+}

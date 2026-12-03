@@ -7,6 +7,7 @@ import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
 import { Accounting } from "./pages/Accounting";
+import { InvoiceAging } from "./pages/InvoiceAging";
 import { Marketing } from "./pages/Marketing";
 import { Planner } from "./pages/Planner";
 import { BusinessPageSettings } from "./pages/BusinessPageSettings";
@@ -184,6 +185,7 @@ export function App() {
         <Route path="/marketing/designs/new" element={<DesignEditor />} />
         <Route path="/marketing/designs/:designId" element={<DesignEditor />} />
         <Route path="/invoices/new" element={<InvoiceEdit />} />
+        <Route path="/invoices/unpaid" element={<InvoiceAging />} />
         <Route path="/invoices/:invoiceId" element={<InvoiceView />} />
         <Route path="/invoices/:invoiceId/edit" element={<InvoiceEdit key="edit" />} />
         <Route path="/accounting/mileage" element={<Mileage />} />

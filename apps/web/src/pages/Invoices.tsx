@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { INVOICE_STATUS_LABELS, INVOICE_TERMS, formatCents, formatInvoiceNumber } from "@sas/core";
+import { INVOICE_REMINDER_DAY_CHOICES, INVOICE_REPEAT_LABELS, INVOICE_STATUS_LABELS, INVOICE_TERMS, MAX_INVOICE_REMINDER_STEPS, formatCents, formatInvoiceNumber } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -8,7 +8,7 @@ import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
-import { invoices, type InvoiceList, type InvoiceRow, type InvoiceSettings } from "../lib/invoices";
+import { invoices, type InvoiceList, type InvoiceRow, type InvoiceSettings, type RepeatRow } from "../lib/invoices";
 
 const SHOW = [
   { id: "open", label: "Unpaid" },
@@ -83,7 +83,17 @@ export function Invoices() {
               All invoices
             </Link>
           )}
+          {!clientFilter && (
+            <Link className="btn btn-secondary" to="/invoices/unpaid">
+              Unpaid by age
+            </Link>
+          )}
         </div>
+      )}
+      {!canWrite && !clientFilter && (
+        <p>
+          <Link to="/invoices/unpaid">Unpaid by age</Link>
+        </p>
       )}
 
       {list && (
@@ -143,8 +153,41 @@ export function Invoices() {
         )}
       </section>
 
+      {!clientFilter && <Repeats businessId={business.id} />}
       {canWrite && !clientFilter && <SettingsForm businessId={business.id} />}
     </div>
+  );
+}
+
+/** Invoices that repeat, with when the next one is made. Shown once there is one. */
+function Repeats({ businessId }: { businessId: string }) {
+  const [rows, setRows] = useState<RepeatRow[] | null>(null);
+  useEffect(() => {
+    invoices
+      .repeats(businessId)
+      .then((r) => setRows(r.repeats))
+      .catch(() => setRows(null));
+  }, [businessId]);
+  if (!rows?.length) return null;
+  return (
+    <section className="stack" aria-labelledby="repeat-title">
+      <h2 id="repeat-title">Repeating invoices</h2>
+      <ul className="visit-list">
+        {rows.map((r) => (
+          <li key={r.invoiceId}>
+            <Link className="card more-link" to={`/invoices/${r.invoiceId}`}>
+              <strong>
+                {r.clientName} · {formatCents(r.totalCents)}
+              </strong>
+              <span className="hint">
+                {r.active ? `${INVOICE_REPEAT_LABELS[r.every]} · Next ${shortDate(r.nextDate)} · ${r.mode === "email" ? "Emailed" : "Made as a draft"}` : "Stopped"}
+              </span>
+              {r.lastError && <span className="hint error-text">{r.lastError}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -170,7 +213,7 @@ function SettingsForm({ businessId }: { businessId: string }) {
     const n = Number(next);
     if (!Number.isInteger(n) || n < 1) return setMessage({ kind: "error", text: "Enter a whole number for the next invoice number." });
     try {
-      await invoices.saveSettings(businessId, { nextNumber: n, termsDays: s!.termsDays, from: s!.from, howToPay: s!.howToPay, footer: s!.footer });
+      await invoices.saveSettings(businessId, { nextNumber: n, termsDays: s!.termsDays, from: s!.from, howToPay: s!.howToPay, footer: s!.footer, reminderDays: s!.reminderDays });
       setMessage({ kind: "success", text: `Saved. The next invoice will be ${formatInvoiceNumber(n)}.` });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
@@ -210,6 +253,31 @@ function SettingsForm({ businessId }: { businessId: string }) {
           onChange={(e) => setS({ ...s, howToPay: e.target.value })}
         />
         <Field label="Line at the bottom (optional)" hint="For example: Thank you for your business!" value={s.footer} onChange={(e) => setS({ ...s, footer: e.target.value })} autoComplete="off" />
+        <fieldset className="stack">
+          <legend className="legend">Overdue reminders</legend>
+          <p className="hint" id="inv-reminder-hint">
+            {s.emailReady
+              ? `Email the client a reminder, with the invoice attached, this many days after the due date. Only for invoices you emailed from the app. Choose up to ${MAX_INVOICE_REMINDER_STEPS}, or none to turn reminders off.`
+              : "Set up email first (More, then Email and reminders) to send reminders."}
+          </p>
+          <div className="chip-row">
+            {INVOICE_REMINDER_DAY_CHOICES.map((d) => {
+              const on = s.reminderDays.includes(d);
+              return (
+                <label key={d} className="chip choice-chip">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={!s.emailReady || (!on && s.reminderDays.length >= MAX_INVOICE_REMINDER_STEPS)}
+                    aria-describedby="inv-reminder-hint"
+                    onChange={() => setS({ ...s, reminderDays: on ? s.reminderDays.filter((x) => x !== d) : [...s.reminderDays, d].sort((a, b) => a - b) })}
+                  />
+                  {d} {d === 1 ? "day" : "days"} late
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
         <div>
           <button className="btn" type="submit">
             Save invoice settings
