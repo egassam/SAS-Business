@@ -157,3 +157,16 @@ describe("New Jersey, Virginia and Michigan (2026)", () => {
     expect(full("MI", "weekly", 500, { exempt: true }).cents).toBe(0);
   });
 });
+
+describe("Massachusetts (Circular M 2026)", () => {
+  it("stops the Social Security and Medicare subtraction at $2,000 for the year, and the floor for exemptions", () => {
+    // After $26,200 of wages, $2,000 has been subtracted: weekly $1,000, 0 exemptions → 5% of $1,000.
+    expect(full("MA", "weekly", 1000, {}, 26_200).cents).toBe($(50));
+    expect(full("MA", "weekly", 150, { allowances: 1 }).cents).toBe(0);
+    expect(full("MA", "weekly", 150, { allowances: 0 }).cents).toBeGreaterThan(0);
+  });
+  it("takes PFML up to the $184,500 wage base and checks blind exemptions", () => {
+    expect(line(full("MA", "monthly", 10_000, {}, 180_000), "Massachusetts paid family and medical leave")).toBe($(20.7));
+    expect(stateW4Problem("MA", { ...NO_STATE_W4, onFile: true, status: "other", allowances2: 3 })).toMatch(/Blind/);
+  });
+});

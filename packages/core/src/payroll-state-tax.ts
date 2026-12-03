@@ -142,6 +142,21 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "North Carolina NC-30 2026 (Web 11-25), annualized method",
   },
+  MA: {
+    form: "M-4",
+    statuses: [
+      { id: "other", label: "Not head of household" },
+      { id: "head", label: "Head of household" },
+    ],
+    fields: [
+      { field: "allowances", label: "Total exemptions (line 4)", hint: "A claimed spouse counts as 4 here, as the M-4 says." },
+      { field: "allowances2", label: "Blind exemptions (you and/or spouse, 0 to 2)" },
+    ],
+    noForm: "Without an M-4, Massachusetts withholds with zero exemptions. The employee's share of paid family and medical leave (PFML) is taken out either way.",
+    extra: true,
+    exempt: true,
+    source: "Massachusetts Circular M (Rev. 12/25), percentage method, effective January 1, 2026",
+  },
   MI: {
     form: "MI-W4",
     statuses: [],
@@ -575,7 +590,41 @@ function michigan(i: StateTaxInput): StateTaxResult {
   return { cents: round(Math.max(0, i.wagesCents - exemptions) * 0.0425) + w.extraCents };
 }
 
-const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, CA: california, GA: georgia, IA: iowa, IL: illinois, MI: michigan, NC: northCarolina, NJ: newJersey, NY: newYork, UT: utah, VA: virginia };
+// ---- Massachusetts: Circular M (Rev. 12/25) percentage method, 5% (9% over $1,107,750), plus PFML ----
+/** [one exemption, each exemption when more than one, plus, head of household value, blind value, no-withholding floor], dollars per period. */
+const MA: Record<PayFrequency, readonly [number, number, number, number, number, number]> = {
+  weekly: [85, 19, 66, 2.31, 2.12, 154],
+  biweekly: [169, 38, 131, 4.62, 4.23, 308],
+  semimonthly: [183, 42, 141, 5, 4.58, 333],
+  monthly: [367, 83, 284, 10, 9.17, 667],
+};
+export const MA_SURTAX_FROM_2026 = 1_107_750;
+/** The employee's most PFML share for 2026 (0.18% family plus 0.28% medical), on wages up to the Social Security wage base. */
+export const MA_PFML_2026 = { rate: 0.0046, baseCents: 184_500_00 };
+function massachusetts(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Massachusetts", year(i.payDate));
+  const deductions: StateDeduction[] = [{ label: "Massachusetts paid family and medical leave", cents: round(underBase(i, MA_PFML_2026.baseCents) * MA_PFML_2026.rate) }];
+  const w = i.stateW4.onFile ? i.stateW4 : NO_STATE_W4;
+  if (w.exempt) return { cents: 0, deductions };
+  const [one, each, plus, head, blind, floor] = MA[i.frequency];
+  const n = w.allowances;
+  if (n >= 1 && i.wagesCents < floor * 100) return { cents: w.extraCents, deductions };
+  // Step 1: Social Security and Medicare taken out of this check, up to $2,000 for the year.
+  const ficaSoFar = Math.min(2_000_00, round((i.ytdWagesCents ?? 0) * 0.0765));
+  const fica = Math.min(round(i.wagesCents * 0.062) + round(i.wagesCents * 0.0145), 2_000_00 - ficaSoFar);
+  // Step 2: exemption factors.
+  const factor = n === 0 ? 0 : n === 1 ? one : each * n + plus;
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const annual = Math.max(0, i.wagesCents - fica - factor * 100) * p;
+  const surtaxFrom = MA_SURTAX_FROM_2026 * 100;
+  const annualTax = Math.min(annual, surtaxFrom) * 0.05 + Math.max(0, annual - surtaxFrom) * 0.09;
+  let cents = round(annualTax / p);
+  if (w.status === "head") cents -= $c(head);
+  cents -= w.allowances2 * $c(blind);
+  return { cents: Math.max(0, cents) + w.extraCents, deductions };
+}
+
+const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, IL: illinois, MI: michigan, NC: northCarolina, NJ: newJersey, NY: newYork, UT: utah, VA: virginia };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
 /**
@@ -605,6 +654,7 @@ export function stateW4Problem(code: string, w: StateW4): string | null {
   if (code === "AZ" && !w.exempt && !AZ_PERCENTS.includes(w.percentBps as (typeof AZ_PERCENTS)[number])) return "Choose the percentage they checked on Form A-4.";
   if (w.extraCents < 0 || w.allowanceCents < 0 || w.localExtraCents < 0) return "Amounts can't be negative.";
   if (w.locality && !f.localities?.some((l) => l.id === w.locality)) return "Choose where they live or work from the list.";
+  if (code === "MA" && w.allowances2 > 2) return "Blind exemptions are 0, 1 or 2 (the employee and their spouse).";
   if (w.rateTable && (code !== "NJ" || !["A", "B", "C", "D", "E"].includes(w.rateTable))) return "Choose the rate table (A to E) from their NJ-W4, or None.";
   return null;
 }

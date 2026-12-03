@@ -470,9 +470,9 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
             <div className="field-pair">
               {sf.fields.map((x) =>
                 x.field === "allowances" ? (
-                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances} onChange={(e) => setSt({ allowances: e.target.value })} />
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances} hint={x.hint} onChange={(e) => setSt({ allowances: e.target.value })} />
                 ) : x.field === "allowances2" ? (
-                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances2} onChange={(e) => setSt({ allowances2: e.target.value })} />
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances2} hint={x.hint} onChange={(e) => setSt({ allowances2: e.target.value })} />
                 ) : x.field === "allowanceCents" ? (
                   <Field key={x.field} label={x.label} inputMode="decimal" value={st.allowanceAmount} hint={x.hint} onChange={(e) => setSt({ allowanceAmount: e.target.value })} />
                 ) : null,

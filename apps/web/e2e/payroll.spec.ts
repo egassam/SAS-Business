@@ -178,6 +178,14 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await expect(mi.getByRole("radio", { name: "No Michigan city income tax" })).toBeChecked();
   await expect(mi.getByRole("radio", { name: /Lives or works in a Michigan city with income tax/ })).toBeVisible();
 
+  // Massachusetts: M-4 exemptions, head of household, blind.
+  await page.getByLabel("State they work in").selectOption("MA");
+  const ma = page.getByRole("region", { name: "Massachusetts Form M-4" });
+  await ma.getByRole("checkbox", { name: /They filled out Form M-4/ }).check();
+  await ma.getByLabel("Filing status on Form M-4").selectOption("head");
+  await expect(ma.getByLabel("Total exemptions (line 4)")).toHaveAccessibleDescription(/spouse counts as 4/);
+  await check(page, "payroll massachusetts form");
+
   // Illinois: IL-W-4 allowances.
   await page.getByLabel("State they work in").selectOption("IL");
   const il = page.getByRole("region", { name: "Illinois Form IL-W-4" });

@@ -41,7 +41,10 @@ revenue department). Never a payroll vendor, blog or summary site.
    (see NY-2026). Examples for a line other than income tax (SDI, a city tax) set `line`.
    Amounts besides income tax change yearly too: California SDI (EDD, DE 44), New York
    paid family leave (Department of Financial Services rate decision, usually late summer)
-   and disability (Workers' Compensation Board).
+   and disability (Workers' Compensation Board), New Jersey UI/WF/SWF, DI and FLI (Department of Labor
+   rate information page), and Massachusetts PFML (set by October 1 each year).
+   Some state sites (mass.gov) refuse automated downloads: then ask the owner to upload the PDF to
+   `docs/sources/` on GitHub (Add file → Upload files) and read it from there.
 5. Run the full suite (`pnpm typecheck`, `pnpm test`, `pnpm test:a11y`).
 6. Push to a review branch (`tax-updates/<year>-<month>`), never to `foundation`.
    The owner accepts it by saying, in a Claude session: "merge tax update <branch>".
