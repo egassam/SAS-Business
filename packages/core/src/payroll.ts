@@ -356,10 +356,14 @@ export function paycheck(i: PaycheckInput): Paycheck {
 }
 
 /** The pay date's tax year must have federal tables, and the work state must be ready. */
-export function payrollReadyProblem(payDate: string, workStates: string[], isReady: (code: string) => boolean): string | null {
+export function payrollReadyProblem(payDate: string, workStates: string[], isReady: (code: string) => boolean, dateProblem: (code: string, payDate: string) => string | null = () => null): string | null {
   const year = Number(payDate.slice(0, 4));
   if (!federalYear(year)) return `The ${year} federal tax tables aren't in the app yet (the IRS publishes them each December). Payroll for ${year} pay dates opens once they are added.`;
   const notReady = [...new Set(workStates)].filter((s) => !isReady(s));
   if (notReady.length) return `Payroll isn't ready yet for people who work in ${notReady.join(", ")}. Their state's withholding is still being added.`;
+  for (const s of new Set(workStates)) {
+    const p = dateProblem(s, payDate);
+    if (p) return p;
+  }
   return null;
 }

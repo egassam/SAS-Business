@@ -103,3 +103,54 @@ test("payroll: set up, add an employee and a contractor, run payroll, approve, a
   await expect(page.getByRole("row", { name: /Take-home pay/ })).toContainText(`$${(1800 - 132.15 - 111.6 - 26.1).toLocaleString("en-US", { minimumFractionDigits: 2 })}`);
   await check(page, "pay stub");
 });
+
+test("payroll: state withholding forms, and state income tax on the paycheck", async ({ page }) => {
+  test.setTimeout(120_000);
+  await massagePractice(page);
+  await page.goto("/payroll");
+  await page.getByLabel("Legal business name").fill("Healing Hands LLC");
+  await page.getByLabel(/^EIN/).fill("12-3456789");
+  await page.getByLabel("Business address").fill("1 Main St, Chicago, IL 60601");
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
+
+  await page.getByRole("link", { name: "Add a person" }).click();
+  await page.getByLabel("Legal name").fill("Morgan Diaz");
+  await page.getByLabel("Social Security number", { exact: true }).fill("123-45-6789");
+  await page.getByLabel("Hourly rate ($)").fill("25");
+
+  // Utah uses the federal W-4: no separate form.
+  await page.getByLabel("State they work in").selectOption("UT");
+  await expect(page.getByRole("heading", { name: "Utah withholding" })).toBeVisible();
+  await expect(page.getByText(/There's no separate state form/)).toBeVisible();
+
+  // Arizona: a percentage from Form A-4.
+  await page.getByLabel("State they work in").selectOption("AZ");
+  await page.getByRole("checkbox", { name: /They filled out Form A-4/ }).check();
+  await expect(page.getByLabel("Percentage chosen on Form A-4")).toBeVisible();
+
+  // Illinois: IL-W-4 allowances.
+  await page.getByLabel("State they work in").selectOption("IL");
+  const il = page.getByRole("region", { name: "Illinois Form IL-W-4" });
+  await expect(il.getByRole("checkbox", { name: /They filled out Form IL-W-4/ })).not.toBeChecked();
+  await expect(il.getByText(/Without an IL-W-4, Illinois withholds on all wages/)).toBeVisible();
+  await il.getByRole("checkbox", { name: /They filled out Form IL-W-4/ }).check();
+  await il.getByLabel("Basic allowances (line 1)").fill("1");
+  await check(page, "payroll state form");
+  await page.getByRole("button", { name: "Add to payroll" }).click();
+  await expect(page.getByRole("link", { name: /Morgan Diaz.*Employee · IL/ })).toBeVisible();
+
+  await page.getByLabel("Pay period starts").fill("2026-11-23");
+  await page.getByLabel("Pay period ends").fill("2026-12-06");
+  await page.getByLabel("Pay date").fill("2026-12-11");
+  await page.getByRole("button", { name: "Start pay run" }).click();
+  await page.getByLabel("Morgan Diaz: hours").fill("72");
+  await page.getByRole("button", { name: "Update Morgan Diaz's pay" }).click();
+  // $1,800 every 2 weeks, 1 basic allowance: (1,800 − 2,925 ÷ 26) × 4.95% = $83.53
+  await expect(page.getByRole("region", { name: "Morgan Diaz" }).getByRole("row", { name: /State income tax/ })).toContainText("-$83.53");
+
+  // The form is kept with the person.
+  await page.goto("/payroll");
+  await page.getByRole("link", { name: /Morgan Diaz/ }).click();
+  await expect(page.getByLabel("Basic allowances (line 1)")).toHaveValue("1");
+});

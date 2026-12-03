@@ -15,8 +15,12 @@ import {
   normalizeSsn,
   paycheck,
   payrollReadyProblem,
+  NO_STATE_W4,
+  stateDateProblem,
+  stateW4Problem,
+  stateWithholding,
+  type StateW4,
   payrollState,
-  stateIncomeTax,
   w4Problem,
   type FederalW4,
   type PayFrequency,
@@ -58,6 +62,17 @@ const w4Schema = z
     if (p) ctx.addIssue({ code: "custom", message: p });
   });
 
+const stateW4Schema = z.object({
+  onFile: z.boolean(),
+  status: z.string().max(20).default(""),
+  allowances: z.number().int().min(0).max(99).default(0),
+  allowances2: z.number().int().min(0).max(99).default(0),
+  allowanceCents: cents.default(0),
+  percentBps: z.number().int().min(0).max(10_000).default(0),
+  extraCents: cents.default(0),
+  exempt: z.boolean().default(false),
+});
+
 const personBody = z.object({
   kind: z.enum(["employee", "contractor"]),
   name: z.string().trim().min(1, "Enter their legal name.").max(120),
@@ -73,6 +88,7 @@ const personBody = z.object({
   commissionBps: z.number().int().min(0).max(10_000).default(0),
   tipsThroughPayroll: z.boolean().default(true),
   w4: w4Schema.optional(),
+  stateW4: stateW4Schema.optional(),
   hireDate: day.nullable().default(null),
   endDate: day.nullable().default(null),
 });
@@ -98,6 +114,7 @@ interface PersonRow {
   commission_bps: number;
   tips_through_payroll: boolean;
   w4_enc: string | null;
+  state_w4_enc: string | null;
   tin_last4_enc: string | null;
   hire_date: string | null;
   end_date: string | null;
@@ -116,6 +133,7 @@ interface RunRow {
 export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
   const member = (req: Parameters<typeof requireMembership>[1], businessId: string) => requireMembership(db, req, businessId, "payroll:manage");
   const dec = (v: string | null | undefined) => (v ? crypto.decrypt(v) : "");
+  const stateW4Of = (p: PersonRow): StateW4 => (p.state_w4_enc ? { ...NO_STATE_W4, ...(JSON.parse(crypto.decrypt(p.state_w4_enc)) as Partial<StateW4>) } : NO_STATE_W4);
   const w4Of = (p: PersonRow): FederalW4 => (p.w4_enc ? { ...DEFAULT_W4, ...(JSON.parse(crypto.decrypt(p.w4_enc)) as Partial<FederalW4>) } : DEFAULT_W4);
 
   async function settingsOf(q: Q, businessId: string) {
@@ -181,8 +199,13 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     );
     const acct = (await q.query("SELECT sui_rate_bps, sui_wage_base_cents FROM payroll_state_accounts WHERE business_id = $1 AND state = $2", [r.business_id, p.work_state])).rows[0];
     const e = earnings({ hourlyCents: p.hourly_cents, salaryCents: p.salary_cents, perServiceCents: p.per_service_cents, commissionBps: p.commission_bps }, { ...work, tipsCents: p.tips_through_payroll ? work.tipsCents : 0 }, r.frequency);
-    const state = p.kind === "employee" ? stateIncomeTax(p.work_state, e.grossCents) : 0;
-    if (state === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], isReady)!);
+    let state = 0;
+    if (p.kind === "employee") {
+      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, frequency: r.frequency, wagesCents: e.grossCents, federalW4: w4Of(p), stateW4: stateW4Of(p) });
+      if (st === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], isReady)!);
+      if (st.problem !== undefined) throw new HttpError(409, "payroll_not_ready", st.problem);
+      state = st.cents;
+    }
     return paycheck({
       fy,
       kind: p.kind,
@@ -332,17 +355,20 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       if (!ok) throw new HttpError(400, "invalid_input", "Choose someone on your team.");
     }
     if (b.endDate && b.hireDate && b.endDate < b.hireDate) throw new HttpError(400, "invalid_input", "The last day can't be before the first day.");
+    const stateW4 = b.kind === "employee" ? (b.stateW4 ?? NO_STATE_W4) : null;
+    const stateProblem = stateW4 && stateW4Problem(b.workState, stateW4);
+    if (stateProblem) throw new HttpError(400, "invalid_input", stateProblem);
     const values = [
       b.kind, crypto.encrypt(b.name), b.email ? crypto.encrypt(b.email) : null, b.address ? crypto.encrypt(b.address) : null, b.workState, b.userId,
       b.hourlyCents, b.salaryCents, b.perServiceCents, b.commissionBps, b.tipsThroughPayroll, b.kind === "employee" ? crypto.encrypt(JSON.stringify(b.w4 ?? DEFAULT_W4)) : null,
-      b.hireDate, b.endDate,
+      b.hireDate, b.endDate, stateW4 ? crypto.encrypt(JSON.stringify(stateW4)) : null,
     ];
     try {
       if (existing) {
         await db.query(
           `UPDATE payroll_people SET kind = $2, name_enc = $3, email_enc = $4, address_enc = $5, work_state = $6, user_id = $7, hourly_cents = $8, salary_cents = $9,
-             per_service_cents = $10, commission_bps = $11, tips_through_payroll = $12, w4_enc = $13, hire_date = $14, end_date = $15
-             ${tin ? ", tin_enc = $16, tin_last4_enc = $17" : ""} WHERE id = $1`,
+             per_service_cents = $10, commission_bps = $11, tips_through_payroll = $12, w4_enc = $13, hire_date = $14, end_date = $15, state_w4_enc = $16
+             ${tin ? ", tin_enc = $17, tin_last4_enc = $18" : ""} WHERE id = $1`,
           [existing.id, ...values, ...(tin ? [crypto.encrypt(tin), crypto.encrypt(tin.slice(-4))] : [])],
         );
         return existing.id;
@@ -350,7 +376,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       return (
         await db.query<{ id: string }>(
           `INSERT INTO payroll_people (business_id, kind, name_enc, email_enc, address_enc, work_state, user_id, hourly_cents, salary_cents, per_service_cents, commission_bps,
-             tips_through_payroll, w4_enc, hire_date, end_date, tin_enc, tin_last4_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+             tips_through_payroll, w4_enc, hire_date, end_date, state_w4_enc, tin_enc, tin_last4_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
           [businessId, ...values, tin ? crypto.encrypt(tin) : null, tin ? crypto.encrypt(tin.slice(-4)) : null],
         )
       ).rows[0]!.id;
@@ -388,6 +414,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       commissionBps: p.commission_bps,
       tipsThroughPayroll: p.tips_through_payroll,
       w4: w4Of(p),
+      stateW4: stateW4Of(p),
       hireDate: p.hire_date,
       endDate: p.end_date,
     };
@@ -412,7 +439,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       await db.query<PersonRow>("SELECT * FROM payroll_people WHERE business_id = $1 AND (hire_date IS NULL OR hire_date <= $3) AND (end_date IS NULL OR end_date >= $2)", [m.businessId, b.periodStart, b.periodEnd])
     ).rows;
     if (!people.length) throw new HttpError(409, "payroll_empty", "Add the people you pay first.");
-    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady);
+    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, stateDateProblem);
     if (problem) throw new HttpError(409, "payroll_not_ready", problem);
     const id = await inTransaction(db, async (c) => {
       const r = (

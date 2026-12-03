@@ -102,7 +102,8 @@ describe("checks", () => {
 });
 
 import { NO_RATES, NO_WORK, earnings, paycheck, payrollReadyProblem } from "../src/payroll.js";
-import { PAYROLL_STATES, payrollState, stateIncomeTax } from "../src/payroll-states.js";
+import { PAYROLL_STATES, payrollState } from "../src/payroll-states.js";
+import { stateDateProblem, stateWithholding, NO_STATE_W4 } from "../src/payroll-state-tax.js";
 
 describe("one paycheck", () => {
   it("adds up hourly, overtime at 1.5×, salary per period, per service, commission, tips and bonus", () => {
@@ -135,11 +136,12 @@ describe("one paycheck", () => {
 });
 
 describe("states", () => {
-  it("lists all 50 states and DC; only states with nothing to withhold are ready so far", () => {
+  it("lists all 50 states and DC, and which are ready", () => {
     expect(PAYROLL_STATES).toHaveLength(51);
-    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["FL", "NH", "NV", "SD", "TN", "TX", "WY"]);
-    expect(stateIncomeTax("TX", $(1000))).toBe(0);
-    expect(stateIncomeTax("CA", $(1000))).toBeNull();
+    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["AZ", "FL", "GA", "IA", "IL", "NC", "NH", "NV", "SD", "TN", "TX", "UT", "WY"]);
+    const input = (code: string) => ({ code, payDate: "2026-12-18", periodStart: "2026-12-01", frequency: "biweekly" as const, wagesCents: $(1000), federalW4: DEFAULT_W4, stateW4: NO_STATE_W4 });
+    expect(stateWithholding(input("TX"))).toEqual({ cents: 0 });
+    expect(stateWithholding(input("CA"))).toBeNull();
     expect(payrollState("WA")!.note).toMatch(/family leave/);
   });
   it("won't run payroll without the year's federal tables or for a state that isn't ready", () => {
@@ -147,5 +149,7 @@ describe("states", () => {
     expect(payrollReadyProblem("2026-12-18", ["TX", "FL"], ready)).toBeNull();
     expect(payrollReadyProblem("2027-01-08", ["TX"], ready)).toMatch(/2027 federal tax tables/);
     expect(payrollReadyProblem("2026-12-18", ["TX", "CA"], ready)).toMatch(/work in CA/);
+    expect(payrollReadyProblem("2026-04-30", ["GA"], ready, stateDateProblem)).toMatch(/May 11, 2026/);
+    expect(payrollReadyProblem("2026-05-15", ["GA", "IL"], ready, stateDateProblem)).toBeNull();
   });
 });

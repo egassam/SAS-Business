@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { DEFAULT_W4, FILING_STATUSES, FILING_STATUS_LABELS, PAYROLL_STATES, parseDollars, type FederalW4, type FilingStatus, type PayKind } from "@sas/core";
+import { AZ_PERCENTS, DEFAULT_W4, FILING_STATUSES, FILING_STATUS_LABELS, NO_STATE_W4, PAYROLL_STATES, STATE_FORMS, parseDollars, type FederalW4, type FilingStatus, type PayKind, type StateW4 } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -26,9 +26,21 @@ interface Form {
   commission: string;
   tipsThroughPayroll: boolean;
   w4: { form: "2020" | "2019"; filingStatus: FilingStatus; multipleJobs: boolean; exempt: boolean; dependents: string; otherIncome: string; deductions: string; extra: string; allowances: string };
+  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean };
   hireDate: string;
   endDate: string;
 }
+
+const stForm = (w: StateW4): Form["st"] => ({
+  onFile: w.onFile,
+  status: w.status,
+  allowances: w.allowances ? String(w.allowances) : "",
+  allowances2: w.allowances2 ? String(w.allowances2) : "",
+  allowanceAmount: dollars(w.allowanceCents),
+  percentBps: w.percentBps ? String(w.percentBps) : "",
+  extra: dollars(w.extraCents),
+  exempt: w.exempt,
+});
 
 const w4Form = (w: FederalW4): Form["w4"] => ({
   form: w.form,
@@ -56,6 +68,7 @@ const EMPTY: Form = {
   commission: "",
   tipsThroughPayroll: true,
   w4: w4Form(DEFAULT_W4),
+  st: stForm(NO_STATE_W4),
   hireDate: "",
   endDate: "",
 };
@@ -98,6 +111,7 @@ export function PayrollPerson() {
           commission: p.commissionBps ? String(p.commissionBps / 100) : "",
           tipsThroughPayroll: p.tipsThroughPayroll,
           w4: w4Form(p.w4),
+          st: stForm(p.stateW4 ?? NO_STATE_W4),
           hireDate: p.hireDate ?? "",
           endDate: p.endDate ?? "",
         });
@@ -111,6 +125,7 @@ export function PayrollPerson() {
     setF((cur) => (cur ? { ...cur, ...patch } : cur));
   };
   const setW4 = (patch: Partial<Form["w4"]>) => f && set({ w4: { ...f.w4, ...patch } });
+  const setSt = (patch: Partial<Form["st"]>) => f && set({ st: { ...f.st, ...patch } });
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -128,6 +143,25 @@ export function PayrollPerson() {
       if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error("Enter the commission as a percent from 0 to 100.");
       const allowances = Number(f.w4.allowances || "0");
       if (!Number.isInteger(allowances) || allowances < 0) throw new Error("Enter allowances as a whole number.");
+      const whole = (label: string, v: string) => {
+        const n = Number(v || "0");
+        if (!Number.isInteger(n) || n < 0 || n > 99) throw new Error(`Enter ${label} as a whole number from 0 to 99.`);
+        return n;
+      };
+      const sf = STATE_FORMS[f.workState];
+      const stateW4: StateW4 =
+        f.kind === "employee" && sf?.form && f.st.onFile
+          ? {
+              onFile: true,
+              status: sf.statuses.length ? f.st.status : "",
+              allowances: whole("allowances", f.st.allowances),
+              allowances2: whole("allowances", f.st.allowances2),
+              allowanceCents: money("the allowance amount", f.st.allowanceAmount),
+              percentBps: f.st.exempt ? 0 : Number(f.st.percentBps || "0"),
+              extraCents: money("extra state withholding", f.st.extra),
+              exempt: f.st.exempt,
+            }
+          : NO_STATE_W4;
       body = {
         kind: f.kind,
         name: f.name.trim(),
@@ -152,6 +186,7 @@ export function PayrollPerson() {
           extraCents: money("extra withholding", f.w4.extra),
           allowances: f.w4.form === "2019" ? allowances : 0,
         },
+        stateW4,
         hireDate: f.hireDate || null,
         endDate: f.endDate || null,
       };
@@ -228,7 +263,7 @@ export function PayrollPerson() {
                   {f.kind === "employee" ? state.note : "Nothing is withheld for contractors, in any state."}
                 </span>
               )}
-              <select id="pp-state" aria-describedby={state ? "pp-state-hint" : undefined} value={f.workState} onChange={(e) => set({ workState: e.target.value })}>
+              <select id="pp-state" aria-describedby={state ? "pp-state-hint" : undefined} value={f.workState} onChange={(e) => set({ workState: e.target.value, st: stForm(NO_STATE_W4) })}>
                 <option value="">Choose a state</option>
                 {PAYROLL_STATES.map((s) => (
                   <option key={s.code} value={s.code}>
@@ -341,6 +376,8 @@ export function PayrollPerson() {
             </section>
           )}
 
+          {f.kind === "employee" && state && STATE_FORMS[state.code] && <StateFormSection name={state.name} code={state.code} st={f.st} setSt={setSt} />}
+
           <div>
             <button className="btn btn-block" type="submit" disabled={busy}>
               {isNew ? "Add to payroll" : "Save changes"}
@@ -349,5 +386,87 @@ export function PayrollPerson() {
         </form>
       )}
     </div>
+  );
+}
+
+/** The employee's state withholding form (or, for a state that uses the federal W-4, a note saying so). */
+function StateFormSection({ name, code, st, setSt }: { name: string; code: string; st: Form["st"]; setSt: (p: Partial<Form["st"]>) => void }) {
+  const sf = STATE_FORMS[code]!;
+  const id = `pp-st-${code}`;
+  if (!sf.form) {
+    return (
+      <section className="card stack" aria-labelledby={id}>
+        <h2 id={id}>{name} withholding</h2>
+        <p style={{ margin: 0 }}>{sf.noForm} There's no separate state form to fill in.</p>
+      </section>
+    );
+  }
+  const isAz = code === "AZ";
+  return (
+    <section className="card stack" aria-labelledby={id}>
+      <h2 id={id}>
+        {name} Form {sf.form}
+      </h2>
+      <label className="choice">
+        <input type="checkbox" checked={st.onFile} onChange={() => setSt({ onFile: !st.onFile })} />
+        <span>
+          <strong>They filled out Form {sf.form}</strong>
+          <span className="hint">{sf.noForm}</span>
+        </span>
+      </label>
+      {st.onFile && (
+        <>
+          {sf.statuses.length > 0 && (
+            <div className="field">
+              <label htmlFor={`${id}-status`}>Filing status on Form {sf.form}</label>
+              <select id={`${id}-status`} value={st.status} onChange={(e) => setSt({ status: e.target.value })}>
+                <option value="">Choose</option>
+                {sf.statuses.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {isAz && !st.exempt && (
+            <div className="field">
+              <label htmlFor={`${id}-pct`}>Percentage chosen on Form A-4</label>
+              <select id={`${id}-pct`} value={st.percentBps} onChange={(e) => setSt({ percentBps: e.target.value })}>
+                <option value="">Choose</option>
+                {AZ_PERCENTS.map((p) => (
+                  <option key={p} value={String(p)}>
+                    {(p / 100).toFixed(1)}%
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {sf.fields.some((x) => x.field !== "percent") && (
+            <div className="field-pair">
+              {sf.fields.map((x) =>
+                x.field === "allowances" ? (
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances} onChange={(e) => setSt({ allowances: e.target.value })} />
+                ) : x.field === "allowances2" ? (
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances2} onChange={(e) => setSt({ allowances2: e.target.value })} />
+                ) : x.field === "allowanceCents" ? (
+                  <Field key={x.field} label={x.label} inputMode="decimal" value={st.allowanceAmount} hint={x.hint} onChange={(e) => setSt({ allowanceAmount: e.target.value })} />
+                ) : null,
+              )}
+            </div>
+          )}
+          {sf.extra && <Field label={`Extra ${name} withholding ($ per paycheck)`} inputMode="decimal" value={st.extra} onChange={(e) => setSt({ extra: e.target.value })} />}
+          {sf.exempt && (
+            <label className="choice">
+              <input type="checkbox" checked={st.exempt} onChange={() => setSt({ exempt: !st.exempt })} />
+              <span>
+                <strong>{isAz ? "They chose zero withholding" : `They claimed exempt on Form ${sf.form}`}</strong>
+                <span className="hint">No {name} income tax is taken out. Check with them each year that it still applies.</span>
+              </span>
+            </label>
+          )}
+        </>
+      )}
+    </section>
   );
 }

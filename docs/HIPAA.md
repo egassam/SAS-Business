@@ -173,3 +173,9 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - **Aimed by place and age only**, never by health interests or conditions; the screen says so.
 - **Wording checks** (`adWarnings` in `packages/core/src/ads.ts`): lines that say or hint the reader has a health condition (Meta's personal-attributes rule), promised cures, a client quoted by name (needs written authorization), Google's punctuation and capital-letter rules. Warnings, not hard stops.
 - Results come from what the owner types in from the platform (spend, views, clicks) and from the app's own booking counts; no platform receives anything back. Spend can be added to Accounting as an advertising expense (finance:write only); audit events hold ids, status and amounts only.
+
+## Payroll
+
+- Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.
+- Every view and change of a person or pay run is audited with ids only; no names, numbers or amounts in audit metadata.
+- Payroll holds no client health information; pay runs read only counts and totals from checkouts (services, sales, tips) for the linked team member.

@@ -23,24 +23,17 @@ const NOT_YET = "State income tax for this state isn't in the app yet. It is bei
 
 export const PAYROLL_STATES: readonly PayrollState[] = [
   ["AL", "Alabama"], ["AK", "Alaska", "not_yet", "Alaska has no income tax, but employees pay part of unemployment insurance. That isn't in the app yet."],
-  ["AZ", "Arizona"], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"], ["CT", "Connecticut"], ["DE", "Delaware"],
-  ["DC", "District of Columbia"], ["FL", "Florida", "ready", NO_INCOME_TAX], ["GA", "Georgia"], ["HI", "Hawaii"], ["ID", "Idaho"],
-  ["IL", "Illinois"], ["IN", "Indiana"], ["IA", "Iowa"], ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"],
+  ["AZ", "Arizona", "ready", "Arizona income tax is a percentage of pay the employee picks on Form A-4 (2.0% without one)."], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"], ["CT", "Connecticut"], ["DE", "Delaware"],
+  ["DC", "District of Columbia"], ["FL", "Florida", "ready", NO_INCOME_TAX], ["GA", "Georgia", "ready", "Georgia income tax is withheld from the employee's Form G-4, at the 4.99% rate for pay dates from May 11, 2026."], ["HI", "Hawaii"], ["ID", "Idaho"],
+  ["IL", "Illinois", "ready", "Illinois income tax (4.95%) is withheld from the employee's IL-W-4 allowances."], ["IN", "Indiana"], ["IA", "Iowa", "ready", "Iowa income tax is withheld from the employee's IA W-4 (3.8% after the standard deduction and allowances)."], ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"],
   ["MD", "Maryland"], ["MA", "Massachusetts"], ["MI", "Michigan"], ["MN", "Minnesota"], ["MS", "Mississippi"], ["MO", "Missouri"],
   ["MT", "Montana"], ["NE", "Nebraska"], ["NV", "Nevada", "ready", NO_INCOME_TAX], ["NH", "New Hampshire", "ready", NO_INCOME_TAX],
-  ["NJ", "New Jersey"], ["NM", "New Mexico"], ["NY", "New York"], ["NC", "North Carolina"], ["ND", "North Dakota"], ["OH", "Ohio"],
+  ["NJ", "New Jersey"], ["NM", "New Mexico"], ["NY", "New York"], ["NC", "North Carolina", "ready", "North Carolina income tax (3.99%, withheld at 4.09%) is withheld from the employee's NC-4."], ["ND", "North Dakota"], ["OH", "Ohio"],
   ["OK", "Oklahoma"], ["OR", "Oregon"], ["PA", "Pennsylvania"], ["RI", "Rhode Island"], ["SC", "South Carolina"],
   ["SD", "South Dakota", "ready", NO_INCOME_TAX], ["TN", "Tennessee", "ready", NO_INCOME_TAX], ["TX", "Texas", "ready", NO_INCOME_TAX],
-  ["UT", "Utah"], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington", "not_yet", "Washington has no income tax, but employees pay paid family leave and long-term care premiums. Those aren't in the app yet."],
+  ["UT", "Utah", "ready", "Utah income tax is withheld from the federal W-4's filing status, with Utah's own schedules."], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington", "not_yet", "Washington has no income tax, but employees pay paid family leave and long-term care premiums. Those aren't in the app yet."],
   ["WV", "West Virginia"], ["WI", "Wisconsin"], ["WY", "Wyoming", "ready", NO_INCOME_TAX],
 ].map(([code, name, status, note]) => ({ code: code!, name: name!, status: (status ?? "not_yet") as PayrollState["status"], note: note ?? NOT_YET }));
 
 export const PAYROLL_STATE_CODES = PAYROLL_STATES.map((s) => s.code);
 export const payrollState = (code: string) => PAYROLL_STATES.find((s) => s.code === code) ?? null;
-
-/** State income tax for one paycheck (cents). Only called for ready states; the ready ones so far withhold none. */
-export function stateIncomeTax(code: string, _taxableCents: number): number | null {
-  const s = payrollState(code);
-  if (!s || s.status !== "ready") return null;
-  return 0;
-}

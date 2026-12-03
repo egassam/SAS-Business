@@ -1,4 +1,4 @@
-import type { FederalW4, PayFrequency, PayKind, PayRates, PayWork, Paycheck, PayrollState } from "@sas/core";
+import type { FederalW4, StateW4, PayFrequency, PayKind, PayRates, PayWork, Paycheck, PayrollState } from "@sas/core";
 import { api } from "./api";
 
 export interface PayrollSettings {
@@ -60,6 +60,7 @@ export interface PayrollPerson {
   commissionBps: number;
   tipsThroughPayroll: boolean;
   w4: FederalW4;
+  stateW4: StateW4;
   hireDate: string | null;
   endDate: string | null;
 }

@@ -138,4 +138,26 @@ describe("payroll", () => {
     expect(list.runs.map((r: { status: string }) => r.status)).toEqual(["void"]);
     expect(list.people.find((p: { id: string }) => p.id === casey).active).toBe(false);
   });
+  it("withholds state income tax from the employee's state form, kept encrypted", async () => {
+    const t = await setup();
+    await t.req("PUT", "/payroll/settings", { ...settings, payFrequency: "weekly" });
+    const nc4 = { onFile: true, status: "single", allowances: 2, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false };
+    expect((await t.req("POST", "/payroll/people", employee({ workState: "NC", stateW4: { ...nc4, status: "nope" } }))).json().message).toMatch(/filing status from their NC-4/);
+    const id = (await t.req("POST", "/payroll/people", employee({ workState: "NC", hourlyCents: 1125, stateW4: nc4 }))).json().id as string;
+    const row = (await db.query("SELECT state_w4_enc FROM payroll_people WHERE id = $1", [id])).rows[0];
+    expect(row.state_w4_enc).not.toContain("single");
+    expect(JSON.parse(crypto.decrypt(row.state_w4_enc))).toMatchObject({ status: "single", allowances: 2 });
+    expect((await t.req("GET", `/payroll/people/${id}`)).json().stateW4).toMatchObject({ onFile: true, allowances: 2 });
+
+    const runId = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).json().id as string;
+    const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${id}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    // NC-30's example: $450 a week, single, 2 allowances → $4.
+    const c = run.lines.find((l: { personId: string }) => l.personId === id).check;
+    expect(c.grossCents).toBe(45000);
+    expect(c.stateIncomeTaxCents).toBe(400);
+
+    // Georgia pay dates before May 11, 2026 are refused with a plain reason.
+    await t.req("POST", "/payroll/people", employee({ name: "Avery Moss", tin: "234-56-7890", workState: "GA" }));
+    expect((await t.req("POST", "/payroll/runs", { periodStart: "2026-04-20", periodEnd: "2026-04-26", payDate: "2026-05-01" })).json().message).toMatch(/May 11, 2026/);
+  });
 });

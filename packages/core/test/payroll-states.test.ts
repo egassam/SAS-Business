@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_W4, type FederalW4, type PayFrequency } from "../src/payroll.js";
+import { NO_STATE_W4, STATE_FORMS, stateDateProblem, stateW4Problem, stateWithholding, type StateW4 } from "../src/payroll-state-tax.js";
+
+const $ = (d: number) => Math.round(d * 100);
+function tax(code: string, frequency: PayFrequency, wages: number, w: Partial<StateW4> = {}, opts: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4> } = {}) {
+  const r = stateWithholding({
+    code,
+    payDate: opts.payDate ?? "2026-12-18",
+    periodStart: opts.periodStart ?? "2026-12-01",
+    frequency,
+    wagesCents: $(wages),
+    federalW4: { ...DEFAULT_W4, ...opts.federal },
+    stateW4: { ...NO_STATE_W4, onFile: true, ...w },
+  });
+  if (!r || r.problem !== undefined) throw new Error(r?.problem ?? "not ready");
+  return r.cents / 100;
+}
+const noForm = (code: string, frequency: PayFrequency, wages: number) => tax(code, frequency, wages, { onFile: false });
+
+describe("North Carolina (NC-30 2026)", () => {
+  it("matches the NC-30 example: $450 weekly, single, 2 allowances is $4", () => {
+    expect(tax("NC", "weekly", 450, { status: "single", allowances: 2 })).toBe(4);
+  });
+  it("uses the head-of-household deduction, adds extra, and defaults to single with no allowances", () => {
+    // 2000×26 − 19,125 = 32,875 × 0.0409 / 26 = 51.71 → $52.
+    expect(tax("NC", "biweekly", 2000, { status: "head", extraCents: $(10) })).toBe(62);
+    // 2000×26 − 12,750 = 39,250 × 0.0409 / 26 = 61.74 → $62.
+    expect(noForm("NC", "biweekly", 2000)).toBe(62);
+    expect(tax("NC", "biweekly", 2000, { status: "single", exempt: true })).toBe(0);
+  });
+});
+
+describe("Illinois (IL-700-T 2026)", () => {
+  it("matches the IL-700-T example: $800 weekly, 2 basic and 2 additional allowances is $32.13", () => {
+    expect(tax("IL", "weekly", 800, { allowances: 2, allowances2: 2 })).toBe(32.13);
+  });
+  it("without an IL-W-4, withholds 4.95% of all wages", () => {
+    expect(noForm("IL", "weekly", 800)).toBe(39.6);
+  });
+});
+
+describe("Arizona (Form A-4 2026)", () => {
+  it("withholds the chosen percentage plus extra, 2.0% without a form, and zero when elected", () => {
+    expect(tax("AZ", "biweekly", 1500, { percentBps: 250, extraCents: $(5) })).toBe(42.5);
+    expect(noForm("AZ", "biweekly", 1500)).toBe(30);
+    expect(tax("AZ", "biweekly", 1500, { exempt: true })).toBe(0);
+  });
+});
+
+describe("Iowa (withholding formula 2026)", () => {
+  it("matches the formula's examples", () => {
+    expect(tax("IA", "biweekly", 2100, { status: "other", allowanceCents: $(40) })).toBe(59.26);
+    expect(tax("IA", "biweekly", 2100, { status: "mfj_one", allowanceCents: $(80) })).toBe(38.72);
+    expect(tax("IA", "biweekly", 2100, { status: "head", allowanceCents: $(160) })).toBe(45.15);
+    expect(tax("IA", "monthly", 5000, { status: "other", allowanceCents: $(40) })).toBe(145.5);
+  });
+});
+
+describe("Utah (Publication 14)", () => {
+  it("matches the Rev. 4/26 examples, for pay periods from June 1, 2026", () => {
+    expect(tax("UT", "weekly", 400)).toBe(12);
+    expect(tax("UT", "biweekly", 2600)).toBe(116);
+    expect(tax("UT", "semimonthly", 1200, {}, { federal: { filingStatus: "married" } })).toBe(18);
+    expect(tax("UT", "monthly", 7800, {}, { federal: { filingStatus: "married" } })).toBe(347);
+  });
+  it("uses Rev. 4/25 for pay periods that started before June 1, 2026", () => {
+    // 2600 × 0.045 = 117; (2600 − 350) × 0.013 = 29.25 → 29; 17 − 29 < 0 → 0; 117.
+    expect(tax("UT", "biweekly", 2600, {}, { payDate: "2026-05-29", periodStart: "2026-05-16" })).toBe(117);
+  });
+  it("uses the federal W-4 and has no state form of its own", () => {
+    expect(STATE_FORMS.UT!.form).toBeNull();
+    expect(noForm("UT", "weekly", 400)).toBe(12);
+  });
+});
+
+describe("Georgia (Employer's Tax Guide, revised September 2026)", () => {
+  it("matches the guide's examples", () => {
+    expect(tax("GA", "semimonthly", 2000, { status: "mfj_one", allowances: 1 })).toBe(27.03);
+    expect(tax("GA", "biweekly", 935, { status: "head", allowances: 2 })).toBe(0);
+  });
+  it("refuses pay dates before the 4.99% rate took effect, and years not published", () => {
+    expect(stateDateProblem("GA", "2026-05-10")).toMatch(/May 11, 2026/);
+    expect(stateDateProblem("GA", "2026-05-11")).toBeNull();
+    expect(stateDateProblem("IL", "2027-01-08")).toMatch(/2027/);
+    expect(stateDateProblem("TX", "2027-01-08")).toBeNull();
+  });
+});
+
+describe("state form checks", () => {
+  it("asks for a status and a valid A-4 percentage", () => {
+    expect(stateW4Problem("NC", { ...NO_STATE_W4, onFile: true, status: "" })).toMatch(/filing status/);
+    expect(stateW4Problem("AZ", { ...NO_STATE_W4, onFile: true, percentBps: 275 })).toMatch(/percentage/);
+    expect(stateW4Problem("AZ", { ...NO_STATE_W4, onFile: true, percentBps: 350 })).toBeNull();
+    expect(stateW4Problem("IL", { ...NO_STATE_W4, onFile: true, allowances: -1 })).toMatch(/whole numbers/);
+  });
+});
