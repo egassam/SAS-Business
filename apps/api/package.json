@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "worker": "tsx src/worker.ts",
-    "archive": "tsx src/audit-archive-cli.ts"
+    "archive": "tsx src/audit-archive-cli.ts",
+    "reset-password": "tsx src/password-reset-cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "3.1179.0",

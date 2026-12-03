@@ -20,7 +20,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-03, remove unfinished sign-up):** typecheck clean; site 15, core 259, API 255, browser 98 (phone and desktop), all passing.
+- **Latest tests (2026-12-03, password reset on the computer):** typecheck clean; site 15, core 259, API 257, browser 98 (phone and desktop), all passing.
 - **Next up: Payroll, nationwide** (owner, 2026-12-03: "If other companies can do payroll so can we", "a generic build that should be country wide"). Parts 1a (federal tax engine) and 1b (people, pay runs, pay stubs, Accounting) done; states batch 1 done (AZ, GA, IA, IL, NC, UT); batch 2a done (CA with SDI; NY with New York City, Yonkers, disability and paid family leave); batch 2b done (NJ with UI/WF/SWF, DI and FLI; VA; MA with PFML; MI, stopping for city income tax): 19 states ready; tax table approval done (owner: each business's owner or accountant approves each version; a scheduled task drafts yearly updates to a review branch, see docs/TAX_UPDATES.md); next: a local-tax batch (PA and OH, where almost every town has its own earned income tax; Michigan cities), then the rest of the states, deposits and 941/940/state forms, W-2/W-3 (SSA upload file) and 1099-NEC (IRS IRIS file), a direct-deposit (NACHA) file for the business's bank, and an IRS e-file application for 941. Ads part 1 done (owner: both ways); part 2 (launch and results by API) needs Meta and Google developer approval applied for by the owner. Marketing extras and the AI writer wait for AWS approval.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
@@ -96,6 +96,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-03: Reset a password on the app's computer (owner: the invited team member's account belonged to a business she made by signing up on the regular page, and "It doesn't give you a reset password option")
+- Her account can join through the invitation link once she can sign in, so no deletion is needed; what was missing was a way to set a new password.
+- **Reset a password (Windows).bat** (or `pnpm --filter @sas/api reset-password`): asks for the email and the new password twice (12+ characters), sets it, signs the account out everywhere, clears a lockout and the PIN, and audits `user.password_reset` with the user id only. Works only on the computer running the app. Documented in `docs/LOCAL_INSTALL.md`.
+- Next for this: a "Forgot password?" link that emails a reset link (needs a system mailbox, not a business's own).
+- Tests: API `password-reset.test.ts` (new password works and the old one does not, signed out, lockout cleared, audit without the email; short password and unknown email refused); CLI checked by hand (unknown email, passwords that differ).
+- Full run: typecheck clean; site 15, core 259, API 257, browser 98, all passing.
+
 ### 2026-12-03: Team: remove an unfinished sign-up (owner: a team member got stuck partway through joining; "Yes, add the remove button")
 - More → Team → Waiting to join: when someone made an account with the invited email but never joined (it belongs to no business), the invitation says so, with **Remove unfinished sign-up** (asks to confirm). The account is deleted so they can start again from the same invitation link. Only accounts on no team at all can be removed, and only through an open invitation from this business (another business gets 404; anyone on any team is refused). Owner and admins (`members:manage`). Audited as `team.unfinished_signup_remove` with the user and invitation ids only.
 - API `POST /api/businesses/:id/team/invites/:inviteId/remove-unfinished`; the team list returns `signUpStartedAt` per invitation.

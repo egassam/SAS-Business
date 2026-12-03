@@ -161,6 +161,11 @@ Run these in Terminal (Mac) or Terminal/PowerShell (Windows) from the project fo
 (typing `.\scripts\local.ps1` directly shows a "not digitally signed" error). Backups also have a
 double-click file: **Back up (Windows).bat**.
 
+**Someone forgot their password:** there is no reset by email yet. With the app running, double-click
+**Reset a password (Windows).bat** (Mac: `docker compose exec app node --import tsx src/password-reset-cli.ts`),
+type the account's email and the new password twice. The account is signed out everywhere, a lockout and
+its PIN are cleared, and the activity log records it.
+
 | What | Mac | Windows |
 | --- | --- | --- |
 | Start (keeps phone mode as it was) | `./scripts/local.sh start` | `scripts\local.cmd start` |
