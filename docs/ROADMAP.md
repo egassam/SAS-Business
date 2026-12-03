@@ -20,7 +20,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-02):** see the last session log entry.
+- **Latest tests (2026-12-03, Rooms):** typecheck clean; site 15, core 186, API 243, browser 88 (phone and desktop), all passing.
 - **Next up (owner picked 2026-12-02: invoice follow-ups, scheduling extras, ads):** rooms are done (owner, 2026-12-03: "We need rooms"). Then ads; the other scheduling extras (booking deposits, morning/afternoon in online booking) only if the owner wants them. Ads (paid social or Google ads) wait until the owner asks. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
