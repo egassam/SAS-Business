@@ -111,8 +111,12 @@ export function Checkout() {
   useEffect(() => {
     if (!businessId) return;
     const b = businessId;
+    // Only the latest load may fill in the sale: an earlier one finishing late must never
+    // replace lines (or prices already typed in).
+    let current = true;
     Promise.all([pos.settings(b), scheduling.services(b), pos.products(b), scheduling.clients(b), appointmentId && visitDate ? scheduling.visits(b, visitDate, visitDate) : null])
       .then(([st, sv, pr, cl, vs]) => {
+        if (!current) return;
         setSettings(st);
         setServices(sv.services);
         setProducts(pr.products);
@@ -144,7 +148,10 @@ export function Checkout() {
         if (handoff?.giftCents) setSelling(true);
         setLoaded(true);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load checkout."));
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load checkout."));
+    return () => {
+      current = false;
+    };
     // Only a different business or visit starts the sale over; a refresh of the business's details must never undo prices typed in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, appointmentId, visitDate]);
