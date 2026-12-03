@@ -170,3 +170,43 @@ describe("Massachusetts (Circular M 2026)", () => {
     expect(stateW4Problem("MA", { ...NO_STATE_W4, onFile: true, status: "other", allowances2: 3 })).toMatch(/Blind/);
   });
 });
+
+describe("States batch 3: Idaho, Mississippi, Oklahoma, South Carolina", () => {
+  it("Idaho: 5.3% over the threshold, whole dollars, from July 23, 2026 only", () => {
+    // Idaho's example: single, $1,212 every 2 weeks: (1,212 − 619) × 5.3% = 31.43 → $31.
+    expect(tax("ID", "biweekly", 1212, { status: "single", allowances: 4 })).toBe(31);
+    // Married, weekly $1,000: (1,000 − 619) × 5.3% = 20.19 → $20, plus $5 extra.
+    expect(tax("ID", "weekly", 1000, { status: "married", extraCents: $(5) })).toBe(25);
+    expect(tax("ID", "weekly", 1000, { status: "married_single" })).toBe(37);
+    expect(noForm("ID", "weekly", 1000)).toBe(37);
+    expect(tax("ID", "weekly", 1000, { status: "single", exempt: true })).toBe(0);
+    expect(stateDateProblem("ID", "2026-07-22")).toMatch(/July 23, 2026/);
+    expect(stateDateProblem("ID", "2026-07-23")).toBeNull();
+    expect(stateDateProblem("ID", "2027-01-08")).toMatch(/2027/);
+  });
+  it("Mississippi: exemption dollars and standard deduction by status, whole dollars", () => {
+    // 605 × 52 = 31,460 − 2,300 = 29,160; 4% of 19,160 = 766.40 / 52 = 14.74 → $15 (the 2026 weekly table's $600–$610 row).
+    expect(tax("MS", "weekly", 605, { status: "single" })).toBe(15);
+    expect(noForm("MS", "weekly", 605)).toBe(15);
+    // Married, one spouse working: 31,460 − 4,600 = 26,860 → 13.
+    expect(tax("MS", "weekly", 605, { status: "married" })).toBe(13);
+    // Under $10,000 taxable: nothing.
+    expect(tax("MS", "monthly", 1000, { status: "single" })).toBe(0);
+    expect(tax("MS", "weekly", 605, { status: "single", exempt: true })).toBe(0);
+  });
+  it("Oklahoma: allowances, brackets, rounding to the dollar", () => {
+    expect(tax("OK", "semimonthly", 1825, { status: "married", allowances: 2 })).toBe(37);
+    // Single, weekly, $230: 0.55 + 3.5% × (230 − 216) = 1.04 → $1.
+    expect(tax("OK", "weekly", 230, { status: "single" })).toBe(1);
+    expect(tax("OK", "weekly", 150, { status: "single" })).toBe(0);
+    expect(noForm("OK", "weekly", 500)).toBe(13);
+    expect(stateDateProblem("OK", "2027-01-08")).toMatch(/2027/);
+  });
+  it("South Carolina: 2026 and 2027 formulas", () => {
+    expect(tax("SC", "weekly", 750, { allowances: 3 })).toBe(10.58);
+    expect(tax("SC", "weekly", 1000, { allowances: 3 }, { payDate: "2027-01-08", periodStart: "2027-01-01" })).toBe(29.81);
+    // 0% bracket: 1 allowance, monthly $500 → 6,000 − 5,000 − 600 = 400 → 0.
+    expect(tax("SC", "monthly", 500, { allowances: 1 })).toBe(0);
+    expect(stateDateProblem("SC", "2028-01-07")).toMatch(/2028/);
+  });
+});

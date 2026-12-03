@@ -223,6 +223,55 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "Virginia Employer Withholding Instructions (2614086 Rev. 10/26), formula for computing tax",
   },
+  ID: {
+    form: "ID W-4",
+    statuses: [
+      { id: "single", label: "A. Single" },
+      { id: "married", label: "B. Married" },
+      { id: "married_single", label: "C. Married, but withhold at Single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Idaho allowances (line 1)", hint: "Idaho allowances are worth $0 since the child tax credit ended, so they don't change the amount." }],
+    noForm: "Without an ID W-4, the app withholds at the Single rate (Idaho doesn't say; this withholds the most).",
+    extra: true,
+    exempt: true,
+    source: "Idaho EPB00744 (07-23-2026), Table for Percentage Computation Method of Withholding",
+  },
+  MS: {
+    form: "89-350",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married, spouse not employed" },
+      { id: "married_both", label: "Married, spouse employed" },
+      { id: "head", label: "Head of family" },
+    ],
+    fields: [{ field: "allowanceCents", label: "Total exemption claimed (line 6, $ per year)", hint: "The dollar total from Form 89-350, like 6,000 or 12,000." }],
+    noForm: "Without a Form 89-350, the app withholds as single with no exemption (Mississippi doesn't say; this withholds the most).",
+    extra: true,
+    exempt: true,
+    source: "Mississippi Computer Payroll Accounting, for periods in 2026 (revised 8/13/25)",
+  },
+  OK: {
+    form: "OK-W-4",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at higher Single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Total allowances (line 5)" }],
+    noForm: "Without an OK-W-4, the app withholds as single with zero allowances (Oklahoma doesn't say; this withholds the most).",
+    extra: true,
+    exempt: true,
+    source: "Oklahoma Packet OW-2, Income Tax Withholding Tables, effective January 1, 2026 (revised 11-2025), percentage formula",
+  },
+  SC: {
+    form: "SC W-4",
+    statuses: [],
+    fields: [{ field: "allowances", label: "Total allowances (line 5)" }],
+    noForm: "Without an SC W-4, the app withholds with zero allowances (South Carolina doesn't say; this withholds the most).",
+    extra: true,
+    exempt: true,
+    source: "South Carolina WH-1603F, Formula for Computing South Carolina Withholding Tax (2026: Rev. 11/4/25; 2027: Rev. 10/28/26)",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -624,7 +673,87 @@ function massachusetts(i: StateTaxInput): StateTaxResult {
   return { cents: Math.max(0, cents) + w.extraCents, deductions };
 }
 
-const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, IL: illinois, MI: michigan, NC: northCarolina, NJ: newJersey, NY: newYork, UT: utah, VA: virginia };
+// ---- Idaho: 5.3% over a threshold by status (EPB00744, 07-23-2026) -------------------------------
+/** [single (and head of household), married] amount withheld nothing on, per period, in dollars. */
+const IDAHO: Record<PayFrequency, readonly [number, number]> = {
+  weekly: [310, 619],
+  biweekly: [619, 1238],
+  semimonthly: [671, 1342],
+  monthly: [1342, 2683],
+};
+export const IDAHO_TABLE_FROM = "2026-07-23";
+function idaho(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Idaho", year(i.payDate));
+  if (i.payDate < IDAHO_TABLE_FROM) {
+    return { problem: "Idaho's current tables are dated July 23, 2026, and Idaho no longer publishes the earlier ones. Run payroll in Idaho for pay dates from July 23, 2026." };
+  }
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  // Each allowance is worth $0 (the Idaho child tax credit has ended), so allowances change nothing.
+  const [single, married] = IDAHO[i.frequency];
+  const over = Math.max(0, i.wagesCents - (w.status === "married" ? married : single) * 100);
+  // Rounded to the whole dollar, as Idaho says.
+  return { cents: round((over * 0.053) / 100) * 100 + w.extraCents };
+}
+
+// ---- Mississippi: annualized, 4% over $10,000, whole dollars (Computer Payroll Accounting 2026) --------
+function mississippi(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Mississippi", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const stded = w.status === "married" ? 4_600_00 : w.status === "head" ? 3_400_00 : 2_300_00;
+  const ti = i.wagesCents * p - (w.allowanceCents + stded);
+  const tax = ti > 10_000_00 ? (ti - 10_000_00) * 0.04 : 0;
+  // Pay period tax and the extra amount are both whole dollars.
+  return { cents: round(tax / p / 100) * 100 + w.extraCents };
+}
+
+// ---- Oklahoma: percentage formula, 2.5% to 4.5% (Packet OW-2, 2026) ------------------------------
+/** Per period, dollars: allowance, then for single and for married the bracket starts [none, 2.5%, 3.5%, 4.5%] and the amounts at the 3.5% and 4.5% starts. */
+const OKLAHOMA: Record<PayFrequency, { allowance: number; single: readonly number[]; married: readonly number[] }> = {
+  weekly: { allowance: 19.23, single: [194, 216, 261, 0.55, 2.1], married: [388, 433, 521, 1.11, 4.2] },
+  biweekly: { allowance: 38.46, single: [388, 433, 521, 1.11, 4.2], married: [777, 865, 1042, 2.21, 8.4] },
+  semimonthly: { allowance: 41.67, single: [421, 469, 565, 1.2, 4.55], married: [842, 938, 1129, 2.4, 9.1] },
+  monthly: { allowance: 83.33, single: [842, 938, 1129, 2.4, 9.1], married: [1683, 1875, 2258, 4.79, 18.21] },
+};
+function oklahoma(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Oklahoma", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  const t = OKLAHOMA[i.frequency];
+  const [b1, b2, b3, a2, a3] = w.status === "married" ? t.married : t.single;
+  const net = (i.wagesCents - w.allowances * $c(t.allowance)) / 100;
+  const tax = net <= b1! ? 0 : net <= b2! ? 0.025 * (net - b1!) : net <= b3! ? a2! + 0.035 * (net - b2!) : a3! + 0.045 * (net - b3!);
+  // Rounded to the whole dollar, as Oklahoma requires.
+  return { cents: Math.round(tax + 1e-9) * 100 + w.extraCents };
+}
+
+// ---- South Carolina: annualized formula (WH-1603F) ----------------------------------------------
+/** Per year: amount per allowance, deduction cap (10% of wages when 1 or more allowances), and the brackets [from, rate, subtract]. */
+const SOUTH_CAROLINA: Record<number, { allowance: number; cap: number; brackets: readonly (readonly [number, number, number])[] }> = {
+  2026: { allowance: 5000, cap: 7500, brackets: [[0, 0, 0], [3640, 0.03, 109.2], [18230, 0.06, 656.1]] },
+  2027: { allowance: 2250, cap: 3750, brackets: [[0, 0.0199, 0], [19000, 0.0521, 611.8]] },
+};
+function southCarolina(i: StateTaxInput): StateTaxResult {
+  const t = SOUTH_CAROLINA[numbersYear(i)];
+  if (!t) return notYet("South Carolina", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : NO_STATE_W4;
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const annual = (i.wagesCents * p) / 100;
+  const n = w.allowances;
+  const taxable = Math.max(0, annual - (n > 0 ? n * t.allowance + Math.min(annual * 0.1, t.cap) : 0));
+  const [, rate, minus] = [...t.brackets].reverse().find(([from]) => taxable >= from)!;
+  // The yearly tax in cents, then divided by the pay periods and rounded to the cent, as in WH-1603F's example.
+  const taxCents = Math.max(0, round(taxable * rate * 100) - round(minus * 100));
+  return { cents: round(taxCents / p) + w.extraCents };
+}
+
+const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
+  AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, ID: idaho, IL: illinois, MI: michigan, MS: mississippi,
+  NC: northCarolina, NJ: newJersey, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia,
+};
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
 /**

@@ -20,7 +20,7 @@ describe("tax table sets", () => {
     for (const c of STATES_WITH_INCOME_TAX_RULES) expect(taxTableSet(`${c}-2026`), c).not.toBeNull();
     for (const s of TAX_TABLE_SETS) {
       expect(s.id).toBe(`${s.jurisdiction}-${s.year}`);
-      expect(s.url).toMatch(/^https:\/\/[a-z.]*(irs\.gov|azdor\.gov|georgia\.gov|iowa\.gov|illinois\.gov|ncdor\.gov|utah\.gov|ca\.gov|ny\.gov|nj\.gov|virginia\.gov|michigan\.gov|mass\.gov)\//);
+      expect(s.url).toMatch(/^https:\/\/[a-z.]*(irs\.gov|azdor\.gov|georgia\.gov|iowa\.gov|illinois\.gov|ncdor\.gov|utah\.gov|ca\.gov|ny\.gov|nj\.gov|virginia\.gov|michigan\.gov|mass\.gov|idaho\.gov|ms\.gov|oklahoma\.gov|sc\.gov)\//);
       expect(s.summary.length).toBeGreaterThan(0);
       expect(s.examples.length).toBeGreaterThan(0);
       expect(s.jurisdiction === "US" || PAYROLL_STATES.some((p) => p.code === s.jurisdiction)).toBe(true);
