@@ -520,7 +520,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerInvoices(app, { db, crypto });
   await registerRooms(app, { db });
   await registerPayroll(app, { db, crypto });
-  await registerPayrollTaxes(app, { db });
+  await registerPayrollTaxes(app, { db, updateUrl: config.UPDATE_CHECK_URL });
   await registerAds(app, { db, crypto });
   await registerMarketing(app, { db, crypto });
   await registerClientPrices(app, { db });

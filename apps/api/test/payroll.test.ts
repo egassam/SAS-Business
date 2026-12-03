@@ -189,13 +189,27 @@ describe("payroll", () => {
     expect(il.approval).toBeNull();
     expect(JSON.stringify(list)).not.toMatch(/Jordan|6789/);
 
+    expect(il.closerLook).toBe(false);
+    expect(list.tables.find((x: { id: string }) => x.id === "US-2026").closerLook).toBe(true);
+    // Keeping last year's Illinois tables for next year (offered from December 1) needs them approved first.
+    const now = new Date();
+    const offered = (now.getUTCFullYear() === 2026 && now.getUTCMonth() === 11) || now.getUTCFullYear() === 2027;
+    expect(list.keep.map((k: { id: string }) => k.id)).toEqual(offered ? ["IL-2027"] : []);
+    if (offered) expect((await acctReq("POST", "/payroll/tax-tables/IL-2027/keep")).json().error).toBe("tax_table_not_approved");
+    expect((await acctReq("POST", "/payroll/tax-tables/US-2027/keep")).statusCode).toBe(404);
     expect((await acctReq("POST", "/payroll/tax-tables/IL-2026/approve", { revision: 2 })).json().error).toBe("tax_table_changed");
     expect((await acctReq("POST", "/payroll/tax-tables/XX-2026/approve", { revision: 1 })).statusCode).toBe(404);
     expect((await acctReq("POST", "/payroll/tax-tables/IL-2026/approve", { revision: 1 })).statusCode).toBe(200);
     const after = (await t.req("GET", "/payroll/tax-tables")).json().tables.find((x: { id: string }) => x.id === "IL-2026");
     expect(after.approval).toMatchObject({ revision: 1, current: true, role: "bookkeeper", byYou: false });
+    if (offered) {
+      expect((await acctReq("POST", "/payroll/tax-tables/IL-2027/keep")).statusCode).toBe(200);
+      const kept = (await t.req("GET", "/payroll/tax-tables")).json().keep[0];
+      expect(kept).toMatchObject({ id: "IL-2027", fromId: "IL-2026", kept: true, keptBy: { role: "bookkeeper", byYou: false } });
+      expect((await db.query("SELECT revision, carried_from FROM payroll_tax_approvals WHERE business_id = $1 AND table_id = 'IL-2027'", [t.businessId])).rows[0]).toEqual({ revision: 0, carried_from: "IL-2026" });
+    }
     const audit = (await db.query("SELECT action, resource_id, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'payroll.tax%' ORDER BY seq", [t.businessId])).rows;
-    expect(audit.map((a) => a.action)).toEqual(["payroll.tax_tables_view", "payroll.tax_table_approve", "payroll.tax_tables_view"]);
+    expect(audit.map((a) => a.action)).toEqual(["payroll.tax_tables_view", "payroll.tax_table_approve", "payroll.tax_tables_view", ...(offered ? ["payroll.tax_table_keep", "payroll.tax_tables_view"] : [])]);
     expect(audit[1]).toMatchObject({ resource_id: "IL-2026", metadata: { revision: 1 } });
   });
 });

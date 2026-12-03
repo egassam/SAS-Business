@@ -17,6 +17,7 @@ import {
   payrollReadyProblem,
   NO_STATE_W4,
   stateDateProblem,
+  numbersYearFor,
   stateW4Problem,
   stateWithholding,
   type StateW4,
@@ -33,7 +34,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { inTransaction } from "./scheduling.js";
-import { requireTaxApproval } from "./payroll-taxes.js";
+import { requireTaxApproval, taxApprovals } from "./payroll-taxes.js";
 
 type Q = Pick<Db, "query"> | PoolClient;
 
@@ -202,7 +203,8 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     const e = earnings({ hourlyCents: p.hourly_cents, salaryCents: p.salary_cents, perServiceCents: p.per_service_cents, commissionBps: p.commission_bps }, { ...work, tipsCents: p.tips_through_payroll ? work.tipsCents : 0 }, r.frequency);
     let state = 0;
     if (p.kind === "employee") {
-      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, frequency: r.frequency, wagesCents: e.grossCents, federalW4: w4Of(p), stateW4: stateW4Of(p) });
+      const numbersYear = numbersYearFor(p.work_state, Number(r.pay_date.slice(0, 4)), await taxApprovals(q, r.business_id)) ?? undefined;
+      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, numbersYear, frequency: r.frequency, wagesCents: e.grossCents, federalW4: w4Of(p), stateW4: stateW4Of(p) });
       if (st === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], isReady)!);
       if (st.problem !== undefined) throw new HttpError(409, "payroll_not_ready", st.problem);
       state = st.cents;
@@ -440,7 +442,11 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       await db.query<PersonRow>("SELECT * FROM payroll_people WHERE business_id = $1 AND (hire_date IS NULL OR hire_date <= $3) AND (end_date IS NULL OR end_date >= $2)", [m.businessId, b.periodStart, b.periodEnd])
     ).rows;
     if (!people.length) throw new HttpError(409, "payroll_empty", "Add the people you pay first.");
-    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, stateDateProblem);
+    const approvals = await taxApprovals(db, m.businessId);
+    const payYear = Number(b.payDate.slice(0, 4));
+    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, (code, d) =>
+      stateDateProblem(code, d, numbersYearFor(code, payYear, approvals) ?? undefined),
+    );
     if (problem) throw new HttpError(409, "payroll_not_ready", problem);
     await requireTaxApproval(db, m.businessId, b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state));
     const id = await inTransaction(db, async (c) => {

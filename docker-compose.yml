@@ -32,6 +32,8 @@ services:
       AI_PROVIDER: mock
       # The No SAS Business website: gives the owner the Early list page (More, then Early list).
       EARLY_LIST_URL: https://nosasbusiness.com
+      # Says on the Tax tables screen when an update with newer tax tables is ready.
+      UPDATE_CHECK_URL: https://nosasbusiness.com/app-latest.json
     ports:
       # 127.0.0.1 = only this computer. The start script can open it to your Wi-Fi for your phone.
       - "${SAS_BIND:-127.0.0.1}:${SAS_PORT:-8080}:3001"

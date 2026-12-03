@@ -105,14 +105,30 @@ export interface TaxTable {
   url: string;
   summary: string[];
   changes: string[];
+  /** "Illinois 2026" when the state said this year's tables are unchanged. */
+  carriedFrom: string | null;
+  /** No examples printed in the publication: all worked by hand. */
+  closerLook: boolean;
   checks: TaxTableCheck[];
   allMatch: boolean;
   needed: boolean;
   approval: { revision: number; current: boolean; role: string; at: string; byYou: boolean } | null;
 }
+export interface TaxTableKeep {
+  id: string;
+  name: string;
+  fromId: string;
+  fromName: string;
+  fromApproved: boolean;
+  kept: boolean;
+  keptBy: { role: string; at: string; byYou: boolean } | null;
+}
 export interface TaxTables {
   tables: TaxTable[];
+  keep: TaxTableKeep[];
   nextYear: { year: number; names: string[] } | null;
+  /** Computer installs: newer tables on the website that this copy doesn't have. */
+  updateReady: string[];
 }
 
 const base = (b: string) => `/api/businesses/${b}/payroll`;
@@ -131,6 +147,7 @@ export const payroll = {
   remove: (b: string, id: string) => api(`${base(b)}/runs/${id}`, { method: "DELETE" }),
   taxTables: (b: string) => api<TaxTables>(`${base(b)}/tax-tables`),
   approveTaxTable: (b: string, id: string, revision: number) => api(`${base(b)}/tax-tables/${id}/approve`, { body: { revision } }),
+  keepTaxTable: (b: string, id: string) => api(`${base(b)}/tax-tables/${id}/keep`, { body: {} }),
 };
 
 /** Tables that a business still has to approve (needed, and not approved at their current revision). */

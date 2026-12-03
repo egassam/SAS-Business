@@ -81,6 +81,7 @@ test("payroll: set up, add an employee and a contractor, run payroll, approve, a
   const federal = page.getByRole("region", { name: "Federal 2026" });
   await expect(federal).toContainText("Waiting for approval.");
   await expect(federal).toContainText("The app's answer matches all 5 to the cent.");
+  await expect(federal).toContainText("Look at these more closely.");
   await expect(federal.getByRole("row", { name: /Single, every 2 weeks, \$2,000/ })).toContainText("$156.15 ✓ matches");
   await expect(federal.getByRole("link", { name: /Read the publication/ })).toHaveAttribute("href", "https://www.irs.gov/pub/irs-pdf/p15t.pdf");
   await expect(page.getByText(/Other tables in the app/)).toBeVisible();
@@ -172,11 +173,26 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await page.getByRole("button", { name: "Start pay run" }).click();
   await expect(page.getByRole("alert")).toContainText("Approve the tax tables first: Federal 2026, Illinois 2026.");
   await page.goto("/payroll/tax-tables");
+  // From December 1, a state with no tables for next year can keep this year's, once they're approved.
+  const now = new Date();
+  const offered = (now.getFullYear() === 2026 && now.getMonth() === 11) || now.getFullYear() === 2027;
+  const keep = page.getByRole("region", { name: "Illinois 2027: not in the app yet" });
+  if (offered) await expect(keep).toContainText("Approve Illinois 2026 below first.");
+  await expect(page.getByRole("region", { name: "Illinois 2026", exact: true })).not.toContainText("Look at these more closely.");
   for (const name of ["Federal 2026", "Illinois 2026"]) {
-    const r = page.getByRole("region", { name });
+    const r = page.getByRole("region", { name, exact: true });
     await r.getByRole("checkbox", { name: new RegExp(`I've looked over ${name}`) }).check();
     await r.getByRole("button", { name: `Approve ${name}` }).click();
     await expect(page.getByRole("status").filter({ hasText: `${name} approved.` })).toBeVisible();
+  }
+  if (offered) {
+    await keep.getByRole("button", { name: "Keep using Illinois 2026" }).click();
+    await expect(page.getByRole("alert")).toContainText("Tick the box");
+    await keep.getByRole("checkbox", { name: /Illinois hasn't published 2027 tables/ }).check();
+    await check(page, "tax tables keep");
+    await keep.getByRole("button", { name: "Keep using Illinois 2026" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Illinois 2026 will be used for 2027 pay dates." })).toBeVisible();
+    await expect(keep).toContainText(/Using Illinois 2026 for 2027 pay dates, chosen .* by you\./);
   }
   await page.goto("/payroll");
 

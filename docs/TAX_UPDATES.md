@@ -30,11 +30,37 @@ revenue department). Never a payroll vendor, blog or summary site.
    before, in plain words), and `examples`. Copy **every** worked example
    printed in the publication (`official: true`). Where it has none, work a few
    by hand from its tables (`official: false`) and show the working in a test.
-4. Run `pnpm --filter @sas/core test`. Every example must match to the cent.
+   If the publication prints no worked examples, the screen marks the set
+   "Look at these more closely", because hand-worked examples only catch copying slips.
+4. Run `pnpm app-latest` (updates `apps/site/public/app-latest.json`, which the
+   website publishes so computer installs can say an update is ready; a test
+   fails if it's out of date). Then run `pnpm --filter @sas/core test`. Every example must match to the cent.
    A mismatch means the tables or the code are wrong: fix them, never the example.
 5. Run the full suite (`pnpm typecheck`, `pnpm test`, `pnpm test:a11y`).
-6. Push to a review branch (`tax-updates/<year>`), never to `foundation`.
-   The owner reviews and merges. Then each business approves it in the app.
+6. Push to a review branch (`tax-updates/<year>-<month>`), never to `foundation`.
+   The owner accepts it by saying, in a Claude session: "merge tax update <branch>".
+   Then each business approves it in the app.
+
+## A state that doesn't change its tables
+Many states keep the same tables for years. When a state's own notice (its
+withholding page, a bulletin, or the new year's booklet) says next year's tables
+are unchanged, add a carried-forward set: `id` for the new year, `carriedFrom`
+set to the earlier set (like `"NC-2026"`), `url` pointing at that notice,
+`changes: []`, and the earlier set's examples copied over (they rerun with the
+earlier numbers and must still match). Each business approves it like any other.
+
+If a state publishes nothing at all, nothing is added. From December 1, the Tax
+tables screen lets the owner or accountant choose to keep using last year's tables
+for that state, with a warning to check first. A real set arriving later asks for
+approval and replaces that choice.
+
+## Accepting an update ("merge tax update <branch>")
+1. Fetch the branch and show the owner, in plain words, what changed: each set
+   added or corrected, its source, and its examples (printed or worked by hand).
+2. Check every number against the publication yourself. Run the full suite.
+3. Merge into `foundation` and push only if the owner says to, and everything passes.
+   The website then lists the new tables, and computer installs say an update is ready.
+   Hosted (online) copies update on the next deploy.
 
 Never invent a number. If a publication is unclear or missing, say so in the
 branch's notes and leave that set out.

@@ -43,6 +43,11 @@ export interface TaxTableSet {
   /** What changed from the year before (empty for the first year in the app). */
   changes: string[];
   examples: TaxExample[];
+  /**
+   * The state said its tables don't change: this year uses the numbers of the set
+   * named here (like "NC-2026"), and `url` is the state's own notice saying so.
+   */
+  carriedFrom?: string;
 }
 
 const $ = (d: number) => Math.round(d * 100);
@@ -184,13 +189,17 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
 ];
 
 export const taxTableSet = (id: string) => TAX_TABLE_SETS.find((s) => s.id === id) ?? null;
+
+/** True when none of the set's examples is printed in the publication, so the checks only catch copying slips: look at it more closely. */
+export const needsCloserLook = (s: TaxTableSet) => !s.examples.some((e) => e.official);
 export const taxTableName = (s: { jurisdiction: string; year: number }) => `${s.jurisdiction === "US" ? "Federal" : (payrollState(s.jurisdiction)?.name ?? s.jurisdiction)} ${s.year}`;
 
 /** Runs one example through the app's own tax code. */
 export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
   const i = e.input;
+  const numbers = set.carriedFrom ? (taxTableSet(set.carriedFrom)?.year ?? set.year) : set.year;
   if (i.kind === "federal") {
-    const fy = federalYear(set.year);
+    const fy = federalYear(numbers);
     return fy ? federalIncomeTax(fy, i.wagesCents, i.frequency, { ...DEFAULT_W4, ...i.w4 }) : null;
   }
   const date = i.payDate ?? `${set.year}-12-18`;
@@ -200,6 +209,7 @@ export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
     periodStart: i.periodStart ?? `${set.year}-12-01`,
     frequency: i.frequency,
     wagesCents: i.wagesCents,
+    numbersYear: numbers,
     federalW4: { ...DEFAULT_W4, ...i.federal },
     stateW4: { ...NO_STATE_W4, ...i.form },
   });
@@ -223,26 +233,92 @@ export function checkTaxTableSet(set: TaxTableSet): { checks: TaxExampleCheck[];
   return { checks, allMatch: checks.length > 0 && checks.every((c) => c.matches) };
 }
 
-/** The table sets a pay run on this date needs, for employees working in these states. */
-export function requiredTaxTables(payDate: string, workStates: string[]): string[] {
-  const year = Number(payDate.slice(0, 4));
-  const ids = [`US-${year}`];
-  for (const s of [...new Set(workStates)].sort()) if (STATES_WITH_INCOME_TAX_RULES.includes(s)) ids.push(`${s}-${year}`);
-  return ids.filter((id) => taxTableSet(id));
-}
-
 export interface TaxApproval {
   tableId: string;
   revision: number;
+  /** Set when the business chose to keep using an earlier year's tables (no set for this year in the app). */
+  carriedFrom?: string | null;
+}
+
+/** States whose income tax the app works out (so they need tables each year). */
+const hasRules = (code: string) => STATES_WITH_INCOME_TAX_RULES.includes(code);
+
+/** The table set ids a pay run on this date needs: federal, and each state with income tax (even before that year's set is in). */
+export function requiredTaxTables(payDate: string, workStates: string[]): string[] {
+  const year = Number(payDate.slice(0, 4));
+  const ids = taxTableSet(`US-${year}`) ? [`US-${year}`] : [];
+  for (const s of [...new Set(workStates)].sort()) if (hasRules(s)) ids.push(`${s}-${year}`);
+  return ids;
+}
+
+/**
+ * Which year's numbers a state's withholding uses for a pay date's year: that year,
+ * an earlier year the state said carries over (a built-in carried set), or an earlier
+ * year the business chose to keep. Null: no tables for that year.
+ */
+export function numbersYearFor(jurisdiction: string, year: number, approvals: TaxApproval[]): number | null {
+  const set = taxTableSet(`${jurisdiction}-${year}`);
+  if (set) return set.carriedFrom ? (taxTableSet(set.carriedFrom)?.year ?? null) : year;
+  const kept = approvals.find((a) => a.tableId === `${jurisdiction}-${year}` && a.carriedFrom);
+  return kept ? numbersYearFor(jurisdiction, year - 1, approvals) : null;
 }
 
 /** Sets still needing this business's approval for the run, or null when all are approved. */
 export function taxApprovalProblem(payDate: string, workStates: string[], approvals: TaxApproval[]): string | null {
-  const missing = requiredTaxTables(payDate, workStates)
-    .map((id) => taxTableSet(id)!)
-    .filter((s) => !approvals.some((a) => a.tableId === s.id && a.revision === s.revision));
+  const year = Number(payDate.slice(0, 4));
+  const missing = requiredTaxTables(payDate, workStates).filter((id) => {
+    const set = taxTableSet(id);
+    if (set) return !approvals.some((a) => a.tableId === id && a.revision === set.revision && !a.carriedFrom);
+    return !approvals.some((a) => a.tableId === id && a.carriedFrom);
+  });
   if (!missing.length) return null;
-  return `Approve the tax tables first: ${missing.map(taxTableName).join(", ")}. Payroll → Tax tables shows what's in them and where they came from.`;
+  const names = missing.map((id) => {
+    const [j] = id.split("-");
+    const name = taxTableName({ jurisdiction: j!, year });
+    return taxTableSet(id) ? name : `${name} (not in the app yet: update the app, or keep using ${year - 1}'s)`;
+  });
+  return `Approve the tax tables first: ${names.join(", ")}. Payroll → Tax tables shows what's in them and where they came from.`;
+}
+
+export interface CarryForwardOption {
+  /** The missing set, like "IL-2027". */
+  id: string;
+  name: string;
+  /** The set to keep using, like "IL-2026". */
+  fromId: string;
+  fromName: string;
+  /** The earlier set must be approved (at its current revision) before it can be kept. */
+  fromApproved: boolean;
+  /** The business's choice, once made. */
+  kept: boolean;
+}
+
+/**
+ * States with no tables in the app for this year (or, from December 1, next year),
+ * where the business may choose to keep using last year's until new ones arrive.
+ * Not federal: the IRS changes its tables every year.
+ */
+export function carryForwardOptions(today: string, workStates: string[], approvals: TaxApproval[]): CarryForwardOption[] {
+  const year = Number(today.slice(0, 4));
+  const years = today.slice(5) >= "12-01" ? [year, year + 1] : [year];
+  const out: CarryForwardOption[] = [];
+  for (const s of [...new Set(workStates)].sort().filter(hasRules)) {
+    for (const y of years) {
+      const id = `${s}-${y}`;
+      if (taxTableSet(id)) continue;
+      const from = taxTableSet(`${s}-${y - 1}`);
+      if (!from) continue;
+      out.push({
+        id,
+        name: taxTableName({ jurisdiction: s, year: y }),
+        fromId: from.id,
+        fromName: taxTableName(from),
+        fromApproved: approvals.some((a) => a.tableId === from.id && a.revision === from.revision && !a.carriedFrom),
+        kept: approvals.some((a) => a.tableId === id && a.carriedFrom === from.id),
+      });
+    }
+  }
+  return out;
 }
 
 /**
@@ -253,7 +329,29 @@ export function nextYearMissing(today: string, workStates: string[]): { year: nu
   const year = Number(today.slice(0, 4));
   if (today.slice(5) < "11-01") return null;
   const next = year + 1;
-  const jurisdictions = ["US", ...[...new Set(workStates)].sort().filter((s) => STATES_WITH_INCOME_TAX_RULES.includes(s))];
+  const jurisdictions = ["US", ...[...new Set(workStates)].sort().filter(hasRules)];
   const names = jurisdictions.filter((j) => !taxTableSet(`${j}-${next}`)).map((j) => taxTableName({ jurisdiction: j, year: next }));
   return names.length ? { year: next, names } : null;
 }
+
+/**
+ * The newest tax table versions, as the No SAS Business website lists them
+ * (apps/site/public/app-latest.json, kept equal to TAX_TABLE_SETS by a test).
+ * Returns the names of versions this copy of the app doesn't have yet, so a
+ * computer install can say an update is ready.
+ */
+export function newerTaxTables(latest: unknown): string[] {
+  const t = (latest as { taxTables?: unknown })?.taxTables;
+  if (!t || typeof t !== "object") return [];
+  const out: string[] = [];
+  for (const [id, rev] of Object.entries(t as Record<string, unknown>)) {
+    const m = /^([A-Z]{2})-(\d{4})$/.exec(id);
+    if (!m || typeof rev !== "number") continue;
+    const have = taxTableSet(id);
+    if (!have || have.revision < rev) out.push(taxTableName({ jurisdiction: m[1]!, year: Number(m[2]) }));
+  }
+  return out.sort();
+}
+
+/** What the website publishes for computer installs to compare against. */
+export const appLatest = () => ({ taxTables: Object.fromEntries(TAX_TABLE_SETS.map((s) => [s.id, s.revision])) });

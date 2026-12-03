@@ -50,6 +50,12 @@ const schema = z.object({
    * install get the Early list page, which reads the website's sign-ups with a secret key.
    */
   EARLY_LIST_URL: z.url().optional(),
+  /**
+   * Computer installs only: the website's list of the newest tax tables
+   * (https://nosasbusiness.com/app-latest.json). When set, the Tax tables screen says
+   * when an update with newer tables is ready. Only this public file is fetched; nothing is sent.
+   */
+  UPDATE_CHECK_URL: z.url().optional(),
 });
 
 export type Config = z.infer<typeof schema>;
