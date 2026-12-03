@@ -231,3 +231,135 @@ export function normalizeEin(input: string): string | null {
   if (d.length !== 9 || d.startsWith("00")) return null;
   return `${d.slice(0, 2)}-${d.slice(2)}`;
 }
+
+// ---- One paycheck -----------------------------------------------------------------------
+
+export const PAY_KINDS = ["employee", "contractor"] as const;
+export type PayKind = (typeof PAY_KINDS)[number];
+
+/** How someone is paid. A person can have more than one (an hourly rate plus commission, say). Amounts in cents; commission in basis points (1% = 100). */
+export interface PayRates {
+  hourlyCents: number;
+  /** Per year. */
+  salaryCents: number;
+  /** A set amount for each service they do. */
+  perServiceCents: number;
+  /** A share of the price of the services they do. */
+  commissionBps: number;
+}
+export const NO_RATES: PayRates = { hourlyCents: 0, salaryCents: 0, perServiceCents: 0, commissionBps: 0 };
+
+/** What someone did in the pay period. */
+export interface PayWork {
+  /** Hours, to two decimals. */
+  hours: number;
+  overtimeHours: number;
+  /** Services they did, and what those services sold for (before tax and tips). */
+  services: number;
+  serviceSalesCents: number;
+  /** Tips clients paid through the business, passed on in this paycheck. */
+  tipsCents: number;
+  /** A bonus or anything else added by hand. */
+  bonusCents: number;
+}
+export const NO_WORK: PayWork = { hours: 0, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 };
+
+export interface PayEarnings {
+  regularCents: number;
+  overtimeCents: number;
+  salaryCents: number;
+  perServiceCents: number;
+  commissionCents: number;
+  tipsCents: number;
+  bonusCents: number;
+  grossCents: number;
+}
+
+/** Gross pay for the period. Overtime is paid at 1.5 times the hourly rate. */
+export function earnings(rates: PayRates, work: PayWork, frequency: PayFrequency): PayEarnings {
+  const regularCents = roundCents(work.hours * rates.hourlyCents);
+  const overtimeCents = roundCents(work.overtimeHours * rates.hourlyCents * 1.5);
+  const salaryCents = roundCents(rates.salaryCents / PERIODS_PER_YEAR[frequency]);
+  const perServiceCents = work.services * rates.perServiceCents;
+  const commissionCents = roundCents((work.serviceSalesCents * rates.commissionBps) / 10_000);
+  const e = { regularCents, overtimeCents, salaryCents, perServiceCents, commissionCents, tipsCents: work.tipsCents, bonusCents: work.bonusCents };
+  return { ...e, grossCents: Object.values(e).reduce((a, n) => a + n, 0) };
+}
+
+export interface Paycheck extends PayEarnings {
+  federalIncomeTaxCents: number;
+  socialSecurityCents: number;
+  medicareCents: number;
+  additionalMedicareCents: number;
+  stateIncomeTaxCents: number;
+  netCents: number;
+  employer: { socialSecurityCents: number; medicareCents: number; futaCents: number; suiCents: number; totalCents: number };
+  /** Wages counted toward each wage base this period (for year-to-date totals and forms). */
+  socialSecurityWagesCents: number;
+  futaWagesCents: number;
+  suiWagesCents: number;
+}
+
+export interface PaycheckInput {
+  fy: FederalYear;
+  kind: PayKind;
+  frequency: PayFrequency;
+  w4: FederalW4;
+  earnings: PayEarnings;
+  /** This person's wages this year before this paycheck. */
+  ytdWagesCents: number;
+  /** State income tax for this paycheck (from the state rules). */
+  stateIncomeTaxCents: number;
+  /** The employer's state unemployment rate (0.027 = 2.7%) and the state's taxable wage base for the year. */
+  suiRate: number;
+  suiWageBaseCents: number;
+  futaCreditReduction?: number;
+}
+
+/** Taxes and take-home pay for one paycheck. Contractors are paid in full: nothing is withheld and there are no employer taxes. */
+export function paycheck(i: PaycheckInput): Paycheck {
+  const e = i.earnings;
+  if (i.kind === "contractor") {
+    return {
+      ...e,
+      federalIncomeTaxCents: 0, socialSecurityCents: 0, medicareCents: 0, additionalMedicareCents: 0, stateIncomeTaxCents: 0, netCents: e.grossCents,
+      employer: { socialSecurityCents: 0, medicareCents: 0, futaCents: 0, suiCents: 0, totalCents: 0 },
+      socialSecurityWagesCents: 0, futaWagesCents: 0, suiWagesCents: 0,
+    };
+  }
+  const fit = federalIncomeTax(i.fy, e.grossCents, i.frequency, i.w4);
+  const f = fica(i.fy, e.grossCents, i.ytdWagesCents);
+  const u = futa(i.fy, e.grossCents, i.ytdWagesCents, i.futaCreditReduction ?? 0);
+  const suiWages = Math.max(0, Math.min(e.grossCents, i.suiWageBaseCents - i.ytdWagesCents));
+  const sui = roundCents(suiWages * i.suiRate);
+  const withheld = fit + f.socialSecurityCents + f.medicareCents + f.additionalMedicareCents + i.stateIncomeTaxCents;
+  return {
+    ...e,
+    federalIncomeTaxCents: fit,
+    socialSecurityCents: f.socialSecurityCents,
+    medicareCents: f.medicareCents,
+    additionalMedicareCents: f.additionalMedicareCents,
+    stateIncomeTaxCents: i.stateIncomeTaxCents,
+    // Taxes never take more than the paycheck; what can't be withheld is noted on the run.
+    netCents: Math.max(0, e.grossCents - withheld),
+    employer: {
+      socialSecurityCents: f.employerSocialSecurityCents,
+      medicareCents: f.employerMedicareCents,
+      futaCents: u.futaCents,
+      suiCents: sui,
+      totalCents: f.employerSocialSecurityCents + f.employerMedicareCents + u.futaCents + sui,
+    },
+    socialSecurityWagesCents: f.socialSecurityWagesCents,
+    futaWagesCents: u.futaWagesCents,
+    suiWagesCents: suiWages,
+  };
+}
+
+/** The pay date's tax year must have federal tables, and the work state must be ready. */
+export function payrollReadyProblem(payDate: string, workStates: string[], isReady: (code: string) => boolean): string | null {
+  const year = Number(payDate.slice(0, 4));
+  if (!federalYear(year)) return `The ${year} federal tax tables aren't in the app yet (the IRS publishes them each December). Payroll for ${year} pay dates opens once they are added.`;
+  const notReady = [...new Set(workStates)].filter((s) => !isReady(s));
+  if (notReady.length) return `Payroll isn't ready yet for people who work in ${notReady.join(", ")}. Their state's withholding is still being added.`;
+  return null;
+}

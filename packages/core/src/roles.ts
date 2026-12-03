@@ -18,13 +18,15 @@ export type Permission =
   | "marketing:write"
   | "ai:use"
   /** Write and sign clinical (SOAP) notes. */
-  | "notes:write";
+  | "notes:write"
+  /** Payroll: employees' Social Security numbers, pay and tax details. */
+  | "payroll:manage";
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   owner: [
     "business:manage", "members:manage", "audit:read", "phi:read", "phi:write",
     "schedule:read", "schedule:write", "sales:write", "finance:read", "finance:write",
-    "marketing:write", "ai:use", "notes:write",
+    "marketing:write", "ai:use", "notes:write", "payroll:manage",
   ],
   admin: [
     "members:manage", "audit:read", "phi:read", "phi:write", "schedule:read",

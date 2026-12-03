@@ -1,0 +1,141 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { FieldCrypto } from "../src/crypto.js";
+import type { Db } from "../src/db.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+let crypto: FieldCrypto;
+
+beforeAll(async () => {
+  ({ app, db, crypto } = await setupApp());
+});
+afterAll(async () => {
+  await app.close();
+  await db.end();
+});
+
+const today = () => new Date().toISOString().slice(0, 10);
+const W4 = { form: "2020", filingStatus: "single", multipleJobs: false, dependentsCents: 0, otherIncomeCents: 0, deductionsCents: 0, extraCents: 0, allowances: 0, exempt: false };
+
+async function setup() {
+  const { cookie } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "massage", timezone: "UTC" } })).json().id as string;
+  await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+  const as = (c: string) => (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
+    app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie: c } : { ...H, cookie: c }, ...(payload ? { payload } : {}) });
+  const staff = await signUp(app);
+  const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id as string;
+  await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [businessId, staffId]);
+  const svc = (await as(cookie)("POST", "/services", { name: "60-minute massage", durationMinutes: 60 })).json().id as string;
+  return { businessId, req: as(cookie), staffReq: as(staff.cookie), staffId, svc };
+}
+
+const settings = { legalName: "Healing Hands LLC", ein: "12-3456789", address: "1 Main St, Austin, TX 78701", payFrequency: "biweekly", depositSchedule: "monthly" };
+const employee = (o: object = {}) => ({ kind: "employee", name: "Jordan Lee", tin: "123-45-6789", workState: "TX", hourlyCents: 2500, w4: W4, ...o });
+
+describe("payroll", () => {
+  it("is for the owner only", async () => {
+    const t = await setup();
+    expect((await t.staffReq("GET", "/payroll")).statusCode).toBe(403);
+    expect((await t.req("GET", "/payroll")).statusCode).toBe(200);
+  });
+
+  it("keeps Social Security numbers, names and W-4s encrypted, and never sends the full number back", async () => {
+    const t = await setup();
+    expect((await t.req("POST", "/payroll/people", employee({ tin: "" }))).json().message).toMatch(/Social Security number/);
+    expect((await t.req("POST", "/payroll/people", employee({ tin: "000-12-3456" }))).statusCode).toBe(400);
+    const id = (await t.req("POST", "/payroll/people", employee())).json().id as string;
+    const row = (await db.query("SELECT * FROM payroll_people WHERE id = $1", [id])).rows[0];
+    expect(row.tin_enc).not.toContain("123456789");
+    expect(crypto.decrypt(row.tin_enc)).toBe("123456789");
+    expect(row.name_enc).not.toContain("Jordan");
+    const got = await t.req("GET", `/payroll/people/${id}`);
+    expect(got.body).not.toContain("123456789");
+    expect(got.json().tinMasked).toBe("•••-••-6789");
+    // Saving without a number keeps the one on file.
+    expect((await t.req("PUT", `/payroll/people/${id}`, employee({ tin: "", hourlyCents: 3000 }))).statusCode).toBe(200);
+    expect(crypto.decrypt((await db.query("SELECT tin_enc FROM payroll_people WHERE id = $1", [id])).rows[0].tin_enc)).toBe("123456789");
+    const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE resource_id = $1 ORDER BY seq", [id])).rows;
+    expect(audit.map((a) => a.action)).toEqual(["payroll.person_create", "payroll.person_view", "payroll.person_update"]);
+    expect(JSON.stringify(audit)).not.toMatch(/Jordan|6789/);
+  });
+
+  it("runs payroll: hours, commission and tips from checkouts, taxes, approve into Accounting, then void", async () => {
+    const t = await setup();
+    const day = today();
+    expect((await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" })).json().error).toBe("payroll_setup");
+    expect((await t.req("PUT", "/payroll/settings", { ...settings, ein: "123" })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/payroll/settings", settings)).statusCode).toBe(200);
+    expect((await t.req("PUT", "/payroll/states/TX", { withholdingAccount: "", unemploymentAccount: "99-999999-9", suiRateBps: 270, suiWageBaseCents: 900000 })).statusCode).toBe(200);
+
+    // A therapist on the team: hourly plus 40% commission, tips passed on.
+    const jordan = (await t.req("POST", "/payroll/people", employee({ userId: t.staffId, commissionBps: 4000 }))).json().id as string;
+    // A contractor paid per service (no withholding, any state).
+    const sam = (await t.req("POST", "/payroll/people", { kind: "contractor", name: "Sam Ortiz", tin: "98-7654321", workState: "CA", perServiceCents: 4500 })).json().id as string;
+    // An employee in a state that isn't ready blocks the run, until they leave.
+    const casey = (await t.req("POST", "/payroll/people", employee({ name: "Casey Fox", tin: "234-56-7890", workState: "CA" }))).json().id as string;
+
+    // Jordan checks out a $100 massage with a $20 tip.
+    const sale = await t.staffReq("POST", "/sales", {
+      lines: [{ kind: "service", name: "60-minute massage", unitCents: 10000, quantity: 1, taxable: false, serviceId: t.svc }],
+      payments: [{ method: "cash", amountCents: 12000 }],
+      tipCents: 2000,
+    });
+    expect(sale.statusCode).toBe(201);
+
+    const blocked = await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().message).toMatch(/work in CA/);
+    expect((await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2027-01-08" })).json().message).toMatch(/2027 federal tax tables/);
+    await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "CA", hireDate: "2020-01-01", endDate: "2020-06-30" }));
+
+    const runId = (await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" })).json().id as string;
+    let run = (await t.req("GET", `/payroll/runs/${runId}`)).json();
+    expect(run.lines.map((l: { name: string }) => l.name)).toEqual(["Jordan Lee", "Sam Ortiz"]);
+    const j = run.lines.find((l: { personId: string }) => l.personId === jordan);
+    expect(j.work).toMatchObject({ services: 1, serviceSalesCents: 10000, tipsCents: 2000 });
+    expect(j.check.commissionCents).toBe(4000);
+
+    // 72 hours at $25 + $40 commission + $20 tips = $1,860 every 2 weeks, single:
+    // 48,360 − 8,600 = 39,760 → 1,240 + 12% × 19,860 = 3,623.20 ÷ 26 = 139.35
+    run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${jordan}`, { ...j.work, hours: 72, overtimeHours: 0, bonusCents: 0 })).json();
+    const jc = run.lines.find((l: { personId: string }) => l.personId === jordan).check;
+    expect(jc.grossCents).toBe(186000);
+    expect(jc.federalIncomeTaxCents).toBe(13935);
+    expect(jc.socialSecurityCents).toBe(11532);
+    expect(jc.medicareCents).toBe(2697);
+    expect(jc.netCents).toBe(186000 - 13935 - 11532 - 2697);
+    expect(jc.employer.suiCents).toBe(5022); // 2.7% of $1,860
+    const s = run.lines.find((l: { personId: string }) => l.personId === sam);
+    run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${sam}`, { ...s.work, services: 3 })).json();
+    expect(run.lines.find((l: { personId: string }) => l.personId === sam).check).toMatchObject({ grossCents: 13500, netCents: 13500, federalIncomeTaxCents: 0 });
+    expect(run.totals.federalDepositCents).toBe(13935 + 2 * (11532 + 2697));
+
+    const approved = (await t.req("POST", `/payroll/runs/${runId}/approve`)).json();
+    expect(approved.status).toBe("approved");
+    expect((await t.req("PUT", `/payroll/runs/${runId}/lines/${sam}`, { ...s.work, services: 4 })).statusCode).toBe(409);
+    const expenses = (await db.query("SELECT category, amount_cents FROM expenses WHERE pay_run_id = $1 AND deleted_at IS NULL ORDER BY category", [runId])).rows;
+    expect(expenses).toEqual([
+      { category: "contract_labor", amount_cents: 13500 },
+      { category: "taxes", amount_cents: jc.employer.totalCents },
+      { category: "wages", amount_cents: 186000 },
+    ]);
+
+    // The next run counts this one's wages toward the year.
+    const next = (await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-31" })).json().id as string;
+    await t.req("PUT", `/payroll/runs/${next}/lines/${jordan}`, { hours: 10, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 });
+    await db.query("UPDATE payroll_state_accounts SET sui_wage_base_cents = 190000 WHERE business_id = $1", [t.businessId]);
+    const n2 = (await t.req("PUT", `/payroll/runs/${next}/lines/${jordan}`, { hours: 10, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    expect(n2.lines.find((l: { personId: string }) => l.personId === jordan).check.suiWagesCents).toBe(190000 - 186000);
+    expect((await t.req("DELETE", `/payroll/runs/${next}`)).statusCode).toBe(200);
+
+    expect((await t.req("POST", `/payroll/runs/${runId}/void`)).statusCode).toBe(200);
+    expect((await db.query("SELECT 1 FROM expenses WHERE pay_run_id = $1 AND deleted_at IS NULL", [runId])).rowCount).toBe(0);
+    expect((await t.req("DELETE", `/payroll/runs/${runId}`)).statusCode).toBe(409);
+    const list = (await t.req("GET", "/payroll")).json();
+    expect(list.runs.map((r: { status: string }) => r.status)).toEqual(["void"]);
+    expect(list.people.find((p: { id: string }) => p.id === casey).active).toBe(false);
+  });
+});

@@ -100,3 +100,52 @@ describe("checks", () => {
     expect(normalizeEin("00-1234567")).toBeNull();
   });
 });
+
+import { NO_RATES, NO_WORK, earnings, paycheck, payrollReadyProblem } from "../src/payroll.js";
+import { PAYROLL_STATES, payrollState, stateIncomeTax } from "../src/payroll-states.js";
+
+describe("one paycheck", () => {
+  it("adds up hourly, overtime at 1.5×, salary per period, per service, commission, tips and bonus", () => {
+    const e = earnings({ hourlyCents: $(20), salaryCents: $(26_000), perServiceCents: $(10), commissionBps: 4000 }, { hours: 30.5, overtimeHours: 2, services: 4, serviceSalesCents: $(400), tipsCents: $(55), bonusCents: $(25) }, "biweekly");
+    expect(e).toEqual({ regularCents: $(610), overtimeCents: $(60), salaryCents: $(1000), perServiceCents: $(40), commissionCents: $(160), tipsCents: $(55), bonusCents: $(25), grossCents: $(1950) });
+  });
+  it("withholds federal, social security and Medicare, and adds the employer's share, FUTA and state unemployment", () => {
+    const e = earnings({ ...NO_RATES, hourlyCents: $(25) }, { ...NO_WORK, hours: 80 }, "biweekly");
+    const p = paycheck({ fy, kind: "employee", frequency: "biweekly", w4: w4(), earnings: e, ytdWagesCents: 0, stateIncomeTaxCents: 0, suiRate: 0.027, suiWageBaseCents: $(9000) });
+    expect(p.grossCents).toBe($(2000));
+    expect(p.federalIncomeTaxCents).toBe($(156.15));
+    expect(p.socialSecurityCents).toBe($(124));
+    expect(p.medicareCents).toBe($(29));
+    expect(p.netCents).toBe($(2000 - 156.15 - 124 - 29));
+    expect(p.employer).toEqual({ socialSecurityCents: $(124), medicareCents: $(29), futaCents: $(12), suiCents: $(54), totalCents: $(219) });
+  });
+  it("stops state unemployment at the state's wage base", () => {
+    const e = earnings({ ...NO_RATES, salaryCents: $(52_000) }, NO_WORK, "biweekly");
+    const p = paycheck({ fy, kind: "employee", frequency: "biweekly", w4: w4(), earnings: e, ytdWagesCents: $(8500), stateIncomeTaxCents: 0, suiRate: 0.027, suiWageBaseCents: $(9000) });
+    expect(p.suiWagesCents).toBe($(500));
+    expect(p.employer.suiCents).toBe($(13.5));
+    expect(p.employer.futaCents).toBe(0);
+  });
+  it("pays contractors in full, with nothing withheld", () => {
+    const e = earnings({ ...NO_RATES, perServiceCents: $(45) }, { ...NO_WORK, services: 10 }, "weekly");
+    const p = paycheck({ fy, kind: "contractor", frequency: "weekly", w4: w4(), earnings: e, ytdWagesCents: 0, stateIncomeTaxCents: 0, suiRate: 0.027, suiWageBaseCents: $(9000) });
+    expect(p.netCents).toBe($(450));
+    expect(p.employer.totalCents).toBe(0);
+  });
+});
+
+describe("states", () => {
+  it("lists all 50 states and DC; only states with nothing to withhold are ready so far", () => {
+    expect(PAYROLL_STATES).toHaveLength(51);
+    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["FL", "NH", "NV", "SD", "TN", "TX", "WY"]);
+    expect(stateIncomeTax("TX", $(1000))).toBe(0);
+    expect(stateIncomeTax("CA", $(1000))).toBeNull();
+    expect(payrollState("WA")!.note).toMatch(/family leave/);
+  });
+  it("won't run payroll without the year's federal tables or for a state that isn't ready", () => {
+    const ready = (c: string) => payrollState(c)?.status === "ready";
+    expect(payrollReadyProblem("2026-12-18", ["TX", "FL"], ready)).toBeNull();
+    expect(payrollReadyProblem("2027-01-08", ["TX"], ready)).toMatch(/2027 federal tax tables/);
+    expect(payrollReadyProblem("2026-12-18", ["TX", "CA"], ready)).toMatch(/work in CA/);
+  });
+});
