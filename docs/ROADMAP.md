@@ -20,7 +20,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-03, Rooms):** typecheck clean; site 15, core 186, API 243, browser 88 (phone and desktop), all passing.
+- **Latest tests (2026-12-03, gift certificate designs):** typecheck clean; site 15, core 192, API 244, browser 88 (phone and desktop), all passing.
 - **Next up:** gift certificate designs are done (owner, 2026-12-03, for the holidays). Then ads (owner to answer: make ads in the app to post yourself, or run paid ads; no client data goes to ad platforms). Other scheduling extras (booking deposits, morning/afternoon in online booking) only if the owner wants them. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
