@@ -24,6 +24,7 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
   await page.getByRole("button", { name: "Add service" }).click();
   await expect(page.getByRole("status").filter({ hasText: /Signature massage/ })).toBeVisible();
   await page.goto("/clients");
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name").fill("Jamie Rivera");
   await page.getByRole("button", { name: /^Add / }).click();
   await expect(page.getByRole("status").filter({ hasText: "Jamie Rivera was added." })).toBeVisible();

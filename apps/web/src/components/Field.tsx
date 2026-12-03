@@ -1,9 +1,10 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, type InputHTMLAttributes, type ReactNode, type Ref } from "react";
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: ReactNode;
   hint?: string;
   error?: string;
+  ref?: Ref<HTMLInputElement>;
 }
 
 /** A labelled input with its hint and error tied to it for screen readers. */

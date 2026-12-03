@@ -692,3 +692,6 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .extras dt { color: var(--muted); font-size: 0.9rem; font-weight: 600; }
 .extras dd { margin: 0; overflow-wrap: anywhere; }
 .card-legend { font-size: 1.2rem; font-weight: 700; padding: 0; margin-bottom: 0.25rem; }
+/* Two short fields side by side on wider screens (phone and email; search and a filter). */
+.field-pair { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 40rem) { .field-pair { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); } }

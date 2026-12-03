@@ -17,6 +17,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
 
   // A client with an email, booked tomorrow.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name").fill("Jamie Rivera");
   await page.getByLabel("Email (optional)").fill(clientEmail);
   await page.getByRole("button", { name: "Add client" }).click();

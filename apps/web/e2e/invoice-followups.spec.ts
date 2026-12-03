@@ -26,6 +26,8 @@ test("invoice follow-ups: overdue reminders, a monthly repeat, a reminder now, a
   await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
 
   await page.goto("/clients");
+
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name").fill("Lakeside Senior Center");
   await page.getByLabel("Email (optional)").fill("billing@lakeside.example");
   await page.getByRole("button", { name: /^Add / }).click();

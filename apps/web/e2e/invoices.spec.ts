@@ -15,6 +15,7 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
 
   // The organization is a client.
   await page.goto("/clients");
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name").fill("Lakeside Senior Center");
   await page.getByLabel("Email (optional)").fill("billing@lakeside.example");
   await page.getByRole("button", { name: /^Add / }).click();

@@ -36,6 +36,7 @@ test("rewards, birthday and referral, automatic emails, and the home screen card
 
   // Two clients; Sam referred Jamie, whose birthday is March 14.
   await page.goto("/clients");
+  await page.getByRole("button", { name: "Add a client" }).click();
   for (const name of ["Sam Lee", "Jamie Rivera"]) {
     await page.getByLabel("Name").fill(name);
     await page.getByRole("button", { name: /^Add / }).click();

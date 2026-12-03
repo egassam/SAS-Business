@@ -64,6 +64,7 @@ test("sells a 10-pack, pays a massage with one session, and tracks what is owed"
 
   // A client who bought a package before No SAS Business.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name").fill("Morgan Lee");
   await page.getByRole("button", { name: "Add client" }).click();
   await page.getByRole("link", { name: /Morgan Lee/ }).click();

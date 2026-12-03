@@ -25,6 +25,7 @@ test("quick sale: tap products and a package, charge, and pay", async ({ page },
   await expect(page.getByText(/5-pack · 5 sessions/)).toBeVisible();
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Clients" })).toBeVisible();
+  await page.getByRole("button", { name: "Add a client" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Jamie Rivera");
   await page.getByRole("button", { name: "Add client" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Jamie Rivera was added." })).toBeVisible();

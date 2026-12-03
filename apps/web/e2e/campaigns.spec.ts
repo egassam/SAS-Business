@@ -28,6 +28,7 @@ test("email campaign: write a we-miss-you email, test it, send it; someone who s
   // Two customers; Pat asked not to get these.
   for (const [name, address] of [["Jamie Rivera", jamie], ["Pat Morgan", pat]]) {
     await page.goto("/clients");
+    await page.getByRole("button", { name: "Add a client" }).click();
     await page.getByLabel("Name").fill(name!);
     await page.getByLabel("Email (optional)").fill(address!);
     await page.getByRole("button", { name: /^Add / }).click();
