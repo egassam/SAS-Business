@@ -184,6 +184,47 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
     ],
   },
   {
+    id: "MI-2026",
+    jurisdiction: "MI",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Michigan Form 446, 2026 Michigan Income Tax Withholding Guide",
+    url: "https://www.michigan.gov/taxes/-/media/Project/Websites/taxes/Forms/SUW/TY2026/446_Withholding-Guide_2026.pdf",
+    summary: [
+      "4.25% of wages after $5,900 a year per MI-W4 exemption, plus any extra. Without an MI-W4: zero exemptions.",
+      "Michigan city income tax (Detroit, Grand Rapids, Lansing, Flint and others) isn't in the app yet: payroll stops for someone who lives or works in one of those cities.",
+    ],
+    changes: [],
+    examples: [
+      { label: "2 exemptions, every 2 weeks, $2,000", official: false, input: st("biweekly", 2000, { allowances: 2 }), expectedCents: $(65.71) },
+      { label: "No MI-W4, weekly, $500", official: false, input: st("weekly", 500, { onFile: false }), expectedCents: $(21.25) },
+    ],
+  },
+  {
+    id: "NJ-2026",
+    jurisdiction: "NJ",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "New Jersey NJ-WT (September 2025) and Withholding Rate Tables (wages paid from October 1, 2020); NJ Department of Labor 2026 worker contribution rates",
+    url: "https://www.nj.gov/treasury/taxation/pdf/withholdingtables.pdf",
+    summary: [
+      "Income tax: wages less the allowance value ($38.40 every 2 weeks per NJ-W4 allowance), then rate table A (single, married filing separately) or B (married filing jointly, head of household, surviving spouse), 1.5% to 11.8%. An employee may choose table C, D or E on line 3.",
+      "Without an NJ-W4: Rate A with no allowances.",
+      "Workers also pay: unemployment and workforce funds (UI/WF/SWF) 0.425% of the first $44,800; disability (DI) 0.19% and family leave (FLI) 0.23% of the first $171,100.",
+      "The publication's examples are printed as pictures the app can't copy, so these examples are worked by hand from the tables.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Single (Rate A), 2 allowances, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single", allowances: 2 }), expectedCents: $(27.04) },
+      { label: "Married filing jointly (Rate B), 1 allowance, every 2 weeks, $3,000", official: false, input: st("biweekly", 3000, { status: "mfj", allowances: 1 }), expectedCents: $(65.51) },
+      { label: "UI/WF/SWF, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New Jersey UI/WF/SWF" }), expectedCents: $(4.25) },
+      { label: "Disability (DI), weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New Jersey disability (DI)" }), expectedCents: $(1.9) },
+      { label: "Family leave (FLI), weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New Jersey family leave (FLI)" }), expectedCents: $(2.3) },
+    ],
+  },
+  {
     id: "NC-2026",
     jurisdiction: "NC",
     year: 2026,
@@ -256,7 +297,26 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
       { label: "Married, monthly, $7,800", official: true, input: st("monthly", 7800, {}, { federal: { filingStatus: "married" } }), expectedCents: $(347) },
       { label: "Single, every 2 weeks, $2,600, period starting May 16, 2026 (older schedule)", official: false, input: st("biweekly", 2600, {}, { payDate: "2026-05-29", periodStart: "2026-05-16" }), expectedCents: $(117) },
     ],
+  },  {
+    id: "VA-2026",
+    jurisdiction: "VA",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Virginia Employer Withholding Instructions (2614086 Rev. 10/26), formula for computing tax to be withheld",
+    url: "https://www.tax.virginia.gov/sites/default/files/vatax-pdf/employer-withholding-instructions.pdf",
+    summary: [
+      "Yearly wages less $8,750 (the 2026 standard deduction), $930 per personal and dependent exemption and $800 per age 65 or blind exemption, taxed 2% to 5.75%, then divided by the pay periods.",
+      "The yearly tax is rounded to the whole dollar before dividing, as in the publication's example.",
+      "Without a VA-4: no exemptions. The $8,750 deduction is set to return to $3,000 after 2026, so 2027 needs new numbers.",
+    ],
+    changes: [],
+    examples: [
+      { label: "5 exemptions, twice a month, $2,649", official: true, input: st("semimonthly", 2649, { allowances: 5 }), expectedCents: $(109.5) },
+      { label: "1 exemption, weekly, $800", official: false, input: st("weekly", 800, { allowances: 1 }), expectedCents: $(30.35) },
+    ],
   },
+
 ];
 
 export const taxTableSet = (id: string) => TAX_TABLE_SETS.find((s) => s.id === id) ?? null;

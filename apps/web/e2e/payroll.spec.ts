@@ -166,6 +166,18 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await expect(ny.getByLabel(/Extra New York City or Yonkers withholding/)).toBeVisible();
   await check(page, "payroll new york form");
 
+  // New Jersey: an optional rate table from line 3. Michigan: the city income tax question.
+  await page.getByLabel("State they work in").selectOption("NJ");
+  const nj = page.getByRole("region", { name: "New Jersey Form NJ-W4" });
+  await nj.getByRole("checkbox", { name: /They filled out Form NJ-W4/ }).check();
+  await expect(nj.getByLabel("Rate table chosen on line 3")).toHaveValue("");
+  await nj.getByLabel("Rate table chosen on line 3").selectOption("C");
+  await check(page, "payroll new jersey form");
+  await page.getByLabel("State they work in").selectOption("MI");
+  const mi = page.getByRole("region", { name: "Michigan Form MI-W4" });
+  await expect(mi.getByRole("radio", { name: "No Michigan city income tax" })).toBeChecked();
+  await expect(mi.getByRole("radio", { name: /Lives or works in a Michigan city with income tax/ })).toBeVisible();
+
   // Illinois: IL-W-4 allowances.
   await page.getByLabel("State they work in").selectOption("IL");
   const il = page.getByRole("region", { name: "Illinois Form IL-W-4" });

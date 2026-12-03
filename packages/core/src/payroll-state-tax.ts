@@ -30,8 +30,10 @@ export interface StateW4 {
   locality: string;
   /** Extra local withholding asked for, each paycheck (IT-2104 line 4 or 5). */
   localExtraCents: number;
+  /** NJ-W4 line 3: a rate table the employee chose ("A" to "E"), or "" to go by filing status. */
+  rateTable: string;
 }
-export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0 };
+export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "" };
 
 /** Something else the state (or a city) takes out of pay besides state income tax. */
 export interface StateDeduction {
@@ -39,7 +41,7 @@ export interface StateDeduction {
   cents: number;
 }
 
-type Field = "allowances" | "allowances2" | "allowanceCents" | "percent";
+type Field = "allowances" | "allowances2" | "allowanceCents" | "percent" | "rateTable";
 export interface StateForm {
   /** The form's name, like "IL-W-4". Null: the state uses the federal W-4. */
   form: string | null;
@@ -140,6 +142,37 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "North Carolina NC-30 2026 (Web 11-25), annualized method",
   },
+  MI: {
+    form: "MI-W4",
+    statuses: [],
+    fields: [{ field: "allowances", label: "Personal and dependent exemptions" }],
+    noForm: "Without an MI-W4, Michigan withholds 4.25% with zero exemptions.",
+    extra: true,
+    exempt: true,
+    localities: [
+      { id: "", label: "No Michigan city income tax" },
+      { id: "city", label: "Lives or works in a Michigan city with income tax (Detroit, Grand Rapids, Lansing, Flint and others)" },
+    ],
+    source: "Michigan Form 446, 2026 Michigan Income Tax Withholding Guide",
+  },
+  NJ: {
+    form: "NJ-W4",
+    statuses: [
+      { id: "single", label: "1. Single" },
+      { id: "mfj", label: "2. Married/civil union couple joint" },
+      { id: "mfs", label: "3. Married/civil union partner separate" },
+      { id: "head", label: "4. Head of household" },
+      { id: "widow", label: "5. Qualifying widow(er)/surviving civil union partner" },
+    ],
+    fields: [
+      { field: "rateTable", label: "Rate table chosen on line 3", hint: "Leave as \"None\" unless they used the wage chart and wrote a letter on line 3." },
+      { field: "allowances", label: "Allowances (line 4)" },
+    ],
+    noForm: "Without an NJ-W4, New Jersey withholds at Rate A (single) with no allowances. Unemployment, disability and family leave insurance are taken out either way.",
+    extra: true,
+    exempt: true,
+    source: "New Jersey NJ-WT (September 2025) and Withholding Rate Tables (wages paid from October 1, 2020); NJ Department of Labor 2026 worker rates",
+  },
   NY: {
     form: "IT-2104",
     statuses: [
@@ -162,6 +195,18 @@ export const STATE_FORMS: Record<string, StateForm> = {
     ],
     localExtra: "Extra New York City or Yonkers withholding (line 4 or 5)",
     source: "New York NYS-50-T-NYS, NYS-50-T-NYC and NYS-50-T-Y (1/26), Method II exact calculation",
+  },
+  VA: {
+    form: "VA-4",
+    statuses: [],
+    fields: [
+      { field: "allowances", label: "Personal and dependent exemptions" },
+      { field: "allowances2", label: "Age 65 and over, and blind exemptions" },
+    ],
+    noForm: "Without a VA-4, Virginia withholds with no exemptions.",
+    extra: true,
+    exempt: true,
+    source: "Virginia Employer Withholding Instructions (2614086 Rev. 10/26), formula for computing tax",
   },
   UT: {
     form: null,
@@ -447,7 +492,90 @@ function newYork(i: StateTaxInput): StateTaxResult {
   return { cents: state + w.extraCents, deductions };
 }
 
-const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, CA: california, GA: georgia, IA: iowa, IL: illinois, NC: northCarolina, NY: newYork, UT: utah };
+// ---- New Jersey: percentage method rate tables A to E (wages paid from October 1, 2020), plus UI/WF/SWF, DI and FLI ----
+/** Rows of [over (dollars), base (dollars), rate %] per period; allowance value per period. */
+type NjRows = readonly (readonly [number, number, number])[];
+const NJ_ALLOWANCE: Record<PayFrequency, number> = { weekly: 19.2, biweekly: 38.4, semimonthly: 41.6, monthly: 83.3 };
+const NJ: Record<"A" | "B" | "C" | "D" | "E", Record<PayFrequency, NjRows>> = {
+  A: {
+    weekly: [[0, 0, 1.5], [385, 5.77, 2], [673, 11.54, 3.9], [769, 15.29, 6.1], [1442, 56.35, 7], [9615, 628.46, 9.9], [19231, 1580.38, 11.8]],
+    biweekly: [[0, 0, 1.5], [769, 12, 2], [1346, 23, 3.9], [1538, 31, 6.1], [2885, 113, 7], [19231, 1257, 9.9], [38462, 3161, 11.8]],
+    semimonthly: [[0, 0, 1.5], [833, 13, 2], [1458, 25, 3.9], [1667, 33, 6.1], [3125, 122, 7], [20833, 1362, 9.9], [41667, 3424, 11.8]],
+    monthly: [[0, 0, 1.5], [1667, 25, 2], [2917, 50, 3.9], [3333, 66, 6.1], [6250, 244, 7], [41667, 2723, 9.9], [83333, 6848, 11.8]],
+  },
+  B: {
+    weekly: [[0, 0, 1.5], [385, 5.77, 2], [962, 17.31, 2.7], [1346, 27.69, 3.9], [1538, 35.19, 6.1], [2885, 117.31, 7], [9615, 588.46, 9.9], [19231, 1540.38, 11.8]],
+    biweekly: [[0, 0, 1.5], [769, 12, 2], [1923, 35, 2.7], [2692, 55, 3.9], [3077, 70, 6.1], [5769, 235, 7], [19231, 1177, 9.9], [38462, 3081, 11.8]],
+    semimonthly: [[0, 0, 1.5], [833, 12.5, 2], [2083, 37.5, 2.7], [2917, 59.99, 3.9], [3333, 76.25, 6.1], [6250, 254.19, 7], [20833, 1275, 9.9], [41667, 3338, 11.8]],
+    monthly: [[0, 0, 1.5], [1667, 25, 2], [4167, 75, 2.7], [5833, 120, 3.9], [6667, 153, 6.1], [12500, 508, 7], [41667, 2550, 9.9], [83333, 6675, 11.8]],
+  },
+  C: {
+    weekly: [[0, 0, 1.5], [385, 5.77, 2.3], [769, 14.62, 2.8], [962, 20, 3.5], [1154, 26.73, 5.6], [2885, 123.65, 6.6], [9615, 567.88, 9.9], [19231, 1519.81, 11.8]],
+    biweekly: [[0, 0, 1.5], [769, 11.54, 2.3], [1538, 29.23, 2.8], [1923, 40, 3.5], [2308, 53.46, 5.6], [5769, 247.31, 6.6], [19231, 1135.77, 9.9], [38462, 3039.62, 11.8]],
+    semimonthly: [[0, 0, 1.5], [833, 12.5, 2.3], [1667, 31.67, 2.8], [2083, 43.33, 3.5], [2500, 57.92, 5.6], [6250, 267.92, 6.6], [20833, 1230.42, 9.9], [41667, 3292.92, 11.8]],
+    monthly: [[0, 0, 1.5], [1667, 25, 2.3], [3333, 63.33, 2.8], [4167, 86.67, 3.5], [5000, 115.83, 5.6], [12500, 535.85, 6.6], [41667, 2460.83, 9.9], [83333, 6585.83, 11.8]],
+  },
+  D: {
+    weekly: [[0, 0, 1.5], [385, 5.77, 2.7], [769, 16.15, 3.4], [962, 22.69, 4.3], [1154, 30.96, 5.6], [2885, 127.88, 6.5], [9615, 565.38, 9.9], [19231, 1517.31, 11.8]],
+    biweekly: [[0, 0, 1.5], [769, 11.54, 2.7], [1538, 32.31, 3.4], [1923, 45.38, 4.3], [2308, 61.92, 5.6], [5769, 255.77, 6.5], [19231, 1130.77, 9.9], [38462, 3034.62, 11.8]],
+    semimonthly: [[0, 0, 1.5], [833, 12.5, 2.7], [1667, 35, 3.4], [2083, 49.17, 4.3], [2500, 67.08, 5.6], [6250, 277.08, 6.5], [20833, 1225, 9.9], [41667, 3287.5, 11.8]],
+    monthly: [[0, 0, 1.5], [1667, 25, 2.7], [3333, 70, 3.4], [4167, 98.33, 4.3], [5000, 134.17, 5.6], [12500, 554.17, 6.5], [41667, 2450, 9.9], [83333, 6575, 11.8]],
+  },
+  E: {
+    weekly: [[0, 0, 1.5], [385, 5.77, 2], [673, 11.54, 5.8], [1923, 84.04, 6.5], [9615, 584.04, 9.9], [19231, 1535.96, 11.8]],
+    biweekly: [[0, 0, 1.5], [769, 12, 2], [1346, 23, 5.8], [3846, 168, 6.5], [19231, 1168, 9.9], [38462, 3072, 11.8]],
+    semimonthly: [[0, 0, 1.5], [833, 13, 2], [1458, 25, 5.8], [4167, 182, 6.5], [20833, 1265, 9.9], [41667, 3328, 11.8]],
+    monthly: [[0, 0, 1.5], [1667, 25, 2], [2917, 50, 5.8], [8333, 364, 6.5], [41667, 2531, 9.9], [83333, 6656, 11.8]],
+  },
+};
+/** Worker contributions for 2026 (NJ Department of Labor rate information). */
+export const NJ_WORKER_2026 = { uiWfSwf: 0.00425, uiBaseCents: 44_800_00, di: 0.0019, fli: 0.0023, diFliBaseCents: 171_100_00 };
+/** The part of this paycheck under a yearly wage base. */
+const underBase = (i: StateTaxInput, baseCents: number) => Math.max(0, Math.min(i.wagesCents, baseCents - (i.ytdWagesCents ?? 0)));
+function newJersey(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("New Jersey", year(i.payDate));
+  const k = NJ_WORKER_2026;
+  const deductions: StateDeduction[] = [
+    { label: "New Jersey UI/WF/SWF", cents: round(underBase(i, k.uiBaseCents) * k.uiWfSwf) },
+    { label: "New Jersey disability (DI)", cents: round(underBase(i, k.diFliBaseCents) * k.di) },
+    { label: "New Jersey family leave (FLI)", cents: round(underBase(i, k.diFliBaseCents) * k.fli) },
+  ];
+  // Without an NJ-W4: Rate A (single) with no allowances.
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0, deductions };
+  const table = (["A", "B", "C", "D", "E"] as const).find((t) => t === w.rateTable) ?? (["mfj", "head", "widow"].includes(w.status) ? "B" : "A");
+  const taxable = Math.max(0, i.wagesCents - w.allowances * $c(NJ_ALLOWANCE[i.frequency]));
+  const row = [...NJ[table][i.frequency]].reverse().find(([over]) => taxable > over * 100);
+  const cents = row ? $c(row[1]) + round(((taxable - row[0] * 100) * row[2]) / 100) : 0;
+  return { cents: cents + w.extraCents, deductions };
+}
+
+// ---- Virginia: annualized formula (Employer Withholding Instructions, Rev. 10/26) -----------------
+function virginia(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Virginia", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : NO_STATE_W4;
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  // T = G×P − [$8,750 + E1×$930 + E2×$800], in dollars.
+  const t = Math.max(0, (i.wagesCents * p) / 100 - (8750 + w.allowances * 930 + w.allowances2 * 800));
+  const annual = t <= 3000 ? 0.02 * t : t <= 5000 ? 60 + 0.03 * (t - 3000) : t <= 17000 ? 120 + 0.05 * (t - 5000) : 720 + 0.0575 * (t - 17000);
+  // The publication's example rounds the yearly tax to the whole dollar, then divides by the pay periods.
+  return { cents: round((Math.round(annual) * 100) / p) + w.extraCents };
+}
+
+// ---- Michigan: 4.25% after $5,900 per exemption (Form 446, 2026) ----------------------------------
+function michigan(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Michigan", year(i.payDate));
+  if (i.stateW4.locality === "city") {
+    return { problem: "Michigan city income tax (Detroit, Grand Rapids, Lansing, Flint and other cities) isn't in the app yet, so payroll can't run for someone who lives or works in one of those cities." };
+  }
+  const w = i.stateW4.onFile ? i.stateW4 : NO_STATE_W4;
+  if (w.exempt) return { cents: 0 };
+  const exemptions = round((w.allowances * 5_900_00) / PERIODS_PER_YEAR[i.frequency]);
+  return { cents: round(Math.max(0, i.wagesCents - exemptions) * 0.0425) + w.extraCents };
+}
+
+const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, CA: california, GA: georgia, IA: iowa, IL: illinois, MI: michigan, NC: northCarolina, NJ: newJersey, NY: newYork, UT: utah, VA: virginia };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
 /**
@@ -477,5 +605,6 @@ export function stateW4Problem(code: string, w: StateW4): string | null {
   if (code === "AZ" && !w.exempt && !AZ_PERCENTS.includes(w.percentBps as (typeof AZ_PERCENTS)[number])) return "Choose the percentage they checked on Form A-4.";
   if (w.extraCents < 0 || w.allowanceCents < 0 || w.localExtraCents < 0) return "Amounts can't be negative.";
   if (w.locality && !f.localities?.some((l) => l.id === w.locality)) return "Choose where they live or work from the list.";
+  if (w.rateTable && (code !== "NJ" || !["A", "B", "C", "D", "E"].includes(w.rateTable))) return "Choose the rate table (A to E) from their NJ-W4, or None.";
   return null;
 }

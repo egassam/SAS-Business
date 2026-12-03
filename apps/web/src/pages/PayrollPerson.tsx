@@ -26,7 +26,7 @@ interface Form {
   commission: string;
   tipsThroughPayroll: boolean;
   w4: { form: "2020" | "2019"; filingStatus: FilingStatus; multipleJobs: boolean; exempt: boolean; dependents: string; otherIncome: string; deductions: string; extra: string; allowances: string };
-  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string };
+  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string; rateTable: string };
   hireDate: string;
   endDate: string;
 }
@@ -42,6 +42,7 @@ const stForm = (w: StateW4): Form["st"] => ({
   exempt: w.exempt,
   locality: w.locality ?? "",
   localExtra: dollars(w.localExtraCents ?? 0),
+  rateTable: w.rateTable ?? "",
 });
 
 const w4Form = (w: FederalW4): Form["w4"] => ({
@@ -164,6 +165,7 @@ export function PayrollPerson() {
               exempt: f.st.exempt,
               locality: sf.localities ? f.st.locality : "",
               localExtraCents: sf.localExtra && f.st.locality ? money("extra local withholding", f.st.localExtra) : 0,
+              rateTable: sf.fields.some((x) => x.field === "rateTable") ? f.st.rateTable : "",
             }
           : f.kind === "employee" && sf?.localities && f.st.locality
             ? { ...NO_STATE_W4, locality: f.st.locality }
@@ -448,7 +450,23 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
               </select>
             </div>
           )}
-          {sf.fields.some((x) => x.field !== "percent") && (
+          {sf.fields.some((x) => x.field === "rateTable") && (
+            <div className="field">
+              <label htmlFor={`${id}-rate`}>{sf.fields.find((x) => x.field === "rateTable")!.label}</label>
+              <select id={`${id}-rate`} aria-describedby={`${id}-rate-hint`} value={st.rateTable} onChange={(e) => setSt({ rateTable: e.target.value })}>
+                <option value="">None (go by filing status)</option>
+                {["A", "B", "C", "D", "E"].map((r) => (
+                  <option key={r} value={r}>
+                    Rate {r}
+                  </option>
+                ))}
+              </select>
+              <p className="hint" id={`${id}-rate-hint`}>
+                {sf.fields.find((x) => x.field === "rateTable")!.hint}
+              </p>
+            </div>
+          )}
+          {sf.fields.some((x) => x.field !== "percent" && x.field !== "rateTable") && (
             <div className="field-pair">
               {sf.fields.map((x) =>
                 x.field === "allowances" ? (

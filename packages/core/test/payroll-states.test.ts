@@ -137,3 +137,23 @@ describe("New York (NYS-50-T 2026)", () => {
     expect(stateW4Problem("NY", { ...NO_STATE_W4, onFile: true, status: "single", locality: "yonkers" })).toBeNull();
   });
 });
+
+describe("New Jersey, Virginia and Michigan (2026)", () => {
+  it("New Jersey: line 3's rate table wins over the filing status; insurance stops at each wage base", () => {
+    // Rate E, weekly $1,000, no allowances: 11.54 + (1,000 − 673) × 5.8% = 30.51.
+    expect(full("NJ", "weekly", 1000, { status: "single", rateTable: "E" }).cents).toBe($(30.51));
+    const r = full("NJ", "monthly", 5000, { status: "single" }, 42_800);
+    expect(line(r, "New Jersey UI/WF/SWF")).toBe($(8.5));
+    expect(line(r, "New Jersey disability (DI)")).toBe($(9.5));
+    expect(line(full("NJ", "monthly", 5000, {}, 200_000), "New Jersey family leave (FLI)")).toBe(0);
+    expect(stateW4Problem("NJ", { ...NO_STATE_W4, onFile: true, status: "single", rateTable: "F" })).toMatch(/rate table/);
+  });
+  it("Virginia withholds nothing when exempt and adds extra", () => {
+    expect(full("VA", "weekly", 800, { allowances: 1, exempt: true }).cents).toBe(0);
+    expect(full("VA", "weekly", 800, { allowances: 1, extraCents: $(5) }).cents).toBe($(35.35));
+  });
+  it("Michigan stops for a city income tax, even without an MI-W4", () => {
+    expect(full("MI", "weekly", 500, { onFile: false, locality: "city" }).problem).toMatch(/city income tax/);
+    expect(full("MI", "weekly", 500, { exempt: true }).cents).toBe(0);
+  });
+});

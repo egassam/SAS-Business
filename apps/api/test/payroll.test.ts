@@ -189,6 +189,28 @@ describe("payroll", () => {
     expect(c.netCents).toBe(40000 - fedTaxes - 801 - 611 - 60 - 173);
     expect(run.totals.withheldCents).toBe(fedTaxes + 801 + 611 + 60 + 173);
   });
+  it("New Jersey insurance comes out of pay; a Michigan city worker is stopped with a plain reason", async () => {
+    const t = await setup();
+    await t.req("PUT", "/payroll/settings", { ...settings, payFrequency: "weekly" });
+    const form = { onFile: true, status: "single", allowances: 2, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "" };
+    const nj = (await t.req("POST", "/payroll/people", employee({ workState: "NJ", hourlyCents: 2500, stateW4: form }))).json().id as string;
+    for (const tid of ["US-2026", "NJ-2026", "MI-2026"]) await t.req("POST", `/payroll/tax-tables/${tid}/approve`, { revision: 1 });
+    const runId = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).json().id as string;
+    const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${nj}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    const c = run.lines.find((l: { personId: string }) => l.personId === nj).check;
+    // $1,000 a week, Rate A, 2 allowances → $27.04 (worked from the NJ rate tables).
+    expect(c.stateIncomeTaxCents).toBe(2704);
+    expect(c.stateDeductions).toEqual([
+      { label: "New Jersey UI/WF/SWF", cents: 425 },
+      { label: "New Jersey disability (DI)", cents: 190 },
+      { label: "New Jersey family leave (FLI)", cents: 230 },
+    ]);
+
+    await t.req("POST", "/payroll/people", employee({ name: "Avery Moss", tin: "234-56-7890", workState: "MI", hourlyCents: 2000, stateW4: { ...form, onFile: false, locality: "city" } }));
+    const blocked = await t.req("POST", "/payroll/runs", { periodStart: "2026-12-14", periodEnd: "2026-12-20", payDate: "2026-12-24" });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().message).toMatch(/Michigan city income tax/);
+  });
   it("tax tables: the owner or their accountant reviews and approves each version; examples rerun live", async () => {
     const t = await setup();
     const acct = await signUp(app);

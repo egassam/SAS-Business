@@ -145,7 +145,7 @@ describe("one paycheck", () => {
 describe("states", () => {
   it("lists all 50 states and DC, and which are ready", () => {
     expect(PAYROLL_STATES).toHaveLength(51);
-    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["AZ", "CA", "FL", "GA", "IA", "IL", "NC", "NH", "NV", "NY", "SD", "TN", "TX", "UT", "WY"]);
+    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["AZ", "CA", "FL", "GA", "IA", "IL", "MI", "NC", "NH", "NJ", "NV", "NY", "SD", "TN", "TX", "UT", "VA", "WY"]);
     const input = (code: string) => ({ code, payDate: "2026-12-18", periodStart: "2026-12-01", frequency: "biweekly" as const, wagesCents: $(1000), federalW4: DEFAULT_W4, stateW4: NO_STATE_W4 });
     expect(stateWithholding(input("TX"))).toEqual({ cents: 0 });
     expect(stateWithholding(input("PA"))).toBeNull();

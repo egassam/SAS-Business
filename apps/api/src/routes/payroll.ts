@@ -75,8 +75,9 @@ const stateW4Schema = z.object({
   percentBps: z.number().int().min(0).max(10_000).default(0),
   extraCents: cents.default(0),
   exempt: z.boolean().default(false),
-  locality: z.enum(["", "nyc", "yonkers", "yonkers_work"]).default(""),
+  locality: z.enum(["", "nyc", "yonkers", "yonkers_work", "city"]).default(""),
   localExtraCents: cents.default(0),
+  rateTable: z.enum(["", "A", "B", "C", "D", "E"]).default(""),
 });
 
 const personBody = z.object({
