@@ -20,7 +20,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-03, payroll 1b):** typecheck clean; site 15, core 216, API 247, browser 90 (phone and desktop), all passing.
+- **Latest tests (2026-12-03, ads part 1):** typecheck clean; site 15, core 222, API 249, browser 92 (phone and desktop), all passing.
 - **Next up: Payroll, nationwide** (owner, 2026-12-03: "If other companies can do payroll so can we", "a generic build that should be country wide"). Parts 1a (federal tax engine) and 1b (people, pay runs, pay stubs, Accounting) done; next: states in batches from official sources, local taxes and SDI/PFML, deposits and 941/940/state forms, W-2/W-3 (SSA upload file) and 1099-NEC (IRS IRIS file), a direct-deposit (NACHA) file for the business's bank, and an IRS e-file application for 941. Ads part 1 done (owner: both ways); part 2 (launch and results by API) needs Meta and Google developer approval applied for by the owner. Marketing extras and the AI writer wait for AWS approval.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
