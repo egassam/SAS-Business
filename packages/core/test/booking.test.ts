@@ -63,7 +63,7 @@ describe("client changes by link", () => {
 });
 
 describe("rooms", () => {
-  const visit = (startDate: string, startMinute: number, durationMinutes: number, recurrence: null | { freq: "weekly"; interval: number; weekdays: number[]; end: { type: "never" } } = null) => ({ startDate, startMinute, durationMinutes, recurrence, skipDates: [] });
+  const visit = (startDate: string, startMinute: number, durationMinutes: number, recurrence: Schedule["recurrence"] = null): Schedule => ({ startDate, startMinute, durationMinutes, recurrence, skipDates: [] });
   const rooms = [
     { id: "r1", booked: [visit("2026-12-08", 600, 60)] }, // 10:00–11:00
     { id: "r2", booked: [visit("2026-12-01", 630, 90, { freq: "weekly", interval: 1, weekdays: [2], end: { type: "never" } })] }, // Tuesdays 10:30–12:00
