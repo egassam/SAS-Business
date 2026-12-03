@@ -10,6 +10,7 @@ export * from "./xls.js";
 export * from "./pos.js";
 export * from "./soap.js";
 export * from "./booking.js";
+export * from "./gift-designs.js";
 export * from "./accounting.js";
 export * from "./intake.js";
 export * from "./specialties.js";

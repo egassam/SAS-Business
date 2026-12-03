@@ -41,7 +41,21 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   await page.getByLabel("For (recipient's name)").fill("Avery Stone");
   await page.getByLabel("From", { exact: true }).fill("Jamie Rivera");
   await page.getByLabel("Message (optional)").fill("Happy birthday! Enjoy a relaxing massage.");
+  // The preview follows along: design, the words at the top, and what it's good for.
+  const preview = page.getByRole("region", { name: "How it will look" });
+  await expect(preview).toContainText("$100.00");
+  await expect(preview).toContainText("For Avery Stone · From Jamie Rivera");
   await page.getByRole("radio", { name: /Floral/ }).check();
+  await expect(preview).toContainText("Just for You");
+  await page.getByLabel("Words at the top", { exact: true }).selectOption("Happy Birthday");
+  await expect(preview).toContainText("Happy Birthday");
+  await page.getByLabel("Words at the top", { exact: true }).selectOption("__own");
+  await expect(page.getByLabel("Your words at the top")).toBeFocused();
+  await page.getByLabel("Your words at the top").fill("Happy 40th, Avery");
+  await expect(preview).toContainText("Happy 40th, Avery");
+  await page.getByLabel("Good for (optional)").selectOption({ label: "60-minute massage" });
+  await expect(preview).toContainText("Good for a 60-minute massage");
+  await snap(page, info, "14-gift-preview");
   await page.getByRole("radio", { name: "Email it" }).check();
   await page.getByLabel("Recipient's email").fill(avery);
   await page.getByRole("radio", { name: "On a date and time" }).check();
@@ -60,6 +74,9 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   const card = page.getByRole("article", { name: "Printable gift certificate" });
   await expect(card).toContainText("$100.00");
   await expect(card).toContainText("Happy birthday! Enjoy a relaxing massage.");
+  await expect(card).toContainText("Happy 40th, Avery");
+  await expect(card).toContainText("Good for a 60-minute massage");
+  await expect(page.getByRole("link", { name: "Download PDF" })).toHaveAttribute("href", /\/gift-certificates\/[0-9a-f-]+\/pdf$/);
   await expect(page.getByText(/Scheduled for/)).toBeVisible();
   const code = (await card.locator(".gift-code").innerText()).trim();
   expect(code).toMatch(/^GFT-/);

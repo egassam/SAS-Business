@@ -161,4 +161,43 @@ describe("gift certificates", () => {
     const disc = await t.req("POST", "/sales", { lines: [{ ...giftLine(5000, { deliver: "print" }), discountCents: 500 }], payments: [{ method: "cash", amountCents: 4500 }] });
     expect(disc.json().message).toMatch(/cannot be discounted/);
   });
+
+  it("keeps the design, the words at the top and Good for; makes a PDF; and emails the PDF too", async () => {
+    const t = await setup();
+    const g = await sellGift(t, 10000, { deliver: "print", design: "holiday", headline: "Happy Holidays", goodFor: "a 60-minute massage" });
+    expect(g.full).toMatchObject({ design: "holiday", headline: "Happy Holidays", goodFor: "a 60-minute massage" });
+    // Stored encrypted, like the message.
+    const row = (await db.query("SELECT headline_enc, good_for_enc FROM gift_certificates WHERE id = $1", [g.id])).rows[0];
+    expect(row.headline_enc).not.toContain("Holidays");
+    expect(crypto.decrypt(row.good_for_enc)).toBe("a 60-minute massage");
+    // The list shows neither.
+    const listed = (await t.req("GET", "/gift-certificates")).json().giftCertificates[0];
+    expect(listed.headline).toBe("");
+
+    const pdf = await t.req("GET", `/gift-certificates/${g.id}/pdf`);
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(pdf.rawPayload.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.headers["content-disposition"]).toContain(g.code.slice(-4));
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE action = 'gift.pdf' AND resource_id = $1", [g.id])).rows;
+    expect(audit).toHaveLength(1);
+
+    // Every design makes a PDF, including the business's own colors.
+    for (const design of ["classic", "calm", "floral", "celebrate", "winter", "festive", "hearts", "relax", "brand"]) {
+      const d = await sellGift(t, 2000, { deliver: "print", design });
+      expect((await t.req("GET", `/gift-certificates/${d.id}/pdf`)).statusCode).toBe(200);
+    }
+
+    const before = inbox.length;
+    expect((await t.req("POST", `/gift-certificates/${g.id}/send`, { email: "avery@example.com" })).statusCode).toBe(200);
+    expect(inbox.length).toBe(before + 1);
+    const raw = inbox.at(-1)!.raw;
+    expect(raw).toContain("application/pdf");
+    expect(raw).toContain("Happy Holidays");
+
+    const long = await t.req("POST", "/sales", { lines: [giftLine(5000, { deliver: "print", headline: "x".repeat(41) })], payments: [{ method: "cash", amountCents: 5000 }] });
+    expect(long.statusCode).toBe(400);
+    const badDesign = await t.req("POST", "/sales", { lines: [giftLine(5000, { deliver: "print", design: "neon" })], payments: [{ method: "cash", amountCents: 5000 }] });
+    expect(badDesign.statusCode).toBe(400);
+  });
 });

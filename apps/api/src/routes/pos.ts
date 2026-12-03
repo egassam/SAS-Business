@@ -18,6 +18,10 @@ import {
   nextSessionValue,
   newGiftCode,
   normalizeGiftCode,
+  GIFT_DESIGN_IDS,
+  GIFT_GOOD_FOR_MAX,
+  GIFT_HEADLINE_MAX,
+  type GiftDesign,
   MONEY_METHODS,
   type PaymentMethod,
   type Recurrence,
@@ -220,7 +224,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
               recipientEmail: z.union([z.literal(""), z.email().max(254)]).optional(),
               fromName: z.string().trim().min(1, "Enter who it is from.").max(80),
               message: z.string().trim().max(300).optional(),
-              design: z.enum(["classic", "calm", "floral", "celebrate"]).default("classic"),
+              design: z.enum(GIFT_DESIGN_IDS as [GiftDesign, ...GiftDesign[]]).default("classic"),
+              /** The words at the top, like "Happy Holidays". */
+              headline: z.string().trim().max(GIFT_HEADLINE_MAX, `Keep the words at the top to ${GIFT_HEADLINE_MAX} characters.`).optional(),
+              /** What it's meant for, like "a 60-minute massage" (the value is still the amount). */
+              goodFor: z.string().trim().max(GIFT_GOOD_FOR_MAX, `Keep "Good for" to ${GIFT_GOOD_FOR_MAX} characters.`).optional(),
               deliver: z.enum(["print", "email"]),
               /** When to email it (an exact moment); leave out to email right away. */
               deliverAt: z.iso.datetime({ offset: true }).optional(),
@@ -408,11 +416,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         const id = (
           await client.query<{ id: string }>(
             `INSERT INTO gift_certificates (business_id, code_lookup, code_enc, initial_cents, sale_id, recipient_name_enc, recipient_email_enc, from_name_enc, message_enc,
-               design, deliver_method, deliver_at, created_by, created_date)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+               design, deliver_method, deliver_at, created_by, created_date, headline_enc, good_for_enc)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
             [m.businessId, crypto.lookup(code), crypto.encrypt(code), l.unitCents, saleId, crypto.encrypt(g.recipientName), g.recipientEmail ? crypto.encrypt(g.recipientEmail) : null,
               crypto.encrypt(g.fromName), g.message ? crypto.encrypt(g.message) : null, g.design, g.deliver, g.deliver === "email" ? (g.deliverAt ?? new Date().toISOString()) : null,
-              m.userId, saleDate],
+              m.userId, saleDate, g.headline ? crypto.encrypt(g.headline) : null, g.goodFor ? crypto.encrypt(g.goodFor) : null],
           )
         ).rows[0]!.id;
         giftIds.push(id);

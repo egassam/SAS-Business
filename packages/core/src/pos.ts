@@ -221,13 +221,6 @@ export function normalizeGiftCode(input: string): string | null {
   return `GFT-${t.slice(0, 4)}-${t.slice(4, 8)}-${t.slice(8, 12)}`;
 }
 
-export const GIFT_DESIGNS = [
-  { id: "classic", label: "Classic", accent: "#1d4ed8" },
-  { id: "calm", label: "Calm", accent: "#0f766e" },
-  { id: "floral", label: "Floral", accent: "#be185d" },
-  { id: "celebrate", label: "Celebrate", accent: "#b45309" },
-] as const;
-export type GiftDesign = (typeof GIFT_DESIGNS)[number]["id"];
 
 // ---- Account credit -----------------------------------------------------------------
 

@@ -5,7 +5,8 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { sendGiftEmail } from "../gifts.js";
+import { giftPdf, giftPdfName } from "../gift-pdf.js";
+import { giftCardData, sendGiftEmail } from "../gifts.js";
 
 /** What is still owed on every valid gift certificate right now (the liability). */
 export async function outstandingGiftsCents(db: Db, businessId: string): Promise<number> {
@@ -49,6 +50,8 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     recipientEmail: g.recipient_email_enc ? crypto.decrypt(g.recipient_email_enc as string) : "",
     fromName: crypto.decrypt(g.from_name_enc as string),
     message: g.message_enc ? crypto.decrypt(g.message_enc as string) : "",
+    headline: showCode && g.headline_enc ? crypto.decrypt(g.headline_enc as string) : "",
+    goodFor: showCode && g.good_for_enc ? crypto.decrypt(g.good_for_enc as string) : "",
     design: g.design as string,
     deliverMethod: g.deliver_method as string,
     deliverAt: g.deliver_at as string | null,
@@ -93,6 +96,20 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const g = await load(m.businessId, req.params.giftId);
     await recordAudit(db, { action: "gift.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip });
     return view(g, true);
+  });
+
+  /** The designed certificate as a PDF, to print or send yourself. */
+  app.get<{ Params: { id: string; giftId: string } }>("/api/businesses/:id/gift-certificates/:giftId/pdf", async (req, reply) => {
+    const m = await member(req, req.params.id, "sell");
+    const g = await load(m.businessId, req.params.giftId);
+    const card = await giftCardData(db, crypto, g);
+    const pdf = await giftPdf(card);
+    await recordAudit(db, { action: "gift.pdf", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip });
+    return reply
+      .header("content-type", "application/pdf")
+      .header("content-disposition", `attachment; filename="${giftPdfName(card.code)}"`)
+      .header("cache-control", "no-store")
+      .send(pdf);
   });
 
   /** Emails (or re-emails) a certificate now, optionally to a new address. */

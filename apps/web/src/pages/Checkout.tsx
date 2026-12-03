@@ -2,6 +2,12 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   GIFT_DESIGNS,
+  GIFT_GOOD_FOR_MAX,
+  GIFT_HEADLINES,
+  GIFT_HEADLINE_MAX,
+  giftDesignInfo,
+  giftLook,
+  seasonalGiftDesign,
   PAYMENT_METHOD_LABELS,
   normalizeGiftCode,
   type GiftDesign,
@@ -15,11 +21,12 @@ import {
 } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
+import { GiftBand, GiftCard } from "../components/GiftCard";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { shortDate } from "../lib/dates";
+import { shortDate, todayIn } from "../lib/dates";
 import { clientPrices, credit as creditApi, feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
@@ -64,6 +71,8 @@ interface GiftDetails {
   fromName: string;
   message: string;
   design: GiftDesign;
+  headline: string;
+  goodFor: string;
   deliver: "print" | "email";
   deliverAt?: string;
 }
@@ -479,6 +488,7 @@ export function Checkout() {
             </button>
           ) : (
             <GiftForm
+              services={services}
               initialCents={handoff?.giftCents}
               onCancel={() => setSelling(false)}
               onAdd={(cents, gift) => {
@@ -716,19 +726,48 @@ function PayQr({ businessId, method, cents }: { businessId: string; method: "ven
   );
 }
 
-/** The details of a gift certificate being sold. */
-function GiftForm({ onAdd, onCancel, initialCents }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void; initialCents?: number }) {
+/** The details of a gift certificate being sold, with a live preview of the certificate. */
+function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void; initialCents?: number; services: Service[] }) {
+  const { business } = useCurrentBusiness();
+  const firstDesign = seasonalGiftDesign(todayIn(business?.timezone));
   const [amount, setAmount] = useState(initialCents ? String(initialCents / 100) : "");
-  const [g, setG] = useState<GiftDetails>({ recipientName: "", recipientEmail: "", fromName: "", message: "", design: "classic", deliver: "print" });
+  const [g, setG] = useState<GiftDetails>({
+    recipientName: "",
+    recipientEmail: "",
+    fromName: "",
+    message: "",
+    design: firstDesign,
+    headline: giftDesignInfo(firstDesign).headline,
+    goodFor: "",
+    deliver: "print",
+  });
+  // The words at the top follow the design until someone picks their own.
+  const [ownHeadline, setOwnHeadline] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [goodForService, setGoodForService] = useState("");
   const [when, setWhen] = useState<"now" | "later">("now");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("09:00");
   const [problem, setProblem] = useState<string | null>(null);
+  const cents = parseDollars(amount);
+
+  function chooseDesign(design: GiftDesign) {
+    setG({ ...g, design, headline: ownHeadline ? g.headline : giftDesignInfo(design).headline });
+  }
+  function chooseGoodFor(id: string) {
+    setGoodForService(id);
+    const s = services.find((x) => x.id === id);
+    if (id === "") setG({ ...g, goodFor: "" });
+    else if (s) {
+      setG({ ...g, goodFor: `a ${s.name}`.replace(/^a ([aeiou])/i, "an $1") });
+      if (!amount && s.priceCents) setAmount((s.priceCents / 100).toFixed(2));
+    }
+  }
 
   function add() {
-    const cents = parseDollars(amount);
     if (cents === null || cents < 100) return setProblem("Enter an amount of at least $1.00.");
     if (!g.recipientName.trim() || !g.fromName.trim()) return setProblem("Enter who it is for and who it is from.");
+    if (g.headline.trim().length > GIFT_HEADLINE_MAX) return setProblem(`Keep the words at the top to ${GIFT_HEADLINE_MAX} characters.`);
     if (g.deliver === "email" && !/^\S+@\S+\.\S+$/.test(g.recipientEmail)) return setProblem("Enter the recipient's email address.");
     let deliverAt: string | undefined;
     if (g.deliver === "email" && when === "later") {
@@ -737,37 +776,117 @@ function GiftForm({ onAdd, onCancel, initialCents }: { onAdd: (cents: number, gi
       if (Number.isNaN(at.getTime()) || at.getTime() < Date.now()) return setProblem("Choose a time in the future.");
       deliverAt = at.toISOString();
     }
-    onAdd(cents, { ...g, deliverAt });
+    onAdd(cents, { ...g, headline: g.headline.trim(), goodFor: g.goodFor.trim(), deliverAt });
   }
+
+  const seasonal = GIFT_DESIGNS.filter((d) => d.season);
+  const allYear = GIFT_DESIGNS.filter((d) => !d.season);
+  const designTile = (d: (typeof GIFT_DESIGNS)[number]) => {
+    const look = giftLook(d.id, business?.branding.brandColor);
+    return (
+      <label key={d.id} className="gift-design">
+        <span className="gift-swatch" style={{ background: look.background }}>
+          <GiftBand shapes={look.top} />
+        </span>
+        <span className="gift-design-name">
+          <input type="radio" name="gift-design" checked={g.design === d.id} onChange={() => chooseDesign(d.id)} />
+          {d.label}
+        </span>
+      </label>
+    );
+  };
 
   return (
     <fieldset className="card stack gift-form">
       <legend className="legend">Gift certificate</legend>
       {problem && <p className="error-text" role="alert">{problem}</p>}
-      <Field label="Amount in dollars" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-      <div className="row">
-        {[50, 75, 100, 150].map((d) => (
-          <button key={d} type="button" className="btn btn-secondary" onClick={() => setAmount(String(d))}>
-            ${d}
-          </button>
-        ))}
-      </div>
-      <Field label="For (recipient's name)" value={g.recipientName} maxLength={80} onChange={(e) => setG({ ...g, recipientName: e.target.value })} />
-      <Field label="From" value={g.fromName} maxLength={80} onChange={(e) => setG({ ...g, fromName: e.target.value })} />
-      <TextArea label="Message (optional)" rows={3} maxLength={300} value={g.message} onChange={(e) => setG({ ...g, message: e.target.value })} />
-      <fieldset>
-        <legend className="legend">Design</legend>
-        <div className="method-grid">
-          {GIFT_DESIGNS.map((d) => (
-            <label key={d.id} className="choice compact">
-              <input type="radio" name="gift-design" checked={g.design === d.id} onChange={() => setG({ ...g, design: d.id })} />
-              <span>
-                <span aria-hidden="true" className="swatch" style={{ background: d.accent }} /> {d.label}
-              </span>
-            </label>
-          ))}
+      <div className="gift-sell">
+        <div className="stack">
+          <Field label="Amount in dollars" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <div className="row">
+            {[50, 75, 100, 150].map((d) => (
+              <button key={d} type="button" className="btn btn-secondary" onClick={() => setAmount(String(d))}>
+                ${d}
+              </button>
+            ))}
+          </div>
+          <Field label="For (recipient's name)" value={g.recipientName} maxLength={80} onChange={(e) => setG({ ...g, recipientName: e.target.value })} />
+          <Field label="From" value={g.fromName} maxLength={80} onChange={(e) => setG({ ...g, fromName: e.target.value })} />
+          <TextArea label="Message (optional)" rows={3} maxLength={300} value={g.message} onChange={(e) => setG({ ...g, message: e.target.value })} />
+          <fieldset>
+            <legend className="legend">Design</legend>
+            <p className="hint" style={{ margin: "0.25rem 0 0" }}>Holidays and seasons</p>
+            <div className="gift-designs">{seasonal.map(designTile)}</div>
+            <p className="hint" style={{ margin: "0.75rem 0 0" }}>All year</p>
+            <div className="gift-designs">{allYear.map(designTile)}</div>
+          </fieldset>
+          <div className="field">
+            <label htmlFor="gift-headline">Words at the top</label>
+            <select
+              id="gift-headline"
+              value={typing ? "__own" : g.headline}
+              onChange={(e) => {
+                setOwnHeadline(true);
+                if (e.target.value === "__own") {
+                  setTyping(true);
+                } else {
+                  setTyping(false);
+                  setG({ ...g, headline: e.target.value });
+                }
+              }}
+            >
+              <option value="">None</option>
+              {GIFT_HEADLINES.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+              {!typing && g.headline && !(GIFT_HEADLINES as readonly string[]).includes(g.headline) && <option value={g.headline}>{g.headline}</option>}
+              <option value="__own">Your own words…</option>
+            </select>
+          </div>
+          {typing && (
+            <Field label="Your words at the top" value={g.headline} maxLength={GIFT_HEADLINE_MAX} autoFocus hint={`Up to ${GIFT_HEADLINE_MAX} characters.`} onChange={(e) => setG({ ...g, headline: e.target.value })} />
+          )}
+          <div className="field">
+            <label htmlFor="gift-good-for">Good for (optional)</label>
+            <span id="gift-good-for-hint" className="hint">
+              Printed on it, like “Good for a 60-minute massage”. The value is still the amount.
+            </span>
+            <select id="gift-good-for" aria-describedby="gift-good-for-hint" value={goodForService} onChange={(e) => chooseGoodFor(e.target.value)}>
+              <option value="">Any service (amount only)</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {goodForService && <Field label="Good for, as printed" value={g.goodFor} maxLength={GIFT_GOOD_FOR_MAX} onChange={(e) => setG({ ...g, goodFor: e.target.value })} />}
         </div>
-      </fieldset>
+
+        <section className="stack gift-preview" aria-labelledby="gift-preview-title">
+          <h3 id="gift-preview-title" style={{ margin: 0 }}>
+            How it will look
+          </h3>
+          <GiftCard
+            design={g.design}
+            brandColor={business?.branding.brandColor}
+            business={business?.branding.displayName ?? ""}
+            logoUrl={business?.branding.logoUrl}
+            headline={g.headline.trim()}
+            amountCents={cents && cents > 0 ? cents : null}
+            goodFor={g.goodFor.trim()}
+            recipient={g.recipientName.trim()}
+            from={g.fromName.trim()}
+            message={g.message.trim()}
+            code={null}
+          />
+          <p className="hint" style={{ margin: 0 }}>
+            The code is made when the sale is saved. Printed, it fills a letter page; emailed, it comes as a PDF to print or keep on a phone.
+          </p>
+        </section>
+      </div>
       <fieldset>
         <legend className="legend">How to give it</legend>
         <div className="method-grid">

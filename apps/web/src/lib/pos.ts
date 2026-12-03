@@ -127,6 +127,9 @@ export interface GiftCertificate {
   recipientEmail: string;
   fromName: string;
   message: string;
+  /** Only on a single certificate (not in the list). */
+  headline: string;
+  goodFor: string;
   design: string;
   deliverMethod: "print" | "email";
   deliverAt: string | null;

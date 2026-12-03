@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { GIFT_DESIGNS, MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
+import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { GiftCard } from "../components/GiftCard";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -30,7 +31,6 @@ export function GiftCertificate() {
   useEffect(load, [load]);
 
   if (!business || !g) return message ? <Alert kind={message.kind}>{message.text}</Alert> : <p role="status">Loading…</p>;
-  const accent = GIFT_DESIGNS.find((d) => d.id === g.design)?.accent ?? "#1d4ed8";
 
   async function send(e: FormEvent) {
     e.preventDefault();
@@ -72,27 +72,33 @@ export function GiftCertificate() {
         </div>
       )}
 
-      <article className="gift-card" style={{ ["--gift" as string]: accent }} aria-label="Printable gift certificate">
-        <p className="gift-eyebrow">Gift certificate</p>
-        {business.branding.logoUrl && <img src={business.branding.logoUrl} alt="" className="business-logo" />}
-        <h2>{business.branding.displayName}</h2>
-        <p className="gift-amount">{formatCents(g.initialCents)}</p>
-        <p>
-          For <strong>{g.recipientName}</strong>
-          <br />
-          From <strong>{g.fromName}</strong>
-        </p>
-        {g.message && <p className="gift-message">“{g.message}”</p>}
-        <p className="gift-code">{g.code}</p>
-        <p className="hint">Show this code when you book or check out. This certificate does not expire.</p>
+      <article className="gift-print stack" aria-label="Printable gift certificate">
+        <GiftCard
+          design={g.design}
+          brandColor={business.branding.brandColor}
+          business={business.branding.displayName}
+          logoUrl={business.branding.logoUrl}
+          headline={g.headline}
+          amountCents={g.initialCents}
+          goodFor={g.goodFor}
+          recipient={g.recipientName}
+          from={g.fromName}
+          message={g.message}
+          code={g.code}
+        />
         <PoweredBy />
       </article>
 
       {!g.voided && (
         <div className="stack no-print">
-          <button className="btn" onClick={() => window.print()} style={{ justifySelf: "start" }}>
-            Print or save as PDF
-          </button>
+          <div className="row">
+            <button className="btn" onClick={() => window.print()}>
+              Print
+            </button>
+            <a className="btn btn-secondary" href={`/api/businesses/${business.id}/gift-certificates/${g.id}/pdf`} download>
+              Download PDF
+            </a>
+          </div>
           <form className="card stack" onSubmit={send} noValidate>
             <h2>Email it</h2>
             {g.deliverMethod === "email" && (
