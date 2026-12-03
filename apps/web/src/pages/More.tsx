@@ -27,6 +27,8 @@ const ITEMS = [
   { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
 ];
 
+const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and contractors, with federal taxes worked out and pay stubs." };
+
 /** Only on an install connected to the No SAS Business website, for the owner. */
 const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
 
@@ -36,7 +38,8 @@ export function More() {
   useEffect(() => {
     earlyListEnabled().then(setEarly);
   }, []);
-  const items = early && business?.permissions.includes("business:manage") ? [...ITEMS.slice(0, 4), EARLY_LIST, ...ITEMS.slice(4)] : ITEMS;
+  const base = business?.permissions.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : ITEMS;
+  const items = early && business?.permissions.includes("business:manage") ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>

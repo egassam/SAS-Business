@@ -28,6 +28,10 @@ import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Availability } from "./pages/Availability";
 import { Rooms } from "./pages/Rooms";
+import { Payroll } from "./pages/Payroll";
+import { PayrollPerson } from "./pages/PayrollPerson";
+import { PayRun } from "./pages/PayRun";
+import { PayStub } from "./pages/PayStub";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -159,6 +163,11 @@ export function App() {
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
         <Route path="/rooms" element={<Rooms />} />
+        <Route path="/payroll" element={<Payroll />} />
+        <Route path="/payroll/people/new" element={<PayrollPerson />} />
+        <Route path="/payroll/people/:personId" element={<PayrollPerson />} />
+        <Route path="/payroll/runs/:runId" element={<PayRun />} />
+        <Route path="/payroll/runs/:runId/stub/:personId" element={<PayStub />} />
         <Route path="/import" element={<Import />} />
         <Route path="/early-list" element={<EarlyList />} />
         <Route path="/bring-back" element={<BringBack />} />
