@@ -165,3 +165,11 @@ routes answer "not found"). A client they add belongs to the provider being book
 desk clears their signature (they sign again). The owner can change the wording (Team page); people who signed
 keep the wording they signed, and the Team page shows who signed and when. Signing is audited
 (`team.agreement_sign`, ids only). The default wording (`defaultStaffAgreement` in `packages/core/src/roles.ts`) has the business's name in it and covers the usual parts of a HIPAA workforce confidentiality agreement (what is confidential, minimum necessary, no clinical details, no sharing or social media, account and device security, reporting, monitoring, consequences, duty after leaving); it was written for this app, not copied, and the practice should have it checked.
+
+## Ads (made in the app, posted or paid)
+Ads hold business wording only (encrypted anyway, like designs). Nothing about clients goes to an ad platform:
+- **No tracking pixels or tags.** The app never puts a Meta pixel, Google tag or other third-party tracking code on its pages (HHS guidance on online tracking technologies: on pages where people book health services, that can disclose PHI). Each ad's link carries a short code instead (`?ad=holiday-gift-cards-1fe5`); online booking stores which ad a booking came from (`ad_bookings`), inside the app only. The code says nothing about the person.
+- **No client lists to ad platforms.** No Custom Audiences, Customer Match or lookalikes built from clients; the app has no export for it, and the Ads screen tells the owner not to upload one by hand.
+- **Aimed by place and age only**, never by health interests or conditions; the screen says so.
+- **Wording checks** (`adWarnings` in `packages/core/src/ads.ts`): lines that say or hint the reader has a health condition (Meta's personal-attributes rule), promised cures, a client quoted by name (needs written authorization), Google's punctuation and capital-letter rules. Warnings, not hard stops.
+- Results come from what the owner types in from the platform (spend, views, clicks) and from the app's own booking counts; no platform receives anything back. Spend can be added to Accounting as an advertising expense (finance:write only); audit events hold ids, status and amounts only.

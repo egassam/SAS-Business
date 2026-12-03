@@ -32,6 +32,8 @@ import { Payroll } from "./pages/Payroll";
 import { PayrollPerson } from "./pages/PayrollPerson";
 import { PayRun } from "./pages/PayRun";
 import { PayStub } from "./pages/PayStub";
+import { Ads } from "./pages/Ads";
+import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -191,6 +193,9 @@ export function App() {
         <Route path="/marketing/rewards" element={<Rewards />} />
         <Route path="/marketing/page" element={<BusinessPageSettings />} />
         <Route path="/marketing/planner" element={<Planner />} />
+        <Route path="/marketing/ads" element={<Ads />} />
+        <Route path="/marketing/ads/new" element={<AdEditor />} />
+        <Route path="/marketing/ads/:adId" element={<AdEditor />} />
         <Route path="/marketing/campaigns/new" element={<CampaignEditor />} />
         <Route path="/marketing/campaigns/:campaignId" element={<CampaignEditor />} />
         <Route path="/marketing/designs/new" element={<DesignEditor />} />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { formatCents, formatMinute } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
@@ -24,6 +24,9 @@ const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UT
 /** The public booking page clients use. No sign-in. */
 export function BookingPage() {
   const { slug } = useParams();
+  // The code of the ad whose link brought them here, so the business can see which ads bring bookings. Only that code is sent.
+  const [search] = useSearchParams();
+  const ad = /^[a-z0-9-]{1,40}$/.test(search.get("ad") ?? "") ? search.get("ad")! : undefined;
   const [info, setInfo] = useState<PageInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [serviceId, setServiceId] = useState("");
@@ -87,7 +90,7 @@ export function BookingPage() {
     if (minute === null) return;
     setBusy(true);
     try {
-      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website } });
+      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website, ad } });
       setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {

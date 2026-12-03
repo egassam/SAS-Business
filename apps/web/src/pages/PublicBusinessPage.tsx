@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { formatCents, mapLink } from "@sas/core";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
@@ -47,6 +47,9 @@ function useMeta(title: string, description: string) {
 /** The business's public page: who they are, what they offer and how to book. No sign-in. */
 export function PublicBusinessPage() {
   const { slug } = useParams();
+  // An ad's code carries through to the booking page, so the booking counts for that ad.
+  const [search] = useSearchParams();
+  const ad = /^[a-z0-9-]{1,40}$/.test(search.get("ad") ?? "") ? search.get("ad") : null;
   const [p, setP] = useState<PublicPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -87,7 +90,7 @@ export function PublicBusinessPage() {
         {p.tagline && <p className="biz-tagline">{p.tagline}</p>}
         <div className="row biz-actions">
           {p.bookingPath && (
-            <a className="btn" href={p.bookingPath}>
+            <a className="btn" href={ad ? `${p.bookingPath}?ad=${ad}` : p.bookingPath}>
               Book online
             </a>
           )}
@@ -129,7 +132,7 @@ export function PublicBusinessPage() {
           </ul>
           {p.bookingPath && (
             <div>
-              <a className="btn" href={p.bookingPath}>
+              <a className="btn" href={ad ? `${p.bookingPath}?ad=${ad}` : p.bookingPath}>
                 See open times
               </a>
             </div>

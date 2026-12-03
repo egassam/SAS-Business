@@ -1,3 +1,4 @@
+import { recordAdBooking } from "./ads.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import QRCode from "qrcode";
@@ -223,6 +224,8 @@ export function registerBooking(
         phone: z.string().trim().min(7, "Enter a phone number.").max(40),
         /** Left empty by people; filled in by spam robots. */
         website: z.string().max(200).optional(),
+        /** The code of the ad whose link brought them here (counted for that ad; never sent anywhere). */
+        ad: z.string().max(40).optional(),
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
@@ -282,6 +285,7 @@ export function registerBooking(
       }
       throw err;
     }
+    await recordAdBooking(db, b.id, body.ad, result.id, !existing).catch(() => undefined);
 
     // Confirmation email (best effort; the booking stands either way).
     let emailed = false;

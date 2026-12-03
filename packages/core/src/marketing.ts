@@ -202,6 +202,12 @@ const GENERIC: Words = {
   tip: [["Ask us anything", "We're happy to help you find what's right for you."]],
 };
 
+/** The words for a type of business ("massage", "client", ...), for wording elsewhere (ads). */
+export function businessWords(templateId: string): { thing: string; customer: string; appointment: string; benefit: string } {
+  const w = WORDS[templateId] ?? GENERIC;
+  return { thing: w.thing, customer: w.customer, appointment: w.appointment, benefit: w.benefit };
+}
+
 export interface DesignIdea {
   headline: string;
   body: string;

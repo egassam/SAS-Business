@@ -4,6 +4,7 @@ import { PageTitle } from "../components/PageTitle";
 import { useCurrentBusiness } from "../lib/business";
 
 const TOOLS = [
+  { to: "/marketing/ads", icon: "📣", title: "Ads", text: "Make an ad, post it yourself or run it on Facebook, Instagram or Google, and see what each new client cost.", ready: true },
   { to: "/marketing/designs", icon: "🎨", title: "Design studio", text: "Social posts, stories, flyers and business cards with your logo and colors. Download or print.", ready: true },
   { to: "/marketing/campaigns", icon: "✉️", title: "Email campaigns", text: "Specials, holiday promos and \"we miss you\" emails to your customers.", ready: true },
   { to: "/marketing/automatic", icon: "⏰", title: "Automatic emails", text: "\"We miss you\", a thank-you after a first visit, and birthdays: sent on their own.", ready: true },
