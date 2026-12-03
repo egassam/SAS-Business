@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_W4, annualTableTax, federalIncomeTax, federalYear, fica, futa, maskSsn, normalizeEin, normalizeSsn, supplementalIncomeTax, w4Problem, type FederalW4 } from "../src/payroll.js";
+
+const fy = federalYear(2026)!;
+const w4 = (o: Partial<FederalW4> = {}): FederalW4 => ({ ...DEFAULT_W4, ...o });
+const $ = (d: number) => Math.round(d * 100);
+
+// Expected amounts worked by hand from Publication 15-T (2026), Worksheet 1A and the Annual Percentage Method tables.
+describe("federal income tax withholding, 2026 (Pub. 15-T Worksheet 1A)", () => {
+  it("single, every 2 weeks, $2,000: (52,000 − 8,600) → 1,240 + 12% × 23,500 = 4,060 ÷ 26", () => {
+    expect(federalIncomeTax(fy, $(2000), "biweekly", w4())).toBe($(156.15));
+  });
+  it("married filing jointly, every 2 weeks, $3,000: (78,000 − 12,900) → 2,480 + 12% × 21,000 = 5,000 ÷ 26", () => {
+    expect(federalIncomeTax(fy, $(3000), "biweekly", w4({ filingStatus: "married" }))).toBe($(192.31));
+  });
+  it("head of household, every 2 weeks, $2,000: 43,400 → 1,770 + 12% × 10,150 = 2,988 ÷ 26", () => {
+    expect(federalIncomeTax(fy, $(2000), "biweekly", w4({ filingStatus: "head" }))).toBe($(114.92));
+  });
+  it("Step 2 checked (two jobs), single, weekly $1,000: no adjustment, checkbox table → 2,900 + 22% × 18,750 = 7,025 ÷ 52", () => {
+    expect(federalIncomeTax(fy, $(1000), "weekly", w4({ multipleJobs: true }))).toBe($(135.1));
+  });
+  it("takes off Step 3 credits per period and adds Step 4(c)", () => {
+    // 156.1538 − 2,000 ÷ 26 = 79.2308; plus $10 extra.
+    expect(federalIncomeTax(fy, $(2000), "biweekly", w4({ dependentsCents: $(2000), extraCents: $(10) }))).toBe($(89.23));
+    // Credits never make it negative, but the extra still applies.
+    expect(federalIncomeTax(fy, $(500), "biweekly", w4({ dependentsCents: $(4000), extraCents: $(5) }))).toBe($(5));
+  });
+  it("adds Step 4(a) other income and subtracts Step 4(b) deductions", () => {
+    // 52,000 + 2,600 − (5,200 + 8,600) = 40,800 → 1,240 + 12% × 20,900 = 3,748 ÷ 26 = 144.15
+    expect(federalIncomeTax(fy, $(2000), "biweekly", w4({ otherIncomeCents: $(2600), deductionsCents: $(5200) }))).toBe($(144.15));
+  });
+  it("older W-4 (2019 or before): allowances × $4,300", () => {
+    // Monthly $5,000, married, 2 allowances: 60,000 − 8,600 = 51,400 → 2,480 + 12% × 7,300 = 3,356 ÷ 12
+    expect(federalIncomeTax(fy, $(5000), "monthly", w4({ form: "2019", filingStatus: "married", allowances: 2 }))).toBe($(279.67));
+  });
+  it("withholds nothing when exempt or under the first bracket", () => {
+    expect(federalIncomeTax(fy, $(2000), "biweekly", w4({ exempt: true }))).toBe(0);
+    expect(federalIncomeTax(fy, $(300), "weekly", w4())).toBe(0); // 15,600 − 8,600 = 7,000 < 7,500
+  });
+  it("reads the top bracket", () => {
+    expect(annualTableTax(fy.standard.single, 700_000)).toBeCloseTo(192_979.25 + 0.37 * 51_900, 2);
+  });
+  it("every table is continuous: each row's base equals the tax carried up from the row before (catches copying mistakes)", () => {
+    for (const kind of ["standard", "step2"] as const) {
+      for (const status of ["single", "married", "head"] as const) {
+        const t = fy[kind][status];
+        for (let i = 1; i < t.length; i++) {
+          const [over, base] = t[i]!;
+          const [pOver, pBase, pPct] = t[i - 1]!;
+          expect(Math.abs(pBase + ((over - pOver) * pPct) / 100 - base), `${kind} ${status} row ${i}`).toBeLessThan(0.5); // the two-jobs tables halve the standard ones, so a few edges are rounded to whole dollars by the IRS
+        }
+      }
+    }
+  });
+  it("has no tables for years it doesn't know (never guesses)", () => {
+    expect(federalYear(2019)).toBeNull();
+  });
+  it("supplemental wages: flat 22%", () => {
+    expect(supplementalIncomeTax(fy, $(1000))).toBe($(220));
+  });
+});
+
+describe("social security, Medicare and FUTA, 2026 (Pub. 15)", () => {
+  it("6.2% and 1.45% each for employee and employer", () => {
+    expect(fica(fy, $(2000), 0)).toEqual({ socialSecurityCents: $(124), medicareCents: $(29), additionalMedicareCents: 0, employerSocialSecurityCents: $(124), employerMedicareCents: $(29), socialSecurityWagesCents: $(2000) });
+  });
+  it("stops social security at the $184,500 wage base", () => {
+    const r = fica(fy, $(1000), $(184_000));
+    expect(r.socialSecurityWagesCents).toBe($(500));
+    expect(r.socialSecurityCents).toBe($(31));
+    expect(r.medicareCents).toBe($(14.5));
+    expect(fica(fy, $(1000), $(190_000)).socialSecurityCents).toBe(0);
+  });
+  it("Additional Medicare Tax: 0.9% (employee only) on wages over $200,000 in the year", () => {
+    expect(fica(fy, $(1000), $(199_500)).additionalMedicareCents).toBe($(4.5));
+    expect(fica(fy, $(1000), $(250_000)).additionalMedicareCents).toBe($(9));
+    expect(fica(fy, $(1000), $(100_000)).additionalMedicareCents).toBe(0);
+  });
+  it("FUTA: 0.6% after the 5.4% credit, on the first $7,000; more in a credit reduction state", () => {
+    expect(futa(fy, $(1000), $(6500))).toEqual({ futaWagesCents: $(500), futaCents: $(3) });
+    expect(futa(fy, $(1000), $(6500), 0.003).futaCents).toBe($(4.5));
+    expect(futa(fy, $(1000), $(7000)).futaCents).toBe(0);
+  });
+});
+
+describe("checks", () => {
+  it("W-4", () => {
+    expect(w4Problem(w4())).toBeNull();
+    expect(w4Problem(w4({ form: "2019", filingStatus: "head" }))).toMatch(/head of household/);
+    expect(w4Problem(w4({ extraCents: -1 }))).toMatch(/Step 4\(c\)/);
+  });
+  it("Social Security numbers and EINs", () => {
+    expect(normalizeSsn("123-45-6789")).toBe("123456789");
+    expect(normalizeSsn("000-12-3456")).toBeNull();
+    expect(normalizeSsn("666-12-3456")).toBeNull();
+    expect(normalizeSsn("123-00-4567")).toBeNull();
+    expect(normalizeSsn("12345")).toBeNull();
+    expect(maskSsn("123456789")).toBe("•••-••-6789");
+    expect(normalizeEin("12 3456789")).toBe("12-3456789");
+    expect(normalizeEin("00-1234567")).toBeNull();
+  });
+});
