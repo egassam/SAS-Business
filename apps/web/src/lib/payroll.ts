@@ -86,6 +86,35 @@ export interface PayRun {
   business: string;
 }
 
+export interface TaxTableCheck {
+  label: string;
+  official: boolean;
+  expectedCents: number;
+  gotCents: number | null;
+  matches: boolean;
+  previousCents: number | null;
+}
+export interface TaxTable {
+  id: string;
+  name: string;
+  jurisdiction: string;
+  year: number;
+  revision: number;
+  added: string;
+  source: string;
+  url: string;
+  summary: string[];
+  changes: string[];
+  checks: TaxTableCheck[];
+  allMatch: boolean;
+  needed: boolean;
+  approval: { revision: number; current: boolean; role: string; at: string; byYou: boolean } | null;
+}
+export interface TaxTables {
+  tables: TaxTable[];
+  nextYear: { year: number; names: string[] } | null;
+}
+
 const base = (b: string) => `/api/businesses/${b}/payroll`;
 export const payroll = {
   overview: (b: string) => api<PayrollOverview>(base(b)),
@@ -100,7 +129,12 @@ export const payroll = {
   approve: (b: string, id: string) => api<PayRun>(`${base(b)}/runs/${id}/approve`, { body: {} }),
   void: (b: string, id: string) => api(`${base(b)}/runs/${id}/void`, { body: {} }),
   remove: (b: string, id: string) => api(`${base(b)}/runs/${id}`, { method: "DELETE" }),
+  taxTables: (b: string) => api<TaxTables>(`${base(b)}/tax-tables`),
+  approveTaxTable: (b: string, id: string, revision: number) => api(`${base(b)}/tax-tables/${id}/approve`, { body: { revision } }),
 };
+
+/** Tables that a business still has to approve (needed, and not approved at their current revision). */
+export const tablesToApprove = (t: TaxTables) => t.tables.filter((x) => x.needed && !x.approval?.current);
 
 /** "$25.00/hour · 40% commission" */
 export function payText(p: PayRates): string {

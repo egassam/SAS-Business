@@ -73,6 +73,31 @@ test("payroll: set up, add an employee and a contractor, run payroll, approve, a
   await expect(page.getByRole("status").filter({ hasText: "Texas saved." })).toBeVisible();
   await check(page, "payroll home");
 
+  // The federal tax tables are approved before the first run.
+  const taxes = page.getByRole("region", { name: "Tax tables" });
+  await expect(taxes).toContainText("Approve before your next pay run: Federal 2026.");
+  await taxes.getByRole("link", { name: "Look over and approve" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tax tables" })).toBeVisible();
+  const federal = page.getByRole("region", { name: "Federal 2026" });
+  await expect(federal).toContainText("Waiting for approval.");
+  await expect(federal).toContainText("The app's answer matches all 5 to the cent.");
+  await expect(federal.getByRole("row", { name: /Single, every 2 weeks, \$2,000/ })).toContainText("$156.15 ✓ matches");
+  await expect(federal.getByRole("link", { name: /Read the publication/ })).toHaveAttribute("href", "https://www.irs.gov/pub/irs-pdf/p15t.pdf");
+  await expect(page.getByText(/Other tables in the app/)).toBeVisible();
+  if (new Date().getMonth() >= 10) await expect(page.getByRole("status").filter({ hasText: /tables aren.t in the app yet: Federal/ })).toBeVisible();
+  await check(page, "tax tables");
+  if (process.env.SCREENSHOT_DIR) await federal.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${test.info().project.name}-tax-table-card.png` });
+  await federal.getByRole("button", { name: "Approve Federal 2026" }).click();
+  await expect(page.getByRole("alert")).toContainText("Tick the box");
+  await federal.getByRole("checkbox", { name: /I've looked over Federal 2026/ }).check();
+  await federal.getByRole("button", { name: "Approve Federal 2026" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Federal 2026 approved." })).toBeVisible();
+  await expect(federal).toContainText(/Approved .* by you\./);
+  await expect(page.getByText("Everything your payroll needs is approved.")).toBeVisible();
+  await check(page, "tax tables approved");
+  await page.getByRole("link", { name: "← Payroll" }).click();
+  await expect(page.getByRole("region", { name: "Tax tables" })).toContainText("are approved");
+
   // Run payroll.
   await page.getByLabel("Pay period starts").fill("2026-11-23");
   await page.getByLabel("Pay period ends").fill("2026-12-06");
@@ -139,6 +164,21 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await check(page, "payroll state form");
   await page.getByRole("button", { name: "Add to payroll" }).click();
   await expect(page.getByRole("link", { name: /Morgan Diaz.*Employee · IL/ })).toBeVisible();
+
+  // Starting a run before approving says what to approve.
+  await page.getByLabel("Pay period starts").fill("2026-11-23");
+  await page.getByLabel("Pay period ends").fill("2026-12-06");
+  await page.getByLabel("Pay date").fill("2026-12-11");
+  await page.getByRole("button", { name: "Start pay run" }).click();
+  await expect(page.getByRole("alert")).toContainText("Approve the tax tables first: Federal 2026, Illinois 2026.");
+  await page.goto("/payroll/tax-tables");
+  for (const name of ["Federal 2026", "Illinois 2026"]) {
+    const r = page.getByRole("region", { name });
+    await r.getByRole("checkbox", { name: new RegExp(`I've looked over ${name}`) }).check();
+    await r.getByRole("button", { name: `Approve ${name}` }).click();
+    await expect(page.getByRole("status").filter({ hasText: `${name} approved.` })).toBeVisible();
+  }
+  await page.goto("/payroll");
 
   await page.getByLabel("Pay period starts").fill("2026-11-23");
   await page.getByLabel("Pay period ends").fill("2026-12-06");

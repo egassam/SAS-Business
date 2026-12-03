@@ -30,6 +30,7 @@ import { Availability } from "./pages/Availability";
 import { Rooms } from "./pages/Rooms";
 import { Payroll } from "./pages/Payroll";
 import { PayrollPerson } from "./pages/PayrollPerson";
+import { TaxTables } from "./pages/TaxTables";
 import { PayRun } from "./pages/PayRun";
 import { PayStub } from "./pages/PayStub";
 import { Ads } from "./pages/Ads";
@@ -166,6 +167,7 @@ export function App() {
         <Route path="/availability" element={<Availability />} />
         <Route path="/rooms" element={<Rooms />} />
         <Route path="/payroll" element={<Payroll />} />
+        <Route path="/payroll/tax-tables" element={<TaxTables />} />
         <Route path="/payroll/people/new" element={<PayrollPerson />} />
         <Route path="/payroll/people/:personId" element={<PayrollPerson />} />
         <Route path="/payroll/runs/:runId" element={<PayRun />} />

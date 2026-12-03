@@ -90,6 +90,11 @@ describe("payroll", () => {
     expect(blocked.json().message).toMatch(/work in CA/);
     expect((await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2027-01-08" })).json().message).toMatch(/2027 federal tax tables/);
     await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "CA", hireDate: "2020-01-01", endDate: "2020-06-30" }));
+    // The business approves the year's tax tables before its first run.
+    const unapproved = (await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" })).json();
+    expect(unapproved.error).toBe("payroll_tax_tables");
+    expect(unapproved.message).toMatch(/Approve the tax tables first: Federal 2026\./);
+    expect((await t.req("POST", "/payroll/tax-tables/US-2026/approve", { revision: 1 })).statusCode).toBe(200);
 
     const runId = (await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" })).json().id as string;
     let run = (await t.req("GET", `/payroll/runs/${runId}`)).json();
@@ -149,6 +154,8 @@ describe("payroll", () => {
     expect(JSON.parse(crypto.decrypt(row.state_w4_enc))).toMatchObject({ status: "single", allowances: 2 });
     expect((await t.req("GET", `/payroll/people/${id}`)).json().stateW4).toMatchObject({ onFile: true, allowances: 2 });
 
+    expect((await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).json().message).toMatch(/Federal 2026, North Carolina 2026/);
+    for (const id of ["US-2026", "NC-2026"]) await t.req("POST", `/payroll/tax-tables/${id}/approve`, { revision: 1 });
     const runId = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).json().id as string;
     const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${id}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
     // NC-30's example: $450 a week, single, 2 allowances → $4.
@@ -159,5 +166,36 @@ describe("payroll", () => {
     // Georgia pay dates before May 11, 2026 are refused with a plain reason.
     await t.req("POST", "/payroll/people", employee({ name: "Avery Moss", tin: "234-56-7890", workState: "GA" }));
     expect((await t.req("POST", "/payroll/runs", { periodStart: "2026-04-20", periodEnd: "2026-04-26", payDate: "2026-05-01" })).json().message).toMatch(/May 11, 2026/);
+  });
+  it("tax tables: the owner or their accountant reviews and approves each version; examples rerun live", async () => {
+    const t = await setup();
+    const acct = await signUp(app);
+    const acctId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: acct.cookie } })).json().user.id as string;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'bookkeeper')", [t.businessId, acctId]);
+    const acctReq = (method: "GET" | "POST", url: string, payload?: object) =>
+      app.inject({ method, url: `/api/businesses/${t.businessId}${url}`, headers: method === "GET" ? { cookie: acct.cookie } : { ...H, cookie: acct.cookie }, ...(payload ? { payload } : {}) });
+
+    await t.req("POST", "/payroll/people", employee({ workState: "IL" }));
+    expect((await t.staffReq("GET", "/payroll/tax-tables")).statusCode).toBe(403);
+    // The accountant can't see the people, only the tax tables.
+    expect((await acctReq("GET", "/payroll")).statusCode).toBe(403);
+    const list = (await acctReq("GET", "/payroll/tax-tables")).json();
+    const needed = list.tables.filter((x: { needed: boolean }) => x.needed).map((x: { id: string }) => x.id);
+    expect(needed).toEqual(["US-2026", "IL-2026"]);
+    const il = list.tables.find((x: { id: string }) => x.id === "IL-2026");
+    expect(il.allMatch).toBe(true);
+    expect(il.checks[0]).toMatchObject({ official: true, expectedCents: 3213, gotCents: 3213, matches: true });
+    expect(il.url).toMatch(/^https:\/\/tax\.illinois\.gov\//);
+    expect(il.approval).toBeNull();
+    expect(JSON.stringify(list)).not.toMatch(/Jordan|6789/);
+
+    expect((await acctReq("POST", "/payroll/tax-tables/IL-2026/approve", { revision: 2 })).json().error).toBe("tax_table_changed");
+    expect((await acctReq("POST", "/payroll/tax-tables/XX-2026/approve", { revision: 1 })).statusCode).toBe(404);
+    expect((await acctReq("POST", "/payroll/tax-tables/IL-2026/approve", { revision: 1 })).statusCode).toBe(200);
+    const after = (await t.req("GET", "/payroll/tax-tables")).json().tables.find((x: { id: string }) => x.id === "IL-2026");
+    expect(after.approval).toMatchObject({ revision: 1, current: true, role: "bookkeeper", byYou: false });
+    const audit = (await db.query("SELECT action, resource_id, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'payroll.tax%' ORDER BY seq", [t.businessId])).rows;
+    expect(audit.map((a) => a.action)).toEqual(["payroll.tax_tables_view", "payroll.tax_table_approve", "payroll.tax_tables_view"]);
+    expect(audit[1]).toMatchObject({ resource_id: "IL-2026", metadata: { revision: 1 } });
   });
 });

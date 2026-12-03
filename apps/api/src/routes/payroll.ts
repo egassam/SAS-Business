@@ -33,6 +33,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { inTransaction } from "./scheduling.js";
+import { requireTaxApproval } from "./payroll-taxes.js";
 
 type Q = Pick<Db, "query"> | PoolClient;
 
@@ -441,6 +442,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     if (!people.length) throw new HttpError(409, "payroll_empty", "Add the people you pay first.");
     const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, stateDateProblem);
     if (problem) throw new HttpError(409, "payroll_not_ready", problem);
+    await requireTaxApproval(db, m.businessId, b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state));
     const id = await inTransaction(db, async (c) => {
       const r = (
         await c.query<RunRow>("INSERT INTO pay_runs (business_id, period_start, period_end, pay_date, frequency, created_by) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", [
@@ -489,6 +491,8 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       // Work everything out again, so year-to-date totals include any run approved since.
       const lines = (await c.query("SELECT * FROM pay_run_lines WHERE pay_run_id = $1", [r.id])).rows;
       if (!lines.some((l) => l.gross_cents > 0)) throw new HttpError(400, "invalid_input", "Nobody is paid anything in this run. Enter hours or pay first.");
+      const inRun = (await c.query<{ work_state: string }>("SELECT DISTINCT p.work_state FROM pay_run_lines l JOIN payroll_people p ON p.id = l.person_id WHERE l.pay_run_id = $1 AND p.kind = 'employee'", [r.id])).rows;
+      await requireTaxApproval(c, m.businessId, r.pay_date, inRun.map((x) => x.work_state));
       for (const l of lines) {
         const p = await person(c, m.businessId, l.person_id);
         await saveLine(c, r, p, { hours: Number(l.hours), overtimeHours: Number(l.overtime_hours), services: l.services, serviceSalesCents: l.service_sales_cents, tipsCents: l.tips_cents, bonusCents: l.bonus_cents });

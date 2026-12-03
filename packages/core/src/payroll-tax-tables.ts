@@ -1,0 +1,259 @@
+/**
+ * Tax table versions, for the business (or its accountant) to approve.
+ *
+ * Each set is one government's withholding rules for one year: where they came
+ * from, what's in them, and worked examples the app reruns on the spot, so the
+ * person approving can see the tables reproduce the publication's own answers.
+ * A pay run uses a set only after the business approves that set's revision.
+ * A fix to a set raises its revision, which asks for approval again.
+ *
+ * New sets are drafted each year from the official publications (see
+ * docs/TAX_UPDATES.md), and added only once every example matches.
+ */
+import { DEFAULT_W4, federalIncomeTax, federalYear, type FederalW4, type PayFrequency } from "./payroll.js";
+import { NO_STATE_W4, STATES_WITH_INCOME_TAX_RULES, stateWithholding, type StateW4 } from "./payroll-state-tax.js";
+import { payrollState } from "./payroll-states.js";
+
+export type TaxExampleInput =
+  | { kind: "federal"; frequency: PayFrequency; wagesCents: number; w4?: Partial<FederalW4> }
+  | { kind: "state"; frequency: PayFrequency; wagesCents: number; payDate?: string; periodStart?: string; federal?: Partial<FederalW4>; form?: Partial<StateW4> };
+
+export interface TaxExample {
+  label: string;
+  /** True: printed in the publication itself. False: worked by hand from the publication's tables. */
+  official: boolean;
+  input: TaxExampleInput;
+  expectedCents: number;
+}
+
+export interface TaxTableSet {
+  /** "US-2026", "NC-2026". */
+  id: string;
+  /** "US" for federal, else the state code. */
+  jurisdiction: string;
+  year: number;
+  /** Raised when the set is corrected; approval is for one revision. */
+  revision: number;
+  /** When this revision was added to the app (YYYY-MM-DD). */
+  added: string;
+  source: string;
+  url: string;
+  /** The numbers in this set, in plain words, for the person approving. */
+  summary: string[];
+  /** What changed from the year before (empty for the first year in the app). */
+  changes: string[];
+  examples: TaxExample[];
+}
+
+const $ = (d: number) => Math.round(d * 100);
+const fed = (frequency: PayFrequency, wages: number, w4: Partial<FederalW4> = {}) => ({ kind: "federal" as const, frequency, wagesCents: $(wages), w4 });
+const st = (frequency: PayFrequency, wages: number, form: Partial<StateW4> = {}, more: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4> } = {}) => ({
+  kind: "state" as const,
+  frequency,
+  wagesCents: $(wages),
+  form: { onFile: true, ...form },
+  ...more,
+});
+
+export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
+  {
+    id: "US-2026",
+    jurisdiction: "US",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "IRS Publication 15-T (2026), Worksheet 1A percentage method, and Publication 15 (2026)",
+    url: "https://www.irs.gov/pub/irs-pdf/p15t.pdf",
+    summary: [
+      "Federal income tax: percentage method for automated payroll (2020 and later W-4s, and older W-4s at $4,300 per allowance).",
+      "Standard adjustment: $12,900 married filing jointly, $8,600 everyone else.",
+      "Social Security 6.2% up to $184,500 in wages; Medicare 1.45%, plus 0.9% (employee only) over $200,000.",
+      "FUTA 6.0% less up to a 5.4% credit, on the first $7,000. Supplemental wages 22%. Form 1099-NEC from $2,000.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Single, every 2 weeks, $2,000", official: false, input: fed("biweekly", 2000), expectedCents: $(156.15) },
+      { label: "Married filing jointly, every 2 weeks, $3,000", official: false, input: fed("biweekly", 3000, { filingStatus: "married" }), expectedCents: $(192.31) },
+      { label: "Head of household, every 2 weeks, $2,000", official: false, input: fed("biweekly", 2000, { filingStatus: "head" }), expectedCents: $(114.92) },
+      { label: "Step 2 checked, single, weekly, $1,000", official: false, input: fed("weekly", 1000, { multipleJobs: true }), expectedCents: $(135.1) },
+      { label: "Older W-4, married, 2 allowances, monthly, $5,000", official: false, input: fed("monthly", 5000, { form: "2019", filingStatus: "married", allowances: 2 }), expectedCents: $(279.67) },
+    ],
+  },
+  {
+    id: "AZ-2026",
+    jurisdiction: "AZ",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Arizona Form A-4 (2026) and its instructions",
+    url: "https://azdor.gov/sites/default/files/document/FORMS_WITHHOLDING_2026_A-4_f.pdf",
+    summary: ["The employee picks 0.5%, 1.0%, 1.5%, 2.0%, 2.5%, 3.0% or 3.5% of gross taxable wages, or zero, plus any extra.", "Without a Form A-4: 2.0%."],
+    changes: [],
+    examples: [
+      { label: "2.5% plus $5 extra, every 2 weeks, $1,500", official: false, input: st("biweekly", 1500, { percentBps: 250, extraCents: $(5) }), expectedCents: $(42.5) },
+      { label: "No Form A-4, every 2 weeks, $1,500", official: false, input: st("biweekly", 1500, { onFile: false }), expectedCents: $(30) },
+    ],
+  },
+  {
+    id: "GA-2026",
+    jurisdiction: "GA",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Georgia Employer's Withholding Tax Guide 2026, revised September 2026 (percentage method, Table E)",
+    url: "https://dor.georgia.gov/document/document/2026-employers-tax-guide-updated-september-2026/download",
+    summary: [
+      "4.99% of wages after the standard deduction and $5,000 per dependent allowance (per year), for pay dates from May 11, 2026.",
+      "Standard deduction per year: $30,000 married filing jointly with one spouse working; $15,000 everyone else (married couples both working use $15,000 each).",
+      "Pay dates before May 11, 2026 are not covered (Georgia no longer publishes those deductions).",
+    ],
+    changes: [],
+    examples: [
+      { label: "Married, one spouse working, 1 dependent, twice a month, $2,000", official: true, input: st("semimonthly", 2000, { status: "mfj_one", allowances: 1 }), expectedCents: $(27.03) },
+      { label: "Head of household, 2 dependents, every 2 weeks, $935", official: true, input: st("biweekly", 935, { status: "head", allowances: 2 }), expectedCents: 0 },
+    ],
+  },
+  {
+    id: "IA-2026",
+    jurisdiction: "IA",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Iowa Withholding Formula, effective January 1, 2026 (released November 2025)",
+    url: "https://revenue.iowa.gov/media/53/download",
+    summary: ["3.8% of wages after a deduction by filing status ($13,000, $19,500 or $26,000 a year), less the IA W-4 allowance amount, plus any extra."],
+    changes: [],
+    examples: [
+      { label: "Other, $40 allowance, every 2 weeks, $2,100", official: true, input: st("biweekly", 2100, { status: "other", allowanceCents: $(40) }), expectedCents: $(59.26) },
+      { label: "Married, spouse has no income, $80 allowance, every 2 weeks, $2,100", official: true, input: st("biweekly", 2100, { status: "mfj_one", allowanceCents: $(80) }), expectedCents: $(38.72) },
+      { label: "Head of household, $160 allowance, every 2 weeks, $2,100", official: true, input: st("biweekly", 2100, { status: "head", allowanceCents: $(160) }), expectedCents: $(45.15) },
+      { label: "Other, $40 allowance, monthly, $5,000", official: true, input: st("monthly", 5000, { status: "other", allowanceCents: $(40) }), expectedCents: $(145.5) },
+    ],
+  },
+  {
+    id: "IL-2026",
+    jurisdiction: "IL",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Illinois Booklet IL-700-T 2026 (R-12/25), automated payroll method",
+    url: "https://tax.illinois.gov/content/dam/soi/en/web/tax/forms/withholding/documents/currentyear/il-700-t.pdf",
+    summary: ["4.95% of wages after $2,925 per IL-W-4 line 1 allowance and $1,000 per line 2 allowance (per year), plus any extra.", "Without an IL-W-4: 4.95% of all wages."],
+    changes: [],
+    examples: [
+      { label: "2 basic and 2 additional allowances, weekly, $800", official: true, input: st("weekly", 800, { allowances: 2, allowances2: 2 }), expectedCents: $(32.13) },
+      { label: "No IL-W-4, weekly, $800", official: false, input: st("weekly", 800, { onFile: false }), expectedCents: $(39.6) },
+    ],
+  },
+  {
+    id: "NC-2026",
+    jurisdiction: "NC",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "North Carolina NC-30 2026 (Web 11-25), annualized method",
+    url: "https://www.ncdor.gov/taxes-forms/withholding-tax/withholding-tax-forms-and-instructions/nc-30-income-tax-withholding-tables-and-instructions-employers",
+    summary: [
+      "Withheld at 4.09% (the 3.99% rate plus 0.1%) of yearly wages after the standard deduction and $2,500 per allowance, rounded to the whole dollar.",
+      "Standard deduction: $12,750 single, married or surviving spouse; $19,125 head of household.",
+    ],
+    changes: [],
+    examples: [{ label: "Single, 2 allowances, weekly, $450", official: true, input: st("weekly", 450, { status: "single", allowances: 2 }), expectedCents: $(4) }],
+  },
+  {
+    id: "UT-2026",
+    jurisdiction: "UT",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "Utah Publication 14 (Rev. 4/25 for pay periods starting before June 1, 2026; Rev. 4/26 from June 1, 2026)",
+    url: "https://files.tax.utah.gov/tax/forms/pubs/pub-14.pdf",
+    summary: [
+      "4.45% of wages (4.5% for pay periods starting before June 1, 2026), less a base allowance that shrinks by 1.3% of wages over a threshold. Whole dollars.",
+      "Uses the federal W-4's filing status; Utah has no form of its own.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Single, weekly, $400", official: true, input: st("weekly", 400), expectedCents: $(12) },
+      { label: "Single, every 2 weeks, $2,600", official: true, input: st("biweekly", 2600), expectedCents: $(116) },
+      { label: "Married, twice a month, $1,200", official: true, input: st("semimonthly", 1200, {}, { federal: { filingStatus: "married" } }), expectedCents: $(18) },
+      { label: "Married, monthly, $7,800", official: true, input: st("monthly", 7800, {}, { federal: { filingStatus: "married" } }), expectedCents: $(347) },
+      { label: "Single, every 2 weeks, $2,600, period starting May 16, 2026 (older schedule)", official: false, input: st("biweekly", 2600, {}, { payDate: "2026-05-29", periodStart: "2026-05-16" }), expectedCents: $(117) },
+    ],
+  },
+];
+
+export const taxTableSet = (id: string) => TAX_TABLE_SETS.find((s) => s.id === id) ?? null;
+export const taxTableName = (s: { jurisdiction: string; year: number }) => `${s.jurisdiction === "US" ? "Federal" : (payrollState(s.jurisdiction)?.name ?? s.jurisdiction)} ${s.year}`;
+
+/** Runs one example through the app's own tax code. */
+export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
+  const i = e.input;
+  if (i.kind === "federal") {
+    const fy = federalYear(set.year);
+    return fy ? federalIncomeTax(fy, i.wagesCents, i.frequency, { ...DEFAULT_W4, ...i.w4 }) : null;
+  }
+  const date = i.payDate ?? `${set.year}-12-18`;
+  const r = stateWithholding({
+    code: set.jurisdiction,
+    payDate: date,
+    periodStart: i.periodStart ?? `${set.year}-12-01`,
+    frequency: i.frequency,
+    wagesCents: i.wagesCents,
+    federalW4: { ...DEFAULT_W4, ...i.federal },
+    stateW4: { ...NO_STATE_W4, ...i.form },
+  });
+  return r && r.problem === undefined ? r.cents : null;
+}
+
+export interface TaxExampleCheck {
+  label: string;
+  official: boolean;
+  expectedCents: number;
+  gotCents: number | null;
+  matches: boolean;
+}
+
+/** Reruns every example in the set. */
+export function checkTaxTableSet(set: TaxTableSet): { checks: TaxExampleCheck[]; allMatch: boolean } {
+  const checks = set.examples.map((e) => {
+    const got = runTaxExample(set, e);
+    return { label: e.label, official: e.official, expectedCents: e.expectedCents, gotCents: got, matches: got === e.expectedCents };
+  });
+  return { checks, allMatch: checks.length > 0 && checks.every((c) => c.matches) };
+}
+
+/** The table sets a pay run on this date needs, for employees working in these states. */
+export function requiredTaxTables(payDate: string, workStates: string[]): string[] {
+  const year = Number(payDate.slice(0, 4));
+  const ids = [`US-${year}`];
+  for (const s of [...new Set(workStates)].sort()) if (STATES_WITH_INCOME_TAX_RULES.includes(s)) ids.push(`${s}-${year}`);
+  return ids.filter((id) => taxTableSet(id));
+}
+
+export interface TaxApproval {
+  tableId: string;
+  revision: number;
+}
+
+/** Sets still needing this business's approval for the run, or null when all are approved. */
+export function taxApprovalProblem(payDate: string, workStates: string[], approvals: TaxApproval[]): string | null {
+  const missing = requiredTaxTables(payDate, workStates)
+    .map((id) => taxTableSet(id)!)
+    .filter((s) => !approvals.some((a) => a.tableId === s.id && a.revision === s.revision));
+  if (!missing.length) return null;
+  return `Approve the tax tables first: ${missing.map(taxTableName).join(", ")}. Payroll → Tax tables shows what's in them and where they came from.`;
+}
+
+/**
+ * From November 1, which of next year's sets aren't in the app yet, for the
+ * jurisdictions this business pays in (so nobody is surprised in January).
+ */
+export function nextYearMissing(today: string, workStates: string[]): { year: number; names: string[] } | null {
+  const year = Number(today.slice(0, 4));
+  if (today.slice(5) < "11-01") return null;
+  const next = year + 1;
+  const jurisdictions = ["US", ...[...new Set(workStates)].sort().filter((s) => STATES_WITH_INCOME_TAX_RULES.includes(s))];
+  const names = jurisdictions.filter((j) => !taxTableSet(`${j}-${next}`)).map((j) => taxTableName({ jurisdiction: j, year: next }));
+  return names.length ? { year: next, names } : null;
+}

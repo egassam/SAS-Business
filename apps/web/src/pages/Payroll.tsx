@@ -8,7 +8,7 @@ import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { addDays, shortDate, todayIn } from "../lib/dates";
-import { payroll, payText, type PayrollOverview, type StateAccount } from "../lib/payroll";
+import { payroll, payText, tablesToApprove, type PayrollOverview, type StateAccount, type TaxTables } from "../lib/payroll";
 
 type Message = { kind: "success" | "error"; text: string } | null;
 const PERIOD_DAYS: Record<PayFrequency, number> = { weekly: 7, biweekly: 14, semimonthly: 15, monthly: 30 };
@@ -21,9 +21,14 @@ export function Payroll() {
   const [data, setData] = useState<PayrollOverview | null>(null);
   const [message, setMessage] = useState<Message>(null);
   const [editing, setEditing] = useState(false);
+  const [taxes, setTaxes] = useState<TaxTables | null>(null);
 
   const load = useCallback(() => {
     if (!business) return;
+    payroll
+      .taxTables(business.id)
+      .then(setTaxes)
+      .catch(() => setTaxes(null));
     payroll
       .overview(business.id)
       .then((d) => {
@@ -49,9 +54,10 @@ export function Payroll() {
       {data && (
         <>
           <p className="hint" style={{ margin: 0 }}>
-            Federal taxes for {data.years.join(", ")} are built in. State income tax is being added state by state; states with no income tax (like Texas and Florida) are ready now. Have your
-            accountant check your first pay run.
+            Federal taxes for {data.years.join(", ")} are built in. State income tax is being added state by state; the list of states shows which are ready. Have your accountant check your
+            first pay run.
           </p>
+          {taxes && <TaxTablesCard taxes={taxes} />}
 
           <section className="card stack" aria-labelledby="pr-business">
             <h2 id="pr-business">Your business</h2>
@@ -309,5 +315,31 @@ function RunForm({ frequency, today, onStart }: { frequency: PayFrequency; today
         </button>
       </div>
     </form>
+  );
+}
+
+/** Which tax tables still need approving, with a link to look them over. */
+function TaxTablesCard({ taxes }: { taxes: TaxTables }) {
+  const waiting = tablesToApprove(taxes);
+  return (
+    <section className="card stack" aria-labelledby="pr-taxes">
+      <h2 id="pr-taxes">Tax tables</h2>
+      <p style={{ margin: 0 }}>
+        {waiting.length
+          ? `Approve before your next pay run: ${waiting.map((t) => t.name).join(", ")}.`
+          : "The tax tables your payroll uses are approved."}{" "}
+        You or your accountant look over each version, where it came from, and its worked examples.
+      </p>
+      {taxes.nextYear && (
+        <p className="hint" style={{ margin: 0 }}>
+          {taxes.nextYear.year} tables not in the app yet: {taxes.nextYear.names.join(", ")}. They arrive in an update for you to approve.
+        </p>
+      )}
+      <div>
+        <Link className={waiting.length ? "btn" : "btn btn-secondary"} to="/payroll/tax-tables">
+          {waiting.length ? "Look over and approve" : "See tax tables"}
+        </Link>
+      </div>
+    </section>
   );
 }
