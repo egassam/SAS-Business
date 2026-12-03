@@ -123,6 +123,42 @@ describe("team: one-click specialties and invitations", () => {
     expect((await t.invite({ email: uniqueEmail(), role: "staff", specialty: "massage" }, keeper.cookie)).statusCode).toBe(403);
   });
 
+  it("an unfinished sign-up from an invitation can be removed by the owner, and only that", async () => {
+    const t = await setup();
+    const email = uniqueEmail();
+    const inv = (await t.invite({ name: "Sam Spouse", email, role: "front_desk" })).json();
+    expect((await t.req("GET", "/team")).json().invites[0].signUpStartedAt).toBeNull();
+    expect((await t.req("POST", `/team/invites/${inv.id}/remove-unfinished`, {})).json().error).toBe("no_unfinished_account");
+
+    // They made the account but never joined.
+    const started = await account(email);
+    expect((await t.req("GET", "/team")).json().invites[0].signUpStartedAt).toEqual(expect.any(String));
+    // Another business can't reach this invitation; staff can't remove anything.
+    const other = await setup();
+    expect((await other.req("POST", `/team/invites/${inv.id}/remove-unfinished`, {})).statusCode).toBe(404);
+
+    expect((await t.req("POST", `/team/invites/${inv.id}/remove-unfinished`, {})).json()).toEqual({ ok: true });
+    expect((await db.query("SELECT 1 FROM users WHERE id = $1", [started.id])).rowCount).toBe(0);
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: started.cookie } })).statusCode).toBe(401);
+    const audit = (await db.query("SELECT resource_id, metadata FROM audit_events WHERE action = 'team.unfinished_signup_remove' AND business_id = $1", [t.businessId])).rows;
+    expect(audit).toEqual([{ resource_id: started.id, metadata: { invitationId: inv.id } }]);
+
+    // They start again from the same invitation and join.
+    const again = await account(email);
+    expect((await t.pub("/api/team/invite/accept", { token: inv.token }, again.cookie)).statusCode).toBe(200);
+
+    // Someone on any team is never removed this way.
+    const memberEmail = uniqueEmail();
+    const theirInv = (await other.invite({ email: memberEmail, role: "bookkeeper" })).json();
+    const member = await account(memberEmail);
+    await other.pub("/api/team/invite/accept", { token: theirInv.token }, member.cookie);
+    const inv2 = (await t.invite({ email: memberEmail, role: "bookkeeper" })).json();
+    expect((await t.req("GET", "/team")).json().invites.find((i: { id: string }) => i.id === inv2.id).signUpStartedAt).toBeNull();
+    expect((await t.req("POST", `/team/invites/${inv2.id}/remove-unfinished`, {})).statusCode).toBe(409);
+    expect((await db.query("SELECT 1 FROM users WHERE id = $1", [member.id])).rowCount).toBe(1);
+    expect((await t.req("POST", `/team/invites/${inv2.id}/remove-unfinished`, {}, again.cookie)).statusCode).toBe(403);
+  });
+
   it("someone with upcoming visits cannot be removed until they are moved; then they can", async () => {
     const t = await setup();
     const email = uniqueEmail();

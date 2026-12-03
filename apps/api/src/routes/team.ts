@@ -49,14 +49,53 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     ).rows;
     const invites = (
       await db.query(
-        "SELECT id, email_enc, name_enc, role, specialty, expires_at FROM team_invitations WHERE business_id = $1 AND accepted_at IS NULL AND cancelled_at IS NULL AND expires_at > now() ORDER BY created_at DESC",
+        // started: an account made with the invited email that never joined any business (sign-up not finished).
+        `SELECT i.id, i.email_enc, i.name_enc, i.role, i.specialty, i.expires_at,
+                (SELECT u.created_at FROM users u WHERE u.email_lookup = i.email_lookup
+                   AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = u.id)) AS started_at
+           FROM team_invitations i
+          WHERE i.business_id = $1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > now() ORDER BY i.created_at DESC`,
         [m.businessId],
       )
     ).rows;
     return {
       members: members.map((r) => ({ userId: r.id, name: dec(r.name_enc), email: dec(r.email_enc), role: r.role, specialty: r.specialty, joinedAt: new Date(r.created_at).toISOString(), isYou: r.id === m.userId, agreementSignedAt: r.agreement_signed_at ? new Date(r.agreement_signed_at).toISOString() : null })),
-      invites: invites.map((r) => ({ id: r.id, email: dec(r.email_enc), name: dec(r.name_enc), role: r.role, specialty: r.specialty, expiresAt: new Date(r.expires_at).toISOString() })),
+      invites: invites.map((r) => ({ id: r.id, email: dec(r.email_enc), name: dec(r.name_enc), role: r.role, specialty: r.specialty, expiresAt: new Date(r.expires_at).toISOString(), signUpStartedAt: r.started_at ? new Date(r.started_at).toISOString() : null })),
     };
+  });
+
+  /**
+   * Removes an account someone started from this business's invitation but never finished
+   * (it belongs to no business at all), so they can start again from the same link.
+   * Only such accounts: anyone on any team is never touched.
+   */
+  app.post<{ Params: { id: string; inviteId: string } }>("/api/businesses/:id/team/invites/:inviteId/remove-unfinished", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "members:manage");
+    const id = uuidParam(req.params.inviteId);
+    const client = await db.connect();
+    let removed: string | undefined;
+    try {
+      await client.query("BEGIN");
+      const inv = (await client.query<{ email_lookup: string }>("SELECT email_lookup FROM team_invitations WHERE id = $1 AND business_id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL", [id, m.businessId])).rows[0];
+      if (!inv) throw new HttpError(404, "not_found");
+      removed = (
+        await client.query<{ id: string }>(
+          "DELETE FROM users u WHERE u.email_lookup = $1 AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = u.id) RETURNING u.id",
+          [inv.email_lookup],
+        )
+      ).rows[0]?.id;
+      if (!removed) throw new HttpError(409, "no_unfinished_account", "There's no unfinished sign-up for this invitation.");
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      // Anything that still points to the account (it did something in the app) keeps it.
+      if ((err as { code?: string }).code === "23503") throw new HttpError(409, "account_in_use", "That account can't be removed because it has already been used in the app.");
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "team.unfinished_signup_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "user", resourceId: removed, ip: req.ip, metadata: { invitationId: id } });
+    return { ok: true };
   });
 
   /** One click: invites a person and adds their specialty's services. Returns the link's token once. */

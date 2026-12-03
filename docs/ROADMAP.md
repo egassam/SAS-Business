@@ -20,7 +20,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Team with one-click specialties.
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
-- **Latest tests (2026-12-03, payroll Massachusetts):** typecheck clean; site 15, core 259, API 254, browser 96 (phone and desktop), all passing.
+- **Latest tests (2026-12-03, remove unfinished sign-up):** typecheck clean; site 15, core 259, API 255, browser 98 (phone and desktop), all passing.
 - **Next up: Payroll, nationwide** (owner, 2026-12-03: "If other companies can do payroll so can we", "a generic build that should be country wide"). Parts 1a (federal tax engine) and 1b (people, pay runs, pay stubs, Accounting) done; states batch 1 done (AZ, GA, IA, IL, NC, UT); batch 2a done (CA with SDI; NY with New York City, Yonkers, disability and paid family leave); batch 2b done (NJ with UI/WF/SWF, DI and FLI; VA; MA with PFML; MI, stopping for city income tax): 19 states ready; tax table approval done (owner: each business's owner or accountant approves each version; a scheduled task drafts yearly updates to a review branch, see docs/TAX_UPDATES.md); next: a local-tax batch (PA and OH, where almost every town has its own earned income tax; Michigan cities), then the rest of the states, deposits and 941/940/state forms, W-2/W-3 (SSA upload file) and 1099-NEC (IRS IRIS file), a direct-deposit (NACHA) file for the business's bank, and an IRS e-file application for 941. Ads part 1 done (owner: both ways); part 2 (launch and results by API) needs Meta and Google developer approval applied for by the owner. Marketing extras and the AI writer wait for AWS approval.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
@@ -96,6 +96,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-03: Team: remove an unfinished sign-up (owner: a team member got stuck partway through joining; "Yes, add the remove button")
+- More → Team → Waiting to join: when someone made an account with the invited email but never joined (it belongs to no business), the invitation says so, with **Remove unfinished sign-up** (asks to confirm). The account is deleted so they can start again from the same invitation link. Only accounts on no team at all can be removed, and only through an open invitation from this business (another business gets 404; anyone on any team is refused). Owner and admins (`members:manage`). Audited as `team.unfinished_signup_remove` with the user and invitation ids only.
+- API `POST /api/businesses/:id/team/invites/:inviteId/remove-unfinished`; the team list returns `signUpStartedAt` per invitation.
+- Tests: API `team.test.ts` (shown only when started, removal and audit, signed-out session, starts again and joins, members never removed, other business 404, staff 403); browser `team.spec.ts` (remove and rejoin; axe and no sideways scroll on phone and desktop).
+- Full run: typecheck clean; site 15, core 259, API 255, browser 98, all passing.
+
 ### 2026-12-03: Payroll, Massachusetts (owner uploaded Circular M, since mass.gov refuses automated downloads)
 - The owner's upload is kept at `docs/sources/ma-dor-2026-withholding-circular-m.pdf` (public DOR document).
 - Core: Circular M (Rev. 12/25) percentage method: wages less Social Security and Medicare taken out (up to $2,000 a year, tracked from year-to-date wages), less the M-4 exemption factor, 5% a year (9% over $1,107,750), divided by periods; head of household and blind values off the result; no withholding under the floor for someone claiming exemptions. M-4 on the person screen: status (head of household or not), total exemptions, blind exemptions (0 to 2). PFML: the employee's most share, 0.46% of wages up to $184,500 (from the published 2026 rates; mass.gov's own page couldn't be read from here). A business paying part of PFML for its employees can't set that yet.

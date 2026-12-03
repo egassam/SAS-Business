@@ -20,6 +20,8 @@ export interface TeamInvite {
   role: TeamRole;
   specialty: string | null;
   expiresAt: string;
+  /** They made an account with this email but never finished joining. */
+  signUpStartedAt: string | null;
 }
 
 export interface InviteInfo {
@@ -49,6 +51,7 @@ export const team = {
   invite: (businessId: string, body: { name: string; email: string; role: Exclude<TeamRole, "owner">; specialty: string | null; emailTo?: { base: string } }) =>
     api<{ id: string; token: string; expiresAt: string; servicesAdded: number; emailed: boolean }>(`${b(businessId)}/team/invites`, { body }),
   cancelInvite: (businessId: string, inviteId: string) => api(`${b(businessId)}/team/invites/${inviteId}/cancel`, { body: {} }),
+  removeUnfinished: (businessId: string, inviteId: string) => api(`${b(businessId)}/team/invites/${inviteId}/remove-unfinished`, { body: {} }),
   update: (businessId: string, userId: string, body: { role: TeamRole; specialty: string | null }) =>
     api<{ ok: true; servicesAdded: number }>(`${b(businessId)}/team/members/${userId}`, { method: "PUT", body }),
   remove: (businessId: string, userId: string) => api(`${b(businessId)}/team/members/${userId}`, { method: "DELETE" }),

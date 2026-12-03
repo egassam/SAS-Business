@@ -72,3 +72,42 @@ test("team: add a chiropractor in one click; they join with their own account; b
   await expect(service.locator("option", { hasText: "60-minute massage" })).toHaveCount(1);
   await expect(service.locator("option", { hasText: "Chiropractic adjustment" })).toHaveCount(0);
 });
+
+test("team: remove an unfinished sign-up so the person can start again from the same link", async ({ page, browser, baseURL }) => {
+  test.setTimeout(120_000);
+  await massagePractice(page);
+  await page.goto("/team");
+  await page.getByRole("button", { name: "Chiropractor" }).click();
+  const email = `spouse${Date.now()}@example.com`;
+  await page.getByLabel("Their name (optional)").fill("Sam Spouse");
+  await page.getByLabel("Their email").fill(email);
+  await page.getByRole("button", { name: "Get an invitation link" }).click();
+  const link = await page.getByLabel(/Link for Sam Spouse/).inputValue();
+
+  // On their phone the account was made, but joining never finished.
+  const theirs = await browser.newContext({ baseURL });
+  const res = await theirs.request.post("/api/auth/register", { data: { name: "Sam Spouse", email, password: "a long test password" }, headers: { "x-sas-request": "1" } });
+  expect(res.status()).toBe(201);
+  await theirs.close();
+
+  await page.reload();
+  const waiting = page.getByRole("region", { name: "Waiting to join" });
+  await expect(waiting).toContainText("They started making an account");
+  await waiting.getByRole("button", { name: "Remove unfinished sign-up for Sam Spouse" }).click();
+  await expect(page.getByRole("group", { name: "Remove Sam Spouse's unfinished sign-up?" })).toBeVisible();
+  await expectAccessible(page, "team unfinished sign-up");
+  await noHorizontalScroll(page);
+  await page.getByRole("button", { name: "Yes, remove it" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Sam Spouse's unfinished sign-up was removed." })).toBeVisible();
+  await expect(waiting).not.toContainText("They started making an account");
+
+  // They start again from the same link and join.
+  const again = await browser.newContext({ baseURL });
+  const p = await again.newPage();
+  await p.goto(link);
+  await p.getByLabel("Your name").fill("Sam Spouse");
+  await p.getByLabel("Password").fill("a long test password");
+  await p.getByRole("button", { name: "Create account and join" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: "Welcome, Sam" })).toBeVisible();
+  await again.close();
+});

@@ -18,6 +18,7 @@ const specialtyTitle = (id: string | null) => getSpecialty(id)?.title ?? "";
 export function Team() {
   const { business } = useCurrentBusiness();
   const [data, setData] = useState<{ members: TeamMember[]; invites: TeamInvite[] } | null>(null);
+  const [confirmUnfinished, setConfirmUnfinished] = useState<string | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -215,27 +216,66 @@ export function Team() {
         <section className="stack" aria-labelledby="invites-title">
           <h2 id="invites-title">Waiting to join</h2>
           <ul className="visit-list">
-            {data.invites.map((i) => (
-              <li key={i.id} className="card row" style={{ justifyContent: "space-between" }}>
-                <span>
-                  <strong>{i.name || i.email}</strong>
-                  <br />
-                  <span className="hint">
-                    {i.specialty ? specialtyTitle(i.specialty) : ROLE_SHORT[i.role]} · {i.email} · until {shortDate(i.expiresAt.slice(0, 10))}
-                  </span>
-                </span>
-                <button
-                  className="btn btn-secondary"
-                  onClick={async () => {
-                    await team.cancelInvite(business.id, i.id).catch(() => {});
-                    setMessage({ kind: "success", text: `Invitation for ${i.name || i.email} cancelled.` });
-                    load();
-                  }}
-                >
-                  Cancel invitation<span className="visually-hidden"> for {i.name || i.email}</span>
-                </button>
-              </li>
-            ))}
+            {data.invites.map((i) => {
+              const who = i.name || i.email;
+              return (
+                <li key={i.id} className="card stack">
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      <strong>{who}</strong>
+                      <br />
+                      <span className="hint">
+                        {i.specialty ? specialtyTitle(i.specialty) : ROLE_SHORT[i.role]} · {i.email} · until {shortDate(i.expiresAt.slice(0, 10))}
+                      </span>
+                    </span>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={async () => {
+                        await team.cancelInvite(business.id, i.id).catch(() => {});
+                        setMessage({ kind: "success", text: `Invitation for ${who} cancelled.` });
+                        load();
+                      }}
+                    >
+                      Cancel invitation<span className="visually-hidden"> for {who}</span>
+                    </button>
+                  </div>
+                  {i.signUpStartedAt && (
+                    <div className="stack">
+                      <p style={{ margin: 0 }}>
+                        They started making an account on {shortDate(i.signUpStartedAt.slice(0, 10))} but didn't finish joining. If they're stuck, remove the unfinished sign-up and they
+                        can start again from the same invitation link.
+                      </p>
+                      {confirmUnfinished === i.id ? (
+                        <div className="row" role="group" aria-label={`Remove ${who}'s unfinished sign-up?`}>
+                          <button
+                            className="btn btn-danger"
+                            onClick={async () => {
+                              try {
+                                await team.removeUnfinished(business.id, i.id);
+                                setMessage({ kind: "success", text: `${who}'s unfinished sign-up was removed. They can start again from the invitation link.` });
+                              } catch (err) {
+                                setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not remove it." });
+                              }
+                              setConfirmUnfinished(null);
+                              load();
+                            }}
+                          >
+                            Yes, remove it
+                          </button>
+                          <button className="btn btn-secondary" onClick={() => setConfirmUnfinished(null)}>
+                            Keep it
+                          </button>
+                        </div>
+                      ) : (
+                        <button className="btn btn-secondary" onClick={() => setConfirmUnfinished(i.id)}>
+                          Remove unfinished sign-up<span className="visually-hidden"> for {who}</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
