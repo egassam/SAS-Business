@@ -26,7 +26,7 @@ interface Form {
   commission: string;
   tipsThroughPayroll: boolean;
   w4: { form: "2020" | "2019"; filingStatus: FilingStatus; multipleJobs: boolean; exempt: boolean; dependents: string; otherIncome: string; deductions: string; extra: string; allowances: string };
-  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean };
+  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string };
   hireDate: string;
   endDate: string;
 }
@@ -40,6 +40,8 @@ const stForm = (w: StateW4): Form["st"] => ({
   percentBps: w.percentBps ? String(w.percentBps) : "",
   extra: dollars(w.extraCents),
   exempt: w.exempt,
+  locality: w.locality ?? "",
+  localExtra: dollars(w.localExtraCents ?? 0),
 });
 
 const w4Form = (w: FederalW4): Form["w4"] => ({
@@ -160,8 +162,12 @@ export function PayrollPerson() {
               percentBps: f.st.exempt ? 0 : Number(f.st.percentBps || "0"),
               extraCents: money("extra state withholding", f.st.extra),
               exempt: f.st.exempt,
+              locality: sf.localities ? f.st.locality : "",
+              localExtraCents: sf.localExtra && f.st.locality ? money("extra local withholding", f.st.localExtra) : 0,
             }
-          : NO_STATE_W4;
+          : f.kind === "employee" && sf?.localities && f.st.locality
+            ? { ...NO_STATE_W4, locality: f.st.locality }
+            : NO_STATE_W4;
       body = {
         kind: f.kind,
         name: f.name.trim(),
@@ -455,6 +461,7 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
               )}
             </div>
           )}
+          {sf.localExtra && st.locality && <Field label={`${sf.localExtra}, $ per paycheck`} inputMode="decimal" value={st.localExtra} onChange={(e) => setSt({ localExtra: e.target.value })} />}
           {sf.extra && <Field label={`Extra ${name} withholding ($ per paycheck)`} inputMode="decimal" value={st.extra} onChange={(e) => setSt({ extra: e.target.value })} />}
           {sf.exempt && (
             <label className="choice">
@@ -466,6 +473,19 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
             </label>
           )}
         </>
+      )}
+      {sf.localities && (
+        <fieldset className="stack">
+          <legend className="legend">Local income tax</legend>
+          {sf.localities.map((l) => (
+            <label className="choice" key={l.id}>
+              <input type="radio" name={`${id}-local`} checked={st.locality === l.id} onChange={() => setSt({ locality: l.id })} />
+              <span>
+                <strong>{l.label}</strong>
+              </span>
+            </label>
+          ))}
+        </fieldset>
       )}
     </section>
   );

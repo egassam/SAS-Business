@@ -120,6 +120,13 @@ describe("one paycheck", () => {
     expect(p.netCents).toBe($(2000 - 156.15 - 124 - 29));
     expect(p.employer).toEqual({ socialSecurityCents: $(124), medicareCents: $(29), futaCents: $(12), suiCents: $(54), totalCents: $(219) });
   });
+  it("takes other state deductions out of net pay and lists them, leaving out zero amounts", () => {
+    const e = earnings({ ...NO_RATES, hourlyCents: $(25) }, { ...NO_WORK, hours: 80 }, "biweekly");
+    const d = [{ label: "California SDI", cents: $(26) }, { label: "Nothing", cents: 0 }];
+    const p = paycheck({ fy, kind: "employee", frequency: "biweekly", w4: w4(), earnings: e, ytdWagesCents: 0, stateIncomeTaxCents: $(10), stateDeductions: d, suiRate: 0, suiWageBaseCents: 0 });
+    expect(p.stateDeductions).toEqual([{ label: "California SDI", cents: $(26) }]);
+    expect(p.netCents).toBe($(2000 - 156.15 - 124 - 29 - 10 - 26));
+  });
   it("stops state unemployment at the state's wage base", () => {
     const e = earnings({ ...NO_RATES, salaryCents: $(52_000) }, NO_WORK, "biweekly");
     const p = paycheck({ fy, kind: "employee", frequency: "biweekly", w4: w4(), earnings: e, ytdWagesCents: $(8500), stateIncomeTaxCents: 0, suiRate: 0.027, suiWageBaseCents: $(9000) });
@@ -138,17 +145,17 @@ describe("one paycheck", () => {
 describe("states", () => {
   it("lists all 50 states and DC, and which are ready", () => {
     expect(PAYROLL_STATES).toHaveLength(51);
-    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["AZ", "FL", "GA", "IA", "IL", "NC", "NH", "NV", "SD", "TN", "TX", "UT", "WY"]);
+    expect(PAYROLL_STATES.filter((s) => s.status === "ready").map((s) => s.code).sort()).toEqual(["AZ", "CA", "FL", "GA", "IA", "IL", "NC", "NH", "NV", "NY", "SD", "TN", "TX", "UT", "WY"]);
     const input = (code: string) => ({ code, payDate: "2026-12-18", periodStart: "2026-12-01", frequency: "biweekly" as const, wagesCents: $(1000), federalW4: DEFAULT_W4, stateW4: NO_STATE_W4 });
     expect(stateWithholding(input("TX"))).toEqual({ cents: 0 });
-    expect(stateWithholding(input("CA"))).toBeNull();
+    expect(stateWithholding(input("PA"))).toBeNull();
     expect(payrollState("WA")!.note).toMatch(/family leave/);
   });
   it("won't run payroll without the year's federal tables or for a state that isn't ready", () => {
     const ready = (c: string) => payrollState(c)?.status === "ready";
     expect(payrollReadyProblem("2026-12-18", ["TX", "FL"], ready)).toBeNull();
     expect(payrollReadyProblem("2027-01-08", ["TX"], ready)).toMatch(/2027 federal tax tables/);
-    expect(payrollReadyProblem("2026-12-18", ["TX", "CA"], ready)).toMatch(/work in CA/);
+    expect(payrollReadyProblem("2026-12-18", ["TX", "PA"], ready)).toMatch(/work in PA/);
     expect(payrollReadyProblem("2026-04-30", ["GA"], ready, stateDateProblem)).toMatch(/May 11, 2026/);
     expect(payrollReadyProblem("2026-05-15", ["GA", "IL"], ready, stateDateProblem)).toBeNull();
   });

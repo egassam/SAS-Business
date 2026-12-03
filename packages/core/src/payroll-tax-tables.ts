@@ -16,7 +16,17 @@ import { payrollState } from "./payroll-states.js";
 
 export type TaxExampleInput =
   | { kind: "federal"; frequency: PayFrequency; wagesCents: number; w4?: Partial<FederalW4> }
-  | { kind: "state"; frequency: PayFrequency; wagesCents: number; payDate?: string; periodStart?: string; federal?: Partial<FederalW4>; form?: Partial<StateW4> };
+  | {
+      kind: "state";
+      frequency: PayFrequency;
+      wagesCents: number;
+      payDate?: string;
+      periodStart?: string;
+      federal?: Partial<FederalW4>;
+      form?: Partial<StateW4>;
+      /** Check this other deduction (like "New York City income tax") instead of state income tax. */
+      line?: string;
+    };
 
 export interface TaxExample {
   label: string;
@@ -52,7 +62,7 @@ export interface TaxTableSet {
 
 const $ = (d: number) => Math.round(d * 100);
 const fed = (frequency: PayFrequency, wages: number, w4: Partial<FederalW4> = {}) => ({ kind: "federal" as const, frequency, wagesCents: $(wages), w4 });
-const st = (frequency: PayFrequency, wages: number, form: Partial<StateW4> = {}, more: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4> } = {}) => ({
+const st = (frequency: PayFrequency, wages: number, form: Partial<StateW4> = {}, more: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4>; line?: string } = {}) => ({
   kind: "state" as const,
   frequency,
   wagesCents: $(wages),
@@ -97,6 +107,29 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
     examples: [
       { label: "2.5% plus $5 extra, every 2 weeks, $1,500", official: false, input: st("biweekly", 1500, { percentBps: 250, extraCents: $(5) }), expectedCents: $(42.5) },
       { label: "No Form A-4, every 2 weeks, $1,500", official: false, input: st("biweekly", 1500, { onFile: false }), expectedCents: $(30) },
+    ],
+  },
+  {
+    id: "CA-2026",
+    jurisdiction: "CA",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "California DE 44, California Employer's Guide 2026 (Rev. 52 (4-26)), Method B exact calculation",
+    url: "https://edd.ca.gov/siteassets/files/pdf_pub_ctr/de44.pdf",
+    summary: [
+      "Nothing is withheld when pay is at or under the low income exemption (for example $727 every 2 weeks single, $1,454 married with 2 or more allowances or head of household).",
+      "Otherwise: wages less the estimated deduction (DE 4 Worksheet B allowances) and the standard deduction, taxed at 1.1% to 14.63% by filing status, less $168.30 a year per regular allowance.",
+      "State disability insurance (SDI): 1.3% of all wages, with no wage cap.",
+      "Without a DE 4: single with zero allowances.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Single, 1 allowance, weekly, $210", official: true, input: st("weekly", 210, { status: "single", allowances: 1 }), expectedCents: 0 },
+      { label: "Married, 2 regular and 1 estimated-deduction allowance, every 2 weeks, $1,600", official: true, input: st("biweekly", 1600, { status: "married", allowances: 2, allowances2: 1 }), expectedCents: $(2.38) },
+      { label: "Married, 5 allowances, monthly, $5,100", official: true, input: st("monthly", 5100, { status: "married", allowances: 5 }), expectedCents: $(0.82) },
+      { label: "Head of household, 3 allowances, weekly, $950", official: true, input: st("weekly", 950, { status: "head", allowances: 3 }), expectedCents: $(1.69) },
+      { label: "SDI, every 2 weeks, $1,600", official: false, input: st("biweekly", 1600, { status: "married", allowances: 2 }, { line: "California SDI" }), expectedCents: $(20.8) },
     ],
   },
   {
@@ -166,6 +199,44 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
     examples: [{ label: "Single, 2 allowances, weekly, $450", official: true, input: st("weekly", 450, { status: "single", allowances: 2 }), expectedCents: $(4) }],
   },
   {
+    id: "NY-2026",
+    jurisdiction: "NY",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-03",
+    source: "New York NYS-50-T-NYS, NYS-50-T-NYC and NYS-50-T-Y (1/26), Method II exact calculation; Workers' Compensation Board 2026 paid family leave and disability rates",
+    url: "https://www.tax.ny.gov/pdf/publications/withholding/nys50_t_nys.pdf",
+    summary: [
+      "New York State: wages less the deduction ($7,400 single, $7,950 married a year) and $1,000 per IT-2104 allowance, taxed at 3.9% to 13.49% by the Method II tables.",
+      "New York City residents: also New York City tax (2.05% to 4.25%), using the IT-2104 line 2 allowances.",
+      "Yonkers residents: also 16.75% of the New York State amount. People who work in Yonkers but live outside it: 0.5% of yearly pay after an exclusion.",
+      "Disability (DBL): 0.5% of wages, at most 60 cents a week. Paid family leave: 0.432% of wages, at most $411.91 for the year.",
+      "Very high paychecks (for example $20,722 or more a week, single) need New York's top-rate method, which isn't in the app; payroll says so instead.",
+      "One printed example is left out: the married twice-a-month example uses a rate of 0.070 where the publication's own table says 0.0707 (the table gives $248.12, the example $248.11). The Yonkers monthly example is left out too: 16.75% of $3,576.63 is $599.09, printed as $599.08.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Single, 3 allowances, weekly, $400", official: true, input: st("weekly", 400, { status: "single", allowances: 3 }), expectedCents: $(8.01) },
+      { label: "Single, 1 allowance, twice a month, $5,000", official: true, input: st("semimonthly", 5000, { status: "single", allowances: 1 }), expectedCents: $(258.51) },
+      { label: "Single, 3 allowances, monthly, $50,000", official: true, input: st("monthly", 50000, { status: "single", allowances: 3 }), expectedCents: $(3576.63) },
+      { label: "Married, 4 allowances, weekly, $400", official: true, input: st("weekly", 400, { status: "married", allowances: 4 }), expectedCents: $(6.69) },
+      { label: "Married, 3 allowances, monthly, $50,000", official: true, input: st("monthly", 50000, { status: "married", allowances: 3 }), expectedCents: $(3622.09) },
+      { label: "New York City, single, 3 allowances, weekly, $400", official: true, input: st("weekly", 400, { status: "single", allowances2: 3, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(6.11) },
+      { label: "New York City, single, 1 allowance, twice a month, $5,000", official: true, input: st("semimonthly", 5000, { status: "single", allowances2: 1, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(188.8) },
+      { label: "New York City, single, 3 allowances, monthly, $50,000", official: true, input: st("monthly", 50000, { status: "single", allowances2: 3, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(2070.5) },
+      { label: "New York City, married, 4 allowances, weekly, $400", official: true, input: st("weekly", 400, { status: "married", allowances2: 4, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(5.17) },
+      { label: "New York City, married, 3 allowances, twice a month, $5,000", official: true, input: st("semimonthly", 5000, { status: "married", allowances2: 3, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(184.37) },
+      { label: "New York City, married, 3 allowances, monthly, $50,000", official: true, input: st("monthly", 50000, { status: "married", allowances2: 3, locality: "nyc" }, { line: "New York City income tax" }), expectedCents: $(2068.73) },
+      { label: "Yonkers resident, single, 3 allowances, weekly, $400", official: true, input: st("weekly", 400, { status: "single", allowances: 3, locality: "yonkers" }, { line: "Yonkers income tax" }), expectedCents: $(1.34) },
+      { label: "Yonkers resident, single, 1 allowance, twice a month, $5,000", official: true, input: st("semimonthly", 5000, { status: "single", allowances: 1, locality: "yonkers" }, { line: "Yonkers income tax" }), expectedCents: $(43.3) },
+      { label: "Works in Yonkers, weekly, $75", official: true, input: st("weekly", 75, { locality: "yonkers_work" }, { line: "Yonkers nonresident earnings tax" }), expectedCents: 0 },
+      { label: "Works in Yonkers, weekly, $200", official: true, input: st("weekly", 200, { locality: "yonkers_work" }, { line: "Yonkers nonresident earnings tax" }), expectedCents: $(0.81) },
+      { label: "Works in Yonkers, twice a month, $400", official: true, input: st("semimonthly", 400, { locality: "yonkers_work" }, { line: "Yonkers nonresident earnings tax" }), expectedCents: $(1.38) },
+      { label: "Disability (DBL), weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New York disability (DBL)" }), expectedCents: $(0.6) },
+      { label: "Paid family leave, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New York paid family leave" }), expectedCents: $(4.32) },
+    ],
+  },
+  {
     id: "UT-2026",
     jurisdiction: "UT",
     year: 2026,
@@ -213,7 +284,8 @@ export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
     federalW4: { ...DEFAULT_W4, ...i.federal },
     stateW4: { ...NO_STATE_W4, ...i.form },
   });
-  return r && r.problem === undefined ? r.cents : null;
+  if (!r || r.problem !== undefined) return null;
+  return i.line ? (r.deductions?.find((d) => d.label === i.line)?.cents ?? null) : r.cents;
 }
 
 export interface TaxExampleCheck {

@@ -155,6 +155,17 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await page.getByRole("checkbox", { name: /They filled out Form A-4/ }).check();
   await expect(page.getByLabel("Percentage chosen on Form A-4")).toBeVisible();
 
+  // New York: IT-2104, with New York City or Yonkers tax asked per person.
+  await page.getByLabel("State they work in").selectOption("NY");
+  const ny = page.getByRole("region", { name: "New York Form IT-2104" });
+  await ny.getByRole("checkbox", { name: /They filled out Form IT-2104/ }).check();
+  await ny.getByLabel("Filing status on Form IT-2104").selectOption("single");
+  await expect(ny.getByRole("radio", { name: "None of these" })).toBeChecked();
+  await ny.getByRole("radio", { name: "Lives in New York City" }).check();
+  await expect(ny.getByLabel("New York City allowances (line 2)")).toBeVisible();
+  await expect(ny.getByLabel(/Extra New York City or Yonkers withholding/)).toBeVisible();
+  await check(page, "payroll new york form");
+
   // Illinois: IL-W-4 allowances.
   await page.getByLabel("State they work in").selectOption("IL");
   const il = page.getByRole("region", { name: "Illinois Form IL-W-4" });

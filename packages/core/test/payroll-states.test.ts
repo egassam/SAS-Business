@@ -95,3 +95,45 @@ describe("state form checks", () => {
     expect(stateW4Problem("IL", { ...NO_STATE_W4, onFile: true, allowances: -1 })).toMatch(/whole numbers/);
   });
 });
+
+function full(code: string, frequency: PayFrequency, wages: number, w: Partial<StateW4> = {}, ytd = 0) {
+  const r = stateWithholding({ code, payDate: "2026-12-18", periodStart: "2026-12-01", frequency, wagesCents: $(wages), ytdWagesCents: $(ytd), federalW4: DEFAULT_W4, stateW4: { ...NO_STATE_W4, onFile: true, ...w } });
+  if (!r) throw new Error("not ready");
+  return r;
+}
+const line = (r: ReturnType<typeof full>, label: string) => r.deductions?.find((d) => d.label === label)?.cents;
+
+describe("California (DE 44 2026)", () => {
+  it("takes SDI from all pay, even under the low income exemption or when exempt", () => {
+    expect(line(full("CA", "weekly", 210, { status: "single", allowances: 1 }), "California SDI")).toBe($(2.73));
+    const ex = full("CA", "biweekly", 3000, { status: "single", exempt: true });
+    expect(ex.cents).toBe(0);
+    expect(line(ex, "California SDI")).toBe($(39));
+  });
+  it("without a DE 4, withholds as single with zero allowances", () => {
+    // 1000 − 219 standard deduction = 781 → 1.1% to 426, 2.2% above: 4.69 + 7.81 = 12.50.
+    expect(full("CA", "biweekly", 1000, { onFile: false }).cents).toBe($(12.5));
+  });
+});
+
+describe("New York (NYS-50-T 2026)", () => {
+  it("adds New York City tax for city residents, from the line 2 allowances, plus local extra", () => {
+    const r = full("NY", "weekly", 400, { status: "single", allowances: 3, allowances2: 3, locality: "nyc", localExtraCents: $(1) });
+    expect(r.cents).toBe($(8.01));
+    expect(line(r, "New York City income tax")).toBe($(7.11));
+    expect(line(full("NY", "weekly", 400, { status: "single", allowances: 3 }), "New York City income tax")).toBeUndefined();
+  });
+  it("caps DBL at 60 cents a week and paid family leave at $411.91 a year", () => {
+    expect(line(full("NY", "monthly", 10000), "New York disability (DBL)")).toBe($(2.6));
+    expect(line(full("NY", "monthly", 10000, {}, 90_000), "New York paid family leave")).toBe($(411.91 - 388.8));
+    expect(line(full("NY", "monthly", 10000, {}, 100_000), "New York paid family leave")).toBe(0);
+  });
+  it("treats married-at-single-rate as single, and refuses Method III pay", () => {
+    expect(full("NY", "weekly", 400, { status: "married_single", allowances: 3 }).cents).toBe($(8.01));
+    expect(full("NY", "weekly", 30000, { status: "single" }).problem).toMatch(/top-rate method/);
+  });
+  it("checks the locality", () => {
+    expect(stateW4Problem("NY", { ...NO_STATE_W4, onFile: true, status: "single", locality: "albany" })).toMatch(/where they live/);
+    expect(stateW4Problem("NY", { ...NO_STATE_W4, onFile: true, status: "single", locality: "yonkers" })).toBeNull();
+  });
+});

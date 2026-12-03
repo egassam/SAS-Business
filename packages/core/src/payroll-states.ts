@@ -23,12 +23,12 @@ const NOT_YET = "State income tax for this state isn't in the app yet. It is bei
 
 export const PAYROLL_STATES: readonly PayrollState[] = [
   ["AL", "Alabama"], ["AK", "Alaska", "not_yet", "Alaska has no income tax, but employees pay part of unemployment insurance. That isn't in the app yet."],
-  ["AZ", "Arizona", "ready", "Arizona income tax is a percentage of pay the employee picks on Form A-4 (2.0% without one)."], ["AR", "Arkansas"], ["CA", "California"], ["CO", "Colorado"], ["CT", "Connecticut"], ["DE", "Delaware"],
+  ["AZ", "Arizona", "ready", "Arizona income tax is a percentage of pay the employee picks on Form A-4 (2.0% without one)."], ["AR", "Arkansas"], ["CA", "California", "ready", "California income tax is withheld from the employee's DE 4, and state disability insurance (SDI, 1.3%) is taken out of all pay."], ["CO", "Colorado"], ["CT", "Connecticut"], ["DE", "Delaware"],
   ["DC", "District of Columbia"], ["FL", "Florida", "ready", NO_INCOME_TAX], ["GA", "Georgia", "ready", "Georgia income tax is withheld from the employee's Form G-4, at the 4.99% rate for pay dates from May 11, 2026."], ["HI", "Hawaii"], ["ID", "Idaho"],
   ["IL", "Illinois", "ready", "Illinois income tax (4.95%) is withheld from the employee's IL-W-4 allowances."], ["IN", "Indiana"], ["IA", "Iowa", "ready", "Iowa income tax is withheld from the employee's IA W-4 (3.8% after the standard deduction and allowances)."], ["KS", "Kansas"], ["KY", "Kentucky"], ["LA", "Louisiana"], ["ME", "Maine"],
   ["MD", "Maryland"], ["MA", "Massachusetts"], ["MI", "Michigan"], ["MN", "Minnesota"], ["MS", "Mississippi"], ["MO", "Missouri"],
   ["MT", "Montana"], ["NE", "Nebraska"], ["NV", "Nevada", "ready", NO_INCOME_TAX], ["NH", "New Hampshire", "ready", NO_INCOME_TAX],
-  ["NJ", "New Jersey"], ["NM", "New Mexico"], ["NY", "New York"], ["NC", "North Carolina", "ready", "North Carolina income tax (3.99%, withheld at 4.09%) is withheld from the employee's NC-4."], ["ND", "North Dakota"], ["OH", "Ohio"],
+  ["NJ", "New Jersey"], ["NM", "New Mexico"], ["NY", "New York", "ready", "New York income tax is withheld from the employee's IT-2104, plus New York City or Yonkers tax where they apply, disability (DBL) and paid family leave."], ["NC", "North Carolina", "ready", "North Carolina income tax (3.99%, withheld at 4.09%) is withheld from the employee's NC-4."], ["ND", "North Dakota"], ["OH", "Ohio"],
   ["OK", "Oklahoma"], ["OR", "Oregon"], ["PA", "Pennsylvania"], ["RI", "Rhode Island"], ["SC", "South Carolina"],
   ["SD", "South Dakota", "ready", NO_INCOME_TAX], ["TN", "Tennessee", "ready", NO_INCOME_TAX], ["TX", "Texas", "ready", NO_INCOME_TAX],
   ["UT", "Utah", "ready", "Utah income tax is withheld from the federal W-4's filing status, with Utah's own schedules."], ["VT", "Vermont"], ["VA", "Virginia"], ["WA", "Washington", "not_yet", "Washington has no income tax, but employees pay paid family leave and long-term care premiums. Those aren't in the app yet."],

@@ -75,7 +75,7 @@ describe("payroll", () => {
     // A contractor paid per service (no withholding, any state).
     const sam = (await t.req("POST", "/payroll/people", { kind: "contractor", name: "Sam Ortiz", tin: "98-7654321", workState: "CA", perServiceCents: 4500 })).json().id as string;
     // An employee in a state that isn't ready blocks the run, until they leave.
-    const casey = (await t.req("POST", "/payroll/people", employee({ name: "Casey Fox", tin: "234-56-7890", workState: "CA" }))).json().id as string;
+    const casey = (await t.req("POST", "/payroll/people", employee({ name: "Casey Fox", tin: "234-56-7890", workState: "PA" }))).json().id as string;
 
     // Jordan checks out a $100 massage with a $20 tip.
     const sale = await t.staffReq("POST", "/sales", {
@@ -87,9 +87,9 @@ describe("payroll", () => {
 
     const blocked = await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" });
     expect(blocked.statusCode).toBe(409);
-    expect(blocked.json().message).toMatch(/work in CA/);
+    expect(blocked.json().message).toMatch(/work in PA/);
     expect((await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2027-01-08" })).json().message).toMatch(/2027 federal tax tables/);
-    await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "CA", hireDate: "2020-01-01", endDate: "2020-06-30" }));
+    await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "PA", hireDate: "2020-01-01", endDate: "2020-06-30" }));
     // The business approves the year's tax tables before its first run.
     const unapproved = (await t.req("POST", "/payroll/runs", { periodStart: day, periodEnd: day, payDate: "2026-12-18" })).json();
     expect(unapproved.error).toBe("payroll_tax_tables");
@@ -166,6 +166,28 @@ describe("payroll", () => {
     // Georgia pay dates before May 11, 2026 are refused with a plain reason.
     await t.req("POST", "/payroll/people", employee({ name: "Avery Moss", tin: "234-56-7890", workState: "GA" }));
     expect((await t.req("POST", "/payroll/runs", { periodStart: "2026-04-20", periodEnd: "2026-04-26", payDate: "2026-05-01" })).json().message).toMatch(/May 11, 2026/);
+  });
+  it("New York: city tax, disability and paid family leave come out of pay as their own lines", async () => {
+    const t = await setup();
+    await t.req("PUT", "/payroll/settings", { ...settings, payFrequency: "weekly" });
+    const it2104 = { onFile: true, status: "single", allowances: 3, allowances2: 3, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "nyc", localExtraCents: 0 };
+    expect((await t.req("POST", "/payroll/people", employee({ workState: "NY", stateW4: { ...it2104, locality: "albany" } }))).statusCode).toBe(400);
+    const id = (await t.req("POST", "/payroll/people", employee({ workState: "NY", hourlyCents: 1000, stateW4: it2104 }))).json().id as string;
+    expect(JSON.parse(crypto.decrypt((await db.query("SELECT state_w4_enc FROM payroll_people WHERE id = $1", [id])).rows[0].state_w4_enc))).toMatchObject({ locality: "nyc" });
+    for (const tid of ["US-2026", "NY-2026"]) await t.req("POST", `/payroll/tax-tables/${tid}/approve`, { revision: 1 });
+    const runId = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" })).json().id as string;
+    const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${id}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    const c = run.lines.find((l: { personId: string }) => l.personId === id).check;
+    // NYS-50-T examples: $400 a week, single, 3 allowances → $8.01 state, $6.11 New York City.
+    expect(c.stateIncomeTaxCents).toBe(801);
+    expect(c.stateDeductions).toEqual([
+      { label: "New York City income tax", cents: 611 },
+      { label: "New York disability (DBL)", cents: 60 },
+      { label: "New York paid family leave", cents: 173 },
+    ]);
+    const fedTaxes = c.federalIncomeTaxCents + c.socialSecurityCents + c.medicareCents;
+    expect(c.netCents).toBe(40000 - fedTaxes - 801 - 611 - 60 - 173);
+    expect(run.totals.withheldCents).toBe(fedTaxes + 801 + 611 + 60 + 173);
   });
   it("tax tables: the owner or their accountant reviews and approves each version; examples rerun live", async () => {
     const t = await setup();

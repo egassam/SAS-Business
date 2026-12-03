@@ -292,6 +292,8 @@ export interface Paycheck extends PayEarnings {
   medicareCents: number;
   additionalMedicareCents: number;
   stateIncomeTaxCents: number;
+  /** Other state and local amounts taken out of pay (disability, family leave, city income tax). Missing on checks from before these existed. */
+  stateDeductions: { label: string; cents: number }[];
   netCents: number;
   employer: { socialSecurityCents: number; medicareCents: number; futaCents: number; suiCents: number; totalCents: number };
   /** Wages counted toward each wage base this period (for year-to-date totals and forms). */
@@ -310,11 +312,16 @@ export interface PaycheckInput {
   ytdWagesCents: number;
   /** State income tax for this paycheck (from the state rules). */
   stateIncomeTaxCents: number;
+  /** Other state and local amounts taken out of pay (from the state rules). */
+  stateDeductions?: { label: string; cents: number }[];
   /** The employer's state unemployment rate (0.027 = 2.7%) and the state's taxable wage base for the year. */
   suiRate: number;
   suiWageBaseCents: number;
   futaCreditReduction?: number;
 }
+
+/** The total of a paycheck's other state and local deductions (0 on checks from before they existed). */
+export const stateDeductionsTotal = (d: { cents: number }[] | undefined) => (d ?? []).reduce((t, x) => t + x.cents, 0);
 
 /** Taxes and take-home pay for one paycheck. Contractors are paid in full: nothing is withheld and there are no employer taxes. */
 export function paycheck(i: PaycheckInput): Paycheck {
@@ -322,7 +329,7 @@ export function paycheck(i: PaycheckInput): Paycheck {
   if (i.kind === "contractor") {
     return {
       ...e,
-      federalIncomeTaxCents: 0, socialSecurityCents: 0, medicareCents: 0, additionalMedicareCents: 0, stateIncomeTaxCents: 0, netCents: e.grossCents,
+      federalIncomeTaxCents: 0, socialSecurityCents: 0, medicareCents: 0, additionalMedicareCents: 0, stateIncomeTaxCents: 0, stateDeductions: [], netCents: e.grossCents,
       employer: { socialSecurityCents: 0, medicareCents: 0, futaCents: 0, suiCents: 0, totalCents: 0 },
       socialSecurityWagesCents: 0, futaWagesCents: 0, suiWagesCents: 0,
     };
@@ -332,7 +339,8 @@ export function paycheck(i: PaycheckInput): Paycheck {
   const u = futa(i.fy, e.grossCents, i.ytdWagesCents, i.futaCreditReduction ?? 0);
   const suiWages = Math.max(0, Math.min(e.grossCents, i.suiWageBaseCents - i.ytdWagesCents));
   const sui = roundCents(suiWages * i.suiRate);
-  const withheld = fit + f.socialSecurityCents + f.medicareCents + f.additionalMedicareCents + i.stateIncomeTaxCents;
+  const stateDeductions = (i.stateDeductions ?? []).filter((d) => d.cents > 0);
+  const withheld = fit + f.socialSecurityCents + f.medicareCents + f.additionalMedicareCents + i.stateIncomeTaxCents + stateDeductionsTotal(stateDeductions);
   return {
     ...e,
     federalIncomeTaxCents: fit,
@@ -340,6 +348,7 @@ export function paycheck(i: PaycheckInput): Paycheck {
     medicareCents: f.medicareCents,
     additionalMedicareCents: f.additionalMedicareCents,
     stateIncomeTaxCents: i.stateIncomeTaxCents,
+    stateDeductions,
     // Taxes never take more than the paycheck; what can't be withheld is noted on the run.
     netCents: Math.max(0, e.grossCents - withheld),
     employer: {

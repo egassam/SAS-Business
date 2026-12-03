@@ -21,6 +21,8 @@ import {
   stateW4Problem,
   stateWithholding,
   type StateW4,
+  type StateDeduction,
+  stateDeductionsTotal,
   payrollState,
   w4Problem,
   type FederalW4,
@@ -73,6 +75,8 @@ const stateW4Schema = z.object({
   percentBps: z.number().int().min(0).max(10_000).default(0),
   extraCents: cents.default(0),
   exempt: z.boolean().default(false),
+  locality: z.enum(["", "nyc", "yonkers", "yonkers_work"]).default(""),
+  localExtraCents: cents.default(0),
 });
 
 const personBody = z.object({
@@ -205,12 +209,14 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     const acct = (await q.query("SELECT sui_rate_bps, sui_wage_base_cents FROM payroll_state_accounts WHERE business_id = $1 AND state = $2", [r.business_id, p.work_state])).rows[0];
     const e = earnings({ hourlyCents: p.hourly_cents, salaryCents: p.salary_cents, perServiceCents: p.per_service_cents, commissionBps: p.commission_bps }, { ...work, tipsCents: p.tips_through_payroll ? work.tipsCents : 0 }, r.frequency);
     let state = 0;
+    let stateDeductions: StateDeduction[] = [];
     if (p.kind === "employee") {
       const numbersYear = numbersYearFor(p.work_state, Number(r.pay_date.slice(0, 4)), await taxApprovals(q, r.business_id)) ?? undefined;
-      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, numbersYear, frequency: r.frequency, wagesCents: e.grossCents, federalW4: w4Of(p), stateW4: stateW4Of(p) });
+      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, numbersYear, frequency: r.frequency, wagesCents: e.grossCents, ytdWagesCents: ytd, federalW4: w4Of(p), stateW4: stateW4Of(p) });
       if (st === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], isReady)!);
       if (st.problem !== undefined) throw new HttpError(409, "payroll_not_ready", st.problem);
       state = st.cents;
+      stateDeductions = st.deductions ?? [];
     }
     return paycheck({
       fy,
@@ -220,6 +226,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       earnings: e,
       ytdWagesCents: ytd,
       stateIncomeTaxCents: state,
+      stateDeductions,
       suiRate: (acct?.sui_rate_bps ?? 0) / 10_000,
       suiWageBaseCents: acct?.sui_wage_base_cents ?? 0,
     });
@@ -267,7 +274,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       totals: {
         grossCents: sum((c) => c.grossCents),
         netCents: sum((c) => c.netCents),
-        withheldCents: sum((c) => c.federalIncomeTaxCents + c.socialSecurityCents + c.medicareCents + c.additionalMedicareCents + c.stateIncomeTaxCents),
+        withheldCents: sum((c) => c.federalIncomeTaxCents + c.socialSecurityCents + c.medicareCents + c.additionalMedicareCents + c.stateIncomeTaxCents + stateDeductionsTotal(c.stateDeductions)),
         employerTaxesCents: sum((c) => c.employer.totalCents),
         /** What goes to the IRS for this run: income tax withheld plus both shares of social security and Medicare. */
         federalDepositCents: sum((c) => c.federalIncomeTaxCents + c.socialSecurityCents + c.medicareCents + c.additionalMedicareCents + c.employer.socialSecurityCents + c.employer.medicareCents),

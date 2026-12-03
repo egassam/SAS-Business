@@ -26,8 +26,18 @@ export interface StateW4 {
   extraCents: number;
   /** Claimed exempt (or AZ's zero percentage). */
   exempt: boolean;
+  /** Where a local income tax applies (ids in STATE_FORMS localities; "" for none). */
+  locality: string;
+  /** Extra local withholding asked for, each paycheck (IT-2104 line 4 or 5). */
+  localExtraCents: number;
 }
-export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false };
+export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0 };
+
+/** Something else the state (or a city) takes out of pay besides state income tax. */
+export interface StateDeduction {
+  label: string;
+  cents: number;
+}
 
 type Field = "allowances" | "allowances2" | "allowanceCents" | "percent";
 export interface StateForm {
@@ -40,12 +50,32 @@ export interface StateForm {
   /** Whether the form has an extra-amount line and an exempt option. */
   extra: boolean;
   exempt: boolean;
+  /** Local income taxes the app handles, asked per person (where they live or work). */
+  localities?: { id: string; label: string }[];
+  /** Label for the form's extra local withholding line, when it has one. */
+  localExtra?: string;
   source: string;
 }
 
 export const AZ_PERCENTS = [50, 100, 150, 200, 250, 300, 350] as const;
 
 export const STATE_FORMS: Record<string, StateForm> = {
+  CA: {
+    form: "DE 4",
+    statuses: [
+      { id: "single", label: "Single or married (with two or more incomes)" },
+      { id: "married", label: "Married (one income)" },
+      { id: "head", label: "Head of household" },
+    ],
+    fields: [
+      { field: "allowances", label: "Regular withholding allowances (Worksheet A)" },
+      { field: "allowances2", label: "Allowances for estimated deductions (Worksheet B)" },
+    ],
+    noForm: "Without a DE 4, California withholds as single with zero allowances. State disability insurance (SDI) is taken out either way.",
+    extra: true,
+    exempt: true,
+    source: "California DE 44 (Rev. 52 (4-26)), Method B exact calculation",
+  },
   AZ: {
     form: "A-4",
     statuses: [],
@@ -110,6 +140,29 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "North Carolina NC-30 2026 (Web 11-25), annualized method",
   },
+  NY: {
+    form: "IT-2104",
+    statuses: [
+      { id: "single", label: "Single or head of household" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at higher single rate" },
+    ],
+    fields: [
+      { field: "allowances", label: "New York State and Yonkers allowances (line 1)" },
+      { field: "allowances2", label: "New York City allowances (line 2)", hint: "Only used for New York City residents." },
+    ],
+    noForm: "Without an IT-2104, New York withholds as single with zero allowances. Disability (DBL) and paid family leave are taken out either way.",
+    extra: true,
+    exempt: true,
+    localities: [
+      { id: "", label: "None of these" },
+      { id: "nyc", label: "Lives in New York City" },
+      { id: "yonkers", label: "Lives in Yonkers" },
+      { id: "yonkers_work", label: "Works in Yonkers, lives outside it" },
+    ],
+    localExtra: "Extra New York City or Yonkers withholding (line 4 or 5)",
+    source: "New York NYS-50-T-NYS, NYS-50-T-NYC and NYS-50-T-Y (1/26), Method II exact calculation",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -128,13 +181,15 @@ export interface StateTaxInput {
   frequency: PayFrequency;
   /** State taxable wages for this paycheck. */
   wagesCents: number;
+  /** This person's wages this year before this paycheck (for yearly caps). */
+  ytdWagesCents?: number;
   /** Use this year's numbers instead of the pay date's year (tables carried forward). */
   numbersYear?: number;
   federalW4: FederalW4;
   stateW4: StateW4;
 }
 
-export type StateTaxResult = { cents: number; problem?: undefined } | { cents?: undefined; problem: string };
+export type StateTaxResult = { cents: number; deductions?: StateDeduction[]; problem?: undefined } | { cents?: undefined; deductions?: undefined; problem: string };
 
 const round = (n: number) => Math.round(n);
 const year = (d: string) => Number(d.slice(0, 4));
@@ -240,7 +295,159 @@ function iowa(i: StateTaxInput): StateTaxResult {
   return { cents: t3 + w.extraCents };
 }
 
-const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, GA: georgia, IA: iowa, IL: illinois, NC: northCarolina, UT: utah };
+// ---- California: DE 44 Method B (exact calculation), plus SDI ------------------------------------
+/** Per period, in whole dollars: [low income exemption low, high; standard deduction low, high]. */
+const CA_LIE_STD: Record<PayFrequency, readonly [number, number, number, number]> = {
+  weekly: [363, 727, 110, 219],
+  biweekly: [727, 1454, 219, 439],
+  semimonthly: [787, 1575, 238, 476],
+  monthly: [1575, 3149, 476, 951],
+};
+/** Table 2, estimated deduction for 1 to 10 additional allowances, whole dollars. */
+const CA_EST: Record<PayFrequency, readonly number[]> = {
+  weekly: [19, 38, 58, 77, 96, 115, 135, 154, 173, 192],
+  biweekly: [38, 77, 115, 154, 192, 231, 269, 308, 346, 385],
+  semimonthly: [42, 83, 125, 167, 208, 250, 292, 333, 375, 417],
+  monthly: [83, 167, 250, 333, 417, 500, 583, 667, 750, 833],
+};
+/** Table 4, exemption allowance credit for 1 to 10 regular allowances, dollars. */
+const CA_CREDIT: Record<PayFrequency, readonly number[]> = {
+  weekly: [3.24, 6.47, 9.71, 12.95, 16.18, 19.42, 22.66, 25.89, 29.13, 32.37],
+  biweekly: [6.47, 12.95, 19.42, 25.89, 32.37, 38.84, 45.31, 51.78, 58.26, 64.73],
+  semimonthly: [7.01, 14.03, 21.04, 28.05, 35.06, 42.08, 49.09, 56.1, 63.11, 70.13],
+  monthly: [14.03, 28.05, 42.08, 56.1, 70.13, 84.15, 98.18, 112.2, 126.23, 140.25],
+};
+/** Table 5 rate rows, [over (dollars), rate %, plus (dollars)], by status. */
+type Rows = readonly (readonly [number, number, number])[];
+const CA_RATES: Record<"single" | "married" | "head", Record<PayFrequency, Rows>> = {
+  single: {
+    weekly: [[0, 1.1, 0], [213, 2.2, 2.34], [505, 4.4, 8.76], [797, 6.6, 21.61], [1107, 8.8, 42.07], [1399, 10.23, 67.77], [7144, 11.33, 655.48], [8573, 12.43, 817.39], [14288, 13.53, 1527.76], [19231, 14.63, 2196.55]],
+    biweekly: [[0, 1.1, 0], [426, 2.2, 4.69], [1010, 4.4, 17.54], [1594, 6.6, 43.24], [2214, 8.8, 84.16], [2798, 10.23, 135.55], [14288, 11.33, 1310.98], [17146, 12.43, 1634.79], [28576, 13.53, 3055.54], [38462, 14.63, 4393.12]],
+    semimonthly: [[0, 1.1, 0], [462, 2.2, 5.08], [1094, 4.4, 18.98], [1727, 6.6, 46.83], [2398, 8.8, 91.12], [3030, 10.23, 146.74], [15478, 11.33, 1420.17], [18574, 12.43, 1770.95], [30956, 13.53, 3310.03], [41667, 14.63, 4759.23]],
+    monthly: [[0, 1.1, 0], [924, 2.2, 10.16], [2188, 4.4, 37.97], [3454, 6.6, 93.67], [4796, 8.8, 182.24], [6060, 10.23, 293.47], [30956, 11.33, 2840.33], [37148, 12.43, 3541.88], [61912, 13.53, 6620.05], [83334, 14.63, 9518.45]],
+  },
+  married: {
+    weekly: [[0, 1.1, 0], [426, 2.2, 4.69], [1010, 4.4, 17.54], [1594, 6.6, 43.24], [2214, 8.8, 84.16], [2798, 10.23, 135.55], [14288, 11.33, 1310.98], [17146, 12.43, 1634.79], [19231, 13.53, 1893.96], [28575, 14.63, 3158.2]],
+    biweekly: [[0, 1.1, 0], [852, 2.2, 9.37], [2020, 4.4, 35.07], [3188, 6.6, 86.46], [4428, 8.8, 168.3], [5596, 10.23, 271.08], [28576, 11.33, 2621.93], [34292, 12.43, 3269.55], [38462, 13.53, 3787.88], [57150, 14.63, 6316.37]],
+    semimonthly: [[0, 1.1, 0], [924, 2.2, 10.16], [2188, 4.4, 37.97], [3454, 6.6, 93.67], [4796, 8.8, 182.24], [6060, 10.23, 293.47], [30956, 11.33, 2840.33], [37148, 12.43, 3541.88], [41667, 13.53, 4103.59], [61913, 14.63, 6842.87]],
+    monthly: [[0, 1.1, 0], [1848, 2.2, 20.33], [4376, 4.4, 75.95], [6908, 6.6, 187.36], [9592, 8.8, 364.5], [12120, 10.23, 586.96], [61912, 11.33, 5680.68], [74296, 12.43, 7083.79], [83334, 13.53, 8207.21], [123826, 14.63, 13685.78]],
+  },
+  head: {
+    weekly: [[0, 1.1, 0], [426, 2.2, 4.69], [1010, 4.4, 17.54], [1302, 6.6, 30.39], [1612, 8.8, 50.85], [1904, 10.23, 76.55], [9716, 11.33, 875.72], [11659, 12.43, 1095.86], [19231, 13.53, 2037.06], [19431, 14.63, 2064.12]],
+    biweekly: [[0, 1.1, 0], [852, 2.2, 9.37], [2020, 4.4, 35.07], [2604, 6.6, 60.77], [3224, 8.8, 101.69], [3808, 10.23, 153.08], [19432, 11.33, 1751.42], [23318, 12.43, 2191.7], [38462, 13.53, 4074.1], [38862, 14.63, 4128.22]],
+    semimonthly: [[0, 1.1, 0], [924, 2.2, 10.16], [2189, 4.4, 37.99], [2822, 6.6, 65.84], [3492, 8.8, 110.06], [4125, 10.23, 165.76], [21050, 11.33, 1897.19], [25260, 12.43, 2374.18], [41667, 13.53, 4413.57], [42101, 14.63, 4472.29]],
+    monthly: [[0, 1.1, 0], [1848, 2.2, 20.33], [4378, 4.4, 75.99], [5644, 6.6, 131.69], [6984, 8.8, 220.13], [8250, 10.23, 331.54], [42100, 11.33, 3794.4], [50520, 12.43, 4748.39], [83334, 13.53, 8827.17], [84202, 14.63, 8944.61]],
+  },
+};
+/** Table lookup for 1 to 10, else the one-allowance amount times the number claimed. */
+const caTable = (t: readonly number[], n: number) => (n <= 0 ? 0 : n <= t.length ? t[n - 1]! : t[0]! * n);
+export const CA_SDI_RATE_2026 = 0.013;
+function california(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("California", year(i.payDate));
+  const sdi = [{ label: "California SDI", cents: round(i.wagesCents * CA_SDI_RATE_2026) }];
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0, deductions: sdi };
+  const status = w.status === "married" || w.status === "head" ? w.status : "single";
+  // Married with 2 or more allowances, and head of household, use the higher exemption and deduction.
+  const high = status === "head" || (status === "married" && w.allowances + w.allowances2 >= 2);
+  const [lieLow, lieHigh, stdLow, stdHigh] = CA_LIE_STD[i.frequency];
+  if (i.wagesCents <= (high ? lieHigh : lieLow) * 100) return { cents: w.extraCents, deductions: sdi };
+  const taxable = Math.max(0, i.wagesCents - caTable(CA_EST[i.frequency], w.allowances2) * 100 - (high ? stdHigh : stdLow) * 100);
+  const row = [...CA_RATES[status][i.frequency]].reverse().find(([over]) => taxable > over * 100);
+  const tax = row ? $c(row[2]) + round(((taxable - row[0] * 100) * row[1]) / 100) : 0;
+  const credit = $c(caTable(CA_CREDIT[i.frequency], w.allowances));
+  return { cents: Math.max(0, tax - credit) + w.extraCents, deductions: sdi };
+}
+const $c = (dollars: number) => Math.round(dollars * 100);
+
+// ---- New York: NYS-50-T Method II (exact calculation) for the state, New York City and Yonkers ----
+/**
+ * Rounds a cent amount times a 4-decimal rate the way the publications' examples do:
+ * to a tenth of a cent first, then to the cent ($165.00 x 0.0753 = $12.4245, printed as $12.43).
+ */
+const nyRound = (cents: number, rate: number) => Math.round(Math.round((cents * Math.round(rate * 10_000)) / 1_000) / 10);
+/** [Table B deduction single, married; Table C one exemption], dollars. */
+const NYS_ALLOW: Record<PayFrequency, readonly [number, number, number]> = {
+  weekly: [142.3, 152.9, 19.25],
+  biweekly: [284.6, 305.8, 38.5],
+  semimonthly: [308.35, 331.25, 41.65],
+  monthly: [616.7, 662.5, 83.3],
+};
+const NYC_ALLOW: Record<PayFrequency, readonly [number, number, number]> = {
+  weekly: [96.15, 105.75, 19.25],
+  biweekly: [192.3, 211.5, 38.5],
+  semimonthly: [208.35, 229.15, 41.65],
+  monthly: [416.7, 458.3, 83.3],
+};
+type NyTable = { overs: readonly number[]; adds: readonly number[]; methodIII: number };
+const NYS_SINGLE_RATES = [0.039, 0.044, 0.0515, 0.054, 0.059, 0.0703, 0.0753, 0.064, 0.1144, 0.0735];
+const NYS_MARRIED_RATES = [0.039, 0.044, 0.0515, 0.054, 0.059, 0.0657, 0.0707, 0.0801, 0.064, 0.1349, 0.0735, 0.0765];
+const NYS: Record<"single" | "married", Record<PayFrequency, NyTable>> = {
+  single: {
+    weekly: { overs: [0, 163, 225, 267, 1551, 1862, 2070, 3032, 4142, 5104], adds: [0, 6.38, 9.08, 11.27, 80.58, 98.9, 113.58, 186.02, 257.1, 367.13], methodIII: 20722 },
+    biweekly: { overs: [0, 327, 450, 535, 3102, 3723, 4140, 6063, 8285, 10208], adds: [0, 12.77, 18.15, 22.54, 161.15, 197.81, 227.15, 372.04, 514.19, 734.27], methodIII: 41444 },
+    semimonthly: { overs: [0, 354, 488, 579, 3360, 4033, 4485, 6569, 8975, 11058], adds: [0, 13.83, 19.67, 24.42, 174.58, 214.29, 246.08, 403.04, 557.04, 795.46], methodIII: 44898 },
+    monthly: { overs: [0, 708, 975, 1158, 6721, 8067, 8971, 13138, 17950, 22117], adds: [0, 27.67, 39.33, 48.83, 349.17, 428.58, 492.17, 806.08, 1114.08, 1590.92], methodIII: 89796 },
+  },
+  married: {
+    weekly: { overs: [0, 163, 225, 267, 1551, 1862, 2070, 3032, 4068, 6215, 7177, 20722], adds: [0, 6.38, 9.08, 11.27, 80.58, 98.9, 112.6, 180.54, 263.62, 401.04, 530.77, 1526.33], methodIII: 41449 },
+    biweekly: { overs: [0, 327, 450, 535, 3102, 3723, 4140, 6063, 8137, 12431, 14354, 41444], adds: [0, 12.77, 18.15, 22.54, 161.15, 197.81, 225.19, 361.08, 527.23, 802.08, 1061.54, 3052.65], methodIII: 82898 },
+    semimonthly: { overs: [0, 354, 488, 579, 3360, 4033, 4485, 6569, 8815, 13467, 15550, 44898], adds: [0, 13.83, 19.67, 24.42, 174.58, 214.29, 243.96, 391.17, 571.17, 868.92, 1150, 3307.04], methodIII: 89806 },
+    monthly: { overs: [0, 708, 975, 1158, 6721, 8067, 8971, 13138, 17629, 26933, 31100, 89796], adds: [0, 27.67, 39.33, 48.83, 349.17, 428.58, 487.92, 782.33, 1142.33, 1737.83, 2300, 6614.08], methodIII: 179613 },
+  },
+};
+const NYC_RATES = [0.0205, 0.028, 0.0325, 0.0395, 0.0415, 0.0425];
+/** New York City: the same table for single and married. */
+const NYC: Record<PayFrequency, NyTable> = {
+  weekly: { overs: [0, 154, 167, 288, 481, 1154], adds: [0, 3.15, 3.54, 7.46, 15.06, 43], methodIII: Infinity },
+  biweekly: { overs: [0, 308, 334, 577, 962, 2308], adds: [0, 6.31, 7.08, 14.92, 30.12, 86], methodIII: Infinity },
+  semimonthly: { overs: [0, 333, 362, 625, 1042, 2500], adds: [0, 6.83, 7.67, 16.17, 32.63, 93.17], methodIII: Infinity },
+  monthly: { overs: [0, 667, 725, 1250, 2083, 5000], adds: [0, 13.67, 15.33, 32.33, 65.25, 186.33], methodIII: Infinity },
+};
+/** Method II: net wages after Table A, then the line's rate on the part over column 3, plus column 5. Null at Method III pay. */
+function nyMethodII(wagesCents: number, allow: readonly [number, number, number], married: boolean, exemptions: number, t: NyTable, rates: readonly number[]): number | null {
+  const net = Math.max(0, wagesCents - $c(married ? allow[1] : allow[0]) - exemptions * $c(allow[2]));
+  if (net >= t.methodIII * 100) return null;
+  let k = 0;
+  while (k + 1 < t.overs.length && net >= t.overs[k + 1]! * 100) k++;
+  return nyRound(net - t.overs[k]! * 100, rates[k]!) + $c(t.adds[k]!);
+}
+export const NY_SDI_RATE = 0.005;
+/** The employee's disability (DBL) share is capped at 60 cents a week. */
+const NY_SDI_CAP: Record<PayFrequency, number> = { weekly: 60, biweekly: 120, semimonthly: 130, monthly: 260 };
+export const NY_PFL_2026 = { rate: 0.00432, capCents: 411_91 };
+function newYork(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("New York", year(i.payDate));
+  const ytd = i.ytdWagesCents ?? 0;
+  const pflSoFar = Math.min(NY_PFL_2026.capCents, round(ytd * NY_PFL_2026.rate));
+  const deductions: StateDeduction[] = [
+    { label: "New York disability (DBL)", cents: Math.min(round(i.wagesCents * NY_SDI_RATE), NY_SDI_CAP[i.frequency]) },
+    { label: "New York paid family leave", cents: Math.max(0, Math.min(round(i.wagesCents * NY_PFL_2026.rate), NY_PFL_2026.capCents - pflSoFar)) },
+  ];
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  const local = i.stateW4.locality;
+  // Yonkers nonresident earnings tax (Method VIII): 0.5% of yearly pay after an exclusion, per period.
+  if (local === "yonkers_work") {
+    const p = PERIODS_PER_YEAR[i.frequency];
+    const annual = i.wagesCents * p;
+    const exclusion = annual <= 1_000_000 ? 300_000 : annual <= 2_000_000 ? 200_000 : annual <= 3_000_000 ? 100_000 : 0;
+    const cents = annual < 400_000 ? 0 : round(((annual - exclusion) * 0.005) / p);
+    deductions.unshift({ label: "Yonkers nonresident earnings tax", cents });
+  }
+  if (w.exempt) return { cents: 0, deductions };
+  const married = w.status === "married";
+  const state = nyMethodII(i.wagesCents, NYS_ALLOW[i.frequency], married, w.allowances, NYS[married ? "married" : "single"][i.frequency], married ? NYS_MARRIED_RATES : NYS_SINGLE_RATES);
+  if (state === null) return { problem: "This paycheck is high enough that New York requires its top-rate method (Method III), which isn't in the app yet." };
+  if (local === "nyc") {
+    const nyc = nyMethodII(i.wagesCents, NYC_ALLOW[i.frequency], married, w.allowances2, NYC[i.frequency], NYC_RATES)!;
+    deductions.unshift({ label: "New York City income tax", cents: nyc + w.localExtraCents });
+  }
+  // Yonkers resident: 16.75% of the New York State amount.
+  if (local === "yonkers") deductions.unshift({ label: "Yonkers income tax", cents: nyRound(state, 0.1675) + w.localExtraCents });
+  return { cents: state + w.extraCents, deductions };
+}
+
+const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = { AZ: arizona, CA: california, GA: georgia, IA: iowa, IL: illinois, NC: northCarolina, NY: newYork, UT: utah };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
 /**
@@ -268,6 +475,7 @@ export function stateW4Problem(code: string, w: StateW4): string | null {
   if (f.statuses.length && !f.statuses.some((s) => s.id === w.status)) return `Choose the filing status from their ${f.form}.`;
   if (w.allowances < 0 || w.allowances2 < 0 || !Number.isInteger(w.allowances) || !Number.isInteger(w.allowances2) || w.allowances > 99 || w.allowances2 > 99) return "Allowances are whole numbers from 0 to 99.";
   if (code === "AZ" && !w.exempt && !AZ_PERCENTS.includes(w.percentBps as (typeof AZ_PERCENTS)[number])) return "Choose the percentage they checked on Form A-4.";
-  if (w.extraCents < 0 || w.allowanceCents < 0) return "Amounts can't be negative.";
+  if (w.extraCents < 0 || w.allowanceCents < 0 || w.localExtraCents < 0) return "Amounts can't be negative.";
+  if (w.locality && !f.localities?.some((l) => l.id === w.locality)) return "Choose where they live or work from the list.";
   return null;
 }

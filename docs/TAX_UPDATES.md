@@ -36,6 +36,12 @@ revenue department). Never a payroll vendor, blog or summary site.
    website publishes so computer installs can say an update is ready; a test
    fails if it's out of date). Then run `pnpm --filter @sas/core test`. Every example must match to the cent.
    A mismatch means the tables or the code are wrong: fix them, never the example.
+   The one exception: an example that contradicts the publication's own table (a
+   misprinted rate, say). Leave it out and say so, with both numbers, in `summary`
+   (see NY-2026). Examples for a line other than income tax (SDI, a city tax) set `line`.
+   Amounts besides income tax change yearly too: California SDI (EDD, DE 44), New York
+   paid family leave (Department of Financial Services rate decision, usually late summer)
+   and disability (Workers' Compensation Board).
 5. Run the full suite (`pnpm typecheck`, `pnpm test`, `pnpm test:a11y`).
 6. Push to a review branch (`tax-updates/<year>-<month>`), never to `foundation`.
    The owner accepts it by saying, in a Claude session: "merge tax update <branch>".

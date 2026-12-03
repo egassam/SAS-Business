@@ -222,6 +222,8 @@ export function CheckTable({ check: c, caption }: { check: Paycheck; caption: st
     ["Social Security", c.socialSecurityCents],
     ["Medicare", c.medicareCents + c.additionalMedicareCents],
     ["State income tax", c.stateIncomeTaxCents],
+    // Disability, family leave and city income tax (older checks have none).
+    ...(c.stateDeductions ?? []).map((d): [string, number] => [d.label, d.cents]),
   ];
   return (
     <div className="table-wrap">
