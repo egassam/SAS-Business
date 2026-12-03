@@ -103,7 +103,7 @@ describe("reminders", () => {
     const before = inbox.length;
     // Monday 2026-12-07 at 12:00 UTC: Tuesday 10:00 is 22 hours away.
     const now = Date.UTC(2026, 11, 7, 12, 0);
-    expect(await sendDueReminders(db, crypto, now)).toEqual({ sent: 1, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now, { businessId: t.businessId })).toEqual({ sent: 1, failed: 0 });
     const mail = inbox.at(-1)!;
     expect(mail.to).toBe("jamie@example.com");
     expect(mail.raw).toContain("Tuesday, December 8, 2026 at 10:00 AM");
@@ -111,11 +111,11 @@ describe("reminders", () => {
     expect(mail.raw).toContain("(555) 010-0000");
     expect(mail.raw).not.toMatch(/Deep tissue|massage service|notes/i);
     // Running again does not send it twice.
-    expect(await sendDueReminders(db, crypto, now + 60_000)).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now + 60_000, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 });
     expect(inbox.length).toBe(before + 1);
     // Too early for the next week's visit; a week later it goes out.
-    expect(await sendDueReminders(db, crypto, now - 3 * 3_600_000)).toEqual({ sent: 0, failed: 0 });
-    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000)).toEqual({ sent: 1, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now - 3 * 3_600_000, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000, { businessId: t.businessId })).toEqual({ sent: 1, failed: 0 });
     const log = (await t.req("GET", "/email/log")).json().emails;
     expect(log.filter((e: { kind: string; status: string }) => e.kind === "reminder" && e.status === "sent")).toHaveLength(2);
   });
@@ -127,13 +127,13 @@ describe("reminders", () => {
     const id = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: "2026-12-08", startMinute: 600, durationMinutes: 60, recurrence: { freq: "weekly", interval: 1, weekdays: [2], end: { type: "never" } } })).json().id;
     await t.req("POST", `/appointments/${id}/cancel`, { date: "2026-12-15" });
     const now = Date.UTC(2026, 11, 7, 12, 0);
-    expect(await sendDueReminders(db, crypto, now)).toEqual({ sent: 0, failed: 1 });
-    expect(await sendDueReminders(db, crypto, now + 1)).toEqual({ sent: 0, failed: 1 });
-    expect(await sendDueReminders(db, crypto, now + 2)).toEqual({ sent: 0, failed: 1 });
-    expect(await sendDueReminders(db, crypto, now + 3)).toEqual({ sent: 0, failed: 0 }); // gave up after 3 tries
+    expect(await sendDueReminders(db, crypto, now, { businessId: t.businessId })).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 1, { businessId: t.businessId })).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 2, { businessId: t.businessId })).toEqual({ sent: 0, failed: 1 });
+    expect(await sendDueReminders(db, crypto, now + 3, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 }); // gave up after 3 tries
     // The cancelled visit on the 15th is never reminded.
     await t.req("PUT", "/email/settings", t.settings);
-    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000)).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 });
   });
   it("one visit or business it can't read never stops the others' reminders", async () => {
     const broken = await setup("UTC");

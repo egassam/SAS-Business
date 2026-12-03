@@ -173,7 +173,7 @@ describe("clients cancel or change a visit from their email link", () => {
     // database, so its window must not reach other tests' visits.
     const d = plusDays(utcToday(), 40);
     await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId, date: d, startMinute: 600, durationMinutes: 60 });
-    await sendDueReminders(db, crypto, Date.parse(`${d}T10:00:00Z`) - 60 * 3_600_000, { publicUrl: PUBLIC });
+    await sendDueReminders(db, crypto, Date.parse(`${d}T10:00:00Z`) - 60 * 3_600_000, { publicUrl: PUBLIC, businessId: t.businessId });
     const reminder = mailTo(t.client)!;
     expect(body(reminder.raw)).toContain("reminder of your appointment");
     expect(tokenIn(reminder.raw)).not.toBeNull();

@@ -126,7 +126,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     const staffLink = (await t.req("POST", `/clients/${clientId}/intake/requests`, { kinds: ["consent"], mode: "link" })).json().token;
 
     const before = inbox.length;
-    const r = await sendDueReminders(db, crypto, Date.parse(`${visitDay}T00:30:00Z`));
+    const r = await sendDueReminders(db, crypto, Date.parse(`${visitDay}T00:30:00Z`), { businessId: t.businessId });
     await t.req("PUT", "/email/settings", { ...mailSettings, remindersEnabled: false });
     expect(r.sent).toBeGreaterThanOrEqual(1);
     const reminder = inbox.slice(before).find((m) => m.to === "jamie@example.com")!;

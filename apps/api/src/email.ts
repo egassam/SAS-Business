@@ -160,12 +160,19 @@ export function businessNoticeEmail(v: { kind: "cancelled" | "moved"; staffName:
  * business's reminder window (for example 24 hours) and has not been reminded.
  * Works for repeating series too, because visits are expanded from their rules.
  */
-export async function sendDueReminders(db: Db, crypto: FieldCrypto, now = Date.now(), opts: { publicUrl?: string } = {}): Promise<{ sent: number; failed: number }> {
+export async function sendDueReminders(
+  db: Db,
+  crypto: FieldCrypto,
+  now = Date.now(),
+  /** businessId: only this business (tests share one database). */
+  opts: { publicUrl?: string; businessId?: string } = {},
+): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
   const businesses = (
     await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null }>(
-      "SELECT id, timezone, reminder_hours, name, display_name, contact_phone FROM businesses WHERE reminders_enabled AND smtp_host IS NOT NULL",
+      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone FROM businesses WHERE reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
+      opts.businessId ? [opts.businessId] : [],
     )
   ).rows;
   for (const b of businesses) {
