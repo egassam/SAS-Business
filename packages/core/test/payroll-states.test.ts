@@ -210,3 +210,18 @@ describe("States batch 3: Idaho, Mississippi, Oklahoma, South Carolina", () => {
     expect(stateDateProblem("SC", "2028-01-07")).toMatch(/2028/);
   });
 });
+
+describe("Kansas (KW-100, tables from July 1, 2024)", () => {
+  it("matches KW-100's example and counts allowances as the wage bracket tables do", () => {
+    expect(tax("KS", "semimonthly", 2000, { status: "joint", allowances: 3 })).toBe(41);
+    // Married weekly $1,170 row: 0 to 3 allowances are $53, $43, $34, $32 in Kansas's table.
+    expect([0, 1, 2, 3].map((n) => tax("KS", "weekly", 1170, { status: "joint", allowances: n }))).toEqual([53, 43, 34, 32]);
+    // Single weekly $620 row: $29, $19, $17, $15.
+    expect([0, 1, 2, 3].map((n) => tax("KS", "weekly", 620, { status: "single", allowances: n }))).toEqual([29, 19, 17, 15]);
+    expect(noForm("KS", "weekly", 620)).toBe(29);
+    expect(tax("KS", "weekly", 60, { status: "single" })).toBe(0);
+    expect(tax("KS", "weekly", 620, { status: "single", exempt: true })).toBe(0);
+    expect(tax("KS", "weekly", 620, { status: "single", extraCents: $(10) })).toBe(39);
+    expect(stateDateProblem("KS", "2027-01-08")).toMatch(/2027/);
+  });
+});

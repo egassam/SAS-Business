@@ -272,6 +272,18 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "South Carolina WH-1603F, Formula for Computing South Carolina Withholding Tax (2026: Rev. 11/4/25; 2027: Rev. 10/28/26)",
   },
+  KS: {
+    form: "K-4",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "joint", label: "Joint" },
+    ],
+    fields: [{ field: "allowances", label: "Total allowances (line 4)" }],
+    noForm: "Without a K-4, Kansas requires withholding at the Single rate with no allowances.",
+    extra: true,
+    exempt: true,
+    source: "Kansas KW-100 Withholding Tax Guide (Rev. 10-24) and percentage method tables for wages paid on and after July 1, 2024 (still current)",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -750,8 +762,33 @@ function southCarolina(i: StateTaxInput): StateTaxResult {
   return { cents: round(taxCents / p) + w.extraCents };
 }
 
+// ---- Kansas: percentage formula, 5.2% and 5.58% (KW-100 Rev. 10-24; tables from July 1, 2024) ------
+/** Per period, dollars: one $9,160 allowance, two (Joint), each further $2,320 allowance; then [start of 5.2%, start of 5.58%, tax at that start] single, married. */
+const KANSAS: Record<PayFrequency, { one: number; two: number; more: number; single: readonly [number, number, number]; married: readonly [number, number, number] }> = {
+  weekly: { one: 176.15, two: 352.31, more: 44.62, single: [69, 512, 23], married: [158, 1043, 46] },
+  biweekly: { one: 352.31, two: 704.62, more: 89.23, single: [139, 1023, 46], married: [317, 2086, 92] },
+  semimonthly: { one: 381.67, two: 763.33, more: 96.67, single: [150, 1109, 49.83], married: [343, 2260, 99.67] },
+  monthly: { one: 763.33, two: 1526.67, more: 193.33, single: [300, 2217, 99.67], married: [687, 4520, 199.33] },
+};
+function kansas(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Kansas", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  const t = KANSAS[i.frequency];
+  const joint = w.status === "joint";
+  // The first allowance (the first two at the Joint rate) is the $9,160 personal exemption; each one after is $2,320.
+  // This is how Kansas's own wage bracket tables count them (checked against the weekly tables).
+  const n = w.allowances;
+  const allowance = n === 0 ? 0 : joint && n >= 2 ? t.two + (n - 2) * t.more : t.one + (n - 1) * t.more;
+  const [from1, from2, base2] = joint ? t.married : t.single;
+  const net = (i.wagesCents - $c(allowance)) / 100;
+  const tax = net <= from1 ? 0 : net <= from2 ? 0.052 * (net - from1) : base2 + 0.0558 * (net - from2);
+  // Rounded to the whole dollar, as KW-100 allows and its wage bracket tables do.
+  return { cents: Math.round(tax + 1e-9) * 100 + w.extraCents };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
-  AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, ID: idaho, IL: illinois, MI: michigan, MS: mississippi,
+  AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, MI: michigan, MS: mississippi,
   NC: northCarolina, NJ: newJersey, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
