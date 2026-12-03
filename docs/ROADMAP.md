@@ -8,7 +8,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log, AI coach.
   - Branding.
   - Services: pick from suggested services for the exact business type and the specialties on the team, or make your own.
-  - Scheduling: repeating visits that never run out, double-booking checks, working hours and time off, calendar view.
+  - Scheduling: repeating visits that never run out, double-booking checks, working hours and time off, calendar view, treatment rooms (no two visits in one room at once).
   - Imports from QuickBooks and Google Calendar.
   - Online booking and email reminders; clients cancel or change a visit from the email link (until 24 hours before).
   - Intake forms and SOAP notes.
@@ -21,7 +21,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
 - **Latest tests (2026-12-02):** see the last session log entry.
-- **Next up (owner picked 2026-12-02: invoice follow-ups, scheduling extras, ads):** a cleaner Add client on the Clients page (owner, 2026-12-03), then scheduling extras (booking deposits, rooms, morning/afternoon in online booking), then ads. Ads (paid social or Google ads) wait until the owner asks. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
+- **Next up (owner picked 2026-12-02: invoice follow-ups, scheduling extras, ads):** rooms are done (owner, 2026-12-03: "We need rooms"). Then ads; the other scheduling extras (booking deposits, morning/afternoon in online booking) only if the owner wants them. Ads (paid social or Google ads) wait until the owner asks. Marketing extras and the AI writer wait for AWS approval. See "Next" below.
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
@@ -219,3 +219,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - "Add a client" opens a short form (Name gets the cursor; phone and email side by side on wider screens, with the phone and email keyboards). After adding, the form stays open with the cursor back on Name for the next one, and the message has "Open their page". Done closes it and returns focus to the button. `/clients?add=1` opens it directly.
 - The count reads "107 clients", and "N of 107 shown" only while searching or filtering. The privacy line moved to a small note at the bottom.
 - `Field` takes a `ref`; new `.field-pair` style. Tests: new `e2e/clients.spec.ts` (empty list, name error, two in a row, Done, search, Open their page; axe, phone and desktop, light and dark); the specs that add clients tap "Add a client" first.
+
+### 2026-12-03: Rooms (owner: "We need rooms")
+- **Rooms page** (`/rooms`, More → Rooms): add rooms (up to 50, names unique ignoring case), rename, close (takes no new visits; visits already in it stay) or reopen. "Which services use a room": turn a room off for a service (mobile or phone visits), or limit it to some rooms (none ticked: any room). With no rooms, nothing changes from before.
+- **Every booking path takes a free room**, through one helper (`assignRoom`, apps/api/src/rooms.ts) that locks the business's rooms for the transaction, so two bookings can never take the same room: new visits and series (Room on New appointment: "Any free room" or a chosen one), moving a visit, changing a series from a date, online booking (only times with a free room are offered, `timesWithARoom` in core), and clients moving a visit from their email link (keeps the same room when it's free). Imports store a visit with no room rather than refuse it. A taken room is a 409 `room_conflict` with a plain message ("Room 1 is already booked at that time on …"; "No room is free at that time on …").
+- **Schedule**: the room shows on each visit and in the visit window; "Change room" moves a visit (for a series, the whole series) to another room, or to any free room. Visits booked before rooms existed have no room until one is set.
+- Data: migration 044 (`rooms`; `services.uses_room`, `services.room_ids`; `appointments.room_id`). Routes `GET/POST …/rooms`, `PUT …/rooms/:roomId`, `PUT …/services/:serviceId/rooms`, `PUT …/appointments/:appointmentId/room`. Room names are business data, not PHI. Audited `room.create`, `room.update`, `service.rooms`, `appointment.room` (ids only); viewing needs `schedule:read`, changing rooms needs `business:manage`, moving a visit needs `schedule:write` and access to the client.
+- Tests: core `booking.test.ts` (room rules), API `rooms.test.ts` (4: auto-pick, full rooms, chosen room, room change, move, series, service without a room, service limited to a room, closed room, staff refused, online slots), `e2e/rooms.spec.ts` (add, name errors, limit a service, booking takes the room, change-room error, rename, close; axe, phone and desktop, light and dark).

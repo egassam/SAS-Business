@@ -18,6 +18,7 @@ const ITEMS = [
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
   { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
+  { to: "/rooms", label: "Rooms", hint: "Your treatment rooms, so two visits never share a room." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/import", label: "Import", hint: "Bring in clients from QuickBooks and appointments from Google Calendar." },
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },

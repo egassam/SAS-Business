@@ -26,6 +26,9 @@ export interface Visit {
   noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" } | null;
   servicePriceCents?: number;
   serviceTaxable?: boolean;
+  /** The room it's in (null: none, or booked before the business added rooms). */
+  roomId?: string | null;
+  roomName?: string | null;
 }
 
 export interface Client {
@@ -43,6 +46,16 @@ export interface Service {
   taxable: boolean;
   /** Who does it (a specialty), or null for anyone. */
   specialty?: string | null;
+  /** Whether it needs a room, and which rooms it can use (empty: any room). */
+  usesRoom?: boolean;
+  roomIds?: string[];
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  /** Closed rooms take no new visits. */
+  active: boolean;
 }
 
 export interface StaffMember {
@@ -63,4 +76,14 @@ export const scheduling = {
   clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
   services: (b: string) => api<{ services: Service[]; teamSpecialties?: string[] }>(`/api/businesses/${b}/services`),
   staff: (b: string) => api<{ staff: StaffMember[] }>(`/api/businesses/${b}/staff`),
+};
+
+export const rooms = {
+  list: (b: string) => api<{ rooms: Room[] }>(`/api/businesses/${b}/rooms`),
+  add: (b: string, name: string) => api<{ id: string }>(`/api/businesses/${b}/rooms`, { body: { name } }),
+  update: (b: string, roomId: string, body: { name: string; active: boolean }) => api(`/api/businesses/${b}/rooms/${roomId}`, { method: "PUT", body }),
+  serviceRooms: (b: string, serviceId: string, body: { usesRoom: boolean; roomIds: string[] }) => api(`/api/businesses/${b}/services/${serviceId}/rooms`, { method: "PUT", body }),
+  /** roomId null: the first free room the service can use. */
+  setVisitRoom: (b: string, appointmentId: string, roomId: string | null) =>
+    api<{ roomId: string | null; roomName: string | null }>(`/api/businesses/${b}/appointments/${appointmentId}/room`, { method: "PUT", body: { roomId } }),
 };

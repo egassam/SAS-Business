@@ -27,6 +27,7 @@ import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { Availability } from "./pages/Availability";
+import { Rooms } from "./pages/Rooms";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -157,6 +158,7 @@ export function App() {
         <Route path="/notes/:noteId" element={<Note />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
+        <Route path="/rooms" element={<Rooms />} />
         <Route path="/import" element={<Import />} />
         <Route path="/early-list" element={<EarlyList />} />
         <Route path="/bring-back" element={<BringBack />} />

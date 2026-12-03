@@ -10,7 +10,7 @@ import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { scheduling, type ConflictInfo, type StaffMember, type Visit } from "../lib/scheduling";
+import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type StaffMember, type Visit } from "../lib/scheduling";
 import { fees, pos, type PosSettings } from "../lib/pos";
 
 type View = "day" | "week" | "month";
@@ -174,6 +174,7 @@ export function Schedule() {
       <span className="visit-client">{v.clientName}</span>{" "}
       <span className="cal-event-meta">
         {v.serviceName ?? `${v.durationMinutes} minutes`}
+        {v.roomName && <> · {v.roomName}</>}
         {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
         {v.duringTimeOff && <> · <strong>During time off</strong></>}
         {v.noShow && <> · <strong>No-show</strong></>}
@@ -398,6 +399,7 @@ export function Schedule() {
                 <p className="muted" style={{ margin: 0 }}>
                   {shortDate(open.date)}, {formatMinute(open.startMinute)} – {formatMinute(open.startMinute + open.durationMinutes)}
                   {open.serviceName && ` · ${open.serviceName}`}
+                  {open.roomName && ` · ${open.roomName}`}
                 </p>
               </div>
               <button className="btn btn-secondary cal-arrow" onClick={closeVisit}>
@@ -526,6 +528,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>{visit.summary}</p>
+      {canWrite && <VisitRoom businessId={businessId} visit={visit} onDone={onDone} />}
       {visit.formsNeeded && canSeeClient && (
         <p style={{ margin: 0 }}>
           <span className="badge badge-warn">Forms needed</span>{" "}
@@ -835,5 +838,70 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         </form>
       )}
     </div>
+  );
+}
+
+/** The room a visit is in, and a way to move it to another free room (the whole series, for a repeating visit). */
+function VisitRoom({ businessId, visit, onDone }: { businessId: string; visit: Visit; onDone: (message: string) => void }) {
+  const [list, setList] = useState<Room[] | null>(null);
+  const [choice, setChoice] = useState(visit.roomId ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    roomsApi
+      .list(businessId)
+      .then((r) => live && setList(r.rooms.filter((x) => x.active || x.id === visit.roomId)))
+      .catch(() => live && setList([]));
+    return () => {
+      live = false;
+    };
+  }, [businessId, visit.roomId]);
+  if (!list?.length) return null;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await roomsApi.setVisitRoom(businessId, visit.appointmentId, choice || null);
+      onDone(r.roomName ? `${visit.repeating ? "The series is" : "The visit is"} now in ${r.roomName}.` : "This visit doesn't use a room.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not change the room.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="stack" style={{ gap: "0.5rem" }} onSubmit={save} noValidate>
+      <div className="row" style={{ alignItems: "end" }}>
+        <div className="field" style={{ flex: "1 1 10rem" }}>
+          <label htmlFor="visit-room">Room</label>
+          <select id="visit-room" value={choice} onChange={(e) => setChoice(e.target.value)} aria-describedby={visit.repeating ? "visit-room-hint" : undefined}>
+            <option value="">{visit.roomId ? "Any free room" : "No room yet: pick any free room"}</option>
+            {list.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+                {r.active ? "" : " (closed)"}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button className="btn btn-secondary" type="submit" disabled={busy || (choice !== "" && choice === visit.roomId)}>
+          {busy ? "Saving…" : "Change room"}
+        </button>
+      </div>
+      {visit.repeating && (
+        <p id="visit-room-hint" className="hint" style={{ margin: 0 }}>
+          Changes the room for every visit in the series.
+        </p>
+      )}
+      {error && (
+        <p className="error-text" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </form>
   );
 }

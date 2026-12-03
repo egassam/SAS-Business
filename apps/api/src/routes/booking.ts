@@ -15,6 +15,7 @@ import {
   type Schedule,
   clientMayChange,
   occurrenceDays,
+  timesWithARoom,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -27,6 +28,7 @@ import type * as S from "./scheduling.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
 import { grantProvider, visibleSql } from "../client-access.js";
+import { assignRoom, roomCalendars } from "../rooms.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -203,7 +205,9 @@ export function registerBooking(
     const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !q.staffId || s.id === q.staffId);
     const times = new Set<number>();
     for (const s of staff) for (const t of await slotsFor(b, s, q.date, svc.duration_minutes)) times.add(t);
-    return { date: q.date, times: [...times].sort((x, y) => x - y) };
+    // Only times when a room the service uses is free too.
+    const rooms = await roomCalendars(db, b.id, q.serviceId, q.date);
+    return { date: q.date, times: timesWithARoom([...times].sort((x, y) => x - y), rooms, q.date, svc.duration_minutes) };
   });
 
   app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -235,7 +239,9 @@ export function registerBooking(
         break;
       }
     }
-    if (!chosen) throw new HttpError(409, "slot_taken", "Sorry, that time was just taken. Please choose another.");
+    if (!chosen || !timesWithARoom([body.startMinute], await roomCalendars(db, b.id, svc.id, body.date), body.date, svc.duration_minutes).length) {
+      throw new HttpError(409, "slot_taken", "Sorry, that time was just taken. Please choose another.");
+    }
 
     // Find the client by email or phone, or add them.
     const email = body.email.trim().toLowerCase();
@@ -271,7 +277,7 @@ export function registerBooking(
         "online",
       );
     } catch (err) {
-      if (err instanceof HttpError && (err.code === "conflict" || err.code === "outside_hours" || err.code === "time_off")) {
+      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off")) {
         throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
       }
       throw err;
@@ -323,7 +329,7 @@ export function registerBooking(
   async function openVisit(token: string): Promise<OpenVisit> {
     const row = (
       await db.query(
-        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
+        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
                 b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
                 b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, u.name_enc AS staff_name_enc
            FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
@@ -334,7 +340,7 @@ export function registerBooking(
     if (!row) throw gone();
     const appointment: S.AppointmentRow = {
       id: row.id, staff_user_id: row.staff_user_id, client_id: row.client_id, service_id: row.service_id, start_date: row.start_date,
-      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates,
+      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates, room_id: row.room_id,
     };
     // The visit must still be on the schedule on that date (staff may have moved or cancelled it).
     const schedule: Schedule = { startDate: row.start_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: row.recurrence, skipDates: row.skip_dates };
@@ -422,7 +428,9 @@ export function registerBooking(
     const body = tokenBody.extend({ date }).parse(req.body);
     const v = await openVisit(body.token);
     if (!clientMayChange(v.startsAt, Date.now())) throw tooLate(v);
-    const times = await slotsFor(v.business, v.staff, body.date, v.appointment.duration_minutes, { appointmentId: v.appointment.id, date: v.date });
+    const exclude = { appointmentId: v.appointment.id, date: v.date };
+    const staffTimes = await slotsFor(v.business, v.staff, body.date, v.appointment.duration_minutes, exclude);
+    const times = timesWithARoom(staffTimes, await roomCalendars(db, v.business.id, v.appointment.service_id, body.date, exclude), body.date, v.appointment.duration_minutes);
     // The visit's own time is not a change.
     return { date: body.date, times: times.filter((t) => !(body.date === v.date && t === v.appointment.start_minute)) };
   });
@@ -466,16 +474,17 @@ export function registerBooking(
         if (conflicts.length) throw conflictError(conflicts);
         const problem = await availabilityProblem(c, v.business.id, v.staff.id, moved);
         if (problem) throw problem;
+        const roomId = await assignRoom(c, v.business.id, { serviceId: v.appointment.service_id, schedule: moved, prefer: v.appointment.room_id });
         return (
           await c.query<{ id: string }>(
-            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online') RETURNING id`,
-            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes],
+            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source, room_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online',$8) RETURNING id`,
+            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId],
           )
         ).rows[0]!.id;
       });
     } catch (err) {
-      if (err instanceof HttpError && (err.code === "conflict" || err.code === "outside_hours" || err.code === "time_off")) {
+      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off")) {
         throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
       }
       throw err;

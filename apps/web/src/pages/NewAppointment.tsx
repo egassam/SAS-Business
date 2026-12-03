@@ -9,7 +9,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { scheduling, type Client, type ConflictInfo, type Service, type StaffMember } from "../lib/scheduling";
+import { scheduling, type Client, type ConflictInfo, type Service, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
 type RepeatChoice = "none" | "weekly" | "monthlyDate" | "monthlyWeekday" | "daily";
@@ -50,6 +50,8 @@ export function NewAppointment() {
   const [clients, setClients] = useState<Client[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomId, setRoomId] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -79,8 +81,9 @@ export function NewAppointment() {
   useEffect(() => {
     if (!business) return;
     if (!date) setDate(todayIn(business.timezone));
-    Promise.all([scheduling.clients(business.id), scheduling.services(business.id), scheduling.staff(business.id)])
-      .then(([c, s, st]) => {
+    Promise.all([scheduling.clients(business.id), scheduling.services(business.id), scheduling.staff(business.id), roomsApi.list(business.id).catch(() => ({ rooms: [] as Room[] }))])
+      .then(([c, s, st, r]) => {
+        setRooms(r.rooms.filter((x) => x.active));
         setClients(c.clients);
         setServices(s.services);
         setStaff(st.staff);
@@ -105,6 +108,11 @@ export function NewAppointment() {
   useEffect(() => {
     if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) setWeekdays([weekdayIndex(date) as Weekday]);
   }, [date]);
+
+  const chosenService = services.find((s) => s.id === serviceId);
+  // Rooms this visit can use: none to choose when the business has no rooms or the service needs none.
+  const roomChoices =
+    rooms.length === 0 || chosenService?.usesRoom === false ? null : rooms.filter((r) => !chosenService?.roomIds?.length || chosenService.roomIds.includes(r.id));
 
   const startMinute = timeToMinute(time);
   const recurrence = buildRecurrence(repeat, weeks, weekdays, months, end, until, count);
@@ -149,7 +157,7 @@ export function NewAppointment() {
         setNewClient(false);
       }
       await api(`/api/businesses/${business!.id}/appointments`, {
-        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours },
+        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null },
       });
       navigate(`/schedule?date=${date}&saved=1`);
     } catch (err) {
@@ -231,6 +239,7 @@ export function NewAppointment() {
                 setServiceId(e.target.value);
                 const svc = services.find((s) => s.id === e.target.value);
                 if (svc) setDuration(svc.durationMinutes);
+                setRoomId(""); // the rooms on offer depend on the service
               }}
             >
               <option value="">No service</option>
@@ -241,6 +250,23 @@ export function NewAppointment() {
               ))}
             </select>
           </div>
+          {roomChoices && (
+            <div className="field">
+              <label htmlFor="room">Room</label>
+              <select id="room" value={roomId} onChange={(e) => setRoomId(e.target.value)} aria-describedby="room-hint">
+                <option value="">Any free room</option>
+                {roomChoices.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <span id="room-hint" className="hint">
+                {repeat === "none" ? "Any free room picks the first one free at that time." : "The same room for every visit; Any free room picks one free every time."}
+              </span>
+            </div>
+          )}
+          {rooms.length > 0 && chosenService?.usesRoom === false && <p className="hint">This service doesn&rsquo;t use a room.</p>}
         </fieldset>
 
         <fieldset className="card stack">

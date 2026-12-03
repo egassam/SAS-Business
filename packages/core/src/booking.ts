@@ -21,19 +21,58 @@ export interface SlotQuery {
   stepMinutes?: number;
 }
 
+/**
+ * Busy minute ranges on a date, from every visit that lands on it (visits from the day
+ * before can run past midnight; minutes count from this date's midnight), widened by a
+ * buffer on each side.
+ */
+export function busyMinutes(booked: readonly Schedule[], date: string, bufferMinutes = 0): Array<[number, number]> {
+  const day = toDay(date);
+  const busy: Array<[number, number]> = [];
+  for (const s of booked) {
+    for (const d of occurrenceDays(s, day - 1, day + 2)) {
+      const start = (d - day) * 1440 + s.startMinute;
+      busy.push([start - bufferMinutes, start + s.durationMinutes + bufferMinutes]);
+    }
+  }
+  return busy;
+}
+
+// ---- Rooms -------------------------------------------------------------------------------
+
+export const MAX_ROOMS = 50;
+
+export function roomNameProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n) return "Enter a name for the room.";
+  if (n.length > 40) return "Keep the room name to 40 characters or fewer.";
+  return null;
+}
+
+/**
+ * The first room (in the order given) that is free for a visit from `start` for
+ * `duration` minutes on `date`, or null when every room is taken then.
+ */
+export function firstFreeRoom(rooms: ReadonlyArray<{ id: string; booked: readonly Schedule[] }>, date: string, start: number, duration: number): string | null {
+  for (const r of rooms) {
+    const busy = busyMinutes(r.booked, date);
+    if (!busy.some(([b0, b1]) => start < b1 && b0 < start + duration)) return r.id;
+  }
+  return null;
+}
+
+/** Start times (from `times`) at which at least one of the rooms is free. With no rooms to check, every time. */
+export function timesWithARoom(times: readonly number[], rooms: ReadonlyArray<{ id: string; booked: readonly Schedule[] }> | null, date: string, duration: number): number[] {
+  if (!rooms) return [...times];
+  return times.filter((t) => firstFreeRoom(rooms, date, t, duration) !== null);
+}
+
 export function openSlots(q: SlotQuery): number[] {
   const day = toDay(q.date);
   if (q.timeOff.some((t) => t.startDate <= q.date && q.date <= t.endDate)) return [];
   const ranges = q.hours.filter((h) => h.weekday === weekdayOf(day));
   if (!ranges.length) return [];
-  // Busy minutes on this date (visits from the day before can run past midnight).
-  const busy: Array<[number, number]> = [];
-  for (const s of q.booked) {
-    for (const d of occurrenceDays(s, day - 1, day + 2)) {
-      const start = (d - day) * 1440 + s.startMinute;
-      busy.push([start - q.bufferMinutes, start + s.durationMinutes + q.bufferMinutes]);
-    }
-  }
+  const busy = busyMinutes(q.booked, q.date, q.bufferMinutes);
   const step = q.stepMinutes ?? 15;
   const out: number[] = [];
   for (const r of ranges) {

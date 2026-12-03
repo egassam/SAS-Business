@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLIENT_CHANGE_HOURS, clientMayChange, openSlots, slugify, isSlug } from "../src/booking.js";
+import { CLIENT_CHANGE_HOURS, clientMayChange, firstFreeRoom, openSlots, roomNameProblem, slugify, isSlug, timesWithARoom } from "../src/booking.js";
 import type { Schedule } from "../src/recurrence.js";
 
 const TUE = "2026-12-01";
@@ -59,5 +59,33 @@ describe("client changes by link", () => {
     expect(clientMayChange(start, start - 24 * 3_600_000)).toBe(true);
     expect(clientMayChange(start, start - 24 * 3_600_000 + 1)).toBe(false);
     expect(clientMayChange(start, start + 1)).toBe(false);
+  });
+});
+
+describe("rooms", () => {
+  const visit = (startDate: string, startMinute: number, durationMinutes: number, recurrence: null | { freq: "weekly"; interval: number; weekdays: number[]; end: { type: "never" } } = null) => ({ startDate, startMinute, durationMinutes, recurrence, skipDates: [] });
+  const rooms = [
+    { id: "r1", booked: [visit("2026-12-08", 600, 60)] }, // 10:00–11:00
+    { id: "r2", booked: [visit("2026-12-01", 630, 90, { freq: "weekly", interval: 1, weekdays: [2], end: { type: "never" } })] }, // Tuesdays 10:30–12:00
+  ];
+  it("picks the first room free for the whole visit", () => {
+    expect(firstFreeRoom(rooms, "2026-12-08", 540, 60)).toBe("r1"); // 9–10: both free, first wins
+    expect(firstFreeRoom(rooms, "2026-12-08", 570, 60)).toBe("r2"); // 9:30–10:30: r1 busy, r2 free until 10:30
+    expect(firstFreeRoom(rooms, "2026-12-08", 600, 60)).toBeNull(); // 10–11: both busy
+    expect(firstFreeRoom(rooms, "2026-12-08", 660, 60)).toBe("r1"); // 11–12: r1 free again
+    expect(firstFreeRoom(rooms, "2026-12-09", 600, 60)).toBe("r1"); // Wednesday: free
+  });
+  it("counts a repeating visit on every date it lands on", () => {
+    expect(firstFreeRoom([rooms[1]!], "2027-03-02", 660, 30)).toBeNull();
+    expect(firstFreeRoom([rooms[1]!], "2027-03-03", 660, 30)).toBe("r2");
+  });
+  it("keeps only times with a free room", () => {
+    expect(timesWithARoom([540, 570, 600, 630, 660], rooms, "2026-12-08", 60)).toEqual([540, 570, 660]);
+    expect(timesWithARoom([600], null, "2026-12-08", 60)).toEqual([600]);
+  });
+  it("checks room names", () => {
+    expect(roomNameProblem(" ")).toBe("Enter a name for the room.");
+    expect(roomNameProblem("x".repeat(41))).toMatch(/40 characters/);
+    expect(roomNameProblem("Couples room")).toBeNull();
   });
 });
