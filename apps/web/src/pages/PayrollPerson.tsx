@@ -426,7 +426,7 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
         <>
           {sf.statuses.length > 0 && (
             <div className="field">
-              <label htmlFor={`${id}-status`}>Filing status on Form {sf.form}</label>
+              <label htmlFor={`${id}-status`}>{sf.statusLabel ?? "Filing status"} on Form {sf.form}</label>
               <select id={`${id}-status`} value={st.status} onChange={(e) => setSt({ status: e.target.value })}>
                 <option value="">Choose</option>
                 {sf.statuses.map((s) => (

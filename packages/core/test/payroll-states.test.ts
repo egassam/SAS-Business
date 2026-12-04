@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_W4, type FederalW4, type PayFrequency } from "../src/payroll.js";
-import { NO_STATE_W4, STATE_FORMS, stateDateProblem, stateW4Problem, stateWithholding, type StateW4 } from "../src/payroll-state-tax.js";
+import { NO_STATE_W4, STATE_FORMS, connecticutTables, stateDateProblem, stateW4Problem, stateWithholding, type StateW4 } from "../src/payroll-state-tax.js";
 
 const $ = (d: number) => Math.round(d * 100);
 function tax(code: string, frequency: PayFrequency, wages: number, w: Partial<StateW4> = {}, opts: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4> } = {}) {
@@ -257,5 +257,67 @@ describe("New Mexico (FYI-104 Rev. 11/2025)", () => {
     expect(tax("NM", "monthly", 20_000, { status: "single" })).toBe(920.24);
     expect(tax("NM", "monthly", 600, { status: "single" })).toBe(0);
     expect(tax("NM", "weekly", 1000, { status: "single", exempt: true })).toBe(0);
+  });
+});
+
+describe("Minnesota (2026 booklet, computer formula)", () => {
+  it("matches the 2026 weekly tables and the defaults", () => {
+    expect([0, 1, 2].map((n) => tax("MN", "weekly", 805, { status: "single", allowances: n }))).toEqual([39, 33, 27]);
+    expect(tax("MN", "weekly", 1205, { status: "married", allowances: 2 })).toBe(38);
+    expect(tax("MN", "weekly", 1205, { status: "married_single", allowances: 2 })).toBe(tax("MN", "weekly", 1205, { status: "single", allowances: 2 }));
+    expect(noForm("MN", "weekly", 805)).toBe(39);
+    // Allowances worth more than the pay: nothing but the extra.
+    expect(tax("MN", "weekly", 300, { status: "single", allowances: 3, extraCents: $(5) })).toBe(5);
+    // Top bracket, single monthly $20,000: 240,000 → 14,315.27 + 9.85% × 32,150 = 17,482.05 / 12 = 1,456.84 → $1,457.
+    expect(tax("MN", "monthly", 20_000, { status: "single" })).toBe(1457);
+  });
+});
+
+describe("Vermont (GB-1210-2026)", () => {
+  it("uses the W-4VT, or the federal W-4 with 30% of its extra", () => {
+    expect(tax("VT", "weekly", 1800, { status: "mfj", allowances: 2 })).toBe(45.77);
+    // Filing separately and married-at-single use the single table: 1,592.30 → 32.70 + 6.6% × 541.30 = 68.43.
+    expect(tax("VT", "weekly", 1800, { status: "mfs", allowances: 2 })).toBe(68.43);
+    expect(tax("VT", "weekly", 1800, { status: "married_single", allowances: 2 })).toBe(68.43);
+    // The chart's $790–$805 single row ($24, $21, $17) at $797.50: 24.20, 20.72, 17.25.
+    expect([0, 1, 2].map((n) => tax("VT", "weekly", 797.5, { status: "single", allowances: n }))).toEqual([24.2, 20.72, 17.25]);
+    // No W-4VT, older federal W-4, single, 1 allowance, $20 extra → $6 extra.
+    expect(tax("VT", "weekly", 797.5, { onFile: false }, { federal: { form: "2019", allowances: 1, extraCents: $(20) } })).toBe(26.72);
+    expect(tax("VT", "weekly", 1800, { status: "single", exempt: true })).toBe(0);
+  });
+});
+
+describe("Connecticut (TPG-211 2026) and West Virginia (IT-100.2A March 2026)", () => {
+  it("Connecticut: table lines, codes, the flat rate without a CT-W4", () => {
+    // Circular CT's weekly table, $711–$721 line, worked at $716: A to F.
+    expect((["A", "B", "C", "D", "F"] as const).map((c) => tax("CT", "weekly", 716, { status: c }))).toEqual([24.67, 6.87, 3.31, 27.41, 19.22]);
+    expect(tax("CT", "weekly", 995, { status: "A", extraCents: $(10) })).toBe(49.97);
+    expect(noForm("CT", "weekly", 1000)).toBe(69.9);
+    expect(tax("CT", "weekly", 1000, { status: "A", exempt: true })).toBe(0);
+    // Low pay under the exemption: nothing.
+    expect(tax("CT", "weekly", 200, { status: "A" })).toBe(0);
+  });
+  it("Connecticut: Tables A, C, D and E at their edges (TPG-211)", () => {
+    expect(connecticutTables(24_000, "A").exemption).toBe(12_000);
+    expect(connecticutTables(24_001, "A").exemption).toBe(11_000);
+    expect(connecticutTables(35_001, "A").exemption).toBe(0);
+    expect(connecticutTables(71_000, "C").exemption).toBe(1_000);
+    expect(connecticutTables(52_750, "A").addBack).toBe(25);
+    expect(connecticutTables(200_000, "B").addBack).toBe(400);
+    expect(connecticutTables(150_000, "A").recapture).toBe(225);
+    expect(connecticutTables(150_001, "A").recapture).toBe(250);
+    expect(connecticutTables(345_000, "A").recapture).toBe(2_860);
+    expect(connecticutTables(552_000, "B").recapture).toBe(4_460);
+    expect(connecticutTables(2_000_000, "C").recapture).toBe(6_800);
+    expect(connecticutTables(52_000, "A").credit).toBe(0.02);
+    expect(connecticutTables(60_000, "F").credit).toBe(0.1);
+    expect(connecticutTables(60_000, "D").credit).toBe(0);
+  });
+  it("West Virginia: two tables and exemptions", () => {
+    expect([0, 1, 2].map((n) => tax("WV", "biweekly", 810, { status: "two", allowances: n }))).toEqual([21.03, 18.6, 16.41]);
+    // One earner, weekly $1,200: 37.52 + 4.58% × 46 = 39.63.
+    expect(tax("WV", "weekly", 1200, { status: "one" })).toBe(39.63);
+    expect(noForm("WV", "weekly", 1200)).toBe(tax("WV", "weekly", 1200, { status: "two" }));
+    expect(tax("WV", "weekly", 30, { status: "two", allowances: 1, extraCents: $(2) })).toBe(2);
   });
 });

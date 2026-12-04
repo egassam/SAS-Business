@@ -46,6 +46,8 @@ export interface StateForm {
   /** The form's name, like "IL-W-4". Null: the state uses the federal W-4. */
   form: string | null;
   statuses: { id: string; label: string }[];
+  /** What the status choice is called on this form, when it isn't a filing status. */
+  statusLabel?: string;
   fields: { field: Field; label: string; hint?: string }[];
   /** What the app does when no state form is on file. */
   noForm: string;
@@ -318,6 +320,62 @@ export const STATE_FORMS: Record<string, StateForm> = {
     extra: true,
     exempt: true,
     source: "New Mexico FYI-104 (Rev. 11/2025), withholding tax tables for wages paid on or after January 1, 2026",
+  },
+  MN: {
+    form: "W-4MN",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at higher Single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Minnesota withholding allowances" }],
+    noForm: "Without a W-4MN, Minnesota requires the Single rate with zero allowances.",
+    extra: true,
+    exempt: true,
+    source: "Minnesota 2026 Minnesota Income Tax Withholding Instruction Booklet and Tax Tables, computer formula",
+  },
+  VT: {
+    form: "W-4VT",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "mfj", label: "Married/Civil Union Filing Jointly" },
+      { id: "mfs", label: "Married/Civil Union Filing Separately" },
+      { id: "married_single", label: "Married, but withhold at higher single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Vermont allowances" }],
+    noForm: "Without a W-4VT, Vermont lets the employer use the federal W-4: married filing jointly uses the married table, everyone else single, older W-4 allowances count, and 30% of any extra federal withholding is added.",
+    extra: true,
+    exempt: true,
+    source: "Vermont GB-1210-2026, 2026 Income Tax Withholding Instructions, Tables, and Charts: percentage method tables",
+  },
+  CT: {
+    form: "CT-W4",
+    statusLabel: "Withholding code (line 1)",
+    statuses: [
+      { id: "A", label: "Code A" },
+      { id: "B", label: "Code B" },
+      { id: "C", label: "Code C" },
+      { id: "D", label: "Code D" },
+      { id: "F", label: "Code F" },
+    ],
+    fields: [],
+    noForm: "Without a CT-W4, Connecticut requires a flat 6.99% with no exemption. (Code E on the CT-W4 means no withholding: use \"claimed exempt\".)",
+    extra: true,
+    exempt: true,
+    source: "Connecticut IP 2026(1), Circular CT, and TPG-211, 2026 Withholding Calculation Rules (Rev. 12/25)",
+  },
+  WV: {
+    form: "IT-104",
+    statusLabel: "One earner, one job (line 5)",
+    statuses: [
+      { id: "two", label: "Line 5 not checked (two earners, two or more jobs, or not claimed)" },
+      { id: "one", label: "Line 5 checked (one earner, one job: lower withholding)" },
+    ],
+    fields: [{ field: "allowances", label: "Total exemptions (line 4)" }],
+    noForm: "Without an IT-104, the app uses zero exemptions and the two-earner table (West Virginia doesn't say; this withholds the most).",
+    extra: true,
+    exempt: true,
+    source: "West Virginia IT-100.2A, Tables for Percentage Method of Withholding (March 2026, with the 2026 rate cut)",
   },
   UT: {
     form: null,
@@ -914,9 +972,136 @@ function newMexico(i: StateTaxInput): StateTaxResult {
   return { cents: round(tax * 100) + (w.onFile ? w.extraCents : 0) };
 }
 
+// ---- Minnesota: computer formula (2026 withholding instruction booklet) ----------------------------
+/** Yearly [over, base, rate] after $5,300 per allowance. */
+const MINNESOTA: Record<"single" | "married", readonly (readonly [number, number, number])[]> = {
+  single: [[0, 0, 0], [4_700, 0, 0.0535], [38_010, 1_782.09, 0.068], [114_130, 6_958.25, 0.0785], [207_850, 14_315.27, 0.0985]],
+  married: [[0, 0, 0], [14_700, 0, 0.0535], [63_400, 2_605.45, 0.068], [208_180, 12_450.49, 0.0785], [352_630, 23_789.82, 0.0985]],
+};
+function minnesota(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Minnesota", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const net = (i.wagesCents * p) / 100 - w.allowances * 5_300;
+  if (net <= 0) return { cents: w.extraCents };
+  const [over, base, rate] = [...MINNESOTA[w.status === "married" ? "married" : "single"]].reverse().find(([o]) => net > o)!;
+  // "You may round the amount to the nearest dollar": the app does, as the booklet's tables do.
+  return { cents: Math.round((base + rate * (net - over)) / p + 1e-9) * 100 + w.extraCents };
+}
+
+// ---- Vermont: percentage method tables (GB-1210-2026) --------------------------------------------
+/** Per period, dollars: one allowance, then [over, base, rate] rows for single and married. */
+const VT_RATES = [0, 0.0335, 0.066, 0.076, 0.0875];
+const vtRows = (overs: readonly number[], bases: readonly number[]) => overs.map((o, k) => [o, bases[k]!, VT_RATES[k]!] as const);
+const VERMONT: Record<PayFrequency, { allowance: number; single: (readonly [number, number, number])[]; married: (readonly [number, number, number])[] }> = {
+  weekly: { allowance: 103.85, single: vtRows([0, 75, 1051, 2438, 5004], [0, 0, 32.7, 124.24, 319.25]), married: vtRows([0, 226, 1855, 4164, 6227], [0, 0, 54.57, 206.96, 363.75]) },
+  biweekly: { allowance: 207.69, single: vtRows([0, 151, 2103, 4876, 10009], [0, 0, 65.39, 248.41, 638.52]), married: vtRows([0, 453, 3711, 8328, 12455], [0, 0, 109.14, 413.87, 727.52]) },
+  semimonthly: { allowance: 225, single: vtRows([0, 164, 2278, 5282, 10843], [0, 0, 70.82, 269.08, 691.72]), married: vtRows([0, 491, 4020, 9022, 13493], [0, 0, 118.22, 448.35, 788.15]) },
+  monthly: { allowance: 450, single: vtRows([0, 327, 4556, 10565, 21685], [0, 0, 141.67, 538.27, 1383.39]), married: vtRows([0, 981, 8040, 18044, 26985], [0, 0, 236.48, 896.74, 1576.26]) },
+};
+function vermont(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Vermont", year(i.payDate));
+  const w = i.stateW4;
+  if (w.onFile && w.exempt) return { cents: 0 };
+  const f = i.federalW4;
+  // Without a W-4VT, the federal W-4 is used, plus 30% of its extra withholding (GB-1210).
+  const married = w.onFile ? w.status === "mfj" : f.filingStatus === "married";
+  const allowances = w.onFile ? w.allowances : f.form === "2019" ? f.allowances : 0;
+  const extra = w.onFile ? w.extraCents : round(f.extraCents * 0.3);
+  const t = VERMONT[i.frequency];
+  const net = (i.wagesCents - allowances * $c(t.allowance)) / 100;
+  const row = [...(married ? t.married : t.single)].reverse().find(([over]) => net > over);
+  const tax = row ? row[1] + row[2] * (net - row[0]) : 0;
+  return { cents: round(tax * 100) + extra };
+}
+
+// ---- Connecticut: TPG-211 withholding calculation rules (2026, unchanged from 2025) ---------------
+export type CtCode = "A" | "B" | "C" | "D" | "F";
+/** Table A: [full exemption, salary it starts shrinking after]; $1,000 less per $1,000 over (code D: none). */
+const CT_EXEMPTION: Record<CtCode, readonly [number, number]> = { A: [12_000, 24_000], B: [19_000, 38_000], C: [24_000, 48_000], D: [0, 0], F: [15_000, 30_000] };
+/** Table B: [over, base, rate] on taxable income. Codes A, D and F share the first. */
+const CT_TAX: Record<"ADF" | "B" | "C", readonly (readonly [number, number, number])[]> = {
+  ADF: [[0, 0, 0.02], [10_000, 200, 0.045], [50_000, 2_000, 0.055], [100_000, 4_750, 0.06], [200_000, 10_750, 0.065], [250_000, 14_000, 0.069], [500_000, 31_250, 0.0699]],
+  B: [[0, 0, 0.02], [16_000, 320, 0.045], [80_000, 3_200, 0.055], [160_000, 7_600, 0.06], [320_000, 17_200, 0.065], [400_000, 22_400, 0.069], [800_000, 50_000, 0.0699]],
+  C: [[0, 0, 0.02], [20_000, 400, 0.045], [100_000, 4_000, 0.055], [200_000, 9_500, 0.06], [400_000, 21_500, 0.065], [500_000, 28_000, 0.069], [1_000_000, 62_500, 0.0699]],
+};
+/** Table C: the 2% phase-out add-back: [starts after, step, amount per step, most]. */
+const CT_ADD_BACK: Record<CtCode, readonly [number, number, number, number]> = { A: [50_250, 2_500, 25, 250], D: [50_250, 2_500, 25, 250], B: [78_500, 4_000, 40, 400], C: [100_500, 5_000, 50, 500], F: [56_500, 5_000, 25, 250] };
+/** Table D: tax recapture, as [over, base, step, per step] pieces (the amount is base + per step for each step started over). */
+const CT_RECAPTURE: Record<"ADF" | "B" | "C", readonly (readonly [number, number, number, number])[]> = {
+  ADF: [[0, 0, 1, 0], [105_000, 0, 5_000, 25], [150_000, 250, 1, 0], [200_000, 250, 5_000, 90], [345_000, 2_950, 1, 0], [500_000, 2_950, 5_000, 50], [540_000, 3_400, 1, 0]],
+  B: [[0, 0, 1, 0], [168_000, 0, 8_000, 40], [240_000, 400, 1, 0], [320_000, 400, 8_000, 140], [552_000, 4_600, 1, 0], [800_000, 4_600, 8_000, 80], [864_000, 5_320, 1, 0]],
+  C: [[0, 0, 1, 0], [210_000, 0, 10_000, 50], [300_000, 500, 1, 0], [400_000, 500, 10_000, 180], [690_000, 5_900, 1, 0], [1_000_000, 5_900, 10_000, 100], [1_080_000, 6_800, 1, 0]],
+};
+/** Table E: personal tax credit, [salary up to, decimal] (code D: none). */
+const ctCredits = (uppers: readonly number[]) => {
+  const d = [0.75, 0.7, 0.65, 0.6, 0.55, 0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.14, 0.13, 0.12, 0.11, 0.1, 0.09, 0.08, 0.07, 0.06, 0.05, 0.04, 0.03, 0.02, 0.01];
+  return [...uppers.map((u, k) => [u, d[k]!] as const), [Infinity, 0] as const];
+};
+const CT_CREDIT: Record<"A" | "B" | "C" | "F", readonly (readonly [number, number])[]> = {
+  A: ctCredits([15000, 15500, 16000, 16500, 17000, 17500, 18000, 18500, 20000, 20500, 21000, 21500, 25000, 25500, 26000, 26500, 27000, 48000, 48500, 49000, 49500, 50000, 50500, 51000, 51500, 52000, 52500]),
+  B: ctCredits([24000, 24500, 25000, 25500, 26000, 26500, 27000, 27500, 34000, 34500, 35000, 35500, 44000, 44500, 45000, 45500, 46000, 74000, 74500, 75000, 75500, 76000, 76500, 77000, 77500, 78000, 78500]),
+  C: ctCredits([30000, 30500, 31000, 31500, 32000, 32500, 33000, 33500, 40000, 40500, 41000, 41500, 50000, 50500, 51000, 51500, 52000, 96000, 96500, 97000, 97500, 98000, 98500, 99000, 99500, 100000, 100500]),
+  F: ctCredits([18800, 19300, 19800, 20300, 20800, 21300, 21800, 22300, 25000, 25500, 26000, 26500, 31300, 31800, 32300, 32800, 33300, 60000, 60500, 61000, 61500, 62000, 62500, 63000, 63500, 64000, 64500]),
+};
+const stepsOver = (x: number, from: number, step: number) => (x > from ? Math.ceil((x - from) / step) : 0);
+/** Connecticut's table lookups (Tables A, C, D and E) for a yearly salary and withholding code. Exported so tests can check them line by line against TPG-211. */
+export function connecticutTables(salary: number, code: CtCode) {
+  const [full, from] = CT_EXEMPTION[code];
+  const exemption = Math.max(0, full - 1_000 * stepsOver(salary, from, 1_000));
+  const [abFrom, abStep, abEach, abMost] = CT_ADD_BACK[code];
+  const addBack = Math.min(abMost, abEach * stepsOver(salary, abFrom, abStep));
+  const group = code === "B" ? "B" : code === "C" ? "C" : "ADF";
+  const [rOver, rBase, rStep, rEach] = [...CT_RECAPTURE[group]].reverse().find(([o]) => salary > o) ?? CT_RECAPTURE[group][0]!;
+  const recapture = rBase + rEach * stepsOver(salary, rOver, rStep);
+  const credit = code === "D" ? 0 : CT_CREDIT[code].find(([upTo]) => salary <= upTo)![1];
+  return { exemption, addBack, recapture, credit };
+}
+/** Connecticut's yearly withholding (before extra) for a yearly salary and withholding code, in dollars. */
+export function connecticutAnnual(salary: number, code: CtCode): number {
+  const { exemption, addBack, recapture, credit } = connecticutTables(salary, code);
+  const taxable = salary - exemption;
+  if (taxable <= 0) return 0;
+  const group = code === "B" ? "B" : code === "C" ? "C" : "ADF";
+  const [over, base, rate] = [...CT_TAX[group]].reverse().find(([o]) => taxable > o)!;
+  return (base + rate * (taxable - over) + addBack + recapture) * (1 - credit);
+}
+function connecticut(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Connecticut", year(i.payDate));
+  const w = i.stateW4;
+  // Without a CT-W4: a flat 6.99%, no exemption.
+  if (!w.onFile) return { cents: round(i.wagesCents * 0.0699) };
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const annual = connecticutAnnual((i.wagesCents * p) / 100, (w.status || "D") as CtCode);
+  return { cents: round((annual * 100) / p) + w.extraCents };
+}
+
+// ---- West Virginia: percentage method (IT-100.2A, March 2026) -----------------------------------
+const WV_RATES = [0.0211, 0.0281, 0.0316, 0.0422, 0.0458];
+const wvRows = (overs: readonly number[], bases: readonly number[]) => overs.map((o, k) => [o, bases[k]!, WV_RATES[k]!] as const);
+/** Per period: one exemption, and [over, base, rate] rows for "two earners/two or more jobs" (the default) and the optional "one earner/one job". */
+const WEST_VIRGINIA: Record<PayFrequency, { exemption: number; two: (readonly [number, number, number])[]; one: (readonly [number, number, number])[] }> = {
+  weekly: { exemption: 38.46, two: wvRows([0, 144, 361, 577, 866], [0, 3.04, 9.13, 15.95, 28.14]), one: wvRows([0, 192, 481, 769, 1154], [0, 4.05, 12.17, 21.27, 37.52]) },
+  biweekly: { exemption: 76.92, two: wvRows([0, 289, 722, 1154, 1731], [0, 6.09, 18.25, 31.9, 56.27]), one: wvRows([0, 385, 962, 1538, 2308], [0, 8.12, 24.34, 42.54, 75.03]) },
+  semimonthly: { exemption: 83.33, two: wvRows([0, 313, 782, 1250, 1875], [0, 6.6, 19.77, 34.58, 60.95]), one: wvRows([0, 417, 1042, 1667, 2500], [0, 8.8, 26.36, 46.11, 81.26]) },
+  monthly: { exemption: 166.67, two: wvRows([0, 625, 1562, 2500, 3750], [0, 13.18, 39.53, 69.15, 121.91]), one: wvRows([0, 833, 2083, 3333, 5000], [0, 17.58, 52.7, 92.2, 162.55]) },
+};
+function westVirginia(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("West Virginia", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "two" };
+  if (w.exempt) return { cents: 0 };
+  const t = WEST_VIRGINIA[i.frequency];
+  const taxable = (i.wagesCents - w.allowances * $c(t.exemption)) / 100;
+  if (taxable <= 0) return { cents: w.extraCents };
+  const [over, base, rate] = [...(w.status === "one" ? t.one : t.two)].reverse().find(([o]) => taxable > o)!;
+  return { cents: round((base + rate * (taxable - over)) * 100) + w.extraCents };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
-  AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, MI: michigan, MS: mississippi,
-  NC: northCarolina, ND: northDakota, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, WI: wisconsin,
+  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, MI: michigan, MN: minnesota, MS: mississippi,
+  NC: northCarolina, ND: northDakota, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
@@ -942,7 +1127,7 @@ export function stateDateProblem(code: string, payDate: string, numbersYear?: nu
 export function stateW4Problem(code: string, w: StateW4): string | null {
   const f = STATE_FORMS[code];
   if (!f || !w.onFile) return null;
-  if (f.statuses.length && !f.statuses.some((s) => s.id === w.status)) return `Choose the filing status from their ${f.form}.`;
+  if (f.statuses.length && !f.statuses.some((s) => s.id === w.status)) return `Choose the ${f.statusLabel ? f.statusLabel.replace(/ \(.*\)$/, "").toLowerCase() : "filing status"} from their ${f.form}.`;
   if (w.allowances < 0 || w.allowances2 < 0 || !Number.isInteger(w.allowances) || !Number.isInteger(w.allowances2) || w.allowances > 99 || w.allowances2 > 99) return "Allowances are whole numbers from 0 to 99.";
   if (code === "AZ" && !w.exempt && !AZ_PERCENTS.includes(w.percentBps as (typeof AZ_PERCENTS)[number])) return "Choose the percentage they checked on Form A-4.";
   if (w.extraCents < 0 || w.allowanceCents < 0 || w.localExtraCents < 0) return "Amounts can't be negative.";
