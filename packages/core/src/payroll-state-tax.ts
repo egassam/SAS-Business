@@ -284,6 +284,41 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "Kansas KW-100 Withholding Tax Guide (Rev. 10-24) and percentage method tables for wages paid on and after July 1, 2024 (still current)",
   },
+  WI: {
+    form: "WT-4",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at higher Single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Total exemptions (line 1d)" }],
+    noForm: "Without a WT-4, Wisconsin counts zero exemptions; the app also uses the Single rate.",
+    extra: true,
+    exempt: true,
+    source: "Wisconsin Publication W-166 (1/26), alternate method of withholding",
+  },
+  ND: {
+    form: null,
+    statuses: [],
+    fields: [],
+    noForm: "North Dakota uses the federal W-4: its filing status (2020 and later forms), or marital status and allowances (older forms). Without a W-4, single.",
+    extra: false,
+    exempt: false,
+    source: "North Dakota Income Tax Withholding Rates and Instructions, 2026 calendar year",
+  },
+  NM: {
+    form: "W-4 (state copy)",
+    statuses: [
+      { id: "single", label: "Single or married filing separately" },
+      { id: "married", label: "Married filing jointly" },
+      { id: "head", label: "Head of household" },
+    ],
+    fields: [],
+    noForm: "Without a separate New Mexico copy of the W-4, the federal W-4's filing status is used (New Mexico has no state form of its own).",
+    extra: true,
+    exempt: true,
+    source: "New Mexico FYI-104 (Rev. 11/2025), withholding tax tables for wages paid on or after January 1, 2026",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -787,9 +822,101 @@ function kansas(i: StateTaxInput): StateTaxResult {
   return { cents: Math.round(tax + 1e-9) * 100 + w.extraCents };
 }
 
+// ---- Wisconsin: alternate method (Publication W-166 (1/26)) -----------------------------------------
+function wisconsin(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Wisconsin", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const gross = (i.wagesCents * p) / 100;
+  const married = w.status === "married";
+  const deduction = married
+    ? gross < 25_727 ? 9_461 : gross >= 73_032 ? 0 : 9_461 - 0.2 * (gross - 25_727)
+    : gross < 17_780 ? 6_702 : gross >= 73_630 ? 0 : 6_702 - 0.12 * (gross - 17_780);
+  const net = Math.max(0, gross - deduction - w.allowances * 400);
+  const tax = net <= 12_760 ? 0.0354 * net : net <= 25_520 ? 451.7 + 0.0465 * (net - 12_760) : net <= 280_950 ? 1_045.04 + 0.053 * (net - 25_520) : 14_582.83 + 0.0765 * (net - 280_950);
+  // The yearly tax to the cent, then divided by the pay periods, as in W-166's examples.
+  return { cents: round(round(tax * 100) / p) + w.extraCents };
+}
+
+// ---- North Dakota: from the federal W-4 (Withholding Rates and Instructions, 2026) --------------------
+/** 2020 and later W-4s: yearly, [over, base, rate] rows by federal filing status. */
+const ND_2020: Record<"married" | "head" | "single", readonly (readonly [number, number, number])[]> = {
+  married: [[0, 0, 0], [57_500, 0, 0.0195], [168_525, 2_164.99, 0.025]],
+  head: [[0, 0, 0], [78_475, 0, 0.0195], [289_675, 4_118.4, 0.025]],
+  single: [[0, 0, 0], [57_625, 0, 0.0195], [258_450, 3_916.09, 0.025]],
+};
+/** Older W-4s: allowance, then [over, base at 2.5%, 2.5% from] single and married, dollars per period. */
+const ND_2019: Record<PayFrequency, { allowance: number; single: readonly [number, number, number]; married: readonly [number, number, number] }> = {
+  weekly: { allowance: 97, single: [1_108, 75.31, 4_970], married: [1_106, 41.63, 3_241] },
+  biweekly: { allowance: 194, single: [2_216, 150.62, 9_940], married: [2_212, 83.27, 6_482] },
+  semimonthly: { allowance: 210, single: [2_401, 163.18, 10_769], married: [2_396, 90.21, 7_022] },
+  monthly: { allowance: 420, single: [4_802, 326.35, 21_538], married: [4_792, 180.41, 14_044] },
+};
+function northDakota(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("North Dakota", year(i.payDate));
+  const f = i.federalW4;
+  const wages = i.wagesCents / 100;
+  let tax: number;
+  if (f.form === "2019") {
+    const t = ND_2019[i.frequency];
+    const [over, base2, from2] = f.filingStatus === "married" ? t.married : t.single;
+    const net = wages - f.allowances * t.allowance;
+    tax = net <= over ? 0 : net <= from2 ? 0.0195 * (net - over) : base2 + 0.025 * (net - from2);
+  } else {
+    const p = PERIODS_PER_YEAR[i.frequency];
+    const annual = wages * p;
+    const [over, base, rate] = [...ND_2020[f.filingStatus]].reverse().find(([o]) => annual >= o)!;
+    tax = (base + rate * (annual - over)) / p;
+  }
+  // Rounded to the nearest whole dollar.
+  return { cents: Math.round(tax + 1e-9) * 100 };
+}
+
+// ---- New Mexico: percentage method tables per pay period (FYI-104 Rev. 11/2025) --------------------
+type NmRow = readonly [over: number, base: number, rate: number];
+const nmRows = (overs: readonly number[], bases: readonly number[]): NmRow[] => {
+  const rates = [0.015, 0.032, 0.032, 0.043, 0.043, 0.047, 0.047, 0.049, 0.059];
+  return overs.map((o, k) => [o, bases[k]!, rates[k]!] as const);
+};
+/** FYI-104 Tables 1 to 4, dollars: the bracket starts and the tax at each start, for single, married and head of household. */
+const NEW_MEXICO: Record<PayFrequency, Record<"single" | "married" | "head", NmRow[]>> = {
+  weekly: {
+    single: nmRows([155, 261, 395, 472, 645, 799, 1126, 1434, 4193], [0, 1.59, 5.89, 8.36, 15.8, 22.41, 37.78, 52.24, 187.46]),
+    married: nmRows([310, 463, 617, 790, 1098, 1271, 1963, 2233, 6367], [0, 2.31, 7.23, 12.77, 26, 33.44, 65.98, 78.63, 281.23]),
+    head: nmRows([232, 386, 540, 713, 1021, 1194, 1886, 2155, 6290], [0, 2.31, 7.23, 12.77, 26, 33.44, 65.98, 78.63, 281.23]),
+  },
+  biweekly: {
+    single: nmRows([310, 521, 790, 944, 1290, 1598, 2252, 2867, 8387], [0, 3.17, 11.79, 16.71, 31.6, 44.83, 75.56, 104.48, 374.92]),
+    married: nmRows([619, 927, 1235, 1581, 2196, 2542, 3927, 4465, 12735], [0, 4.62, 14.46, 25.54, 52, 66.88, 131.96, 157.27, 562.46]),
+    head: nmRows([464, 772, 1080, 1426, 2041, 2388, 3772, 4311, 12580], [0, 4.62, 14.46, 25.54, 52, 66.88, 131.96, 157.27, 562.46]),
+  },
+  semimonthly: {
+    single: nmRows([335, 565, 856, 1023, 1398, 1731, 2440, 3106, 9085], [0, 3.44, 12.77, 18.1, 34.23, 48.56, 81.85, 113.19, 406.17]),
+    married: nmRows([671, 1004, 1338, 1713, 2379, 2754, 4254, 4838, 13796], [0, 5, 15.67, 27.67, 56.33, 72.46, 142.96, 170.38, 609.33]),
+    head: nmRows([503, 836, 1170, 1545, 2211, 2586, 4086, 4670, 13628], [0, 5, 15.67, 27.67, 56.33, 72.46, 142.96, 170.38, 609.33]),
+  },
+  monthly: {
+    single: nmRows([671, 1129, 1713, 2046, 2796, 3463, 4879, 6213, 18171], [0, 6.88, 25.54, 36.21, 68.46, 97.13, 163.71, 226.38, 812.33]),
+    married: nmRows([1342, 2008, 2675, 3425, 4758, 5508, 8508, 9675, 27592], [0, 10, 31.33, 55.33, 112.67, 144.92, 285.92, 340.75, 1218.67]),
+    head: nmRows([1006, 1673, 2340, 3090, 4423, 5173, 8173, 9340, 27256], [0, 10, 31.33, 55.33, 112.67, 144.92, 285.92, 340.75, 1218.67]),
+  },
+};
+function newMexico(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("New Mexico", year(i.payDate));
+  const w = i.stateW4;
+  if (w.onFile && w.exempt) return { cents: 0 };
+  const status = (w.onFile ? w.status : i.federalW4.filingStatus) as "single" | "married" | "head";
+  const rows = NEW_MEXICO[i.frequency][status] ?? NEW_MEXICO[i.frequency].single;
+  const wages = i.wagesCents / 100;
+  const row = [...rows].reverse().find(([over]) => wages > over);
+  const tax = row ? row[1] + row[2] * (wages - row[0]) : 0;
+  return { cents: round(tax * 100) + (w.onFile ? w.extraCents : 0) };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
   AZ: arizona, MA: massachusetts, CA: california, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, MI: michigan, MS: mississippi,
-  NC: northCarolina, NJ: newJersey, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia,
+  NC: northCarolina, ND: northDakota, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, WI: wisconsin,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 

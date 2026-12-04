@@ -225,3 +225,37 @@ describe("Kansas (KW-100, tables from July 1, 2024)", () => {
     expect(stateDateProblem("KS", "2027-01-08")).toMatch(/2027/);
   });
 });
+
+describe("Wisconsin (W-166 1/26) and North Dakota (2026 booklet)", () => {
+  it("Wisconsin: W-166's three examples, the shrinking deduction, and the defaults", () => {
+    expect(tax("WI", "weekly", 350, { status: "single", allowances: 1 })).toBe(7.59);
+    expect(tax("WI", "weekly", 500, { status: "single", allowances: 3 })).toBe(14.34);
+    expect(tax("WI", "biweekly", 1000, { status: "married", allowances: 3 })).toBe(22.08);
+    // Married at the Single rate uses the single deduction: same as single.
+    expect(tax("WI", "weekly", 500, { status: "married_single", allowances: 3 })).toBe(14.34);
+    // $80,000 a year single: no deduction; 1,045.04 + 5.3% × 54,480 = 3,932.48 / 52 = 75.62.
+    expect(noForm("WI", "weekly", 80_000 / 52)).toBe(75.62);
+    expect(tax("WI", "weekly", 500, { status: "single", exempt: true, extraCents: $(5) })).toBe(0);
+  });
+  it("North Dakota: federal W-4 filing status, or older W-4 allowances", () => {
+    expect(tax("ND", "weekly", 1800, {}, { federal: { form: "2019", allowances: 2 } })).toBe(10);
+    expect(tax("ND", "weekly", 1810, {}, { federal: { filingStatus: "head" } })).toBe(6);
+    // Under the threshold: nothing. Over $258,450 a year single: 3,916.09 + 2.5% × 41,550 = 4,954.84 / 12 = 412.90 → $413.
+    expect(tax("ND", "monthly", 4000)).toBe(0);
+    expect(tax("ND", "monthly", 25_000)).toBe(413);
+    // Older W-4, married, monthly $16,000: 180.41 + 2.5% × (16,000 − 14,044) = 229.31 → $229.
+    expect(tax("ND", "monthly", 16_000, {}, { federal: { form: "2019", filingStatus: "married" } })).toBe(229);
+  });
+});
+
+describe("New Mexico (FYI-104 Rev. 11/2025)", () => {
+  it("uses the period tables by filing status, from a New Mexico W-4 copy or the federal W-4", () => {
+    expect(tax("NM", "weekly", 1000, { status: "married", extraCents: $(20) })).toBe(41.8);
+    expect(tax("NM", "weekly", 1000, { onFile: false }, { federal: { filingStatus: "married" } })).toBe(21.8);
+    expect(tax("NM", "weekly", 1000, { onFile: false })).toBe(31.86); // 22.41 + 4.7% × 201
+    // Top bracket, single monthly $20,000: 812.33 + 5.9% × 1,829 = 920.24.
+    expect(tax("NM", "monthly", 20_000, { status: "single" })).toBe(920.24);
+    expect(tax("NM", "monthly", 600, { status: "single" })).toBe(0);
+    expect(tax("NM", "weekly", 1000, { status: "single", exempt: true })).toBe(0);
+  });
+});
