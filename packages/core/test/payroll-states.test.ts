@@ -321,3 +321,37 @@ describe("Connecticut (TPG-211 2026) and West Virginia (IT-100.2A March 2026)", 
     expect(tax("WV", "weekly", 30, { status: "two", allowances: 1, extraCents: $(2) })).toBe(2);
   });
 });
+
+describe("Missouri, Louisiana, Nebraska and Montana (2026; Nebraska 2027)", () => {
+  it("Missouri: standard deductions, brackets and line 3", () => {
+    // $1,000 a month is under the $16,100 deduction.
+    expect(tax("MO", "monthly", 1000, { status: "single" })).toBe(0);
+    // Line 3 more than the pay: the standard calculation (Form 4282).
+    expect(tax("MO", "weekly", 1000, { status: "single", allowanceCents: $(2000) })).toBe(29);
+    expect(tax("MO", "weekly", 1000, { status: "single", extraCents: $(5) })).toBe(34);
+    expect(tax("MO", "weekly", 1000, { status: "single", exempt: true })).toBe(0);
+    expect(stateWithholding({ code: "MO", payDate: "2027-01-08", periodStart: "2027-01-01", frequency: "weekly", wagesCents: $(1000), federalW4: DEFAULT_W4, stateW4: { ...NO_STATE_W4, onFile: true, status: "single" } })?.problem).toMatch(/Missouri withholding for 2027/);
+  });
+  it("Louisiana: line 7 up and down, never below zero", () => {
+    expect(tax("LA", "weekly", 700, { status: "single", extraCents: $(2) })).toBe(15.98);
+    expect(tax("LA", "weekly", 100, { status: "single", allowanceCents: $(10) })).toBe(0);
+    // $25,750 / 24 = $1,072.92 a period: $1,000 twice a month is under it.
+    expect(tax("LA", "semimonthly", 1000, { status: "married" })).toBe(0);
+    expect(stateW4Problem("LA", { ...NO_STATE_W4, onFile: true, status: "" })).toBe("Choose the standard deduction from their L-4.");
+  });
+  it("Nebraska: the federal W-4 fallback, top bracket and 2027", () => {
+    // Pre-2020 federal W-4, married, 2 allowances: 805 − 93.84 = 711.16 → 14.09 + 4.21% × 88.16 = 17.80.
+    expect(tax("NE", "weekly", 805, { onFile: false }, { federal: { form: "2019", filingStatus: "married", allowances: 2 } })).toBe(17.8);
+    expect(tax("NE", "weekly", 2000, { status: "single" })).toBe(81.53);
+    expect(tax("NE", "weekly", 805, { status: "single" }, { payDate: "2027-01-08", periodStart: "2027-01-01" })).toBe(25.09);
+    expect(tax("NE", "weekly", 805, { status: "single", exempt: true })).toBe(0);
+  });
+  it("Montana: brackets, line 2, line 4 and extra", () => {
+    // 187 + 5.65% × 700 = 226.55 → 227.
+    expect(tax("MT", "monthly", 6000, { status: "single" })).toBe(227);
+    expect(tax("MT", "weekly", 310, { status: "single" })).toBe(0);
+    expect(tax("MT", "biweekly", 2950, { status: "both" })).toBe(tax("MT", "biweekly", 2950, { status: "single" }));
+    expect(tax("MT", "weekly", 475, { status: "single", extraCents: $(5) })).toBe(13);
+    expect(noForm("MT", "monthly", 3000)).toBe(78);
+  });
+});

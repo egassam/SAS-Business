@@ -377,6 +377,59 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "West Virginia IT-100.2A, Tables for Percentage Method of Withholding (March 2026, with the 2026 rate cut)",
   },
+  MO: {
+    form: "MO W-4",
+    statuses: [
+      { id: "single", label: "Single, married spouse works, or married filing separately" },
+      { id: "married", label: "Married (spouse does not work)" },
+      { id: "head", label: "Head of household" },
+    ],
+    fields: [{ field: "allowanceCents", label: "Reduced withholding (line 3, $ per pay period)", hint: "Leave at 0 unless the employee wrote an amount on line 3: then only that amount is withheld." }],
+    noForm: "Without a MO W-4, Missouri says to withhold at the single rate.",
+    extra: true,
+    exempt: true,
+    source: "Missouri 2026 Withholding Tax Formula (Form 4282, Employer's Tax Guide, 2026)",
+  },
+  LA: {
+    form: "L-4",
+    statusLabel: "Standard deduction (Block A)",
+    statuses: [
+      { id: "none", label: "0: no standard deduction" },
+      { id: "single", label: "1: single or married filing separately" },
+      { id: "married", label: "2: married filing jointly, qualifying surviving spouse, or head of household" },
+    ],
+    fields: [{ field: "allowanceCents", label: "Decrease (line 7, $ per pay period)", hint: "Only if line 7 shows a negative amount. An increase on line 7 goes in the extra amount." }],
+    noForm: "Without an L-4, Louisiana says to withhold on all wages with no standard deduction.",
+    extra: true,
+    exempt: true,
+    source: "Louisiana R-1306 (1/26), Withholding Tables and Formulas, effective January 1, 2026",
+  },
+  NE: {
+    form: "W-4N",
+    statuses: [
+      { id: "single", label: "Single (also head of household, married filing separately)" },
+      { id: "married", label: "Married filing jointly or qualifying widow(er)" },
+    ],
+    fields: [{ field: "allowances", label: "Total allowances (line 1)" }],
+    noForm: "Without a W-4N, Nebraska says to withhold as single with no allowances, unless the employee's federal W-4 is from before 2020: then its marital status and allowances are used.",
+    extra: true,
+    exempt: true,
+    source: "Nebraska Circular EN (2026; and 2027 for wages paid from January 1, 2027), percentage method tables",
+  },
+  MT: {
+    form: "MW-4",
+    statuses: [
+      { id: "single", label: "1a: single or married filing separately" },
+      { id: "mfj", label: "1b: married filing jointly or qualifying surviving spouse" },
+      { id: "head", label: "1c: head of household" },
+      { id: "both", label: "Line 2: married filing jointly, both spouses working" },
+    ],
+    fields: [{ field: "allowanceCents", label: "Specified withholding (line 4, $ per pay period)", hint: "Leave at 0 unless the employee wrote an amount on line 4: then only that amount is withheld." }],
+    noForm: "Without an MW-4, Montana says to withhold as single (line 1a). Montana no longer accepts the federal W-4.",
+    extra: true,
+    exempt: true,
+    source: "Montana Employer and Information Agent Guide with Montana Withholding Tax Tables (V4 November 2025, for 2026), withholding tax formula",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -1099,9 +1152,97 @@ function westVirginia(i: StateTaxInput): StateTaxResult {
   return { cents: round((base + rate * (taxable - over)) * 100) + w.extraCents };
 }
 
+// ---- Missouri: 2026 Withholding Tax Formula (yearly) ---------------------------------------------
+/** Yearly [over, tax so far, rate]: $1,348 bands; the formula's example rounds each band's tax to the dollar. */
+const MISSOURI: readonly (readonly [number, number, number])[] = [
+  [1_348, 0, 0.02], [2_696, 27, 0.025], [4_044, 61, 0.03], [5_392, 101, 0.035], [6_740, 148, 0.04], [8_088, 202, 0.045], [9_436, 263, 0.047],
+];
+const MO_DEDUCTION: Record<string, number> = { single: 16_100, married: 32_200, head: 24_150 };
+function missouri(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Missouri", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  // Line 3: "only withhold the amount indicated", unless it's more than the pay (Form 4282).
+  if (w.allowanceCents > 0 && w.allowanceCents <= i.wagesCents) return { cents: w.allowanceCents };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const taxable = (i.wagesCents * p) / 100 - (MO_DEDUCTION[w.status] ?? MO_DEDUCTION.single!);
+  const row = [...MISSOURI].reverse().find(([over]) => taxable > over);
+  const yearly = row ? row[1] + row[2] * (taxable - row[0]) : 0;
+  // "Round the amounts that you withhold ... to the nearest whole dollar."
+  return { cents: Math.round(yearly / p + 1e-9) * 100 + w.extraCents };
+}
+
+// ---- Louisiana: R-1306 (1/26) computer formula, 3.09% ---------------------------------------------
+const LA_DEDUCTION: Record<string, number> = { none: 0, single: 12_875, married: 25_750 };
+function louisiana(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Louisiana", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "none" };
+  if (w.exempt) return { cents: 0 };
+  // The example rounds the deduction per period to the cent (12,875 / 52 = 247.60).
+  const deduction = round((LA_DEDUCTION[w.status] ?? 0) * 100 / PERIODS_PER_YEAR[i.frequency]);
+  const tax = round(Math.max(0, i.wagesCents - deduction) * 0.0309);
+  // Line 7: an increase or decrease each pay period, never below zero.
+  return { cents: Math.max(0, tax + w.extraCents - w.allowanceCents) };
+}
+
+// ---- Nebraska: Circular EN percentage method tables ------------------------------------------------
+type NeTable = { allowance: number; single: readonly (readonly [number, number, number])[]; married: readonly (readonly [number, number, number])[] };
+const neRows = (rates: readonly number[], rows: readonly (readonly [number, number])[]) => rows.map(([over, base], k) => [over, base, rates[k]!] as const);
+const NE_RATES: Record<number, readonly number[]> = { 2026: [0.0226, 0.0322, 0.0421, 0.0435, 0.0448, 0.046], 2027: [0.0226, 0.0322, 0.0369, 0.0381, 0.0393, 0.0403] };
+const ne = (y: number, allowance: number, single: readonly (readonly [number, number])[], married: readonly (readonly [number, number])[]): NeTable => ({ allowance, single: neRows(NE_RATES[y]!, single), married: neRows(NE_RATES[y]!, married) });
+const NEBRASKA: Record<number, Record<PayFrequency, NeTable>> = {
+  2026: {
+    weekly: ne(2026, 46.92, [[66, 0], [129, 1.42], [419, 10.76], [608, 18.72], [772, 25.85], [1449, 56.18]], [[158, 0], [250, 2.08], [623, 14.09], [969, 28.66], [1203, 38.84], [1595, 56.4]]),
+    biweekly: ne(2026, 93.85, [[132, 0], [258, 2.85], [839, 21.56], [1216, 37.43], [1543, 51.65], [2899, 112.4]], [[315, 0], [500, 4.18], [1246, 28.2], [1938, 57.33], [2405, 77.64], [3189, 112.76]]),
+    semimonthly: ne(2026, 101.67, [[143, 0], [280, 3.1], [909, 23.35], [1317, 40.53], [1672, 55.97], [3140, 121.74]], [[341, 0], [542, 4.54], [1350, 30.56], [2100, 62.14], [2605, 84.11], [3455, 122.19]]),
+    monthly: ne(2026, 203.33, [[286, 0], [559, 6.17], [1818, 46.71], [2634, 81.06], [3344, 111.95], [6281, 243.53]], [[683, 0], [1084, 9.06], [2700, 61.1], [4200, 124.25], [5211, 168.23], [6910, 244.35]]),
+  },
+  2027: {
+    weekly: ne(2027, 48.27, [[68, 0], [133, 1.47], [432, 11.1], [626, 18.26], [794, 24.66], [1492, 52.09]], [[162, 0], [258, 2.17], [642, 14.53], [998, 27.67], [1238, 36.81], [1642, 52.69]]),
+    biweekly: ne(2027, 96.54, [[136, 0], [266, 2.94], [863, 22.16], [1252, 36.51], [1589, 49.35], [2984, 104.17]], [[324, 0], [515, 4.32], [1283, 29.05], [1996, 55.36], [2476, 73.65], [3283, 105.37]]),
+    semimonthly: ne(2027, 104.58, [[147, 0], [288, 3.19], [935, 24.02], [1356, 39.55], [1721, 53.46], [3233, 112.88]], [[351, 0], [558, 4.68], [1390, 31.47], [2162, 59.96], [2682, 79.77], [3557, 114.16]]),
+    monthly: ne(2027, 209.17, [[294, 0], [576, 6.37], [1871, 48.07], [2712, 79.1], [3443, 106.95], [6466, 225.75]], [[703, 0], [1116, 9.33], [2780, 62.91], [4324, 119.88], [5364, 159.5], [7114, 228.28]]),
+  },
+};
+function nebraska(i: StateTaxInput): StateTaxResult {
+  const tables = NEBRASKA[numbersYear(i)];
+  if (!tables) return notYet("Nebraska", year(i.payDate));
+  const s = i.stateW4;
+  if (s.onFile && s.exempt) return { cents: 0 };
+  const f = i.federalW4;
+  // Without a W-4N: a pre-2020 federal W-4's marital status and allowances; otherwise single, none.
+  const married = s.onFile ? s.status === "married" : f.form === "2019" && f.filingStatus === "married";
+  const allowances = s.onFile ? s.allowances : f.form === "2019" ? f.allowances : 0;
+  const t = tables[i.frequency];
+  const net = (i.wagesCents - allowances * $c(t.allowance)) / 100;
+  const row = [...(married ? t.married : t.single)].reverse().find(([over]) => net > over);
+  const tax = row ? round((row[1] + row[2] * (net - row[0])) * 100) : 0;
+  return { cents: tax + (s.onFile ? s.extraCents : 0) };
+}
+
+// ---- Montana: withholding tax formula (2026 guide) -------------------------------------------------
+/** Per period: [start of 4.7%, start of 5.65%, tax at that point], for the 1a/line 2, 1b and 1c tables. */
+const MONTANA: Record<"single" | "mfj" | "head", Record<PayFrequency, readonly [number, number, number]>> = {
+  single: { weekly: [310, 1223, 43], biweekly: [619, 2446, 86], semimonthly: [671, 2650, 94], monthly: [1342, 5300, 187] },
+  mfj: { weekly: [619, 2446, 86], biweekly: [1238, 4892, 172], semimonthly: [1342, 5300, 187], monthly: [2683, 10600, 372] },
+  head: { weekly: [464, 1835, 65], biweekly: [929, 3669, 129], semimonthly: [1006, 3975, 140], monthly: [2013, 7950, 280] },
+};
+function montana(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Montana", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.exempt) return { cents: 0 };
+  // Line 4: "The amount on this line will be withheld."
+  if (w.allowanceCents > 0) return { cents: w.allowanceCents };
+  const [low, high, base] = MONTANA[w.status === "mfj" || w.status === "head" ? w.status : "single"][i.frequency];
+  const g = i.wagesCents / 100;
+  const tax = g >= high ? base + 0.0565 * (g - high) : g > low ? 0.047 * (g - low) : 0;
+  // The guide says "rounded up to the nearest dollar"; its nine examples round to the nearest dollar.
+  return { cents: Math.round(tax + 1e-9) * 100 + w.extraCents };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
-  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, MI: michigan, MN: minnesota, MS: mississippi,
-  NC: northCarolina, ND: northDakota, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
+  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, LA: louisiana, MI: michigan, MN: minnesota, MO: missouri, MS: mississippi, MT: montana,
+  NC: northCarolina, ND: northDakota, NE: nebraska, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 
