@@ -23,6 +23,8 @@ export type TaxExampleInput =
       payDate?: string;
       periodStart?: string;
       federal?: Partial<FederalW4>;
+      /** Federal income tax withheld from the paycheck, when the state subtracts it (Oregon). */
+      federalTaxCents?: number;
       form?: Partial<StateW4>;
       /** Check this other deduction (like "New York City income tax") instead of state income tax. */
       line?: string;
@@ -62,7 +64,7 @@ export interface TaxTableSet {
 
 const $ = (d: number) => Math.round(d * 100);
 const fed = (frequency: PayFrequency, wages: number, w4: Partial<FederalW4> = {}) => ({ kind: "federal" as const, frequency, wagesCents: $(wages), w4 });
-const st = (frequency: PayFrequency, wages: number, form: Partial<StateW4> = {}, more: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4>; line?: string } = {}) => ({
+const st = (frequency: PayFrequency, wages: number, form: Partial<StateW4> = {}, more: { payDate?: string; periodStart?: string; federal?: Partial<FederalW4>; federalTaxCents?: number; line?: string } = {}) => ({
   kind: "state" as const,
   frequency,
   wagesCents: $(wages),
@@ -298,6 +300,28 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
       { label: "Works in Yonkers, twice a month, $400", official: true, input: st("semimonthly", 400, { locality: "yonkers_work" }, { line: "Yonkers nonresident earnings tax" }), expectedCents: $(1.38) },
       { label: "Disability (DBL), weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New York disability (DBL)" }), expectedCents: $(0.6) },
       { label: "Paid family leave, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { line: "New York paid family leave" }), expectedCents: $(4.32) },
+    ],
+  },
+  {
+    id: "HI-2026",
+    jurisdiction: "HI",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-05",
+    source: "Hawaii Booklet A, Employer's Tax Guide (Rev. 2025), Appendix Part 1, Annualized Income Tax Withholding, for withholding January 1, 2026 and after (Hawaii Department of Taxation)",
+    url: "https://files.hawaii.gov/tax/news/pubs/25BkltA.pdf",
+    summary: [
+      "Yearly pay less $1,144 per HW-4 allowance and a $4,350 extra lump sum allowance; then the single or married yearly rates, 1.4% to 7.9%; divided by the pay periods, to the cent.",
+      "\"Married, but withhold at higher Single rate\" uses the single rates; a certified disabled person isn't subject to withholding. Hawaii has no exempt status. Without an HW-4: single with no allowances, as Booklet A requires.",
+      "Booklet A also prints per-period formulas (Part 2) and tables (Part 3), which can differ from the annualized method by a cent or so; any of the three is allowed.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Booklet A example: single, 3 allowances, weekly, $500", official: true, input: st("weekly", 500, { status: "single", allowances: 3 }), expectedCents: $(9.58) },
+      { label: "Married, 2 allowances, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "married", allowances: 2 }), expectedCents: $(29.8) },
+      { label: "No HW-4, weekly, $500", official: false, input: st("weekly", 500, { onFile: false }), expectedCents: $(13.63) },
+      { label: "Single, 1 allowance, monthly, $12,000 (top rate)", official: false, input: st("monthly", 12000, { status: "single", allowances: 1 }), expectedCents: $(788.16) },
+      { label: "Certified disabled person, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "disabled" }), expectedCents: 0 },
     ],
   },
   {
@@ -688,6 +712,35 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
     ],
   },
   {
+    id: "OR-2026",
+    jurisdiction: "OR",
+    year: 2026,
+    revision: 1,
+    added: "2026-12-05",
+    source: "Oregon Withholding Tax Formulas 150-206-436 (Rev. 12-31-25), effective January 1, 2026 (Oregon Department of Revenue); 2026 Oregon Combined Payroll Tax Report instructions (statewide transit tax); Oregon Employment Department and Paid Leave Oregon (2026 contribution rate)",
+    url: "https://www.oregon.gov/dor/forms/FormsPubs/withholding-tax-formulas_206-436_2026.pdf",
+    summary: [
+      "Yearly pay less the federal income tax withheld (at most $8,750; less for single pay over $125,000 and married over $250,000, none from $145,000 and $290,000) and the standard deduction ($2,910 single, $5,820 married or single with 3 or more allowances); then Oregon's formula (4.75% to 9.9%) less $263 per allowance; divided by the pay periods and rounded to the dollar, as the examples are.",
+      "No allowances for single pay over $100,000 or married over $200,000, or for more than 10 allowances (then single). Without an OR-W-4: a federal W-4 from before 2020; with none, 8% of wages.",
+      "Also taken out of every Oregon paycheck: the statewide transit tax, 0.1% of wages, and the employee's Paid Leave Oregon share, 0.6% (60% of the 1% rate) on wages up to $184,500 a year.",
+      "The booklet's Example 1 opens with last year's numbers ($21,165 and $1,798) but works it out with 2026's ($21,090 and $1,789); the examples here use the worked-out lines.",
+    ],
+    changes: [],
+    examples: [
+      { label: "Example 2: single, 0 allowances, $25,000 a year, $1,000 federal withheld, monthly", official: true, input: st("monthly", 2083.33, { status: "single" }, { federalTaxCents: $(83.33) }), expectedCents: $(149) },
+      { label: "Example 2, twice a month", official: true, input: st("semimonthly", 1041.67, { status: "single" }, { federalTaxCents: $(41.67) }), expectedCents: $(75) },
+      { label: "Example 2, every 2 weeks", official: true, input: st("biweekly", 961.54, { status: "single" }, { federalTaxCents: $(38.46) }), expectedCents: $(69) },
+      { label: "Example 2, weekly", official: true, input: st("weekly", 480.77, { status: "single" }, { federalTaxCents: $(19.23) }), expectedCents: $(34) },
+      { label: "Single, 1 allowance, weekly, $1,000, $100 federal withheld", official: false, input: st("weekly", 1000, { status: "single", allowances: 1 }, { federalTaxCents: $(100) }), expectedCents: $(63) },
+      { label: "Married, 2 allowances, every 2 weeks, $3,000, $200 federal withheld", official: false, input: st("biweekly", 3000, { status: "married", allowances: 2 }, { federalTaxCents: $(200) }), expectedCents: $(181) },
+      { label: "Single, 3 allowances (married brackets), weekly, $600, $30 federal withheld", official: false, input: st("weekly", 600, { status: "single", allowances: 3 }, { federalTaxCents: $(30) }), expectedCents: $(18) },
+      { label: "Single, 1 allowance, monthly, $12,000, $2,000 federal withheld (phase-out, no allowance)", official: false, input: st("monthly", 12000, { status: "single", allowances: 1 }, { federalTaxCents: $(2000) }), expectedCents: $(1003) },
+      { label: "No OR-W-4 and a 2020 or later federal W-4, weekly, $1,000 (8%)", official: false, input: st("weekly", 1000, { onFile: false }), expectedCents: $(80) },
+      { label: "Statewide transit tax, weekly, $1,000", official: false, input: st("weekly", 1000, { status: "single" }, { federalTaxCents: $(100), line: "Oregon statewide transit tax" }), expectedCents: $(1) },
+      { label: "Paid Leave Oregon, weekly, $1,000 (the state's own $6 example)", official: true, input: st("weekly", 1000, { status: "single" }, { federalTaxCents: $(100), line: "Paid Leave Oregon" }), expectedCents: $(6) },
+    ],
+  },
+  {
     id: "SC-2026",
     jurisdiction: "SC",
     year: 2026,
@@ -794,6 +847,7 @@ export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
     wagesCents: i.wagesCents,
     numbersYear: numbers,
     federalW4: { ...DEFAULT_W4, ...i.federal },
+    federalTaxCents: i.federalTaxCents,
     stateW4: { ...NO_STATE_W4, ...i.form },
   });
   if (!r || r.problem !== undefined) return null;

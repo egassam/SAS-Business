@@ -5,7 +5,7 @@
  * or date not covered returns a plain problem instead of a guess.
  */
 import type { FederalW4, PayFrequency } from "./payroll.js";
-import { DEFAULT_W4, PERIODS_PER_YEAR } from "./payroll.js";
+import { DEFAULT_W4, PERIODS_PER_YEAR, federalIncomeTax, federalYear } from "./payroll.js";
 import { payrollState } from "./payroll-states.js";
 
 /** What the employee put on the state's own withholding form. Unused fields stay 0. */
@@ -430,6 +430,33 @@ export const STATE_FORMS: Record<string, StateForm> = {
     exempt: true,
     source: "Montana Employer and Information Agent Guide with Montana Withholding Tax Tables (V4 November 2025, for 2026), withholding tax formula",
   },
+  OR: {
+    form: "OR-W-4",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at the higher single rate" },
+    ],
+    fields: [{ field: "allowances", label: "Total allowances (line 2)" }],
+    noForm: "Without an OR-W-4, Oregon uses a federal W-4 from before 2020 (its marital status and allowances); with no such form it withholds 8% of wages. The statewide transit tax (0.1%) and the employee's Paid Leave Oregon share (0.6%) are taken out either way.",
+    extra: true,
+    exempt: true,
+    source: "Oregon Withholding Tax Formulas 150-206-436 (Rev. 12-31-25), effective January 1, 2026",
+  },
+  HI: {
+    form: "HW-4",
+    statuses: [
+      { id: "single", label: "Single" },
+      { id: "married", label: "Married" },
+      { id: "married_single", label: "Married, but withhold at higher Single rate" },
+      { id: "disabled", label: "Certified disabled person (not subject to withholding)" },
+    ],
+    fields: [{ field: "allowances", label: "Total allowances (line 4)" }],
+    noForm: "Without an HW-4, Hawaii requires withholding as single with no allowances. Hawaii doesn't accept the federal W-4.",
+    extra: true,
+    exempt: false,
+    source: "Hawaii Booklet A, Employer's Tax Guide (Rev. 2025), Appendix Part 1, annualized withholding, for January 1, 2026 and after",
+  },
   UT: {
     form: null,
     statuses: [],
@@ -452,6 +479,8 @@ export interface StateTaxInput {
   ytdWagesCents?: number;
   /** Use this year's numbers instead of the pay date's year (tables carried forward). */
   numbersYear?: number;
+  /** Federal income tax withheld from this paycheck (Oregon subtracts it). Worked out from the federal W-4 when left out. */
+  federalTaxCents?: number;
   federalW4: FederalW4;
   stateW4: StateW4;
 }
@@ -1240,9 +1269,80 @@ function montana(i: StateTaxInput): StateTaxResult {
   return { cents: Math.round(tax + 1e-9) * 100 + w.extraCents };
 }
 
+// ---- Oregon: Withholding Tax Formulas (Rev. 12-31-25), statewide transit tax and Paid Leave Oregon ----
+/** 2026: statewide transit tax 0.1% of all wages; Paid Leave Oregon, the employee's 60% of 1%, up to the Social Security wage base. */
+export const OR_STT_2026 = 0.001;
+export const OR_PAID_LEAVE_2026 = { rate: 0.006, baseCents: 184_500_00 };
+/** Federal tax the formula may subtract, by yearly wages (single and married phase-outs). */
+const orFederalCap = (wages: number, married: boolean) => {
+  if (wages < 50_000) return 8_750;
+  const start = married ? 250_000 : 125_000;
+  const step = married ? 10_000 : 5_000;
+  if (wages < start) return 8_750;
+  return Math.max(0, 7_000 - Math.floor((wages - start) / step) * 1_750);
+};
+function oregon(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Oregon", year(i.payDate));
+  const deductions: StateDeduction[] = [
+    { label: "Oregon statewide transit tax", cents: round(i.wagesCents * OR_STT_2026) },
+    { label: "Paid Leave Oregon", cents: round(underBase(i, OR_PAID_LEAVE_2026.baseCents) * OR_PAID_LEAVE_2026.rate) },
+  ];
+  const s = i.stateW4;
+  const f = i.federalW4;
+  if (s.onFile && s.exempt) return { cents: 0, deductions };
+  // No OR-W-4 and no federal W-4 from before 2020: 8% of wages (HB 2119; OR-W-4 instructions).
+  if (!s.onFile && f.form !== "2019") return { cents: round(i.wagesCents * 0.08), deductions };
+  if (i.wagesCents <= 0) return { cents: s.onFile ? s.extraCents : 0, deductions };
+  const status = s.onFile ? s.status : f.filingStatus === "married" ? "married" : "single";
+  let allowances = s.onFile ? s.allowances : f.allowances;
+  const marriedBox = status === "married";
+  // More than 10 allowances: single with none (Combined Payroll Tax Report 2026, page 19).
+  const tooMany = allowances > 10;
+  const p = PERIODS_PER_YEAR[i.frequency];
+  const wages = (i.wagesCents * p) / 100;
+  const fy = federalYear(year(i.payDate));
+  const federalCents = i.federalTaxCents ?? (fy ? federalIncomeTax(fy, i.wagesCents, i.frequency, f) : 0);
+  // "Single with 3 or more allowances, or married" use the married brackets and deduction.
+  const marriedTable = !tooMany && (marriedBox || allowances >= 3);
+  if (tooMany || (marriedBox ? wages > 200_000 : wages > 100_000)) allowances = 0;
+  const federal = Math.min((federalCents * p) / 100, orFederalCap(wages, marriedBox && !tooMany));
+  const base = Math.max(0, wages - federal - (marriedTable ? 5_820 : 2_910));
+  let tax: number;
+  if (wages < 50_000) {
+    tax = marriedTable
+      ? base <= 9_100 ? 263 + base * 0.0475 : base <= 22_800 ? 695 + (base - 9_100) * 0.0675 : 1_620 + (base - 22_800) * 0.0875
+      : base <= 4_550 ? 263 + base * 0.0475 : base <= 11_400 ? 479 + (base - 4_550) * 0.0675 : 941 + (base - 11_400) * 0.0875;
+  } else {
+    tax = marriedTable
+      ? base < 250_000 ? 1_357 + (base - 22_800) * 0.0875 : 21_237 + (base - 250_000) * 0.099
+      : base < 125_000 ? 678 + (base - 11_400) * 0.0875 : 10_618 + (base - 125_000) * 0.099;
+  }
+  const yearly = Math.max(0, tax - 263 * allowances);
+  // "The tax for the pay period may be rounded to the nearest dollar": the app does, as the examples do.
+  return { cents: Math.round(yearly / p + 1e-9) * 100 + (s.onFile ? s.extraCents : 0), deductions };
+}
+
+// ---- Hawaii: Booklet A (Rev. 2025), Appendix Part 1, annualized method --------------------------
+const HAWAII: Record<"single" | "married", readonly (readonly [number, number, number])[]> = {
+  single: [[0, 0, 0.014], [9_600, 134, 0.032], [14_400, 288, 0.055], [19_200, 552, 0.064], [24_000, 859, 0.068], [36_000, 1_675, 0.072], [48_000, 2_539, 0.076], [125_000, 8_391, 0.079]],
+  married: [[0, 0, 0.014], [19_200, 269, 0.032], [28_800, 576, 0.055], [38_400, 1_104, 0.064], [48_000, 1_718, 0.068], [72_000, 3_350, 0.072], [96_000, 5_078, 0.076], [250_000, 16_782, 0.079]],
+};
+function hawaii(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Hawaii", year(i.payDate));
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, status: "single" };
+  if (w.status === "disabled") return { cents: 0 };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  // Yearly pay less $1,144 per allowance and the $4,350 extra lump sum allowance.
+  const net = (i.wagesCents * p) / 100 - w.allowances * 1_144 - 4_350;
+  if (net <= 0) return { cents: w.extraCents };
+  const [over, base, rate] = [...HAWAII[w.status === "married" ? "married" : "single"]].reverse().find(([o]) => net > o)!;
+  const yearlyCents = round((base + rate * (net - over)) * 100);
+  return { cents: round(yearlyCents / p) + w.extraCents };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
-  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, IA: iowa, ID: idaho, IL: illinois, KS: kansas, LA: louisiana, MI: michigan, MN: minnesota, MO: missouri, MS: mississippi, MT: montana,
-  NC: northCarolina, ND: northDakota, NE: nebraska, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
+  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, HI: hawaii, IA: iowa, ID: idaho, IL: illinois, KS: kansas, LA: louisiana, MI: michigan, MN: minnesota, MO: missouri, MS: mississippi, MT: montana,
+  NC: northCarolina, ND: northDakota, NE: nebraska, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, OR: oregon, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
 

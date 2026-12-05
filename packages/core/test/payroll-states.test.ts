@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_W4, type FederalW4, type PayFrequency } from "../src/payroll.js";
+import { DEFAULT_W4, federalIncomeTax, federalYear, type FederalW4, type PayFrequency } from "../src/payroll.js";
 import { NO_STATE_W4, STATE_FORMS, connecticutTables, stateDateProblem, stateW4Problem, stateWithholding, type StateW4 } from "../src/payroll-state-tax.js";
 
 const $ = (d: number) => Math.round(d * 100);
@@ -353,5 +353,38 @@ describe("Missouri, Louisiana, Nebraska and Montana (2026; Nebraska 2027)", () =
     expect(tax("MT", "biweekly", 2950, { status: "both" })).toBe(tax("MT", "biweekly", 2950, { status: "single" }));
     expect(tax("MT", "weekly", 475, { status: "single", extraCents: $(5) })).toBe(13);
     expect(noForm("MT", "monthly", 3000)).toBe(78);
+  });
+});
+
+describe("Oregon (150-206-436, 2026) and Hawaii (Booklet A, 2026)", () => {
+  const or = (wages: number, w: Partial<StateW4>, federalTaxCents?: number, federal: Partial<FederalW4> = {}) =>
+    stateWithholding({ code: "OR", payDate: "2026-12-18", periodStart: "2026-12-01", frequency: "weekly", wagesCents: $(wages), federalTaxCents, federalW4: { ...DEFAULT_W4, ...federal }, stateW4: { ...NO_STATE_W4, onFile: true, ...w } });
+  it("Oregon: federal tax comes from the federal W-4 when it isn't given", () => {
+    const fy = federalYear(2026)!;
+    const fit = federalIncomeTax(fy, $(1000), "weekly", DEFAULT_W4);
+    expect(or(1000, { status: "single" })?.cents).toBe(or(1000, { status: "single" }, fit)?.cents);
+  });
+  it("Oregon: transit tax and Paid Leave are taken out even when exempt or without a form", () => {
+    const exempt = or(1000, { exempt: true }, $(100));
+    expect(exempt?.cents).toBe(0);
+    expect(exempt?.deductions).toEqual([{ label: "Oregon statewide transit tax", cents: 100 }, { label: "Paid Leave Oregon", cents: 600 }]);
+    expect(or(1000, { onFile: false })?.deductions?.length).toBe(2);
+    // Paid Leave stops at $184,500 a year.
+    const capped = stateWithholding({ code: "OR", payDate: "2026-12-18", periodStart: "2026-12-01", frequency: "weekly", wagesCents: $(1000), ytdWagesCents: $(184_000), federalW4: DEFAULT_W4, stateW4: { ...NO_STATE_W4, onFile: true, status: "single" } });
+    expect(capped?.deductions?.find((d) => d.label === "Paid Leave Oregon")?.cents).toBe(300);
+  });
+  it("Oregon: no OR-W-4 uses a pre-2020 federal W-4, else 8%; more than 10 allowances means single with none", () => {
+    expect(or(1000, { onFile: false }, $(100), { form: "2019", filingStatus: "single", allowances: 1 })?.cents).toBe(or(1000, { status: "single", allowances: 1 }, $(100))?.cents);
+    expect(or(1000, { onFile: false }, $(100))?.cents).toBe(8000);
+    expect(or(1000, { status: "married", allowances: 11 }, $(100))?.cents).toBe(or(1000, { status: "single" }, $(100))?.cents);
+    expect(or(1000, { status: "single", extraCents: $(5) }, $(100))?.cents).toBe((or(1000, { status: "single" }, $(100))?.cents ?? 0) + 500);
+    expect(or(0, { status: "single" }, 0)?.cents).toBe(0);
+  });
+  it("Hawaii: statuses and the lump sum allowance", () => {
+    expect(tax("HI", "weekly", 1000, { status: "married_single", allowances: 2 })).toBe(tax("HI", "weekly", 1000, { status: "single", allowances: 2 }));
+    // $80 a week is $4,160 a year, under the $4,350 lump sum allowance.
+    expect(tax("HI", "weekly", 80, { status: "single", extraCents: $(3) })).toBe(3);
+    expect(tax("HI", "weekly", 1000, { status: "disabled" })).toBe(0);
+    expect(STATE_FORMS.HI!.exempt).toBe(false);
   });
 });
