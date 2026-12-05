@@ -26,7 +26,7 @@ interface Form {
   commission: string;
   tipsThroughPayroll: boolean;
   w4: { form: "2020" | "2019"; filingStatus: FilingStatus; multipleJobs: boolean; exempt: boolean; dependents: string; otherIncome: string; deductions: string; extra: string; allowances: string };
-  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string; rateTable: string };
+  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowances3: string; allowances4: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string; rateTable: string };
   hireDate: string;
   endDate: string;
 }
@@ -36,6 +36,8 @@ const stForm = (w: StateW4): Form["st"] => ({
   status: w.status,
   allowances: w.allowances ? String(w.allowances) : "",
   allowances2: w.allowances2 ? String(w.allowances2) : "",
+  allowances3: w.allowances3 ? String(w.allowances3) : "",
+  allowances4: w.allowances4 ? String(w.allowances4) : "",
   allowanceAmount: dollars(w.allowanceCents),
   percentBps: w.percentBps ? String(w.percentBps) : "",
   extra: dollars(w.extraCents),
@@ -159,6 +161,8 @@ export function PayrollPerson() {
               status: sf.statuses.length ? f.st.status : "",
               allowances: whole("allowances", f.st.allowances),
               allowances2: whole("allowances", f.st.allowances2),
+              allowances3: whole("allowances", f.st.allowances3),
+              allowances4: whole("allowances", f.st.allowances4),
               allowanceCents: money("the allowance amount", f.st.allowanceAmount),
               percentBps: f.st.exempt ? 0 : Number(f.st.percentBps || "0"),
               extraCents: money("extra state withholding", f.st.extra),
@@ -473,6 +477,10 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
                   <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances} hint={x.hint} onChange={(e) => setSt({ allowances: e.target.value })} />
                 ) : x.field === "allowances2" ? (
                   <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances2} hint={x.hint} onChange={(e) => setSt({ allowances2: e.target.value })} />
+                ) : x.field === "allowances3" ? (
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances3} hint={x.hint} onChange={(e) => setSt({ allowances3: e.target.value })} />
+                ) : x.field === "allowances4" ? (
+                  <Field key={x.field} label={x.label} inputMode="numeric" value={st.allowances4} hint={x.hint} onChange={(e) => setSt({ allowances4: e.target.value })} />
                 ) : x.field === "allowanceCents" ? (
                   <Field key={x.field} label={x.label} inputMode="decimal" value={st.allowanceAmount} hint={x.hint} onChange={(e) => setSt({ allowanceAmount: e.target.value })} />
                 ) : null,
@@ -492,9 +500,22 @@ function StateFormSection({ name, code, st, setSt }: { name: string; code: strin
           )}
         </>
       )}
-      {sf.localities && (
+      {sf.localities && sf.localities.length > 6 && (
+        <div className="field">
+          <label htmlFor={`${id}-local`}>{sf.localityLabel ?? "Local income tax"}</label>
+          <select id={`${id}-local`} value={st.locality} required={sf.localityRequired} onChange={(e) => setSt({ locality: e.target.value })}>
+            <option value="">Choose</option>
+            {sf.localities.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {sf.localities && sf.localities.length <= 6 && (
         <fieldset className="stack">
-          <legend className="legend">Local income tax</legend>
+          <legend className="legend">{sf.localityLabel ?? "Local income tax"}</legend>
           {sf.localities.map((l) => (
             <label className="choice" key={l.id}>
               <input type="radio" name={`${id}-local`} checked={st.locality === l.id} onChange={() => setSt({ locality: l.id })} />

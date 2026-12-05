@@ -18,6 +18,10 @@ export interface StateW4 {
   allowances: number;
   /** IL-W-4 line 2; G-4 additional allowances (line 5). */
   allowances2: number;
+  /** WH-4 line 7 (first-time additional dependents). */
+  allowances3: number;
+  /** WH-4 line 8 (adopted dependents). */
+  allowances4: number;
   /** IA W-4: the total allowance amount, in cents per year. */
   allowanceCents: number;
   /** AZ A-4: the percentage chosen, in basis points (200 = 2.0%). */
@@ -33,7 +37,7 @@ export interface StateW4 {
   /** NJ-W4 line 3: a rate table the employee chose ("A" to "E"), or "" to go by filing status. */
   rateTable: string;
 }
-export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "" };
+export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowances3: 0, allowances4: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "" };
 
 /** Something else the state (or a city) takes out of pay besides state income tax. */
 export interface StateDeduction {
@@ -41,7 +45,7 @@ export interface StateDeduction {
   cents: number;
 }
 
-type Field = "allowances" | "allowances2" | "allowanceCents" | "percent" | "rateTable";
+type Field = "allowances" | "allowances2" | "allowances3" | "allowances4" | "allowanceCents" | "percent" | "rateTable";
 export interface StateForm {
   /** The form's name, like "IL-W-4". Null: the state uses the federal W-4. */
   form: string | null;
@@ -56,10 +60,109 @@ export interface StateForm {
   exempt: boolean;
   /** Local income taxes the app handles, asked per person (where they live or work). */
   localities?: { id: string; label: string }[];
+  /** What the local choice is called (default "Local income tax"); the app shows a list to pick from when there are many. */
+  localityLabel?: string;
+  /** A local choice must be made (Indiana counties): "" is not allowed. */
+  localityRequired?: boolean;
   /** Label for the form's extra local withholding line, when it has one. */
   localExtra?: string;
   source: string;
 }
+
+export const INDIANA_COUNTIES: readonly (readonly [code: string, name: string, rate: number])[] = [
+  ["01", "Adams", 0.016],
+  ["02", "Allen", 0.0159],
+  ["03", "Bartholomew", 0.0175],
+  ["04", "Benton", 0.0179],
+  ["05", "Blackford", 0.025],
+  ["06", "Boone", 0.0171],
+  ["07", "Brown", 0.025234],
+  ["08", "Carroll", 0.024733],
+  ["09", "Cass", 0.0295],
+  ["10", "Clark", 0.02],
+  ["11", "Clay", 0.0235],
+  ["12", "Clinton", 0.0265],
+  ["13", "Crawford", 0.0165],
+  ["14", "Daviess", 0.015],
+  ["15", "Dearborn", 0.014],
+  ["16", "Decatur", 0.0245],
+  ["17", "DeKalb", 0.0213],
+  ["18", "Delaware", 0.015],
+  ["19", "Dubois", 0.012],
+  ["20", "Elkhart", 0.02],
+  ["21", "Fayette", 0.0282],
+  ["22", "Floyd", 0.0189],
+  ["23", "Fountain", 0.021],
+  ["24", "Franklin", 0.017],
+  ["25", "Fulton", 0.0288],
+  ["26", "Gibson", 0.013],
+  ["27", "Grant", 0.0275],
+  ["28", "Greene", 0.0235],
+  ["29", "Hamilton", 0.011],
+  ["30", "Hancock", 0.0194],
+  ["31", "Harrison", 0.01],
+  ["32", "Hendricks", 0.017],
+  ["33", "Henry", 0.0202],
+  ["34", "Howard", 0.0235],
+  ["35", "Huntington", 0.0195],
+  ["36", "Jackson", 0.021],
+  ["37", "Jasper", 0.02864],
+  ["38", "Jay", 0.025],
+  ["39", "Jefferson", 0.0103],
+  ["40", "Jennings", 0.025],
+  ["41", "Johnson", 0.014],
+  ["42", "Knox", 0.017],
+  ["43", "Kosciusko", 0.01],
+  ["44", "LaGrange", 0.0165],
+  ["45", "Lake", 0.015],
+  ["46", "LaPorte", 0.0145],
+  ["47", "Lawrence", 0.0175],
+  ["48", "Madison", 0.0225],
+  ["49", "Marion", 0.0202],
+  ["50", "Marshall", 0.0125],
+  ["51", "Martin", 0.025],
+  ["52", "Miami", 0.0254],
+  ["53", "Monroe", 0.0214],
+  ["54", "Montgomery", 0.0265],
+  ["55", "Morgan", 0.0272],
+  ["56", "Newton", 0.01],
+  ["57", "Noble", 0.0175],
+  ["58", "Ohio", 0.02],
+  ["59", "Orange", 0.0175],
+  ["60", "Owen", 0.025],
+  ["61", "Parke", 0.0265],
+  ["62", "Perry", 0.014],
+  ["63", "Pike", 0.012],
+  ["64", "Porter", 0.005],
+  ["65", "Posey", 0.0145],
+  ["66", "Pulaski", 0.0285],
+  ["67", "Putnam", 0.023],
+  ["68", "Randolph", 0.03],
+  ["69", "Ripley", 0.0238],
+  ["70", "Rush", 0.0215],
+  ["71", "St. Joseph", 0.0175],
+  ["72", "Scott", 0.0216],
+  ["73", "Shelby", 0.017],
+  ["74", "Spencer", 0.008],
+  ["75", "Starke", 0.0171],
+  ["76", "Steuben", 0.0199],
+  ["77", "Sullivan", 0.017],
+  ["78", "Switzerland", 0.0145],
+  ["79", "Tippecanoe", 0.0128],
+  ["80", "Tipton", 0.026],
+  ["81", "Union", 0.0275],
+  ["82", "Vanderburgh", 0.0125],
+  ["83", "Vermillion", 0.015],
+  ["84", "Vigo", 0.02],
+  ["85", "Wabash", 0.029],
+  ["86", "Warren", 0.0212],
+  ["87", "Warrick", 0.01],
+  ["88", "Washington", 0.02],
+  ["89", "Wayne", 0.0125],
+  ["90", "Wells", 0.021],
+  ["91", "White", 0.0232],
+  ["92", "Whitley", 0.016829],
+];
 
 export const AZ_PERCENTS = [50, 100, 150, 200, 250, 300, 350] as const;
 
@@ -456,6 +559,24 @@ export const STATE_FORMS: Record<string, StateForm> = {
     extra: true,
     exempt: false,
     source: "Hawaii Booklet A, Employer's Tax Guide (Rev. 2025), Appendix Part 1, annualized withholding, for January 1, 2026 and after",
+  },
+  IN: {
+    form: "WH-4",
+    statuses: [],
+    fields: [
+      { field: "allowances", label: "Exemptions (line 5)" },
+      { field: "allowances2", label: "Additional dependent exemptions (line 6)" },
+      { field: "allowances3", label: "First-time additional dependent exemptions (line 7)" },
+      { field: "allowances4", label: "Adopted dependent exemptions (line 8)" },
+    ],
+    noForm: "Without a WH-4, the app withholds Indiana and county tax with no exemptions (Indiana doesn't say; this withholds the most). The county is still needed.",
+    extra: true,
+    exempt: false,
+    localities: [{ id: "none", label: "Not applicable: didn't live or work in Indiana on January 1" }, ...INDIANA_COUNTIES.map(([code, name]) => ({ id: code, label: `${name} County (${code})` }))],
+    localityLabel: "Indiana county on January 1 (where they live; if they lived outside Indiana, where they mainly work)",
+    localityRequired: true,
+    localExtra: "Extra county withholding (line 10)",
+    source: "Indiana Departmental Notice #1, effective October 1, 2026 (R47 / 10-26)",
   },
   UT: {
     form: null,
@@ -1340,8 +1461,28 @@ function hawaii(i: StateTaxInput): StateTaxResult {
   return { cents: round(yearlyCents / p) + w.extraCents };
 }
 
+// ---- Indiana: Departmental Notice #1 (effective October 1, 2026), state 2.95% and county tax ----
+/** Boone County's rate changed on October 1, 2026; the earlier rate isn't in the app. Every other county's rate was the same all year. */
+const IN_CHANGED_OCT_2026 = new Set(["06"]);
+function indiana(i: StateTaxInput): StateTaxResult {
+  if (numbersYear(i) !== 2026) return notYet("Indiana", year(i.payDate));
+  const county = i.stateW4.locality;
+  if (!county) return { problem: "Choose the person's Indiana county (as of January 1) on their payroll page." };
+  const c = INDIANA_COUNTIES.find(([code]) => code === county);
+  if (county !== "none" && !c) return { problem: "Choose the person's Indiana county (as of January 1) from the list." };
+  if (IN_CHANGED_OCT_2026.has(county) && i.periodStart < "2026-10-01") return { problem: `${c![1]} County's rate changed on October 1, 2026, and the app only has the new rate. Pay periods starting before then can't be figured in the app.` };
+  const w = i.stateW4.onFile ? i.stateW4 : { ...NO_STATE_W4, locality: county };
+  const p = PERIODS_PER_YEAR[i.frequency];
+  // Each table's deduction constant is rounded to the cent and then added (Tables A, B, B and C).
+  const constant = (count: number, dollars: number) => round((count * dollars * 100) / p);
+  const deduction = constant(w.allowances, 1_000) + constant(w.allowances2, 1_500) + constant(w.allowances3, 1_500) + constant(w.allowances4, 3_000);
+  const taxable = Math.max(0, i.wagesCents - deduction);
+  const deductions: StateDeduction[] = c ? [{ label: "Indiana county income tax", cents: round(taxable * c[2]) + w.localExtraCents }] : [];
+  return { cents: round(taxable * 0.0295) + w.extraCents, deductions };
+}
+
 const RULES: Record<string, (i: StateTaxInput) => StateTaxResult> = {
-  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, HI: hawaii, IA: iowa, ID: idaho, IL: illinois, KS: kansas, LA: louisiana, MI: michigan, MN: minnesota, MO: missouri, MS: mississippi, MT: montana,
+  AZ: arizona, MA: massachusetts, CA: california, CT: connecticut, GA: georgia, HI: hawaii, IA: iowa, ID: idaho, IL: illinois, IN: indiana, KS: kansas, LA: louisiana, MI: michigan, MN: minnesota, MO: missouri, MS: mississippi, MT: montana,
   NC: northCarolina, ND: northDakota, NE: nebraska, NJ: newJersey, NM: newMexico, NY: newYork, OK: oklahoma, OR: oregon, SC: southCarolina, UT: utah, VA: virginia, VT: vermont, WI: wisconsin, WV: westVirginia,
 };
 export const STATES_WITH_INCOME_TAX_RULES = Object.keys(RULES);
@@ -1367,12 +1508,14 @@ export function stateDateProblem(code: string, payDate: string, numbersYear?: nu
 /** A problem with what was typed from the state form, or null. */
 export function stateW4Problem(code: string, w: StateW4): string | null {
   const f = STATE_FORMS[code];
-  if (!f || !w.onFile) return null;
+  if (!f) return null;
+  if (w.locality && !f.localities?.some((l) => l.id === w.locality)) return "Choose where they live or work from the list.";
+  if (f.localityRequired && !w.locality) return `Choose their ${(f.localityLabel ?? "local income tax").replace(/ \(.*\)$/, "")}.`;
+  if (!w.onFile) return null;
   if (f.statuses.length && !f.statuses.some((s) => s.id === w.status)) return `Choose the ${f.statusLabel ? f.statusLabel.replace(/ \(.*\)$/, "").toLowerCase() : "filing status"} from their ${f.form}.`;
-  if (w.allowances < 0 || w.allowances2 < 0 || !Number.isInteger(w.allowances) || !Number.isInteger(w.allowances2) || w.allowances > 99 || w.allowances2 > 99) return "Allowances are whole numbers from 0 to 99.";
+  if ([w.allowances, w.allowances2, w.allowances3, w.allowances4].some((n) => n < 0 || n > 99 || !Number.isInteger(n))) return "Allowances are whole numbers from 0 to 99.";
   if (code === "AZ" && !w.exempt && !AZ_PERCENTS.includes(w.percentBps as (typeof AZ_PERCENTS)[number])) return "Choose the percentage they checked on Form A-4.";
   if (w.extraCents < 0 || w.allowanceCents < 0 || w.localExtraCents < 0) return "Amounts can't be negative.";
-  if (w.locality && !f.localities?.some((l) => l.id === w.locality)) return "Choose where they live or work from the list.";
   if (code === "MA" && w.allowances2 > 2) return "Blind exemptions are 0, 1 or 2 (the employee and their spouse).";
   if (w.rateTable && (code !== "NJ" || !["A", "B", "C", "D", "E"].includes(w.rateTable))) return "Choose the rate table (A to E) from their NJ-W4, or None.";
   return null;

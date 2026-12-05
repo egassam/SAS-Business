@@ -242,6 +242,39 @@ test("payroll: state withholding forms, and state income tax on the paycheck", a
   await expect(page.getByLabel("Basic allowances (line 1)")).toHaveValue("1");
 });
 
+test("payroll: Indiana asks for the county and the WH-4's dependent lines", async ({ page }) => {
+  await massagePractice(page);
+  await page.goto("/payroll");
+  await page.getByLabel("Legal business name").fill("Healing Hands LLC");
+  await page.getByLabel("EIN", { exact: true }).fill("12-3456789");
+  await page.getByLabel("Business address").fill("1 Main St, Indianapolis, IN 46204");
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
+
+  await page.getByRole("link", { name: "Add a person" }).click();
+  await page.getByLabel("Legal name").fill("Riley Park");
+  await page.getByLabel("Social Security number", { exact: true }).fill("123-45-6789");
+  await page.getByLabel("Hourly rate ($)").fill("20");
+  await page.getByLabel("State they work in").selectOption("IN");
+  const wh4 = page.getByRole("region", { name: "Indiana Form WH-4" });
+  const county = wh4.getByLabel(/Indiana county on January 1/);
+  await expect(county).toHaveValue("");
+  // The county is needed even without a WH-4.
+  await page.getByRole("button", { name: "Add to payroll" }).click();
+  await expect(page.getByRole("alert")).toContainText("Choose their Indiana county on January 1.");
+  await county.selectOption("49");
+  await wh4.getByRole("checkbox", { name: /They filled out Form WH-4/ }).check();
+  await wh4.getByLabel("Exemptions (line 5)").fill("2");
+  await wh4.getByLabel("Adopted dependent exemptions (line 8)").fill("1");
+  await expect(wh4.getByLabel(/Extra county withholding \(line 10\)/)).toBeVisible();
+  await check(page, "payroll indiana form");
+  await page.getByRole("button", { name: "Add to payroll" }).click();
+  await expect(page.getByRole("link", { name: /Riley Park.*Employee · IN/ })).toBeVisible();
+  await page.getByRole("link", { name: /Riley Park/ }).click();
+  await expect(page.getByLabel(/Indiana county on January 1/)).toHaveValue("49");
+  await expect(page.getByLabel("Adopted dependent exemptions (line 8)")).toHaveValue("1");
+});
+
 test("payroll: a sole owner (DBA) uses their Social Security number to pay contractors", async ({ page }) => {
   test.setTimeout(60_000);
   await massagePractice(page);

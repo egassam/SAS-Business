@@ -15,12 +15,15 @@ describe("tax table sets", () => {
       expect(r.allMatch).toBe(true);
     }
   });
+  it("each example in a set has its own label (the Tax tables screen keys rows by it)", () => {
+    for (const s of TAX_TABLE_SETS) expect(new Set(s.examples.map((e) => e.label)).size, s.id).toBe(s.examples.length);
+  });
   it("has one set for each federal year and each state with income tax rules, with a source, link and summary", () => {
     for (const y of PAYROLL_YEARS) expect(taxTableSet(`US-${y}`)).not.toBeNull();
     for (const c of STATES_WITH_INCOME_TAX_RULES) expect(taxTableSet(`${c}-2026`), c).not.toBeNull();
     for (const s of TAX_TABLE_SETS) {
       expect(s.id).toBe(`${s.jurisdiction}-${s.year}`);
-      expect(s.url).toMatch(/^https:\/\/[a-z.]*(irs\.gov|azdor\.gov|georgia\.gov|iowa\.gov|illinois\.gov|ncdor\.gov|utah\.gov|ca\.gov|ny\.gov|nj\.gov|virginia\.gov|michigan\.gov|mass\.gov|idaho\.gov|ms\.gov|oklahoma\.gov|sc\.gov|ksrevenue\.gov|nd\.gov|wi\.gov|newmexico\.gov|state\.mn\.us|vermont\.gov|ct\.gov|wv\.gov|mo\.gov|la\.gov|nebraska\.gov|mt\.gov|hawaii\.gov|oregon\.gov)\//);
+      expect(s.url).toMatch(/^https:\/\/[a-z.]*(irs\.gov|azdor\.gov|georgia\.gov|iowa\.gov|illinois\.gov|ncdor\.gov|utah\.gov|ca\.gov|ny\.gov|nj\.gov|virginia\.gov|michigan\.gov|mass\.gov|idaho\.gov|ms\.gov|oklahoma\.gov|sc\.gov|ksrevenue\.gov|nd\.gov|wi\.gov|newmexico\.gov|state\.mn\.us|vermont\.gov|ct\.gov|wv\.gov|mo\.gov|la\.gov|nebraska\.gov|mt\.gov|hawaii\.gov|oregon\.gov|in\.gov)\//);
       expect(s.summary.length).toBeGreaterThan(0);
       expect(s.examples.length).toBeGreaterThan(0);
       expect(s.jurisdiction === "US" || PAYROLL_STATES.some((p) => p.code === s.jurisdiction)).toBe(true);

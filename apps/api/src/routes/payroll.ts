@@ -71,11 +71,14 @@ const stateW4Schema = z.object({
   status: z.string().max(20).default(""),
   allowances: z.number().int().min(0).max(99).default(0),
   allowances2: z.number().int().min(0).max(99).default(0),
+  allowances3: z.number().int().min(0).max(99).default(0),
+  allowances4: z.number().int().min(0).max(99).default(0),
   allowanceCents: cents.default(0),
   percentBps: z.number().int().min(0).max(10_000).default(0),
   extraCents: cents.default(0),
   exempt: z.boolean().default(false),
-  locality: z.enum(["", "nyc", "yonkers", "yonkers_work", "city"]).default(""),
+  /** Checked against the state's list of places by stateW4Problem. */
+  locality: z.string().max(20).regex(/^[a-z0-9_]*$/).default(""),
   localExtraCents: cents.default(0),
   rateTable: z.enum(["", "A", "B", "C", "D", "E"]).default(""),
 });

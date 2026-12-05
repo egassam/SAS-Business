@@ -388,3 +388,30 @@ describe("Oregon (150-206-436, 2026) and Hawaii (Booklet A, 2026)", () => {
     expect(STATE_FORMS.HI!.exempt).toBe(false);
   });
 });
+
+describe("Indiana: state and county (Departmental Notice #1, October 1, 2026)", () => {
+  const ind = (w: Partial<StateW4>, periodStart = "2026-12-01") =>
+    stateWithholding({ code: "IN", payDate: "2026-12-18", periodStart, frequency: "weekly", wagesCents: $(1000), federalW4: DEFAULT_W4, stateW4: { ...NO_STATE_W4, onFile: true, ...w } });
+  it("needs a county, and checks it's on the list", () => {
+    expect(ind({ allowances: 1 })?.problem).toMatch(/Indiana county/);
+    expect(stateW4Problem("IN", { ...NO_STATE_W4, onFile: false })).toBe("Choose their Indiana county on January 1.");
+    expect(stateW4Problem("IN", { ...NO_STATE_W4, onFile: false, locality: "93" })).toMatch(/from the list/);
+    expect(stateW4Problem("IN", { ...NO_STATE_W4, onFile: true, locality: "49", allowances3: 100 })).toMatch(/0 to 99/);
+    expect(stateW4Problem("IN", { ...NO_STATE_W4, onFile: true, locality: "49", allowances4: 2 })).toBeNull();
+    expect(STATE_FORMS.IN!.localities!.length).toBe(93);
+  });
+  it("Not applicable: state tax only; extra state and county amounts", () => {
+    const none = ind({ locality: "none" });
+    expect(none?.cents).toBe(2950);
+    expect(none?.deductions).toEqual([]);
+    const r = ind({ locality: "64", extraCents: $(2), localExtraCents: $(1) });
+    expect(r?.cents).toBe(2950 + 200);
+    // Porter County 0.5%: $5.00 plus $1 extra (line 10).
+    expect(r?.deductions).toEqual([{ label: "Indiana county income tax", cents: 600 }]);
+  });
+  it("Boone County's October 1 change: earlier periods are refused", () => {
+    expect(ind({ locality: "06" }, "2026-09-26")?.problem).toMatch(/Boone County/);
+    expect(ind({ locality: "06" }, "2026-10-01")?.deductions?.[0]?.cents).toBe(1710);
+    expect(ind({ locality: "49" }, "2026-01-01")?.problem).toBeUndefined();
+  });
+});
