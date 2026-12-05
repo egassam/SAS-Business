@@ -46,7 +46,7 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
     id: "retention",
     name: "Customer Retention",
     summary: "Follow-ups, loyalty, reviews and win-back campaigns.",
-    status: "planned",
+    status: "in-development",
     handlesPhi: true,
   },
   accounting: {

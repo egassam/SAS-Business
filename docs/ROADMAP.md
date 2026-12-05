@@ -14,7 +14,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Intake forms and SOAP notes.
   - Point of sale: packages, gift certificates (10 designs incl. holiday ones, live preview, designed PDF), quick sale, no-show and late-cancel fees; each client's own prices; account credit (incl. balances imported from QuickBooks).
   - Accounting and reports: repeating expenses, receipt photos, mileage.
-  - Customer retention (parts 1 and 2): Bring clients back, booking the next visit after checkout, retention numbers, a home-screen card, birthdays, who referred whom, automatic emails (we miss you, first-visit thank-you, birthday), and loyalty and referral rewards.
+  - Customer retention (parts 1 and 2, plus its own screen): Bring clients back, booking the next visit after checkout, retention numbers, a home-screen card, birthdays, who referred whom, automatic emails (we miss you, first-visit thank-you, birthday), and loyalty and referral rewards.
   - Marketing (all 4 parts): design studio (social posts, stories, covers, flyers, business cards), email campaigns, a public business page, and a post planner.
   - Invoices: bill a client or organization, email or print, part payments (check, bank transfer, Zelle, Venmo, Cash App, cash, card), overdue tracking, copy for next week, repeating invoices (weekly, every 2 weeks, monthly; as drafts or emailed), overdue reminder emails (automatic steps and Send a reminder now), and Unpaid by age.
   - Team with one-click specialties.
@@ -96,6 +96,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-05: Customer retention screen (owner: "Let's add retention to complete your buttons")
+- The home screen's Retention tile said "Soon" though its tools were built (they lived under Marketing and More). It now opens a new **Customer retention** screen (`/retention`, `pages/Retention.tsx`): Bring clients back (with "N clients to bring back" from the existing counts-only summary), Automatic emails, Rewards, Win-back emails (email campaigns) and Reviews (the review link on the business page). Tiles show by permission: Bring clients back for anyone who books (schedule:write), the rest for owner, admins and managers (marketing:write). Also in More. Customer Retention is marked "in development" instead of "planned". All five home tiles now open a tool.
+- No new API, data or health information: it only links to existing screens and reads the summary counts.
+- Tests: `e2e/retention.spec.ts` (home tile opens it, no "Soon" left, the count badge, every tile opens its screen, More link; axe, phone and desktop, light and dark; no sideways scroll at 320px or 200% text).
+
 ### 2026-12-05: Payroll, local batch 1: Indiana state and county tax (owner: "Continue")
 - Indiana (WH-4, Departmental Notice #1 effective October 1, 2026): 2.95% state plus the county's rate on pay less the deduction constants ($1,000 per line 5 exemption, $1,500 per line 6 and line 7 dependent, $3,000 per line 8 adopted dependent, each divided by the pay periods and rounded, then added, as the notice's example does). All 92 county rates are in `INDIANA_COUNTIES`; county tax shows as its own paycheck line ("Indiana county income tax"), with WH-4 line 10's extra county amount. Only Boone County changed on October 1; Boone pay periods starting earlier are refused (the earlier rate isn't in the app).
 - The state form got two more counts (`allowances3`, `allowances4`), `localityLabel` and `localityRequired`. The county is required even without a WH-4 ("Not applicable" is a choice), and `stateW4Problem` now checks the place against the state's list whether or not a form is on file. The API takes any short place id (checked against the list) instead of a fixed set. The person screen shows a dropdown when a state has more than six places.

@@ -49,6 +49,7 @@ import { GiftCertificates } from "./pages/GiftCertificates";
 import { Import } from "./pages/Import";
 import { EarlyList } from "./pages/EarlyList";
 import { BringBack } from "./pages/BringBack";
+import { Retention } from "./pages/Retention";
 import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
@@ -174,6 +175,7 @@ export function App() {
         <Route path="/payroll/runs/:runId/stub/:personId" element={<PayStub />} />
         <Route path="/import" element={<Import />} />
         <Route path="/early-list" element={<EarlyList />} />
+        <Route path="/retention" element={<Retention />} />
         <Route path="/bring-back" element={<BringBack />} />
         <Route path="/checkout" element={<Checkout />} />
         <Route path="/sales" element={<Sales />} />

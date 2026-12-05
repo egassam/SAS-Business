@@ -8,12 +8,13 @@ import { useCurrentBusiness } from "../lib/business";
 import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 
-/** Tools that have screens today, and where their button goes. The rest say "Coming soon". */
+/** Tools that have screens today, and where their button goes. The rest say "Soon". */
 /** Short names, so every tool fits in one row across, even on a phone. */
 const SHORT_NAMES: Record<string, string> = { scheduling: "Schedule", retention: "Retention", pos: "Sales", accounting: "Accounting", marketing: "Marketing" };
 
 const OPEN_LINKS: Partial<Record<ModuleId, { to: string }>> = {
   scheduling: { to: "/schedule" },
+  retention: { to: "/retention" },
   pos: { to: "/sales" },
   accounting: { to: "/accounting" },
   marketing: { to: "/marketing" },

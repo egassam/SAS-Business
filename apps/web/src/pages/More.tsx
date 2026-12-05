@@ -8,6 +8,7 @@ import { earlyListEnabled } from "../lib/earlyList";
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
   { to: "/accounting", label: "Accounting and reports", hint: "Profit, expenses, sales tax and more: every report is one tap." },
+  { to: "/retention", label: "Customer retention", hint: "Bring clients back, automatic emails, rewards, win-back emails and reviews." },
   { to: "/bring-back", label: "Bring clients back", hint: "Who's past their usual time and hasn't booked, with one tap to book, call or text." },
   { to: "/marketing", label: "Marketing", hint: "Design social posts, flyers and business cards with your logo and colors." },
   { to: "/invoices", label: "Invoices", hint: "Bill a client or organization, send by email or print, and track who still owes you." },
