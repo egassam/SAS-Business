@@ -307,6 +307,22 @@ export function findConflicts(a: Schedule, b: Schedule, limit = 5): Conflict[] {
   return pattern; // not reached: finitely many skips cannot cover every cycle
 }
 
+/**
+ * Every date of schedule A that collides with schedule B, so a repeating booking
+ * can skip just those dates. When both repeat forever and meet, they keep meeting
+ * forever: no list of dates can skip that, so `forever` is true and `dates` holds
+ * only the first few. Otherwise `dates` is complete, unless there are more than
+ * `max` (then `tooMany` is true).
+ */
+export function conflictDates(a: Schedule, b: Schedule, max = 1000): { dates: string[]; forever: boolean; tooMany: boolean } {
+  if (lastDay(a) === null && lastDay(b) === null) {
+    const first = findConflicts(a, b, 3);
+    return { dates: first.map((c) => c.date), forever: first.length > 0, tooMany: false };
+  }
+  const found = findConflicts(a, b, max + 1);
+  return { dates: [...new Set(found.slice(0, max).map((c) => c.date))], forever: false, tooMany: found.length > max };
+}
+
 // ---- Words ------------------------------------------------------------------
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

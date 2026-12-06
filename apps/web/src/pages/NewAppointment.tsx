@@ -9,7 +9,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { scheduling, type Client, type ConflictInfo, type Service, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
+import { scheduling, type Client, type ConflictInfo, type Service, type SkipPlan, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
 type RepeatChoice = "none" | "weekly" | "monthlyDate" | "monthlyWeekday" | "daily";
@@ -74,7 +74,10 @@ export function NewAppointment() {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
+  const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[]; skip: SkipPlan | null } | null>(null);
+  // What the last try already agreed to (book outside hours, skip dates), so the next answer keeps it.
+  const [allowedOutside, setAllowedOutside] = useState(false);
+  const [pendingSkips, setPendingSkips] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [availability, setAvailability] = useState<string | null>(null);
 
@@ -130,8 +133,15 @@ export function NewAppointment() {
   const nth = ORDINAL[Math.min(Math.ceil(dayOfMonth / 7), 5) - 1];
   const dayName = date ? DAY_NAMES[weekdayIndex(date)] : "";
 
-  async function submit(e: FormEvent, allowOutsideHours = false) {
-    e.preventDefault();
+  async function submit(e: FormEvent | null, allowOutsideHours = false, skipDates: string[] = []) {
+    e?.preventDefault();
+    // A fresh press of Book starts over; the skip and "book anyway" buttons build on the last try.
+    if (e?.type === "submit") {
+      allowOutsideHours = false;
+      skipDates = [];
+    }
+    setAllowedOutside(allowOutsideHours);
+    setPendingSkips(skipDates);
     setError(null);
     setConflict(null);
     setAvailability(null);
@@ -156,15 +166,20 @@ export function NewAppointment() {
         setClientId(cid);
         setNewClient(false);
       }
-      await api(`/api/businesses/${business!.id}/appointments`, {
-        body: { staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null },
+      const r = await api<{ skippedDates?: string[] }>(`/api/businesses/${business!.id}/appointments`, {
+        body: {
+          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null,
+          ...(skipDates.length ? { skipDates } : {}),
+        },
       });
-      navigate(`/schedule?date=${date}&saved=1`);
+      const skipped = r.skippedDates ?? [];
+      // A skipped first date: open the calendar on the first date that was booked.
+      navigate(`/schedule?date=${date}&saved=1`, { state: skipped.length ? { skipped } : undefined });
     } catch (err) {
       if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off")) {
         setAvailability(err.message);
       } else if (err instanceof ApiError && err.code === "conflict") {
-        setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [] });
+        setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [], skip: (err.data.skip as SkipPlan | undefined) ?? null });
       } else setError(err instanceof ApiError ? err.message : "Could not save the appointment.");
     } finally {
       setBusy(false);
@@ -178,8 +193,8 @@ export function NewAppointment() {
       <PageTitle>New appointment</PageTitle>
       <form className="stack" onSubmit={submit} noValidate>
         {error && <Alert kind="error">{error}</Alert>}
-        {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
-        {availability && <BookAnyway message={availability} onConfirm={(e) => submit(e, true)} />}
+        {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} skip={conflict.skip} busy={busy} onSkip={(dates) => submit(null, allowedOutside, dates)} />}
+        {availability && <BookAnyway message={availability} onConfirm={(e) => submit(e, true, pendingSkips)} />}
 
         <fieldset className="card stack">
           <legend className="legend">Who</legend>

@@ -714,3 +714,18 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .field-pair { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 40rem) { .field-pair { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); } }
 .gift-print { justify-items: center; }
+.details-summary { cursor: pointer; min-height: var(--tap-sm); display: flex; align-items: center; font-weight: 600; text-decoration: underline; }
+
+/* Schedule: the date bar (‹ Today ›, the dates shown, Day/Week/Month) stays at the top
+   while scrolling through the calendar, on screens tall enough for it. */
+@media (min-height: 32rem) {
+  .cal-toolbar {
+    position: sticky; top: 0; z-index: 4; background: var(--bg);
+    margin-inline: calc(-1 * var(--space)); padding: 0.5rem var(--space); border-bottom: 1px solid var(--border);
+    /* Covers the page's top padding when pinned, so nothing peeks out above the bar (the gap above it is the same size). */
+    box-shadow: 0 calc(-1 * var(--space)) 0 var(--bg);
+  }
+  /* Keyboard focus is never hidden under the pinned bar (WCAG 2.4.11). */
+  html:has(.cal-toolbar), .shell > main:has(.cal-toolbar) { scroll-padding-top: 9rem; }
+}
+.cal-swipe { touch-action: pan-y pinch-zoom; }

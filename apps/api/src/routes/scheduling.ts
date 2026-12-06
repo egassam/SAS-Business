@@ -6,6 +6,7 @@ import {
   WEEKLY_INTERVALS,
   can,
   describeSchedule,
+  conflictDates,
   findConflicts,
   formatMinute,
   fromDay,
@@ -74,6 +75,60 @@ interface ConflictReport {
   appointmentId: string;
 }
 
+/** The staff member's and client's appointments that could still meet the candidate (ones that ended before it starts never can). */
+async function possibleClashes(client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string): Promise<AppointmentRow[]> {
+  const { rows } = await client.query<AppointmentRow>(
+    `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
+       FROM appointments
+      WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR client_id = $3)
+        AND ($4::uuid IS NULL OR id <> $4)
+        AND ${mayOccurOnOrAfter("", 5)}`,
+    // Appointments that ended before the new one starts can never collide with it.
+    [businessId, staffUserId, clientId, excludeId ?? null, fromDay(toDay(candidate.startDate) - 1)],
+  );
+  return rows;
+}
+
+/**
+ * For a repeating booking that would double-book: every date that clashes, so
+ * the person can skip just those and book the rest. Not possible when it clashes
+ * with another never-ending series (that clash repeats forever), or when there
+ * are too many dates to skip.
+ */
+export interface SkipPlan {
+  possible: boolean;
+  dates: string[];
+  /** Never-ending series it keeps clashing with: the first date, and whose calendar. */
+  forever: Array<{ date: string; with: "staff" | "client" }>;
+  tooMany: boolean;
+}
+export const MAX_SKIP_DATES = 1000;
+
+export async function skipPlan(client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string): Promise<SkipPlan> {
+  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId);
+  const dates = new Set<string>();
+  const forever: SkipPlan["forever"] = [];
+  let tooMany = false;
+  for (const row of rows) {
+    const r = conflictDates(candidate, toSchedule(row), MAX_SKIP_DATES);
+    if (r.forever) forever.push({ date: r.dates[0]!, with: row.staff_user_id === staffUserId ? "staff" : "client" });
+    else r.dates.forEach((d) => dates.add(d));
+    tooMany ||= r.tooMany;
+  }
+  const all = [...dates].sort();
+  tooMany ||= all.length + (candidate.skipDates?.length ?? 0) > MAX_SKIP_DATES;
+  return { possible: !forever.length && !tooMany && all.length > 0, dates: all, forever: forever.sort((a, b) => a.date.localeCompare(b.date)), tooMany };
+}
+
+/** The double-booking error; for a repeating booking it also says which dates could be skipped. */
+async function conflictErrorWithPlan(
+  c: PoolClient, businessId: string, staffUserId: string, clientId: string, schedule: Schedule, conflicts: ConflictReport[], excludeId?: string,
+) {
+  const err = conflictError(conflicts) as ReturnType<typeof conflictError> & { skip?: SkipPlan };
+  if (schedule.recurrence) err.skip = await skipPlan(c, businessId, staffUserId, clientId, schedule, excludeId);
+  return err;
+}
+
 /**
  * Locks the staff member's and client's calendars for this transaction, then
  * checks the candidate against every active appointment and series they have,
@@ -91,15 +146,7 @@ export async function conflictsFor(
   for (const key of [`staff:${staffUserId}`, `client:${clientId}`].sort()) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
   }
-  const { rows } = await client.query<AppointmentRow>(
-    `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
-       FROM appointments
-      WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR client_id = $3)
-        AND ($4::uuid IS NULL OR id <> $4)
-        AND ${mayOccurOnOrAfter("", 5)}`,
-    // Appointments that ended before the new one starts can never collide with it.
-    [businessId, staffUserId, clientId, excludeId ?? null, fromDay(toDay(candidate.startDate) - 1)],
-  );
+  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId);
   const reports: ConflictReport[] = [];
   for (const row of rows) {
     for (const c of findConflicts(candidate, toSchedule(row), 3)) {
@@ -337,7 +384,7 @@ export async function registerScheduling(
     /** Book even outside working hours or during time off (never past a double-booking). */
     allowOutsideHours: z.boolean().optional(),
     /** Dates already skipped in a repeating series (used by imports). */
-    skipDates: z.array(date).max(1000).optional(),
+    skipDates: z.array(date).max(MAX_SKIP_DATES).optional(),
     /** A room chosen by the person; otherwise the first free room the service can use. */
     roomId: uuid.nullable().optional(),
   });
@@ -511,7 +558,7 @@ export async function registerScheduling(
     }
     const id = await inTransaction(db, async (c) => {
       const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule);
-      if (conflicts.length) throw conflictError(conflicts);
+      if (conflicts.length) throw await conflictErrorWithPlan(c, m.businessId, b.staffUserId, b.clientId, schedule, conflicts);
       if (!b.allowOutsideHours) {
         const problem = await availabilityProblem(c, m.businessId, b.staffUserId, schedule);
         if (problem) throw problem;
@@ -526,9 +573,9 @@ export async function registerScheduling(
     });
     await recordAudit(db, {
       action: "appointment.create", outcome: "success", actorUserId: source === "online" ? null : m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: id, ip,
-      metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true, source },
+      metadata: { repeating: schedule.recurrence !== null, outsideHoursAllowed: b.allowOutsideHours === true, source, skippedDates: schedule.skipDates?.length ?? 0 },
     });
-    return { id, summary: describeSchedule(schedule) };
+    return { id, summary: describeSchedule(schedule), skippedDates: schedule.skipDates ?? [] };
   }
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
@@ -566,22 +613,28 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
     if (row.recurrence) throw new HttpError(409, "already_repeating", "This appointment already repeats.");
-    const { recurrence, allowOutsideHours } = z.object({ recurrence: recurrenceSchema, allowOutsideHours: z.boolean().optional() }).parse(req.body);
-    const schedule: Schedule = { ...toSchedule(row), recurrence: recurrence as Recurrence };
+    const { recurrence, allowOutsideHours, skipDates } = z
+      .object({ recurrence: recurrenceSchema, allowOutsideHours: z.boolean().optional(), skipDates: z.array(date).max(MAX_SKIP_DATES).optional() })
+      .parse(req.body);
+    const base = toSchedule(row);
+    // The visit itself can't be skipped: it's the one being made to repeat.
+    const skips = [...new Set([...(base.skipDates ?? []), ...(skipDates ?? [])])].filter((d) => d !== row.start_date).sort();
+    const schedule: Schedule = { ...base, recurrence: recurrence as Recurrence, skipDates: skips };
     checkSchedule(schedule);
     await inTransaction(db, async (c) => {
       const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, schedule, row.id);
-      if (conflicts.length) throw conflictError(conflicts);
+      if (conflicts.length) throw await conflictErrorWithPlan(c, m.businessId, row.staff_user_id, row.client_id, schedule, conflicts, row.id);
       if (!allowOutsideHours) {
         const problem = await availabilityProblem(c, m.businessId, row.staff_user_id, schedule);
         if (problem) throw problem;
       }
       // Every visit of the series needs its room: the same room if it's free each time, else another.
       const roomId = await assignRoom(c, m.businessId, { serviceId: row.service_id, schedule, prefer: row.room_id, excludeId: row.id });
-      await c.query("UPDATE appointments SET recurrence = $2, room_id = $3 WHERE id = $1", [row.id, schedule.recurrence, roomId]);
+      await c.query("UPDATE appointments SET recurrence = $2, room_id = $3, skip_dates = $4 WHERE id = $1", [row.id, schedule.recurrence, roomId, schedule.skipDates]);
     });
-    await recordAudit(db, { action: "appointment.repeat", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
-    return { summary: describeSchedule(schedule) };
+    const skipped = schedule.skipDates!.filter((d) => !(base.skipDates ?? []).includes(d));
+    await recordAudit(db, { action: "appointment.repeat", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { skippedDates: skipped.length } });
+    return { summary: describeSchedule(schedule), skippedDates: skipped };
   });
 
   /** Cancels one visit of a series (or a one-time appointment). The rest of the series keeps going. */

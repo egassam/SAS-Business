@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   describeSchedule,
+  conflictDates,
   findConflicts,
   fromDay,
   lastDay,
@@ -263,5 +264,33 @@ describe("matches an independent day-by-day check", () => {
       const expected = singles.some((s) => bruteCollides(s, b, 3));
       expect(findConflicts(a, b).length > 0).toBe(expected);
     }
+  });
+});
+
+describe("conflictDates (skip the dates that clash, book the rest)", () => {
+  it("lists every clashing date of a forever series against one-time visits", () => {
+    const series = at(TUE, H(10), 60, weekly([2]));
+    // A one-time visit three weeks in, and one at another time (no clash).
+    expect(conflictDates(series, at("2026-12-22", H(10, 30), 30, null))).toEqual({ dates: ["2026-12-22"], forever: false, tooMany: false });
+    expect(conflictDates(series, at("2026-12-22", H(14), 30, null)).dates).toEqual([]);
+    // Skipping those dates removes the clash.
+    expect(findConflicts(at(TUE, H(10), 60, weekly([2]), ["2026-12-22"]), at("2026-12-22", H(10, 30), 30, null))).toEqual([]);
+  });
+
+  it("lists every date against a series that ends", () => {
+    const ending = at(TUE, H(10), 60, weekly([2], 2, { type: "count", count: 3 })); // Dec 1, 15, 29
+    expect(conflictDates(at(TUE, H(10), 60, weekly([2])), ending)).toEqual({ dates: ["2026-12-01", "2026-12-15", "2026-12-29"], forever: false, tooMany: false });
+  });
+
+  it("says when two forever series keep clashing (no list of dates can skip that)", () => {
+    const r = conflictDates(at(TUE, H(10), 60, weekly([2])), at("2026-12-08", H(10), 60, weekly([2], 2)));
+    expect(r.forever).toBe(true);
+    expect(r.dates[0]).toBe("2026-12-08");
+    expect(conflictDates(at(TUE, H(10), 60, weekly([2], 2)), at("2026-12-08", H(10), 60, weekly([2], 2))).forever).toBe(false);
+  });
+
+  it("says when there are too many to list", () => {
+    const daily = at(TUE, H(10), 60, { freq: "daily", interval: 1, end: { type: "count", count: 50 } });
+    expect(conflictDates(at(TUE, H(10), 60, { freq: "daily", interval: 1, end: forever }), daily, 10)).toMatchObject({ tooMany: true });
   });
 });

@@ -128,6 +128,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     if (err instanceof HttpError) {
       const extra = {
         ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}),
+        ...("skip" in err ? { skip: (err as HttpError & { skip: unknown }).skip } : {}),
         ...("noteId" in err ? { noteId: (err as HttpError & { noteId: unknown }).noteId } : {}),
         ...("problems" in err ? { problems: (err as HttpError & { problems: unknown }).problems } : {}),
       };

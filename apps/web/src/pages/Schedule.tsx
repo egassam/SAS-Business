@@ -1,6 +1,6 @@
 import { AgreementPrompt } from "../components/AgreementPrompt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatCents, formatMinute, zonedToUtc, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
@@ -10,7 +10,7 @@ import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type StaffMember, type Visit } from "../lib/scheduling";
+import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type StaffMember, type Visit, skippedSummary } from "../lib/scheduling";
 import { fees, pos, type PosSettings } from "../lib/pos";
 
 type View = "day" | "week" | "month";
@@ -59,6 +59,12 @@ function layout(list: Visit[]): Array<{ v: Visit; lane: number; lanes: number }>
   return out;
 }
 
+/** Which dates a repeating booking skipped because someone was already booked then. */
+function skippedText(dates: string[]): string {
+  const what = dates.length === 1 ? "1 date that was" : `${dates.length} dates that were`;
+  return `Skipped ${what} already taken: ${skippedSummary(dates, 5, shortDate)}.`;
+}
+
 /** Minutes since midnight now, in the business's time zone. */
 function nowMinute(timeZone: string | undefined): number {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: timeZone || undefined, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date());
@@ -77,11 +83,17 @@ export function Schedule() {
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(params.get("saved") ? "Appointment booked." : null);
+  const location = useLocation();
+  const [notice, setNotice] = useState<string | null>(() => {
+    if (!params.get("saved")) return null;
+    const skipped = (location.state as { skipped?: string[] } | null)?.skipped ?? [];
+    return skipped.length ? `Appointment booked. ${skippedText(skipped)}` : "Appointment booked.";
+  });
   const [open, setOpen] = useState<Visit | null>(null);
   const [now, setNow] = useState(() => nowMinute(business?.timezone));
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const monthStart = `${date.slice(0, 8)}01`;
   const from = view === "week" ? startOfWeek(date) : view === "month" ? startOfWeek(monthStart) : date;
@@ -138,6 +150,21 @@ export function Schedule() {
     const nm = ((m % 12) + 12) % 12;
     return `${String(ny).padStart(4, "0")}-${String(nm + 1).padStart(2, "0")}-01`;
   };
+  function swipeStart(e: React.TouchEvent) {
+    const t = e.touches[0];
+    swipe.current = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY } : null;
+  }
+  function swipeEnd(e: React.TouchEvent) {
+    const start = swipe.current;
+    const t = e.changedTouches[0];
+    swipe.current = null;
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    // A clear sideways swipe only: scrolling up and down through the hours never changes the date.
+    if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+    go({ date: shift(dx < 0 ? 1 : -1) });
+  }
   const canWrite = business.permissions.includes("schedule:write");
   const days = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [date];
 
@@ -246,6 +273,8 @@ export function Schedule() {
         </div>
       )}
 
+      {/* Swipe left or right on the calendar for the next or previous day, week or month (the ‹ › buttons do the same). */}
+      <div className="cal-swipe" onTouchStart={swipeStart} onTouchEnd={swipeEnd}>
       {visits && view !== "month" && (
         <>
           {shown.length === 0 && <p className="muted">{view === "day" ? "No appointments." : "No appointments this week."}</p>}
@@ -376,6 +405,7 @@ export function Schedule() {
           </tbody>
         </table>
       )}
+      </div>
 
       <dialog
         ref={dialog}
@@ -440,7 +470,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
   const [changeDay, setChangeDay] = useState<number>(singleDay ?? weekdayIndex(visit.date));
   const [anyway, setAnyway] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[] } | null>(null);
+  const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[]; skip: SkipPlan | null } | null>(null);
   const base = `/api/businesses/${businessId}/appointments/${visit.appointmentId}`;
   const navigate = useNavigate();
   const { business: currentBusiness } = useCurrentBusiness();
@@ -512,18 +542,32 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
     }
   }
 
-  async function run(e: FormEvent, call: () => Promise<unknown>, message: string) {
-    e.preventDefault();
+  async function run<T>(e: FormEvent | null, call: () => Promise<T>, message: string | ((result: T) => string)) {
+    e?.preventDefault();
     setError(null);
     setConflict(null);
     try {
-      await call();
-      onDone(message);
+      const result = await call();
+      onDone(typeof message === "string" ? message : message(result));
     } catch (err) {
-      if (err instanceof ApiError && err.code === "conflict") setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [] });
+      if (err instanceof ApiError && err.code === "conflict")
+        setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [], skip: (err.data.skip as SkipPlan | undefined) ?? null });
       else setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
     }
   }
+
+  const repeatForever = (e: FormEvent | null, skipDates: string[] = []) =>
+    run(
+      e,
+      () =>
+        api<{ skippedDates?: string[] }>(`${base}/repeat`, {
+          body: {
+            recurrence: { freq: "weekly", interval: weeks, weekdays: [weekdayIndex(visit.date) as Weekday], end: { type: "never" } },
+            ...(skipDates.length ? { skipDates } : {}),
+          },
+        }),
+      (r) => `This appointment now repeats with no end date.${r.skippedDates?.length ? ` ${skippedText(r.skippedDates)}` : ""}`,
+    );
 
   return (
     <div className="stack">
@@ -658,7 +702,14 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         </div>
       )}
       {error && <Alert kind="error">{error}</Alert>}
-      {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} />}
+      {conflict && (
+        <ConflictAlert
+          message={conflict.message}
+          conflicts={conflict.conflicts}
+          skip={conflict.skip}
+          onSkip={action === "repeat" ? (dates) => repeatForever(null, dates) : undefined}
+        />
+      )}
 
       {action === "noshow" && (
         <form
@@ -810,16 +861,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
       {action === "repeat" && (
         <form
           className="stack"
-          onSubmit={(e) =>
-            run(
-              e,
-              () =>
-                api(`${base}/repeat`, {
-                  body: { recurrence: { freq: "weekly", interval: weeks, weekdays: [weekdayIndex(visit.date) as Weekday], end: { type: "never" } } },
-                }),
-              "This appointment now repeats with no end date.",
-            )
-          }
+          onSubmit={(e) => repeatForever(e)}
         >
           <div className="field">
             <label htmlFor={`repeat-${visit.appointmentId}`}>How often</label>

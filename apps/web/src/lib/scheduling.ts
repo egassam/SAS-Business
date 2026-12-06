@@ -87,3 +87,20 @@ export const rooms = {
   setVisitRoom: (b: string, appointmentId: string, roomId: string | null) =>
     api<{ roomId: string | null; roomName: string | null }>(`/api/businesses/${b}/appointments/${appointmentId}/room`, { method: "PUT", body: { roomId } }),
 };
+
+/** For a repeating booking that would double-book: the dates it could skip to book the rest. */
+export interface SkipPlan {
+  possible: boolean;
+  dates: string[];
+  /** Never-ending series it keeps clashing with (skipping can't fix those). */
+  forever: Array<{ date: string; with: "staff" | "client" }>;
+  tooMany: boolean;
+}
+
+/** "Dec 15, 2026, Jan 5, 2027 and 3 more": a short list of skipped dates for a message. */
+export function skippedSummary(dates: string[], shown = 5, fmt: (d: string) => string = (d) => d): string {
+  const head = dates.slice(0, shown).map(fmt);
+  const rest = dates.length - head.length;
+  if (rest > 0) return `${head.join(", ")} and ${rest} more`;
+  return head.length > 1 ? `${head.slice(0, -1).join(", ")} and ${head.at(-1)}` : head.join("");
+}

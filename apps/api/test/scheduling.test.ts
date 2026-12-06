@@ -477,3 +477,61 @@ describe("loading only appointments that can fall in the dates asked for", () =>
     expect(later.statusCode).toBe(409);
   });
 });
+
+describe("booking forever around clashes: skip the dates that don't work, book the rest", () => {
+  it("lists every clashing date, then books the series with just those dates skipped", async () => {
+    const ctx = await setup();
+    const morgan = await addClient(ctx, "Morgan Lee");
+    const taken = [plusDays(TUE, 14), plusDays(TUE, 7 * 52), plusDays(TUE, 7 * 300)];
+    for (const d of taken) expect((await book(ctx, { clientId: morgan, date: d })).statusCode).toBe(201);
+    // A series that ends also clashes, on its own dates only.
+    expect((await book(ctx, { clientId: morgan, date: plusDays(TUE, 70), recurrence: weekly([2], 1, { type: "count", count: 2 }) })).statusCode).toBe(201);
+
+    const blocked = await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    expect(blocked.statusCode).toBe(409);
+    const skip = blocked.json().skip;
+    expect(skip).toEqual({ possible: true, dates: [...taken, plusDays(TUE, 70), plusDays(TUE, 77)].sort(), forever: [], tooMany: false });
+
+    const ok = await book(ctx, { date: TUE, recurrence: weekly([2]), skipDates: skip.dates });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json().skippedDates).toEqual(skip.dates);
+    // The weeks around a skipped date are still booked; the skipped one shows only Morgan.
+    const around = await visits(ctx, plusDays(TUE, 7), plusDays(TUE, 21));
+    expect(around.map((v) => `${v.date} ${v.clientName}`)).toEqual([`${plusDays(TUE, 7)} Jamie Rivera`, `${plusDays(TUE, 14)} Morgan Lee`, `${plusDays(TUE, 21)} Jamie Rivera`]);
+    expect((await visits(ctx, plusDays(TUE, 7 * 1000), plusDays(TUE, 7 * 1000))).length).toBe(1);
+  });
+
+  it("can't skip a clash with another never-ending series: it says so", async () => {
+    const ctx = await setup();
+    const morgan = await addClient(ctx, "Morgan Lee");
+    await book(ctx, { clientId: morgan, date: plusDays(TUE, 7), recurrence: weekly([2], 2) });
+    const blocked = await book(ctx, { date: TUE, recurrence: weekly([2]) });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().skip).toMatchObject({ possible: false, forever: [{ date: plusDays(TUE, 7), with: "staff" }] });
+    // Sending the dates anyway still can't double-book.
+    expect((await book(ctx, { date: TUE, recurrence: weekly([2]), skipDates: [plusDays(TUE, 7), plusDays(TUE, 21)] })).statusCode).toBe(409);
+  });
+
+  it("one-time bookings get no skip offer", async () => {
+    const ctx = await setup();
+    await book(ctx, { date: TUE });
+    const morgan = await addClient(ctx, "Morgan Lee");
+    const r = await book(ctx, { clientId: morgan, date: TUE });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().skip).toBeUndefined();
+  });
+
+  it("Repeat forever on an existing visit skips the clashing dates too", async () => {
+    const ctx = await setup();
+    const single = (await book(ctx, { date: TUE })).json().id;
+    const morgan = await addClient(ctx, "Morgan Lee");
+    await book(ctx, { clientId: morgan, date: plusDays(TUE, 7 * 301) });
+    const url = `/api/businesses/${ctx.businessId}/appointments/${single}/repeat`;
+    const blocked = await app.inject({ method: "POST", url, headers: { ...H, cookie: ctx.cookie }, payload: { recurrence: weekly([2]) } });
+    expect(blocked.json().skip).toMatchObject({ possible: true, dates: [plusDays(TUE, 7 * 301)] });
+    const ok = await app.inject({ method: "POST", url, headers: { ...H, cookie: ctx.cookie }, payload: { recurrence: weekly([2]), skipDates: blocked.json().skip.dates } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().skippedDates).toEqual([plusDays(TUE, 7 * 301)]);
+    expect((await visits(ctx, plusDays(TUE, 7 * 300), plusDays(TUE, 7 * 302))).map((v) => v.clientName)).toEqual(["Jamie Rivera", "Morgan Lee", "Jamie Rivera"]);
+  });
+});
