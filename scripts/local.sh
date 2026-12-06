@@ -7,6 +7,7 @@
 #   ./scripts/local.sh backup    save a backup to the backups folder
 #   ./scripts/local.sh restore F replace ALL current data with backup file F
 #   ./scripts/local.sh update    download the newest version and rebuild (keeps data, .env, backups)
+#   ./scripts/local.sh change-key  replace the data key and encrypt everything again with the new one
 set -euo pipefail
 REPO="egassam/SAS-Business"
 BRANCH="foundation"
@@ -108,8 +109,33 @@ case "${1:-start}" in
     docker compose up -d --build
     echo "No SAS Business is up to date."
     ;;
+  change-key)
+    # A new data key (for example if the .env file may have been seen by someone). The old key stays in
+    # .env as DATA_KEY_PREVIOUS, so earlier backups can still be read; everything in the app is encrypted
+    # again with the new key.
+    read -r -p "This makes a new data key and encrypts all your data again with it. Type CHANGE to continue: " answer
+    [ "$answer" = "CHANGE" ] || { echo "Cancelled."; exit 1; }
+    "$0" backup
+    old=$(grep -E '^DATA_KEY=' .env | cut -d= -f2-)
+    prev=$(grep -E '^DATA_KEY_PREVIOUS=' .env | cut -d= -f2- || true)
+    new=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" 2>/dev/null || openssl rand -base64 32)
+    keep="$old${prev:+,$prev}"
+    grep -vE '^DATA_KEY(_PREVIOUS)?=' .env > .env.tmp || true
+    printf 'DATA_KEY=%s\nDATA_KEY_PREVIOUS=%s\n' "$new" "$keep" >> .env.tmp
+    mv .env.tmp .env; chmod 600 .env
+    SAS_BIND=$(saved_bind) docker compose up -d
+    echo "Waiting for No SAS Business to start with the new key..."
+    for _ in $(seq 1 60); do
+      docker compose exec -T app node -e "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null && break
+      sleep 2
+    done
+    docker compose exec -T app node --import tsx src/rekey-cli.ts run
+    echo
+    echo "IMPORTANT: back up the .env file again now (for example in your password manager): it has the new key."
+    echo "Keep the old copy too: backups made before today need the old key."
+    ;;
   *)
-    echo "Usage: $0 {start|phone|computer|stop|backup|restore FILE|update}"
+    echo "Usage: $0 {start|phone|computer|stop|backup|restore FILE|update|change-key}"
     exit 1
     ;;
 esac

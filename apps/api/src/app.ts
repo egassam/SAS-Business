@@ -56,7 +56,7 @@ import {
   verifyPassword,
 } from "./auth.js";
 import { cookieSecure, type Config } from "./config.js";
-import { FieldCrypto, randomToken, sha256 } from "./crypto.js";
+import { cryptoFromConfig, randomToken, sha256 } from "./crypto.js";
 import type { Db } from "./db.js";
 
 export interface AppDeps {
@@ -71,7 +71,7 @@ const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.
 
 
 export async function buildApp({ config, db, ai = createAiProvider(config) }: AppDeps): Promise<FastifyInstance> {
-  const crypto = new FieldCrypto(config.DATA_KEY);
+  const crypto = cryptoFromConfig(config);
   // A real hash to check against when the email is unknown, so response time does not reveal which accounts exist.
   const dummyHash = await hashPassword(randomToken());
   const app = Fastify({
@@ -159,7 +159,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   app.post("/api/auth/register", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req, reply) => {
     const body = z.object({ name: z.string().trim().min(1).max(120), email, password }).parse(req.body);
     const lookup = crypto.lookup(body.email);
-    const exists = await db.query("SELECT 1 FROM users WHERE email_lookup = $1", [lookup]);
+    const exists = await db.query("SELECT 1 FROM users WHERE email_lookup = ANY($1)", [crypto.lookups(body.email)]);
     if (exists.rowCount) throw new HttpError(409, "email_taken", "An account with that email already exists.");
     const { rows } = await db.query<{ id: string }>(
       "INSERT INTO users (email_lookup, email_enc, name_enc, password_hash) VALUES ($1,$2,$3,$4) RETURNING id",
@@ -177,8 +177,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     const { rows } = await db.query<{
       id: string; password_hash: string; mfa_enabled: boolean; mfa_secret_enc: string | null; locked: boolean;
     }>(
-      "SELECT id, password_hash, mfa_enabled, mfa_secret_enc, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM users WHERE email_lookup = $1",
-      [crypto.lookup(body.email)],
+      "SELECT id, password_hash, mfa_enabled, mfa_secret_enc, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM users WHERE email_lookup = ANY($1)",
+      [crypto.lookups(body.email)],
     );
     const user = rows[0];
     const passwordOk = await verifyPassword(user?.password_hash ?? dummyHash, body.password);

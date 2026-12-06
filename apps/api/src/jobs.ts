@@ -10,6 +10,7 @@ import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
+import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -72,6 +73,13 @@ export function startJobs(opts: {
         // Once a day: check every chain of the activity log, and alert on a problem.
         // Its own failures are logged (with an alert line) inside; the rest still runs.
         await runAuditCheck(db, crypto, log).catch(() => {});
+        // While the data key is being changed: encrypt everything again with the new key.
+        try {
+          const r = await rekeyIfNeeded(db, crypto);
+          if (r) log.info({ ...r }, r.remaining ? "data key change: some values still on an earlier key" : "data key change: everything is on the new key");
+        } catch (err) {
+          log.error({ err: { name: (err as Error)?.name, message: err instanceof RekeyError ? err.message : undefined } }, "ALERT data key change could not finish");
+        }
         // Closed businesses whose 30 days are up are deleted for good.
         const deleted = await deleteDueBusinesses(db, log);
         if (deleted) log.info({ deleted }, "closed businesses deleted");

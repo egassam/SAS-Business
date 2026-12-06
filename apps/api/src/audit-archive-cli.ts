@@ -8,13 +8,13 @@
 import { writeFile } from "node:fs/promises";
 import { archiveOldMonths, archiveStoreFromConfig, checkArchivedMonth, monthTables, readArchive } from "./audit-archive.js";
 import { loadConfig } from "./config.js";
-import { FieldCrypto } from "./crypto.js";
+import { cryptoFromConfig } from "./crypto.js";
 import { createDb } from "./db.js";
 
 const [command, arg, out] = process.argv.slice(2);
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL, 2);
-const crypto = new FieldCrypto(config.DATA_KEY);
+const crypto = cryptoFromConfig(config);
 const store = await archiveStoreFromConfig(config);
 const needStore = () => {
   if (!store) throw new Error("Set AUDIT_ARCHIVE_S3_BUCKET or AUDIT_ARCHIVE_DIR.");

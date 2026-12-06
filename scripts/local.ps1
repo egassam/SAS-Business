@@ -1,5 +1,6 @@
 # No SAS Business local install for Windows (PowerShell).
-#   .\scripts\local.ps1 start | phone | computer | stop | backup | restore FILE | update | rebuild
+#   .\scripts\local.ps1 start | phone | computer | stop | backup | restore FILE | update | rebuild | change-key
+#   change-key makes a new data key and encrypts everything again with it (the old key stays for old backups).
 #   start keeps phone mode on or off as it was last set; phone turns it on; computer turns it off.
 #   (If Windows blocks the script, use scripts\local.cmd with the same words, or the double-click files.)
 param([string]$Action = "start", [string]$File = "")
@@ -150,5 +151,34 @@ switch ($Action) {
     $bind = Get-SavedBind
     $env:SAS_BIND = $bind; docker compose up -d --build
   }
-  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|computer|stop|backup|restore FILE|update|rebuild"; exit 1 }
+  "change-key" {
+    # A new data key (for example if the .env file may have been seen by someone). The old key stays in
+    # .env as DATA_KEY_PREVIOUS, so earlier backups can still be read; everything in the app is encrypted
+    # again with the new key.
+    $answer = Read-Host "This makes a new data key and encrypts all your data again with it. Type CHANGE to continue"
+    if ($answer -ne "CHANGE") { Write-Host "Cancelled."; exit 1 }
+    & $PSCommandPath backup
+    $old = (Get-Content .env | Where-Object { $_ -match "^DATA_KEY=" } | Select-Object -First 1) -replace "^DATA_KEY=", ""
+    $prev = (Get-Content .env | Where-Object { $_ -match "^DATA_KEY_PREVIOUS=" } | Select-Object -First 1) -replace "^DATA_KEY_PREVIOUS=", ""
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $k = New-Object byte[] 32; $rng.GetBytes($k)
+    $keep = if ($prev) { "$old,$prev" } else { $old }
+    Set-EnvValue "DATA_KEY_PREVIOUS" $keep
+    Set-EnvValue "DATA_KEY" ([Convert]::ToBase64String($k))
+    $env:SAS_BIND = Get-SavedBind; docker compose up -d
+    if ($LASTEXITCODE -ne 0) { Write-Host "Starting failed. See the messages above. Your old key is in .env as DATA_KEY_PREVIOUS."; exit 1 }
+    Write-Host "Waiting for No SAS Business to start with the new key..."
+    for ($i = 0; $i -lt 60; $i++) {
+      $previous = $ErrorActionPreference; $ErrorActionPreference = "SilentlyContinue"
+      docker compose exec -T app node -e "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" *> $null
+      $ok = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $previous
+      if ($ok) { break }
+      Start-Sleep 2
+    }
+    docker compose exec -T app node --import tsx src/rekey-cli.ts run
+    Write-Host ""
+    Write-Host "IMPORTANT: back up the .env file again now (for example in your password manager): it has the new key."
+    Write-Host "Keep the old copy too: backups made before today need the old key."
+  }
+  default { Write-Host "Usage: .\scripts\local.ps1 start|phone|computer|stop|backup|restore FILE|update|rebuild|change-key"; exit 1 }
 }

@@ -11,7 +11,7 @@ import type { Db } from "./db.js";
 export async function resetPassword(db: Db, crypto: FieldCrypto, email: string, password: string): Promise<{ ok: true } | { problem: string }> {
   if (password.length < 12) return { problem: "Use at least 12 characters." };
   if (password.length > 128) return { problem: "Use at most 128 characters." };
-  const u = (await db.query<{ id: string }>("SELECT id FROM users WHERE email_lookup = $1", [crypto.lookup(email)])).rows[0];
+  const u = (await db.query<{ id: string }>("SELECT id FROM users WHERE email_lookup = ANY($1)", [crypto.lookups(email)])).rows[0];
   if (!u) return { problem: "No account uses that email." };
   await db.query("UPDATE users SET password_hash = $2, failed_logins = 0, locked_until = NULL, pin_hash = NULL WHERE id = $1", [u.id, await hashPassword(password)]);
   await db.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [u.id]);

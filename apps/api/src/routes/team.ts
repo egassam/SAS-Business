@@ -76,12 +76,12 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     let removed: string | undefined;
     try {
       await client.query("BEGIN");
-      const inv = (await client.query<{ email_lookup: string }>("SELECT email_lookup FROM team_invitations WHERE id = $1 AND business_id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL", [id, m.businessId])).rows[0];
+      const inv = (await client.query<{ email_enc: string }>("SELECT email_enc FROM team_invitations WHERE id = $1 AND business_id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL", [id, m.businessId])).rows[0];
       if (!inv) throw new HttpError(404, "not_found");
       removed = (
         await client.query<{ id: string }>(
-          "DELETE FROM users u WHERE u.email_lookup = $1 AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = u.id) RETURNING u.id",
-          [inv.email_lookup],
+          "DELETE FROM users u WHERE u.email_lookup = ANY($1) AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.user_id = u.id) RETURNING u.id",
+          [crypto.lookups(crypto.decrypt(inv.email_enc))],
         )
       ).rows[0]?.id;
       if (!removed) throw new HttpError(409, "no_unfinished_account", "There's no unfinished sign-up for this invitation.");
@@ -113,7 +113,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     if (!noSpecialty(b.role) && !b.specialty) throw new HttpError(400, "invalid_input", "Choose what they do.");
     const email = b.email.trim().toLowerCase();
     const lookup = crypto.lookup(email);
-    const already = await db.query("SELECT 1 FROM memberships ms JOIN users u ON u.id = ms.user_id WHERE ms.business_id = $1 AND u.email_lookup = $2", [m.businessId, lookup]);
+    const already = await db.query("SELECT 1 FROM memberships ms JOIN users u ON u.id = ms.user_id WHERE ms.business_id = $1 AND u.email_lookup = ANY($2)", [m.businessId, crypto.lookups(email)]);
     if (already.rowCount) throw new HttpError(409, "already_member", "That person is already on your team.");
     const token = randomToken(32);
     const specialty = noSpecialty(b.role) ? null : (b.specialty ?? null);
@@ -124,7 +124,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     try {
       await client.query("BEGIN");
       // A new invitation replaces an earlier one for the same email.
-      await client.query("UPDATE team_invitations SET cancelled_at = now() WHERE business_id = $1 AND email_lookup = $2 AND accepted_at IS NULL AND cancelled_at IS NULL", [m.businessId, lookup]);
+      await client.query("UPDATE team_invitations SET cancelled_at = now() WHERE business_id = $1 AND email_lookup = ANY($2) AND accepted_at IS NULL AND cancelled_at IS NULL", [m.businessId, crypto.lookups(email)]);
       const row = (
         await client.query<{ id: string; expires_at: Date }>(
           `INSERT INTO team_invitations (business_id, token_hash, email_lookup, email_enc, name_enc, role, specialty, expires_at, created_by)
@@ -308,8 +308,10 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     const auth = requireAuth(req);
     const { token } = z.object({ token: z.string().min(20).max(100) }).parse(req.body);
     const r = await openInvite(token);
-    const me = (await db.query<{ email_lookup: string }>("SELECT email_lookup FROM users WHERE id = $1", [auth.userId])).rows[0]!;
-    if (me.email_lookup !== r.email_lookup) {
+    // Compared by the emails themselves (lookup hashes can differ while the data key is being changed).
+    const me = (await db.query<{ email_enc: string }>("SELECT email_enc FROM users WHERE id = $1", [auth.userId])).rows[0]!;
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    if (!same(crypto.decrypt(me.email_enc), crypto.decrypt(r.email_enc))) {
       throw new HttpError(403, "wrong_account", `This invitation is for ${crypto.decrypt(r.email_enc)}. Sign in with that email, or create an account with it.`);
     }
     const client = await db.connect();

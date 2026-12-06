@@ -2,7 +2,7 @@
 // certificates and upkeep, without serving web requests. Run one of these and set
 // RUN_JOBS=false on the app copies. Start: node --import tsx src/worker.ts
 import { loadConfig } from "./config.js";
-import { FieldCrypto } from "./crypto.js";
+import { cryptoFromConfig } from "./crypto.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { createDb } from "./db.js";
 import { startJobs } from "./jobs.js";
@@ -16,7 +16,7 @@ const log = {
 const store = config.AUDIT_ARCHIVE_AFTER_MONTHS > 0 ? await archiveStoreFromConfig(config) : null;
 const stop = startJobs({
   db,
-  crypto: new FieldCrypto(config.DATA_KEY),
+  crypto: cryptoFromConfig(config),
   log,
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
   publicUrl: config.PUBLIC_URL,

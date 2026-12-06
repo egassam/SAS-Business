@@ -14,7 +14,7 @@ the business also needs signed agreements, policies and training.
 | Emergency access procedure | Break-glass: a provider opens another provider's client for up to 4 hours after a reason, a tick box and their password (and two-step code); owners and admins are emailed (no client details), every view is recorded, and an owner or admin reviews each use (Activity log, Emergency access). See "Emergency access" below |
 | Signed-in devices | Account and security lists each of the person's own open or PIN-locked sessions (device name such as "Chrome on Android phone", never the full User-Agent, and the address; both encrypted) and signs out any other one, or all of them; listing and each sign-out are audited (`session.list`, `session.revoke`, `session.revoke_others`) |
 | Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning; with a PIN set, the session locks instead (nothing readable until the PIN; 5 wrong PINs or 12 hours end it) |
-| Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
+| Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit. The data key can be changed without stopping the app: each value names its key, and the rekey job encrypts everything again with the new key (`docs/KEY_CHANGE.md`) |
 | Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen; a daily check of every chain, with an alert (log line for the operator's alarm, email to the business's owners and admins, Activity screen) and Check now |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
 | Return or destruction of PHI (BAA termination) | More, Your data: the owner downloads everything (one ZIP, after password and two-step code); closing the business deletes it all after 30 days (activity log kept, ids only) |
@@ -36,7 +36,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 
 - [ ] AWS account created; **BAA accepted in AWS Artifact**
 - [ ] Only HIPAA-eligible AWS services used for PHI
-- [ ] Root data key from KMS/Secrets Manager (not an environment file); key rotation plan
+- [ ] Root data key from KMS/Secrets Manager (not an environment file); key change practiced and scheduled (`docs/KEY_CHANGE.md`)
 - [ ] Database encrypted at rest, backups encrypted, restore tested
 - [ ] TLS 1.2+ everywhere; `NODE_ENV=production` (Secure cookies)
 - [ ] Bedrock enabled for the AI coach under the BAA (or the coach stays on built-in guidance)
@@ -52,7 +52,6 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 ## Still to build
 
 - Admin view of team members' sessions with remote sign-out (each person can already see and sign out their own devices)
-- Key rotation (re-encryption job)
 
 ## Emergency access (break-glass)
 

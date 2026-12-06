@@ -66,7 +66,7 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const m = await member(req, req.params.id, "sell");
     const code = normalizeGiftCode(req.query.code ?? "");
     if (!code) throw new HttpError(400, "invalid_input", "Check the code: it looks like GFT-XXXX-XXXX-XXXX.");
-    const row = (await db.query("SELECT id FROM gift_certificates WHERE code_lookup = $1 AND business_id = $2", [crypto.lookup(code), m.businessId])).rows[0];
+    const row = (await db.query("SELECT id FROM gift_certificates WHERE code_lookup = ANY($1) AND business_id = $2", [crypto.lookups(code), m.businessId])).rows[0];
     if (!row) {
       await recordAudit(db, { action: "gift.lookup", outcome: "denied", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
       throw new HttpError(404, "gift_not_found", "No gift certificate has that code.");

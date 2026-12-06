@@ -27,6 +27,8 @@ services:
     environment:
       DATABASE_URL: postgres://sas:${DB_PASSWORD}@db:5432/sas_business
       DATA_KEY: ${DATA_KEY:?run the start script first}
+      # Earlier keys after a key change (change-key in the start scripts): they still read old data and old backups.
+      DATA_KEY_PREVIOUS: ${DATA_KEY_PREVIOUS:-}
       # Plain http on your own computer or Wi-Fi, so cookies cannot require HTTPS.
       COOKIE_SECURE: "false"
       AI_PROVIDER: mock

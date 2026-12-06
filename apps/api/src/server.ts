@@ -1,6 +1,6 @@
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
-import { FieldCrypto } from "./crypto.js";
+import { cryptoFromConfig } from "./crypto.js";
 import { createDb, migrate } from "./db.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { startJobs } from "./jobs.js";
@@ -25,7 +25,7 @@ const stopJobs =
   config.RUN_JOBS === "true" && config.REMINDER_INTERVAL_SECONDS > 0
     ? startJobs({
         db,
-        crypto: new FieldCrypto(config.DATA_KEY),
+        crypto: cryptoFromConfig(config),
         log: app.log,
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,

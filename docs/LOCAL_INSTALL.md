@@ -175,6 +175,11 @@ its PIN are cleared, and the activity log records it.
 | Back up | `./scripts/local.sh backup` | `scripts\local.cmd backup` |
 | Restore a backup | `./scripts/local.sh restore backups/FILE.dump` | `scripts\local.cmd restore backups\FILE.dump` |
 | Update to the newest version | `./scripts/local.sh update` | double-click **Update (Windows).bat** (or `scripts\local.cmd update`) |
+| Change the data key (if `.env` may have been seen) | `./scripts/local.sh change-key` | `scripts\local.cmd change-key` |
+
+**Changing the data key** makes a backup, puts a new key in **.env** (the old one stays there as
+`DATA_KEY_PREVIOUS`, so older backups can still be read), and encrypts all your data again with the
+new key while the app keeps running. Back up the new **.env** right after. See `docs/KEY_CHANGE.md`.
 
 **Updating** makes a backup, downloads the newest No SAS Business from GitHub, keeps your **.env** key,
 your **backups** folder and all your data, rebuilds, and keeps phone mode on or off as it was.

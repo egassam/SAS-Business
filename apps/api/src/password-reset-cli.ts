@@ -2,7 +2,7 @@
 // Run: pnpm --filter @sas/api reset-password <email>   (it asks for the new password)
 import { createInterface } from "node:readline/promises";
 import { loadConfig } from "./config.js";
-import { FieldCrypto } from "./crypto.js";
+import { cryptoFromConfig } from "./crypto.js";
 import { createDb } from "./db.js";
 import { resetPassword } from "./password-reset.js";
 
@@ -23,7 +23,7 @@ try {
     console.log("The two passwords are different. Nothing was changed.");
     process.exitCode = 1;
   } else {
-    const r = await resetPassword(db, new FieldCrypto(config.DATA_KEY), email, first);
+    const r = await resetPassword(db, cryptoFromConfig(config), email, first);
     if ("problem" in r) {
       console.log(`${r.problem} Nothing was changed.`);
       process.exitCode = 1;

@@ -53,6 +53,8 @@ database `sas-db`, buckets `sas-<account-id>-archive`, `sas-<account-id>-backups
    - `sas/db-password`: a long random password (Secrets Manager can generate one; avoid `@ : / ?` characters).
    (about $0.80/month for two)
 3. Keep an offline copy of `DATA_KEY` too (for example in a password manager). Losing it means losing the data.
+4. Optional until the first key change: `sas/data-key-previous` with earlier data keys, comma-separated
+   (see `docs/KEY_CHANGE.md`). Create it the first time you change the key; until then the start-up script leaves it empty.
 
 ## 3. Network
 
@@ -207,6 +209,7 @@ HOSTED=true
 PUBLIC_URL=https://app.yourbusiness.com
 DATABASE_URL=postgres://sas:${DB_PASSWORD}@${DB_HOST}:5432/sas_business?sslmode=verify-full&sslrootcert=/etc/rds-ca.pem
 DATA_KEY=$(secret sas/data-key)
+DATA_KEY_PREVIOUS=$(secret sas/data-key-previous 2>/dev/null || true)
 AWS_REGION=${REGION}
 AI_PROVIDER=mock
 RUN_JOBS=true
@@ -276,6 +279,7 @@ Notes:
 - [ ] Security groups: only 80/443 open to the world on `sas-web`; 5432 only from `sas-web`; no 22.
 - [ ] RDS not public; `rds.force_ssl = 1`; encrypted; deletion protection on.
 - [ ] EBS, RDS, S3, Secrets Manager all use `alias/sas-business`; key rotation on.
+- [ ] The data key change practiced once (`docs/KEY_CHANGE.md`) and its schedule set in the security policy.
 - [ ] Archive bucket: Object Lock compliance 6 years; public access blocked.
 - [ ] HTTPS works and `http://` redirects to `https://`; a scan at ssllabs.com rates A.
 - [ ] Two-step sign-in **required again** for the business (owner turned it off for local testing; roadmap 2026-11-30).

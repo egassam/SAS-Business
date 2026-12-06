@@ -411,7 +411,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         let code = "";
         for (let attempt = 0; attempt < 5; attempt++) {
           code = newGiftCode((n) => randomBytes(n));
-          if (!(await client.query("SELECT 1 FROM gift_certificates WHERE code_lookup = $1", [crypto.lookup(code)])).rowCount) break;
+          if (!(await client.query("SELECT 1 FROM gift_certificates WHERE code_lookup = ANY($1)", [crypto.lookups(code)])).rowCount) break;
         }
         const id = (
           await client.query<{ id: string }>(
@@ -430,8 +430,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         const g = (
           await client.query(
             `SELECT g.id, g.initial_cents, g.voided_at, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used
-               FROM gift_certificates g WHERE g.code_lookup = $1 AND g.business_id = $2 FOR UPDATE`,
-            [crypto.lookup(giftCodes[i]!), m.businessId],
+               FROM gift_certificates g WHERE g.code_lookup = ANY($1) AND g.business_id = $2 FOR UPDATE`,
+            [crypto.lookups(giftCodes[i]!), m.businessId],
           )
         ).rows[0];
         if (!g) throw new HttpError(400, "gift_not_found", "No gift certificate has that code.");

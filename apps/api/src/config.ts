@@ -10,6 +10,16 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   /** 32-byte base64 key for field encryption. Production: from AWS KMS/Secrets Manager. */
   DATA_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "DATA_KEY must be 32 bytes, base64"),
+  /**
+   * Earlier data keys, comma-separated, after the data key was changed (see docs/KEY_CHANGE.md):
+   * they still read what they encrypted until the rekey job has encrypted it again with DATA_KEY.
+   * Keep them for old backups and activity log archives made with them.
+   */
+  DATA_KEY_PREVIOUS: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").split(",").map((k) => k.trim()).filter(Boolean))
+    .refine((keys) => keys.every((k) => Buffer.from(k, "base64").length === 32), "each DATA_KEY_PREVIOUS key must be 32 bytes, base64"),
   PORT: z.coerce.number().default(3001),
   SESSION_IDLE_MINUTES: z.coerce.number().default(15),
   SESSION_MAX_HOURS: z.coerce.number().default(12),
