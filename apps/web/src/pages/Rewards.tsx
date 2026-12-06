@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { BackLink } from "../components/BackLink";
 import { formatCents, parseDollars, rewardProblem } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -106,6 +107,7 @@ export function Rewards() {
 
   return (
     <div className="stack">
+      <BackLink fallback="marketing" />
       <PageTitle sub="Thank loyal clients and the people who send you new ones.">
         Rewards
       </PageTitle>

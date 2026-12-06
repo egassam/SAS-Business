@@ -41,7 +41,6 @@ test("retention: the home screen tile opens the retention tools, with how many c
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.evaluate(() => (document.documentElement.style.fontSize = ""));
 
-  // Each tile opens its tool.
   const opens: Array<[RegExp, string]> = [
     [/Bring clients back/, "Bring clients back"],
     [/Automatic emails/, "Automatic emails"],
@@ -49,11 +48,21 @@ test("retention: the home screen tile opens the retention tools, with how many c
     [/Win-back emails/, "Email campaigns"],
     [/Reviews/, "Business page"],
   ];
+  // Each tile opens its tool, and the tool's back link leads back to Customer retention.
+  await page.goto("/retention");
   for (const [tile, heading] of opens) {
-    await page.goto("/retention");
     await grid.getByRole("link", { name: tile }).click();
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+    await page.getByRole("main").getByRole("link", { name: "Customer retention", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Customer retention" })).toBeVisible();
   }
+
+  // Opened from Marketing, the same tool leads back to Marketing.
+  await page.goto("/marketing");
+  await page.getByRole("link", { name: /Automatic emails/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Automatic emails" })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Marketing", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Marketing" })).toBeVisible();
 
   // Also in More.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();

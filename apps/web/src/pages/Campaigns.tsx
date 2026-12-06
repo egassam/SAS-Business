@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { BackLink } from "../components/BackLink";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
@@ -55,11 +56,7 @@ export function Campaigns() {
 
   return (
     <div className="stack">
-      <p>
-        <Link to="/marketing">
-          <span aria-hidden="true">‹ </span>Marketing
-        </Link>
-      </p>
+      <BackLink fallback="marketing" />
       <PageTitle sub="Specials, news and &quot;we miss you&quot; emails to your customers, from your own email address.">Email campaigns</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {settings && !settings.emailReady && (

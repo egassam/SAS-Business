@@ -97,6 +97,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-06: Back links for the retention tools (owner: "no way to get back to the retention start page" from Automatic emails)
+- New `components/BackLink.tsx`: "‹ Customer retention" or "‹ Marketing", back to the screen the person came from (the Retention and Marketing tiles pass it along); otherwise the tool's usual home. Added to Automatic emails, Rewards and Bring clients back (which had none), and Email campaigns and Business page (which always went to Marketing).
+- Tests: `e2e/retention.spec.ts` now goes into each tool from Retention and back by the link, and from Marketing back to Marketing.
+
 ### 2026-12-06: Getting ready to go online, part 1 (owner: "Let's prepare the app for online")
 - Checked what the online (AWS) version still needs. Already in place: security headers (helmet: content policy, HSTS, no framing), secure cookies in production, rate limits, request-forgery guard, no caching of responses, several app copies, background worker, connection pooling, activity log archiving, and the step-by-step `docs/AWS_SETUP.md`.
 - New `HOSTED=true` setting: the online version refuses to start with settings only safe on a laptop (NODE_ENV not production, plain-http cookies, no `https://` PUBLIC_URL, the computer-install update check, no activity log archiving). The laptop install is unchanged (it also runs as production, with plain-http cookies). `docs/AWS_SETUP.md` now sets `HOSTED=true` and `PUBLIC_URL` (it was missing, so email links to intake forms and visit changes would have had no address online).

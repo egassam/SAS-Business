@@ -41,7 +41,7 @@ export function Retention() {
         <ul className="report-grid">
           {tools.map((t) => (
             <li key={t.title}>
-              <Link className="report-tile" to={t.to}>
+              <Link className="report-tile" to={t.to} state={{ from: "retention" }}>
                 <span className="report-icon" aria-hidden="true">
                   {t.icon}
                 </span>

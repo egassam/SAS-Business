@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { BackLink } from "../components/BackLink";
 import { AUTO_EMAIL_INFO, CAMPAIGN_LIMITS, campaignProblem, type AutoEmailSetting } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -59,6 +60,7 @@ export function AutoEmails() {
   const booking = ready?.bookingPath ? `${window.location.origin}${ready.bookingPath}` : "";
   return (
     <div className="stack">
+      <BackLink fallback="marketing" />
       <PageTitle sub="Emails that go out on their own, at the right time, from your email address.">Automatic emails</PageTitle>
       {error && <Alert kind="error">{error}</Alert>}
       {!list && !error && <p role="status">Loading…</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
+import { BackLink } from "../components/BackLink";
 import { EMPTY_PAGE, PAGE_LIMITS, formatCents, pageProblem, type BusinessPageContent } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -72,11 +73,7 @@ export function BusinessPageSettings() {
 
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
-      <p>
-        <Link to="/marketing">
-          <span aria-hidden="true">‹ </span>Marketing
-        </Link>
-      </p>
+      <BackLink fallback="marketing" />
       <PageTitle sub="A simple page about your business to share on Google, Facebook, Instagram and flyers. Uses your logo and colors.">Business page</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 

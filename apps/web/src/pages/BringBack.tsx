@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
+import { BackLink } from "../components/BackLink";
 import { percent, type RetentionNumbers } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -52,6 +53,7 @@ export function BringBack() {
   const n = data?.numbers;
   return (
     <div className="stack">
+      <BackLink fallback="retention" />
       <PageTitle sub="Clients past their usual time who haven't booked. Reach out, book them, or skip.">Bring clients back</PageTitle>
       {error && <Alert kind="error">{error}</Alert>}
       {done && <Alert kind="success">{done}</Alert>}

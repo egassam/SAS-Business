@@ -33,7 +33,7 @@ export function Marketing() {
         {TOOLS.map((t) => (
           <li key={t.title}>
             {t.ready ? (
-              <Link className="report-tile" to={t.to}>
+              <Link className="report-tile" to={t.to} state={{ from: "marketing" }}>
                 <span className="report-icon" aria-hidden="true">
                   {t.icon}
                 </span>
