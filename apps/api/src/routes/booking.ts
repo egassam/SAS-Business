@@ -111,7 +111,7 @@ export function registerBooking(
     const b = (
       await db.query(
         `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone
-           FROM businesses WHERE booking_slug = $1 AND booking_enabled`,
+           FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
       )
     ).rows[0];
@@ -337,7 +337,7 @@ export function registerBooking(
                 b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
                 b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, u.name_enc AS staff_name_enc
            FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
-          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND a.cancelled_at IS NULL`,
+          WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND a.cancelled_at IS NULL AND b.closed_at IS NULL`,
         [sha256(token)],
       )
     ).rows[0];

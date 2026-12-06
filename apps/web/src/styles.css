@@ -179,6 +179,8 @@ main:focus { outline: none; }
 .btn-secondary:hover { background: var(--surface-2); color: var(--primary); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-block { width: 100%; min-height: var(--tap); font-size: 1rem; }
+.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+.btn-danger:hover { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
 
 .field { display: flex; flex-direction: column; gap: 0.35rem; }
 .field label, .legend { font-weight: 600; }

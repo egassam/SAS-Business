@@ -141,12 +141,12 @@ export async function requireMembership(
   req: FastifyRequest,
   businessId: string,
   permission: Permission | null,
-  opts: { allowWithoutMfa?: boolean } = {},
+  opts: { allowWithoutMfa?: boolean; allowClosed?: boolean } = {},
 ): Promise<MembershipContext> {
   const auth = requireAuth(req);
   if (!/^[0-9a-f-]{36}$/i.test(businessId)) throw new HttpError(404, "not_found");
-  const { rows } = await db.query<{ role: string; healthcare: boolean; require_mfa: boolean }>(
-    `SELECT m.role, b.healthcare, b.require_mfa FROM memberships m JOIN businesses b ON b.id = m.business_id
+  const { rows } = await db.query<{ role: string; healthcare: boolean; require_mfa: boolean; closed: boolean }>(
+    `SELECT m.role, b.healthcare, b.require_mfa, b.closed_at IS NOT NULL AS closed FROM memberships m JOIN businesses b ON b.id = m.business_id
       WHERE m.business_id = $1 AND m.user_id = $2`,
     [businessId, auth.userId],
   );
@@ -154,6 +154,9 @@ export async function requireMembership(
   // Same answer for "no such business" and "not yours", so ids cannot be probed.
   if (!row || !isRole(row.role)) throw new HttpError(404, "not_found");
   if (permission && !can(row.role, permission)) throw new HttpError(403, "forbidden");
+  // A closed business is waiting to be deleted: nothing in it can be seen or changed, except by
+  // the owner's few screens that allow it (reopen, download the data).
+  if (row.closed && !opts.allowClosed) throw new HttpError(403, "business_closed", "This business was closed. Its owner can reopen it from More, Your data until it is deleted.");
   if (row.healthcare && row.require_mfa && !auth.mfaEnabled && !opts.allowWithoutMfa) {
     throw new HttpError(403, "mfa_required", "This business handles health information. Turn on two-step sign-in first.");
   }

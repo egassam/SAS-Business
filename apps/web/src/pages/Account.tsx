@@ -5,6 +5,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { PinSettings } from "../components/PinSettings";
 import { SignedInDevices } from "../components/SignedInDevices";
+import { CloseAccount } from "../components/CloseAccount";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -115,6 +116,7 @@ export function Account() {
         <p className="muted">For your protection you are signed out after {me.sessionIdleMinutes} minutes without activity.</p>
       </section>
       <SignedInDevices />
+      <CloseAccount />
       <PoweredBy />
     </div>
   );

@@ -53,6 +53,8 @@ export interface BusinessSummary {
   healthcare: boolean;
   modules: string[];
   role: string;
+  /** Set when the owner closed the business: it is deleted after deleteAfter, unless reopened. */
+  closed?: { closedAt: string; deleteAfter: string };
 }
 
 export interface Me {

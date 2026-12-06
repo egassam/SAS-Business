@@ -97,7 +97,8 @@ export async function sendDueGifts(db: Db, crypto: FieldCrypto, now = Date.now()
   const due = (
     await db.query<{ id: string }>(
       `SELECT g.id FROM gift_certificates g
-        WHERE g.deliver_method = 'email' AND g.delivered_at IS NULL AND g.voided_at IS NULL AND g.deliver_at <= $1
+        WHERE g.deliver_method = 'email' AND g.delivered_at IS NULL
+          AND (SELECT closed_at FROM businesses b WHERE b.id = g.business_id) IS NULL AND g.voided_at IS NULL AND g.deliver_at <= $1
           AND (SELECT COUNT(*) FROM email_log l WHERE l.gift_id = g.id AND l.status = 'failed') < 3`,
       [new Date(now).toISOString()],
     )

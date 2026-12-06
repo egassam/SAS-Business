@@ -93,7 +93,7 @@ export async function sendCampaignBatch(db: Db, crypto: FieldCrypto, limit = 40)
 async function sendBatch(db: Db, crypto: FieldCrypto, limit: number): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
-  const campaigns = (await db.query<{ id: string; business_id: string }>("SELECT id, business_id FROM campaigns WHERE state = 'sending' ORDER BY started_at")).rows;
+  const campaigns = (await db.query<{ id: string; business_id: string }>("SELECT c.id, c.business_id FROM campaigns c JOIN businesses b ON b.id = c.business_id WHERE c.state = 'sending' AND b.closed_at IS NULL ORDER BY c.started_at")).rows;
   for (const camp of campaigns) {
     if (sent + failed >= limit) break;
     const settings = await mailSettings(db, crypto, camp.business_id);

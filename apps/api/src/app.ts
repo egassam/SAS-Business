@@ -342,12 +342,16 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     const u = (await db.query("SELECT email_enc, name_enc, mfa_enabled, pin_hash IS NOT NULL AS has_pin FROM users WHERE id = $1", [auth.userId])).rows[0];
     const businesses = (
       await db.query(
-        `SELECT b.id, b.name, b.template_id, b.healthcare, b.modules, m.role
+        `SELECT b.id, b.name, b.template_id, b.healthcare, b.modules, m.role, b.closed_at, b.delete_after
            FROM memberships m JOIN businesses b ON b.id = m.business_id
           WHERE m.user_id = $1 ORDER BY b.created_at`,
         [auth.userId],
       )
-    ).rows.map((b) => ({ id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules, role: b.role }));
+    ).rows.map((b) => ({
+      id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules, role: b.role,
+      // A closed business waiting to be deleted: only its owner can reopen it or download its data.
+      ...(b.closed_at ? { closed: { closedAt: new Date(b.closed_at).toISOString(), deleteAfter: new Date(b.delete_after).toISOString() } } : {}),
+    }));
     return {
       user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled, hasPin: u.has_pin },
       businesses,

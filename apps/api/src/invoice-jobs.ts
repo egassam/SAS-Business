@@ -102,7 +102,7 @@ export async function runInvoiceFollowUps(db: Db, crypto: FieldCrypto, now = Dat
         `SELECT b.id, b.timezone, b.invoice_reminder_days,
                 EXISTS (SELECT 1 FROM invoice_schedules s WHERE s.business_id = b.id AND s.active) AS has_schedules
            FROM businesses b
-          WHERE cardinality(b.invoice_reminder_days) > 0 OR EXISTS (SELECT 1 FROM invoice_schedules s WHERE s.business_id = b.id AND s.active)`,
+          WHERE b.closed_at IS NULL AND (cardinality(b.invoice_reminder_days) > 0 OR EXISTS (SELECT 1 FROM invoice_schedules s WHERE s.business_id = b.id AND s.active))`,
       )
     ).rows;
     for (const b of businesses) {

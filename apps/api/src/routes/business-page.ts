@@ -70,7 +70,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
     const b = (
       await db.query(
         `SELECT id, name, display_name, brand_color, logo_mime, logo_version, page, booking_enabled, booking_slug
-           FROM businesses WHERE page_slug = $1 AND page_enabled`,
+           FROM businesses WHERE page_slug = $1 AND page_enabled AND closed_at IS NULL`,
         [slug],
       )
     ).rows[0];

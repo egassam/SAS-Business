@@ -27,6 +27,8 @@ import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { YourData } from "./pages/YourData";
+import { ClosedBusiness } from "./pages/ClosedBusiness";
+import { currentBusinessSummary } from "./lib/business";
 import { Availability } from "./pages/Availability";
 import { Rooms } from "./pages/Rooms";
 import { Payroll } from "./pages/Payroll";
@@ -152,6 +154,16 @@ export function App() {
         <Routes>
           <Route path="*" element={<Setup />} />
         </Routes>
+      </Layout>
+    );
+  }
+
+  // A closed business waits to be deleted: only its own screen (reopen, download, close your account).
+  const current = currentBusinessSummary(me);
+  if (current?.closed) {
+    return (
+      <Layout showNav={false}>
+        <ClosedBusiness business={current} />
       </Layout>
     );
   }

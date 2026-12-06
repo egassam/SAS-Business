@@ -280,7 +280,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
       await db.query(
         `SELECT i.id, i.business_id, i.email_enc, i.email_lookup, i.name_enc, i.role, i.specialty, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime
            FROM team_invitations i JOIN businesses b ON b.id = i.business_id
-          WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > now()`,
+          WHERE i.token_hash = $1 AND i.accepted_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > now() AND b.closed_at IS NULL`,
         [sha256(token)],
       )
     ).rows[0];

@@ -285,7 +285,7 @@ export async function registerIntake(
                 b.intake_consent_text, b.intake_privacy_notice, b.contact_phone,
                 (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','front_desk')) > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
-          WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now()`,
+          WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now() AND b.closed_at IS NULL`,
         [sha256(token)],
       )
     ).rows[0];

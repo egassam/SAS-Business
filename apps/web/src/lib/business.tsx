@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, type BusinessDetail } from "./api";
+import { api, type BusinessDetail, type BusinessSummary, type Me } from "./api";
 import { useSession } from "./session";
 
 const KEY = "sas.currentBusiness";
@@ -20,6 +20,12 @@ function storedBusinessId(): string | null {
   }
 }
 
+/** The business the person is working in: the one they picked last, or their first. */
+export function currentBusinessSummary(me: Me | null): BusinessSummary | null {
+  const stored = storedBusinessId();
+  return me?.businesses.find((b) => b.id === stored) ?? me?.businesses[0] ?? null;
+}
+
 interface BusinessValue {
   business: BusinessDetail | null;
   reload: () => void;
@@ -34,8 +40,9 @@ export function BusinessProvider({ children }: { children: ReactNode }) {
   const [business, setBusiness] = useState<BusinessDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const stored = storedBusinessId();
-  const id = me?.businesses.find((b) => b.id === stored)?.id ?? me?.businesses[0]?.id ?? null;
+  const summary = currentBusinessSummary(me);
+  // A closed business can't be opened (only reopened or downloaded, from its own screen).
+  const id = summary && !summary.closed ? summary.id : null;
 
   useEffect(() => {
     if (!id) {

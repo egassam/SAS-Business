@@ -48,7 +48,7 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
     const businesses = (
       await db.query<{ id: string; timezone: string; name: string; display_name: string | null; brand_color: string | null; marketing_address_enc: string | null }>(
         `SELECT b.id, b.timezone, b.name, b.display_name, b.brand_color, b.marketing_address_enc FROM businesses b
-          WHERE b.marketing_address_enc IS NOT NULL AND EXISTS (SELECT 1 FROM auto_emails a WHERE a.business_id = b.id AND a.enabled)`,
+          WHERE b.closed_at IS NULL AND b.marketing_address_enc IS NOT NULL AND EXISTS (SELECT 1 FROM auto_emails a WHERE a.business_id = b.id AND a.enabled)`,
       )
     ).rows;
     for (const b of businesses) {

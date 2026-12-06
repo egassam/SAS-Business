@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { ArchiveError, archiveOldMonths, type ArchiveStore } from "./audit-archive.js";
 import { runAuditCheck } from "./audit-check.js";
+import { deleteDueBusinesses } from "./closing.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders } from "./email.js";
@@ -71,6 +72,9 @@ export function startJobs(opts: {
         // Once a day: check every chain of the activity log, and alert on a problem.
         // Its own failures are logged (with an alert line) inside; the rest still runs.
         await runAuditCheck(db, crypto, log).catch(() => {});
+        // Closed businesses whose 30 days are up are deleted for good.
+        const deleted = await deleteDueBusinesses(db, log);
+        if (deleted) log.info({ deleted }, "closed businesses deleted");
         if (archive) {
           try {
             for (const a of await archiveOldMonths(db, crypto, archive.store, archive.keepMonths)) {

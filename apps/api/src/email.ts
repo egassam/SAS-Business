@@ -171,7 +171,7 @@ export async function sendDueReminders(
   let failed = 0;
   const businesses = (
     await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null }>(
-      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone FROM businesses WHERE reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
+      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone FROM businesses WHERE closed_at IS NULL AND reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
       opts.businessId ? [opts.businessId] : [],
     )
   ).rows;
