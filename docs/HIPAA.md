@@ -11,7 +11,7 @@ the business also needs signed agreements, policies and training.
 | Requirement | Where |
 | --- | --- |
 | Unique user identification | One account per person (`users`); no shared logins |
-| Emergency access procedure | Planned: owner break-glass access, audited |
+| Emergency access procedure | Break-glass: a provider opens another provider's client for up to 4 hours after a reason, a tick box and their password (and two-step code); owners and admins are emailed (no client details), every view is recorded, and an owner or admin reviews each use (Activity log, Emergency access). See "Emergency access" below |
 | Signed-in devices | Account and security lists each of the person's own open or PIN-locked sessions (device name such as "Chrome on Android phone", never the full User-Agent, and the address; both encrypted) and signs out any other one, or all of them; listing and each sign-out are audited (`session.list`, `session.revoke`, `session.revoke_others`) |
 | Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning; with a PIN set, the session locks instead (nothing readable until the PIN; 5 wrong PINs or 12 hours end it) |
 | Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
@@ -51,9 +51,32 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 
 ## Still to build
 
-- Break-glass emergency access
 - Admin view of team members' sessions with remote sign-out (each person can already see and sign out their own devices)
 - Key rotation (re-encryption job)
+
+## Emergency access (break-glass)
+
+Each provider sees only their own clients. When that stands in the way of care (covering for a
+colleague who is out, a client who needs care right now), a provider (owner, admin, manager or staff;
+never the front desk or a bookkeeper) can open another provider's client from More, Emergency access
+(search by at least 3 letters of the name) or from a "Busy" visit on the schedule.
+- They choose a reason (covering for the provider, the client needs care now, the client asked and the
+  provider can't be reached, or another reason they write down), tick that they need it for the client's
+  care, and type their password and two-step code. A wrong one is refused and audited.
+- The client's whole record opens to them for **4 hours** (`EMERGENCY_HOURS`), or until they or an owner
+  or admin end it. It is not extended by opening again. It never makes them the client's provider, so
+  they can't change who the client shares with.
+- The note is optional (required for "another reason"), asks for no health details, and is stored
+  encrypted (`emergency_access.note_enc`).
+- Owners and admins (other than the person) are emailed from the business's mailbox: who, when and
+  the reason, never the client or anything about health.
+- Searches, starts (with denied attempts), ends, the review list and reviews are audited
+  (`emergency_access.find`, `.start`, `.end`, `.list`, `.review`) with ids, counts and the reason code
+  only; a client view during emergency access carries `emergencyAccessId`.
+- Activity log, Emergency access: each use with who, when, why, how long, and how many times they
+  opened the client's information (views of the client, their notes and forms). An owner or admin marks it
+  appropriate or for follow-up; a person's own use is reviewed by another owner or admin when there is one.
+  The reviewer sees the client's name only if they may see that client; otherwise the client's provider.
 
 ## Local test install (owner's own computer)
 
@@ -139,7 +162,7 @@ Locks, unlocks (and failed tries) and PIN changes are audited.
 
 ## Each provider sees only their own clients (minimum necessary)
 
-Every role, the owner included, sees only the clients they provide care to (`client_access`, kind
+Every role, the owner included, sees only the clients they provide care to (except through emergency access, above) (`client_access`, kind
 `provider`: they added the client, the client booked with them online, they imported them) and clients who
 agreed to share with them. Sharing needs the client's OK: a checkbox on their signed consent form (shown when
 the business has more than one provider; the signed answer is kept with the form, and sets sharing with every

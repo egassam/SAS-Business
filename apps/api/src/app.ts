@@ -18,6 +18,7 @@ import { registerIntake } from "./routes/intake.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerData } from "./routes/data.js";
+import { registerEmergency } from "./routes/emergency.js";
 import { registerPayroll } from "./routes/payroll.js";
 import { registerPayrollTaxes } from "./routes/payroll-taxes.js";
 import { registerAds } from "./routes/ads.js";
@@ -604,6 +605,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   await registerInvoices(app, { db, crypto });
   await registerRooms(app, { db });
   await registerData(app, { db, crypto, config });
+  await registerEmergency(app, { db, crypto, config });
   await registerPayroll(app, { db, crypto });
   await registerPayrollTaxes(app, { db, updateUrl: config.UPDATE_CHECK_URL });
   await registerAds(app, { db, crypto });

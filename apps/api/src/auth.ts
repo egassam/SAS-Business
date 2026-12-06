@@ -174,3 +174,28 @@ declare module "fastify" {
 export function clearSessionCookie(reply: FastifyReply): void {
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
 }
+
+/** "Confirm it's you": the password, and the two-step code when it is on. */
+export interface Reauth {
+  password: string;
+  code?: string | undefined;
+}
+
+/**
+ * The person types their password (and the two-step code when it is on) again, right
+ * before something sensitive. `deny` records a wrong one in the activity log.
+ */
+export async function confirmItsYou(db: Db, crypto: FieldCrypto, userId: string, body: Reauth, deny: (reason: string) => Promise<void>): Promise<void> {
+  const u = (await db.query("SELECT password_hash, mfa_enabled, mfa_secret_enc FROM users WHERE id = $1", [userId])).rows[0]!;
+  if (!(await verifyPassword(u.password_hash, body.password))) {
+    await deny("bad_password");
+    throw new HttpError(401, "invalid_password", "That password is not right.");
+  }
+  if (u.mfa_enabled) {
+    if (!body.code) throw new HttpError(401, "mfa_code_required", "Enter the 6-digit code from your authenticator app.");
+    if (!checkTotp(crypto.decrypt(u.mfa_secret_enc), body.code)) {
+      await deny("bad_mfa_code");
+      throw new HttpError(401, "invalid_mfa_code", "That code did not work. Check the time on your phone and try again.");
+    }
+  }
+}

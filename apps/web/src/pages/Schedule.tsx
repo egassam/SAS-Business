@@ -12,6 +12,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
 import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type StaffMember, type Visit, skippedSummary } from "../lib/scheduling";
 import { fees, pos, type PosSettings } from "../lib/pos";
+import { mayUseEmergency } from "../lib/emergency";
 
 type View = "day" | "week" | "month";
 type Action = "cancel" | "move" | "stop" | "repeat" | "change" | "noshow" | null;
@@ -166,6 +167,7 @@ export function Schedule() {
     go({ date: shift(dx < 0 ? 1 : -1) });
   }
   const canWrite = business.permissions.includes("schedule:write");
+  const canEmergency = mayUseEmergency(business.role, business.permissions);
   const days = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [date];
 
   const title =
@@ -192,6 +194,16 @@ export function Schedule() {
     const minute = firstHour * 60 + Math.floor((((e.clientY - box.top) / box.height) * hours.length * 60) / 15) * 15;
     navigate(`/schedule/new?date=${day}&time=${minuteToTime(Math.max(0, Math.min(minute, 23 * 60 + 45)))}`);
   }
+
+  const busyLabel = (v: Visit) => (
+    <>
+      <span className="visit-time">
+        {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
+      </span>{" "}
+      <span className="visit-client">Busy</span>
+      {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)}</span>}
+    </>
+  );
 
   const eventLabel = (v: Visit) => (
     <>
@@ -329,13 +341,15 @@ export function Schedule() {
                       >
                         {v.busy ? (
                           // Another provider's visit: the time and who, nothing about the client.
-                          <div className={`cal-event is-busy${v.durationMinutes < 50 ? " is-short" : ""}`}>
-                            <span className="visit-time">
-                              {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
-                            </span>{" "}
-                            <span className="visit-client">Busy</span>
-                            {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)}</span>}
-                          </div>
+                          // A provider can open it with emergency access (when covering for a colleague).
+                          canEmergency ? (
+                            <Link className={`cal-event is-busy${v.durationMinutes < 50 ? " is-short" : ""}`} to={`/emergency-access?visit=${v.appointmentId}`}>
+                              {busyLabel(v)}
+                              <span className="visually-hidden">. Emergency access</span>
+                            </Link>
+                          ) : (
+                            <div className={`cal-event is-busy${v.durationMinutes < 50 ? " is-short" : ""}`}>{busyLabel(v)}</div>
+                          )
                         ) : (
                           <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
                             {eventLabel(v)}

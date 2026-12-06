@@ -27,6 +27,7 @@ import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
 import { YourData } from "./pages/YourData";
+import { EmergencyAccess } from "./pages/EmergencyAccess";
 import { ClosedBusiness } from "./pages/ClosedBusiness";
 import { currentBusinessSummary } from "./lib/business";
 import { Availability } from "./pages/Availability";
@@ -231,6 +232,7 @@ export function App() {
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />
+        <Route path="/emergency-access" element={<EmergencyAccess />} />
         <Route path="/account" element={<Account />} />
         <Route path="/branding" element={<Branding />} />
         <Route path="/account/two-step" element={<TwoStep />} />

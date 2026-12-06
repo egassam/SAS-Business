@@ -5,7 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { seesFullClient, requireFullClient, canSeeClient, requireClient } from "../client-access.js";
+import { seesFullClient, requireFullClient, canSeeClient, requireClient, openEmergencyAccess } from "../client-access.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -177,7 +177,12 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
         [c.id],
       )
     ).rows;
-    await recordAudit(db, { action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip });
+    // Opened through emergency access: the view says so, for the owner's review.
+    const emergency = await openEmergencyAccess(db, m.businessId, m.userId, c.id);
+    await recordAudit(db, {
+      action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip,
+      ...(emergency ? { metadata: { emergencyAccessId: emergency.id } } : {}),
+    });
     const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
     return {
       id: c.id,
@@ -192,6 +197,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       referredBy: c.referred_by ? { id: c.referred_by as string, name: (await canSeeClient(db, m.businessId, m.userId, c.referred_by)) ? dec((await db.query("SELECT name_enc FROM clients WHERE id = $1", [c.referred_by])).rows[0]?.name_enc ?? null) : "Another client" } : null,
       /** Front desk view: name, contact, attendance and payments only. */
       limited: !full,
+      /** Open through emergency access (until when), or null. */
+      emergency,
       noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),
       lateCancels: outcomes.filter((o) => o.kind === "late_cancel").map((o) => o.visit_date),
       fees: outcomes.filter((o) => o.fee_status !== "none").map((o) => ({ id: o.id, kind: o.kind, date: o.visit_date, cents: o.fee_cents, status: o.fee_status })),

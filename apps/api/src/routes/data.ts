@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { recordAudit } from "../audit.js";
-import { HttpError, checkTotp, clearSessionCookie, requireAuth, requireMembership, verifyPassword } from "../auth.js";
+import { HttpError, clearSessionCookie, confirmItsYou as confirmItsYouAgain, requireAuth, requireMembership } from "../auth.js";
 import { CLOSED_DAYS } from "../closing.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -19,20 +19,7 @@ export async function registerData(app: FastifyInstance, deps: { db: Db; crypto:
   const reauth = z.object({ password: z.string().max(128), code: z.string().max(10).optional() });
 
   /** The person types their password (and the two-step code when it is on) again. A wrong one is audited. */
-  async function confirmItsYou(userId: string, body: z.infer<typeof reauth>, deny: (reason: string) => Promise<void>) {
-    const u = (await db.query("SELECT password_hash, mfa_enabled, mfa_secret_enc FROM users WHERE id = $1", [userId])).rows[0]!;
-    if (!(await verifyPassword(u.password_hash, body.password))) {
-      await deny("bad_password");
-      throw new HttpError(401, "invalid_password", "That password is not right.");
-    }
-    if (u.mfa_enabled) {
-      if (!body.code) throw new HttpError(401, "mfa_code_required", "Enter the 6-digit code from your authenticator app.");
-      if (!checkTotp(crypto.decrypt(u.mfa_secret_enc), body.code)) {
-        await deny("bad_mfa_code");
-        throw new HttpError(401, "invalid_mfa_code", "That code did not work. Check the time on your phone and try again.");
-      }
-    }
-  }
+  const confirmItsYou = (userId: string, body: z.infer<typeof reauth>, deny: (reason: string) => Promise<void>) => confirmItsYouAgain(db, crypto, userId, body, deny);
   const limited = { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } };
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/export", limited, async (req, reply) => {

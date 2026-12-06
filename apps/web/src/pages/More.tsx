@@ -4,6 +4,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
 import { useCurrentBusiness } from "../lib/business";
 import { earlyListEnabled } from "../lib/earlyList";
+import { mayUseEmergency } from "../lib/emergency";
 
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
@@ -36,6 +37,9 @@ const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hin
 /** For the owner: download all the business's data. */
 const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
 
+/** For providers: open another provider's client when care can't wait (break-glass). */
+const EMERGENCY = { to: "/emergency-access", label: "Emergency access", hint: "Open a client who isn't yours when their care can't wait, like covering for a colleague." };
+
 /** Only on an install connected to the No SAS Business website, for the owner. */
 const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
 
@@ -50,7 +54,10 @@ export function More() {
   const owner = perms.includes("business:manage");
   const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
   // Your data goes just before Account and security (the last item).
-  const items = owner ? [...withEarly.slice(0, -1), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
+  const withData = owner ? [...withEarly.slice(0, -1), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
+  // Emergency access goes just before Activity log.
+  const activity = withData.findIndex((i) => i.to === "/activity");
+  const items = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>

@@ -15,6 +15,7 @@ import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
 import { IntakeSection } from "../components/IntakeSection";
 import { ClientSharing } from "../components/ClientSharing";
+import { emergency } from "../lib/emergency";
 import { scheduling, type Service } from "../lib/scheduling";
 
 /** One client: contact details and their SOAP notes. */
@@ -46,6 +47,31 @@ export function ClientDetail() {
   return (
     <div className="stack">
       <PageTitle sub={[client.phone, client.email].filter(Boolean).join(" · ") || undefined}>{client.name}</PageTitle>
+      {client.emergency && (
+        <section className="card stack emergency-banner" aria-labelledby="emergency-banner-title">
+          <h2 id="emergency-banner-title">Emergency access</h2>
+          <p style={{ margin: 0 }}>
+            This client isn't yours. Their record is open to you until {new Date(client.emergency.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Everything you
+            open is recorded, and the owner reviews it.
+          </p>
+          <div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                try {
+                  await emergency.end(business.id, client.emergency!.id);
+                  navigate("/clients");
+                } catch (e) {
+                  setError(e instanceof ApiError ? e.message : "Couldn't end emergency access.");
+                }
+              }}
+            >
+              End emergency access
+            </button>
+          </div>
+        </section>
+      )}
       {canSeeMoney && (
         <ClientBalance
           businessId={business.id}

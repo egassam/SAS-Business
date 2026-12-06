@@ -29,6 +29,8 @@ export interface ClientDetail {
   referredBy: { id: string; name: string } | null;
   /** Front desk view: no notes or clinical details. */
   limited?: boolean;
+  /** Open through emergency access (until when), or null. */
+  emergency?: { id: string; expiresAt: string } | null;
   noShows: string[];
   lateCancels: string[];
   fees: Array<{ id: string; kind: "no_show" | "late_cancel"; date: string; cents: number; status: "owed" | "paid" | "waived" }>;

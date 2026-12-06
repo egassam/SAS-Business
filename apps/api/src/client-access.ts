@@ -6,7 +6,9 @@ import type { Db } from "./db.js";
  * Who may see a client's information. Each provider sees only their own clients
  * (they added them, the client booked with them, or they imported them) and
  * clients who agreed to share with them, or with every provider in the business.
- * The rule is the same for every role, the owner included. A client someone cannot
+ * The rule is the same for every role, the owner included. In an emergency a provider
+ * can open another provider's client for a few hours (`emergency_access`, see
+ * routes/emergency.ts), reviewed afterwards by an owner or admin. A client someone cannot
  * see answers as if it did not exist (404), so ids cannot be probed.
  */
 
@@ -17,9 +19,17 @@ export function visibleSql(alias: string, n: number): string {
   return `(${fullSql(alias, n)} OR ${frontDeskSql(alias, n)})`;
 }
 
-/** SQL: the user sees the client's whole record (their provider, or shared with them). */
+/**
+ * SQL: the user sees the client's whole record (their provider, shared with them, or
+ * emergency access they opened that has not ended or run out).
+ */
 function fullSql(alias: string, n: number): string {
-  return `(${alias}.share_all OR EXISTS (SELECT 1 FROM client_access ca WHERE ca.client_id = ${alias}.id AND ca.user_id = $${n} AND ca.revoked_at IS NULL))`;
+  return `(${alias}.share_all OR EXISTS (SELECT 1 FROM client_access ca WHERE ca.client_id = ${alias}.id AND ca.user_id = $${n} AND ca.revoked_at IS NULL) OR ${emergencySql(alias, n)})`;
+}
+
+/** SQL: the user has open emergency (break-glass) access to the client. */
+export function emergencySql(alias: string, n: number): string {
+  return `EXISTS (SELECT 1 FROM emergency_access ea WHERE ea.client_id = ${alias}.id AND ea.user_id = $${n} AND ea.ended_at IS NULL AND ea.expires_at > now())`;
 }
 
 /** SQL: the user is front desk in the client's business and signed the confidentiality agreement (limited view). */
@@ -76,3 +86,13 @@ export async function isClientsProvider(db: Q, clientId: string, userId: string)
 
 /** The name shown for a client someone cannot see. */
 export const HIDDEN_CLIENT = "Another provider's client";
+
+/** The person's open emergency access to this client (the client screen shows it, with when it ends), if any. */
+export async function openEmergencyAccess(db: Q, businessId: string, userId: string, clientId: string): Promise<{ id: string; expiresAt: string } | null> {
+  const r = (
+    await db.query("SELECT id, expires_at FROM emergency_access WHERE business_id = $1 AND user_id = $2 AND client_id = $3 AND ended_at IS NULL AND expires_at > now() ORDER BY started_at LIMIT 1", [
+      businessId, userId, clientId,
+    ])
+  ).rows[0];
+  return r ? { id: r.id as string, expiresAt: new Date(r.expires_at).toISOString() } : null;
+}

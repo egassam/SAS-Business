@@ -731,3 +731,8 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
   html:has(.cal-toolbar), .shell > main:has(.cal-toolbar) { scroll-padding-top: 9rem; }
 }
 .cal-swipe { touch-action: pan-y pinch-zoom; }
+
+/* Emergency access: open on another provider's client (ClientDetail). */
+.emergency-banner { border-left: 4px solid var(--danger); }
+a.cal-event.is-busy { display: block; text-decoration: none; cursor: pointer; }
+a.cal-event.is-busy.is-short { display: flex; }
