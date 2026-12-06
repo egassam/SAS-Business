@@ -15,7 +15,7 @@ the business also needs signed agreements, policies and training.
 | Signed-in devices | Account and security lists each of the person's own open or PIN-locked sessions (device name such as "Chrome on Android phone", never the full User-Agent, and the address; both encrypted) and signs out any other one, or all of them; listing and each sign-out are audited (`session.list`, `session.revoke`, `session.revoke_others`) |
 | Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning; with a PIN set, the session locks instead (nothing readable until the PIN; 5 wrong PINs or 12 hours end it) |
 | Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
-| Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen |
+| Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen; a daily check of every chain (`audit-check.ts`, `AUDIT_CHECK_HOURS`) with an alert, and Check now on the Activity screen |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
 | Person or entity authentication | Argon2id passwords, TOTP two-step sign-in (required for health care), lockout |
 | Transmission security | HTTPS only (HSTS); Secure cookies in production |
@@ -48,10 +48,26 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate)
 - [ ] Legal review by a HIPAA attorney
 
+## Activity log check
+
+- The background jobs recompute every chain of the activity log once a day (`AUDIT_CHECK_HOURS`, default 24; it
+  can't be off online): each entry's seal must match its contents and the entry before it, each entry must be in its
+  own business's chain, and each chain's remembered last entry must be its real last entry (newest entries removed).
+  Archived months are started from where they ended. The check reads one consistent snapshot, in batches, so the
+  app keeps working and new entries never look like tampering.
+- Each run is kept in `audit_checks` (chain keys and entry numbers only) and recorded as `audit.check`.
+- Alert, once per newly broken chain: an error line `ACTIVITY LOG CHECK FAILED` with business ids and entry numbers
+  (online, a CloudWatch alarm emails the operator, AWS_SETUP.md step 12), and an email to the business's own mailbox
+  that says only that entries were changed or are missing and what to do (no names or health details;
+  `security_alert` in `email_log`; `audit.alert` in the activity log). The shared account chain and the original
+  single chain are emailed to every business only on the computer install; online the operator's alarm covers them.
+- Activity log screen: the last check covering the business (daily, or its own Check now, which checks its chain and
+  is audited); the home screen warns people who can see the activity log when the last check found a problem.
+
 ## Still to build
 
 - Break-glass emergency access
-- Audit export and a scheduled `verifyAuditChain` check with alerting
+- Audit export (the scheduled check with alerting is done, see "Activity log check" below)
 - Customer data export and deletion (account closing)
 - Admin view of team members' sessions with remote sign-out (each person can already see and sign out their own devices)
 - Key rotation (re-encryption job)

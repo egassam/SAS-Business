@@ -23,5 +23,6 @@ describe("hosted settings check", () => {
     refuse({ PUBLIC_URL: "http://app.example.com" }, /PUBLIC_URL must start with https/);
     refuse({ UPDATE_CHECK_URL: "https://nosasbusiness.com/app-latest.json" }, /UPDATE_CHECK_URL/);
     refuse({ AUDIT_ARCHIVE_AFTER_MONTHS: "0", AUDIT_ARCHIVE_DIR: undefined }, /AUDIT_ARCHIVE_AFTER_MONTHS/);
+    refuse({ AUDIT_CHECK_HOURS: "0" }, /AUDIT_CHECK_HOURS/);
   });
 });

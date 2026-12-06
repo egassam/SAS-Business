@@ -8,6 +8,7 @@ import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { recordAudit } from "./audit.js";
+import { breaksFor, checkChains, saveCheck } from "./audit-check.js";
 import { registerAccounting } from "./routes/accounting.js";
 import { registerAccountingExtras } from "./routes/accounting-extras.js";
 import { registerAvailability } from "./routes/availability.js";
@@ -502,6 +503,38 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
         resourceType: r.resource_type, resourceId: r.resource_id, outcome: r.outcome,
       })),
     };
+  });
+
+  // The activity log check: the latest result that covers this business (the daily
+  // check of the whole app, or this business's own "Check now"), and Check now.
+  const checkReply = (row: { checked_at: Date; business_id: string | null; broken: { chain: string; seq: number }[] } | undefined, businessId: string) => {
+    const broken = row ? breaksFor(businessId, row.broken) : [];
+    return {
+      dailyCheck: config.AUDIT_CHECK_HOURS > 0,
+      lastCheck: row ? { checkedAt: row.checked_at, kind: row.business_id ? "now" : "daily", ok: broken.length === 0, firstBadEntry: broken[0]?.seq ?? null } : null,
+    };
+  };
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/audit/check", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "audit:read");
+    const row = (
+      await db.query(
+        "SELECT checked_at, business_id, broken FROM audit_checks WHERE business_id IS NULL OR business_id = $1 ORDER BY checked_at DESC, id DESC LIMIT 1",
+        [m.businessId],
+      )
+    ).rows[0];
+    return checkReply(row, m.businessId);
+  });
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/audit/check", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "audit:read");
+    const result = await checkChains(db, m.businessId);
+    const saved = await saveCheck(db, result, m.businessId);
+    const broken = breaksFor(m.businessId, result.broken);
+    if (broken.length) req.log.error({ businessId: m.businessId, broken }, "ACTIVITY LOG CHECK FAILED: entries were changed or are missing");
+    await recordAudit(db, {
+      action: "audit.check", outcome: broken.length ? "failure" : "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req),
+      metadata: { events: result.events, broken: broken.length },
+    });
+    return checkReply({ checked_at: saved.checkedAt, business_id: m.businessId, broken: result.broken }, m.businessId);
   });
 
   /** Owners choose whether two-step sign-in is required in a health-care business. */

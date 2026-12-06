@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { ArchiveError, archiveOldMonths, type ArchiveStore } from "./audit-archive.js";
+import { runScheduledCheck } from "./audit-check.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders } from "./email.js";
@@ -53,8 +54,10 @@ export function startJobs(opts: {
   archive?: { store: ArchiveStore; keepMonths: number };
   /** The address for links in emails (hosted); otherwise each business's learned Wi-Fi address. */
   publicUrl?: string;
+  /** Check every chain of the activity log this often (hours), and alert when one is broken. */
+  auditCheck?: { everyHours: number; emailSharedChains: boolean };
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, auditCheck } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -75,6 +78,13 @@ export function startJobs(opts: {
           } catch (err) {
             // Messages name a month and event number only.
             log.error({ err: { name: (err as Error).name, message: err instanceof ArchiveError ? err.message : undefined } }, "activity log archiving stopped");
+          }
+        }
+        if (auditCheck && auditCheck.everyHours > 0) {
+          try {
+            await runScheduledCheck(db, crypto, log, auditCheck);
+          } catch (err) {
+            log.error({ err: { name: (err as Error).name } }, "ACTIVITY LOG CHECK FAILED: the check could not run");
           }
         }
       }

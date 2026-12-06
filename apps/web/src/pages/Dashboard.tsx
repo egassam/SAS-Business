@@ -1,3 +1,4 @@
+import { ActivityCheckWarning } from "../components/ActivityLogCheck";
 import { AgreementPrompt } from "../components/AgreementPrompt";
 import { BringBackCard } from "../components/BringBackCard";
 import { Link } from "react-router";
@@ -32,6 +33,7 @@ export function Dashboard() {
     <div className="stack">
       <PageTitle sub={`${business.branding.displayName} · ${template?.name ?? "Business"}`}>{`Welcome, ${firstName}`}</PageTitle>
       <AgreementPrompt />
+      {business.permissions.includes("audit:read") && <ActivityCheckWarning businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
       {business.mfaRequired && (
         <Alert kind="error">

@@ -29,6 +29,7 @@ const stopJobs =
         log: app.log,
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,
+        auditCheck: { everyHours: config.AUDIT_CHECK_HOURS, emailSharedChains: config.HOSTED !== "true" },
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
       })
     : () => {};

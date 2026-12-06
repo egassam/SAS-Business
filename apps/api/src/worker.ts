@@ -20,6 +20,7 @@ const stop = startJobs({
   log,
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
   publicUrl: config.PUBLIC_URL,
+  auditCheck: { everyHours: config.AUDIT_CHECK_HOURS, emailSharedChains: config.HOSTED !== "true" },
   ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
 });
 log.info({}, "background worker started");

@@ -36,6 +36,11 @@ const schema = z.object({
   AUDIT_ARCHIVE_S3_PREFIX: z.string().optional(),
   AUDIT_ARCHIVE_KMS_KEY_ID: z.string().optional(),
   AUDIT_ARCHIVE_DIR: z.string().optional(),
+  /**
+   * Check every chain of the activity log this often, in hours (0 = off). A broken chain
+   * is logged as "ACTIVITY LOG CHECK FAILED" and emailed to the business's own mailbox.
+   */
+  AUDIT_CHECK_HOURS: z.coerce.number().int().min(0).max(168).default(24),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
@@ -93,6 +98,7 @@ export function hostedProblems(config: Config): string[] {
   if (!config.PUBLIC_URL) problems.push("PUBLIC_URL must be set to the web address clients open, e.g. https://app.yourbusiness.com.");
   else if (!config.PUBLIC_URL.startsWith("https://")) problems.push("PUBLIC_URL must start with https://.");
   if (config.UPDATE_CHECK_URL) problems.push("UPDATE_CHECK_URL is for computer installs only; leave it out online.");
+  if (config.AUDIT_CHECK_HOURS === 0) problems.push("AUDIT_CHECK_HOURS must not be 0: the activity log is checked every day online.");
   if (config.AUDIT_ARCHIVE_AFTER_MONTHS === 0) problems.push("AUDIT_ARCHIVE_AFTER_MONTHS must be set (e.g. 12) so the activity log is archived and kept 6 years.");
   return problems;
 }

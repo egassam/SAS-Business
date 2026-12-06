@@ -215,6 +215,7 @@ AUDIT_ARCHIVE_AFTER_MONTHS=12
 AUDIT_ARCHIVE_S3_BUCKET=${ARCHIVE_BUCKET}
 AUDIT_ARCHIVE_S3_PREFIX=activity-log
 AUDIT_ARCHIVE_KMS_KEY_ID=alias/sas-business
+AUDIT_CHECK_HOURS=24
 EOF
 docker compose -f /opt/sas-config/docker-compose.aws.yml up -d --build
 ```
@@ -239,7 +240,11 @@ and creates the database tables. Open `https://app.yourbusiness.com`: it should 
 
 Notes:
 - `HOSTED=true` makes the app refuse to start with settings only safe on a laptop (plain-http cookies, no
-  `https://` `PUBLIC_URL`, the computer-install update check, no activity log archiving); the error says which.
+  `https://` `PUBLIC_URL`, the computer-install update check, no activity log archiving, the daily activity
+  log check turned off); the error says which.
+- `AUDIT_CHECK_HOURS=24`: the background jobs recheck every entry of the activity log once a day. A changed or
+  missing entry is logged as `ACTIVITY LOG CHECK FAILED` (the alarm in step 12) and emailed to that business's
+  own mailbox.
 - `PUBLIC_URL` is the address clients open: links in emails (intake forms, changing a visit) use it.
 - `COOKIE_SECURE` is not set: production turns secure cookies on by itself.
 - `AI_PROVIDER=mock` keeps the coach on built-in guidance. Bedrock comes later (step 17), after enabling the model in the console.
@@ -264,6 +269,10 @@ Notes:
    - EC2 `CPUUtilization` > 80% for 15 minutes.
    - RDS `FreeStorageSpace` < 3 GB; RDS `CPUUtilization` > 80% for 15 minutes; RDS `DatabaseConnections` > 60.
    - **Route 53 health check** on `https://app.yourbusiness.com/api/health` (every 30 s) with an alarm. (about $0.50–1/month)
+   - **Activity log check**: on log group `/sas/app`, **Create metric filter** with the pattern
+     `"ACTIVITY LOG CHECK FAILED"`, metric `sas/ActivityLogCheckFailed` (value 1, default 0); alarm when the sum is
+     ≥ 1 in 1 day, to `sas-alerts`. The line names the broken chains (business ids) and entry numbers only. It means
+     someone changed the database directly: treat it as a possible security incident (HIPAA.md, incident plan).
 4. Server disk: install the CloudWatch agent's disk metric, or check `df -h` monthly.
 
 ## 13. Security checks before real data
@@ -276,6 +285,7 @@ Notes:
 - [ ] Two-step sign-in **required again** for the business (owner turned it off for local testing; roadmap 2026-11-30).
 - [ ] `docs/HIPAA.md` go-live checklist done (risk analysis, policies, workforce training, incident plan).
 - [ ] Budget alert and alarm emails received (send a test from SNS).
+- [ ] The activity log check ran: More → Activity log shows "Checks out" with today's daily check.
 
 ## 14. Moving the practice's data from the laptop (if chosen in step 0)
 
