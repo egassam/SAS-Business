@@ -15,7 +15,7 @@ the business also needs signed agreements, policies and training.
 | Signed-in devices | Account and security lists each of the person's own open or PIN-locked sessions (device name such as "Chrome on Android phone", never the full User-Agent, and the address; both encrypted) and signs out any other one, or all of them; listing and each sign-out are audited (`session.list`, `session.revoke`, `session.revoke_others`) |
 | Automatic logoff | 15 min idle, server-enforced (`resolveSession`), with on-screen warning; with a PIN set, the session locks instead (nothing readable until the PIN; 5 wrong PINs or 12 hours end it) |
 | Encryption and decryption | AES-256-GCM field encryption (`FieldCrypto`); TLS in transit |
-| Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen |
+| Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen; a daily check of every chain, with an alert (log line for the operator's alarm, email to the business's owners and admins, Activity screen) and Check now |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
 | Person or entity authentication | Argon2id passwords, TOTP two-step sign-in (required for health care), lockout |
 | Transmission security | HTTPS only (HSTS); Secure cookies in production |
@@ -51,7 +51,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 ## Still to build
 
 - Break-glass emergency access
-- Audit export and a scheduled `verifyAuditChain` check with alerting
+- Audit export (the daily activity log check with alerts is built: `apps/api/src/audit-check.ts`)
 - Customer data export and deletion (account closing)
 - Admin view of team members' sessions with remote sign-out (each person can already see and sign out their own devices)
 - Key rotation (re-encryption job)

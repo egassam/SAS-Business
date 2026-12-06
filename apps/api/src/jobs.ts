@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { ArchiveError, archiveOldMonths, type ArchiveStore } from "./audit-archive.js";
+import { runAuditCheck } from "./audit-check.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders } from "./email.js";
@@ -67,6 +68,9 @@ export function startJobs(opts: {
       if (Date.now() - lastUpkeep > UPKEEP_EVERY_MS) {
         await auditUpkeep(db);
         lastUpkeep = Date.now();
+        // Once a day: check every chain of the activity log, and alert on a problem.
+        // Its own failures are logged (with an alert line) inside; the rest still runs.
+        await runAuditCheck(db, crypto, log).catch(() => {});
         if (archive) {
           try {
             for (const a of await archiveOldMonths(db, crypto, archive.store, archive.keepMonths)) {

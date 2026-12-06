@@ -264,6 +264,11 @@ Notes:
    - EC2 `CPUUtilization` > 80% for 15 minutes.
    - RDS `FreeStorageSpace` < 3 GB; RDS `CPUUtilization` > 80% for 15 minutes; RDS `DatabaseConnections` > 60.
    - **Route 53 health check** on `https://app.yourbusiness.com/api/health` (every 30 s) with an alarm. (about $0.50–1/month)
+   - **Activity log check.** The app checks every entry of the activity log once a day and writes the line
+     `ALERT activity log check found a problem` (or `ALERT activity log check could not run`) to `/sas/app`.
+     On the log group, add a **metric filter** with the pattern `"ALERT activity log check"`, metric
+     `SAS/ActivityLogAlerts`, value 1; then an alarm on that metric: Sum ≥ 1 in 1 day, missing data = not breaching.
+     (The app also emails the affected business's owners and admins from its own mailbox, and shows it on the Activity log screen.)
 4. Server disk: install the CloudWatch agent's disk metric, or check `df -h` monthly.
 
 ## 13. Security checks before real data

@@ -7,7 +7,8 @@ import QRCode from "qrcode";
 import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
-import { recordAudit } from "./audit.js";
+import { chainKeyFor, recordAudit } from "./audit.js";
+import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
 import { registerAccounting } from "./routes/accounting.js";
 import { registerAccountingExtras } from "./routes/accounting-extras.js";
 import { registerAvailability } from "./routes/availability.js";
@@ -484,6 +485,26 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     await db.query("UPDATE businesses SET modules = $2 WHERE id = $1", [m.businessId, modules]);
     await recordAudit(db, { action: "business.modules_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { modules: modules.join(",") } });
     return { modules };
+  });
+
+  // The activity log check: when this business's log was last checked, and Check now.
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/audit/check", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "audit:read");
+    return chainStatus(db, m.businessId);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/audit/check", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "audit:read");
+    const key = chainKeyFor(m.businessId);
+    // At most once a minute per business: the check reads the whole log.
+    const recent = (await db.query("SELECT 1 FROM audit_chain_status WHERE chain_key = $1 AND checked_at > now() - interval '1 minute'", [key])).rowCount;
+    if (!recent) {
+      const result = await checkInSnapshot(db, (q) => checkAuditChains(q, key));
+      await saveChainResult(db, key, result.broken.get(key) ?? null);
+    }
+    const status = await chainStatus(db, m.businessId);
+    await recordAudit(db, { action: "audit.check", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { ok: status.ok } });
+    return status;
   });
 
   app.get<{ Params: { id: string }; Querystring: { before?: string } }>("/api/businesses/:id/audit", async (req) => {

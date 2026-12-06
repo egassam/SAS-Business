@@ -151,26 +151,10 @@ export { AUDIT_COLUMNS };
  * Recomputes every chain: the original single chain (events from before per-business
  * chains, chain_key NULL) and each business's and the account chain. Chains start
  * where their archived months ended (or at the beginning). Returns the first broken
- * sequence number, or null if all are intact.
+ * sequence number, or null if all are intact. (The daily check, with a result per
+ * chain, is `checkAuditChains` in audit-check.ts.)
  */
 export async function verifyAuditChain(db: Pick<Db, "query">): Promise<number | null> {
-  const { rows } = await db.query<AuditRow>(`SELECT ${AUDIT_COLUMNS} FROM audit_events ORDER BY seq`);
-  const prevByChain = await archivedChainEnds(db);
-  const lastSeqByChain = new Map<string, number>();
-  for (const r of rows) {
-    const key = trackKey(r);
-    if (!rowChecksOut(r, prevByChain.get(key) ?? GENESIS)) return Number(r.seq);
-    prevByChain.set(key, r.hash);
-    lastSeqByChain.set(key, Number(r.seq));
-  }
-  // The remembered last event of each chain must be the real last event, so a
-  // chain's newest events cannot quietly go missing.
-  const heads = (await db.query<{ chain_key: string; last_seq: string; last_hash: string }>("SELECT chain_key, last_seq, last_hash FROM audit_chain_heads")).rows;
-  for (const h of heads) {
-    if (prevByChain.get(h.chain_key) !== h.last_hash) return Number(h.last_seq);
-  }
-  for (const [key, seq] of lastSeqByChain) {
-    if (key !== "legacy" && !heads.some((h) => h.chain_key === key)) return seq;
-  }
-  return null;
+  const { checkAuditChains } = await import("./audit-check.js");
+  return (await checkAuditChains(db)).first;
 }
