@@ -2,6 +2,11 @@ import { z } from "zod";
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  /**
+   * "true" on the online (hosted) version. The app then refuses to start with settings that are only
+   * safe on the owner's own computer: plain-http cookies, no https PUBLIC_URL, or the computer-install update check.
+   */
+  HOSTED: z.enum(["true", "false"]).default("false"),
   DATABASE_URL: z.string().min(1),
   /** 32-byte base64 key for field encryption. Production: from AWS KMS/Secrets Manager. */
   DATA_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "DATA_KEY must be 32 bytes, base64"),
@@ -70,9 +75,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (config.AUDIT_ARCHIVE_AFTER_MONTHS < 3) throw new Error("AUDIT_ARCHIVE_AFTER_MONTHS must be at least 3 (or 0 for off).");
     if (!config.AUDIT_ARCHIVE_S3_BUCKET && !config.AUDIT_ARCHIVE_DIR) throw new Error("Archiving is on: set AUDIT_ARCHIVE_S3_BUCKET or AUDIT_ARCHIVE_DIR.");
   }
+  const problems = hostedProblems(config);
+  if (problems.length) throw new Error(`HOSTED=true, but: ${problems.join(" ")}`);
   if (config.NODE_ENV === "production" && config.AI_PROVIDER === "mock") {
     // Allowed, but say so: the coach will only give built-in guidance.
     console.warn("AI_PROVIDER=mock in production: the AI coach will use built-in guidance only.");
   }
   return config;
+}
+
+/** Settings the online version must not run with. Empty when HOSTED is off or all is well. */
+export function hostedProblems(config: Config): string[] {
+  if (config.HOSTED !== "true") return [];
+  const problems: string[] = [];
+  if (config.NODE_ENV !== "production") problems.push("NODE_ENV must be production.");
+  if (!cookieSecure(config)) problems.push("COOKIE_SECURE must not be false (sign-in cookies need HTTPS).");
+  if (!config.PUBLIC_URL) problems.push("PUBLIC_URL must be set to the web address clients open, e.g. https://app.yourbusiness.com.");
+  else if (!config.PUBLIC_URL.startsWith("https://")) problems.push("PUBLIC_URL must start with https://.");
+  if (config.UPDATE_CHECK_URL) problems.push("UPDATE_CHECK_URL is for computer installs only; leave it out online.");
+  if (config.AUDIT_ARCHIVE_AFTER_MONTHS === 0) problems.push("AUDIT_ARCHIVE_AFTER_MONTHS must be set (e.g. 12) so the activity log is archived and kept 6 years.");
+  return problems;
 }

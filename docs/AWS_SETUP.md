@@ -203,6 +203,8 @@ install -d -m 700 /run/sas
 umask 077
 cat > /run/sas/app.env <<EOF
 NODE_ENV=production
+HOSTED=true
+PUBLIC_URL=https://app.yourbusiness.com
 DATABASE_URL=postgres://sas:${DB_PASSWORD}@${DB_HOST}:5432/sas_business?sslmode=verify-full&sslrootcert=/etc/rds-ca.pem
 DATA_KEY=$(secret sas/data-key)
 AWS_REGION=${REGION}
@@ -236,6 +238,9 @@ WantedBy=multi-user.target
 and creates the database tables. Open `https://app.yourbusiness.com`: it should show the sign-in page with a padlock.
 
 Notes:
+- `HOSTED=true` makes the app refuse to start with settings only safe on a laptop (plain-http cookies, no
+  `https://` `PUBLIC_URL`, the computer-install update check, no activity log archiving); the error says which.
+- `PUBLIC_URL` is the address clients open: links in emails (intake forms, changing a visit) use it.
 - `COOKIE_SECURE` is not set: production turns secure cookies on by itself.
 - `AI_PROVIDER=mock` keeps the coach on built-in guidance. Bedrock comes later (step 17), after enabling the model in the console.
 - Email reminders use each business's own mailbox, sent over ports 587/465, which AWS allows. (AWS blocks port 25 by default; it isn't needed.)
