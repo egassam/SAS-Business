@@ -108,7 +108,7 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await expectAccessible(page, "more");
   await page.getByRole("link", { name: /Activity log/ }).click();
-  await expect(page.getByRole("heading", { name: "Activity log" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Activity log" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "AI coach used" })).toBeVisible();
   await expectAccessible(page, "activity log");
   await snap(page, info, "4-activity");
