@@ -33,6 +33,9 @@ const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and con
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
 const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hint: "Look over and approve the tax tables the business's payroll uses." };
 
+/** For the owner: download all the business's data. */
+const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
+
 /** Only on an install connected to the No SAS Business website, for the owner. */
 const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
 
@@ -44,7 +47,10 @@ export function More() {
   }, []);
   const perms = business?.permissions ?? [];
   const base = perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
-  const items = early && business?.permissions.includes("business:manage") ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
+  const owner = perms.includes("business:manage");
+  const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
+  // Your data goes just before Account and security (the last item).
+  const items = owner ? [...withEarly.slice(0, -1), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>

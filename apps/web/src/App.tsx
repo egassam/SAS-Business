@@ -26,6 +26,7 @@ import { Layout } from "./components/Layout";
 import { useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Activity } from "./pages/Activity";
+import { YourData } from "./pages/YourData";
 import { Availability } from "./pages/Availability";
 import { Rooms } from "./pages/Rooms";
 import { Payroll } from "./pages/Payroll";
@@ -217,6 +218,7 @@ export function App() {
         <Route path="/more" element={<More />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
+        <Route path="/your-data" element={<YourData />} />
         <Route path="/account" element={<Account />} />
         <Route path="/branding" element={<Branding />} />
         <Route path="/account/two-step" element={<TwoStep />} />

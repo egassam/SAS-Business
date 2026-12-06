@@ -51,8 +51,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 ## Still to build
 
 - Break-glass emergency access
-- Audit export (the daily activity log check with alerts is built: `apps/api/src/audit-check.ts`)
-- Customer data export and deletion (account closing)
+- Customer data deletion (closing a business; the data download is built: More, Your data, `apps/api/src/export.ts`)
 - Admin view of team members' sessions with remote sign-out (each person can already see and sign out their own devices)
 - Key rotation (re-encryption job)
 
