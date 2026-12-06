@@ -144,6 +144,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   });
 
   const ip = (req: FastifyRequest) => req.ip;
+  const deviceOf = (req: FastifyRequest) => ({ crypto, userAgent: req.headers["user-agent"], ip: req.ip });
 
   app.get("/api/health", async () => ({ ok: true }));
 
@@ -162,7 +163,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     );
     const userId = rows[0]!.id;
     await recordAudit(db, { action: "user.register", outcome: "success", actorUserId: userId, ip: ip(req) });
-    const token = await createSession(db, config, userId);
+    const token = await createSession(db, config, userId, deviceOf(req));
     setSessionCookie(reply, token, config);
     return reply.status(201).send({ ok: true });
   });
@@ -199,7 +200,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     }
     await db.query("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
     await recordAudit(db, { action: "user.login", outcome: "success", actorUserId: user.id, ip: ip(req), metadata: { mfa: user.mfa_enabled } });
-    setSessionCookie(reply, await createSession(db, config, user.id), config);
+    setSessionCookie(reply, await createSession(db, config, user.id, deviceOf(req)), config);
     return { ok: true };
   });
 
@@ -210,6 +211,62 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     if (who) await recordAudit(db, { action: "user.logout", outcome: "success", actorUserId: who, ip: ip(req) });
     clearSessionCookie(reply);
     return { ok: true };
+  });
+
+  // ---- Signed-in devices ------------------------------------------------------
+  // A person sees every place they are signed in (still open or locked by PIN)
+  // and can sign out any of the others, or all of them at once. Their own
+  // sessions only; the device name and address are decrypted just for them.
+
+  app.get("/api/auth/sessions", async (req) => {
+    const auth = requireAuth(req);
+    const { rows } = await db.query<{
+      id: string; device_enc: string | null; ip_enc: string | null; created_at: Date; last_seen_at: Date; locked: boolean;
+    }>(
+      `SELECT s.id, s.device_enc, s.ip_enc, s.created_at, s.last_seen_at,
+              (s.locked_at IS NOT NULL OR s.last_seen_at <= now() - make_interval(mins => $2)) AS locked
+         FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.user_id = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+          AND (s.id = $3 OR (s.locked_at IS NULL AND s.last_seen_at > now() - make_interval(mins => $2)) OR u.pin_hash IS NOT NULL)
+        ORDER BY (s.id = $3) DESC, s.last_seen_at DESC`,
+      [auth.userId, config.SESSION_IDLE_MINUTES, auth.sessionId],
+    );
+    await recordAudit(db, { action: "session.list", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    return {
+      sessions: rows.map((r) => ({
+        id: r.id,
+        device: r.device_enc ? crypto.decrypt(r.device_enc) : "A device signed in before this list began",
+        ip: r.ip_enc ? crypto.decrypt(r.ip_enc) : null,
+        signedInAt: r.created_at.toISOString(),
+        lastActiveAt: r.last_seen_at.toISOString(),
+        current: r.id === auth.sessionId,
+        locked: r.id === auth.sessionId ? false : r.locked,
+      })),
+    };
+  });
+
+  app.delete("/api/auth/sessions/:id", async (req) => {
+    const auth = requireAuth(req);
+    const { id } = z.object({ id: z.uuid() }).parse(req.params);
+    if (id === auth.sessionId) throw new HttpError(400, "current_session", "To sign out of this device, use Sign out.");
+    const { rowCount } = await db.query(
+      "UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
+      [id, auth.userId],
+    );
+    // Same answer for "not yours" and "already signed out", so ids cannot be probed.
+    if (!rowCount) throw new HttpError(404, "not_found", "That device is already signed out.");
+    await recordAudit(db, { action: "session.revoke", outcome: "success", actorUserId: auth.userId, resourceType: "session", resourceId: id, ip: ip(req) });
+    return { ok: true };
+  });
+
+  app.post("/api/auth/sessions/sign-out-others", async (req) => {
+    const auth = requireAuth(req);
+    const { rowCount } = await db.query(
+      "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+      [auth.userId, auth.sessionId],
+    );
+    await recordAudit(db, { action: "session.revoke_others", outcome: "success", actorUserId: auth.userId, ip: ip(req), metadata: { count: rowCount ?? 0 } });
+    return { ok: true, signedOut: rowCount ?? 0 };
   });
 
   // ---- PIN lock -------------------------------------------------------------

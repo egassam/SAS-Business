@@ -1,9 +1,9 @@
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 import { Secret, TOTP } from "otpauth";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { can, isRole, type Permission, type Role } from "@sas/core";
+import { can, deviceLabel, isRole, type Permission, type Role } from "@sas/core";
 import type { Config } from "./config.js";
-import { randomToken, sha256 } from "./crypto.js";
+import { randomToken, sha256, type FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 
 export const SESSION_COOKIE = "sas_sid";
@@ -35,11 +35,25 @@ export function checkTotp(secret: string, code: string): boolean {
   return newTotp("check", secret).validate({ token: code, window: 1 }) !== null;
 }
 
-export async function createSession(db: Db, config: Config, userId: string): Promise<string> {
+/** Where a session was started: kept encrypted so the person can see their signed-in devices. */
+export interface SessionDevice {
+  crypto: FieldCrypto;
+  userAgent: string | undefined;
+  ip: string;
+}
+
+export async function createSession(db: Db, config: Config, userId: string, device?: SessionDevice): Promise<string> {
   const token = randomToken();
   await db.query(
-    `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(hours => $3))`,
-    [sha256(token), userId, config.SESSION_MAX_HOURS],
+    `INSERT INTO sessions (token_hash, user_id, expires_at, device_enc, ip_enc)
+     VALUES ($1, $2, now() + make_interval(hours => $3), $4, $5)`,
+    [
+      sha256(token),
+      userId,
+      config.SESSION_MAX_HOURS,
+      device ? device.crypto.encrypt(deviceLabel(device.userAgent)) : null,
+      device ? device.crypto.encrypt(device.ip) : null,
+    ],
   );
   return token;
 }

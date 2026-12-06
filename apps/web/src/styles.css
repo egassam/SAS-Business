@@ -270,6 +270,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 
 /* ---- Scheduling ---- */
 .visit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.device-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.device-list > li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
+.device-list > li:last-child { border-bottom: 1px solid var(--border); }
 .visit { padding: 0; }
 .visit > div { padding: 0 var(--space) var(--space); }
 .visit-summary {

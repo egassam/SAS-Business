@@ -4,6 +4,7 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { PinSettings } from "../components/PinSettings";
+import { SignedInDevices } from "../components/SignedInDevices";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -57,7 +58,8 @@ export function Account() {
           <dt className="legend">Name</dt>
           <dd>{me.user.name}</dd>
           <dt className="legend">Email</dt>
-          <dd>{me.user.email}</dd>
+          {/* Long addresses wrap instead of pushing a narrow phone screen sideways. */}
+          <dd style={{ overflowWrap: "anywhere" }}>{me.user.email}</dd>
         </dl>
       </section>
       <section className="card stack" aria-labelledby="business-title">
@@ -112,6 +114,7 @@ export function Account() {
         )}
         <p className="muted">For your protection you are signed out after {me.sessionIdleMinutes} minutes without activity.</p>
       </section>
+      <SignedInDevices />
       <PoweredBy />
     </div>
   );

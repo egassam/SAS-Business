@@ -38,7 +38,7 @@ export async function massagePractice(page: Page, name = "Casey Therapist") {
   await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
   await page.getByRole("link", { name: "Go to your dashboard" }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
-  return { email, password: "a long test password" };
+  return { email, password: "a long test password", secret };
 }
 
 /** Books an appointment from the New appointment screen. */
