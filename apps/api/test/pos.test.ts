@@ -52,6 +52,39 @@ describe("settings and products", () => {
   });
 });
 
+describe("removing a service", () => {
+  it("takes it off the list and online booking; booked visits and sales keep its name", async () => {
+    const t = await setup();
+    const svc = (await t.post("/services", { name: "Signature ritual", durationMinutes: 75, priceCents: 12000 })).json().id as string;
+    const visitDay = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const appt = await t.post("/appointments", { staffUserId: t.ownerId, clientId: t.clientId, serviceId: svc, date: visitDay, startMinute: 600, durationMinutes: 75, recurrence: null, allowOutsideHours: true });
+    expect(appt.statusCode).toBe(201);
+    expect((await t.post("/sales", { clientId: t.clientId, lines: [{ kind: "service", name: "Signature ritual", unitCents: 12000, quantity: 1, taxable: false, serviceId: svc }], payments: [{ method: "cash", amountCents: 12000 }] })).statusCode).toBe(201);
+
+    const del = (id: string, cookie = t.cookie) => app.inject({ method: "DELETE", url: `${t.base}/services/${id}`, headers: { ...H, cookie } });
+    // Only the owner removes services.
+    const staff = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, staffId]);
+    expect((await del(svc, staff.cookie)).statusCode).toBe(403);
+
+    expect((await del(svc)).json()).toEqual({ removed: true });
+    expect((await t.get("/services")).json().services.map((s: { name: string }) => s.name)).not.toContain("Signature ritual");
+    // Removed already, or someone else's: not found.
+    expect((await del(svc)).statusCode).toBe(404);
+    const other = await setup();
+    const theirs = (await other.post("/services", { name: "Theirs", durationMinutes: 30 })).json().id as string;
+    expect((await del(theirs)).statusCode).toBe(404);
+    // The booked visit and the sale keep the name.
+    const visits = (await t.get(`/appointments?from=${visitDay}&to=${visitDay}`)).json().visits;
+    expect(visits[0].serviceName).toBe("Signature ritual");
+    const audit = (await db.query("SELECT outcome FROM audit_events WHERE action = 'service.remove' AND resource_id = $1", [svc])).rows;
+    expect(audit).toEqual([{ outcome: "success" }]);
+    // The same name can be added again.
+    expect((await t.post("/services", { name: "Signature ritual", durationMinutes: 60 })).statusCode).toBe(201);
+  });
+});
+
 describe("checking out", () => {
   it("records a sale with tax, a tip, split payment and change; numbers receipts", async () => {
     const t = await setup();

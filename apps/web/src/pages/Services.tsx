@@ -108,7 +108,19 @@ export function Services() {
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
-            {canManage && <ServicePrice businessId={business.id} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />}
+            {canManage && (
+              <div className="row">
+                <ServicePrice businessId={business.id} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
+                <RemoveService
+                  businessId={business.id}
+                  service={s}
+                  onDone={(text, kind) => {
+                    setMessage({ kind, text });
+                    if (kind === "success") load();
+                  }}
+                />
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -186,7 +198,7 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
     }
   }
   return (
-    <form className="stack" onSubmit={save} noValidate>
+    <form className="stack" onSubmit={save} noValidate style={{ flexBasis: "100%" }}>
       <Field label={`Price of ${service.name} in dollars`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} error={error ?? undefined} />
       <label className="choice">
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
@@ -215,5 +227,47 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Removes a service after a confirm step. It's kept behind the scenes, so visits, sales and
+ * invoices that used it keep its name; it just can't be booked or sold anymore.
+ */
+function RemoveService({ businessId, service, onDone }: { businessId: string; service: Service; onDone: (text: string, kind: "success" | "error") => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!confirming) {
+    return (
+      <button className="btn btn-danger" type="button" onClick={() => setConfirming(true)}>
+        Remove<span className="visually-hidden"> {service.name}</span>
+      </button>
+    );
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api(`/api/businesses/${businessId}/services/${service.id}`, { method: "DELETE" });
+      onDone(`${service.name} was removed.`, "success");
+    } catch (err) {
+      onDone(err instanceof ApiError ? err.message : `Couldn't remove ${service.name}.`, "error");
+      setBusy(false);
+      setConfirming(false);
+    }
+  }
+  return (
+    <div className="stack" role="group" aria-label={`Remove ${service.name}?`} style={{ flexBasis: "100%" }}>
+      <p style={{ margin: 0 }}>
+        <strong>Remove {service.name}?</strong> It won't be offered for new bookings, online booking or checkout. Visits already booked and past sales keep it.
+      </p>
+      <div className="row">
+        <button className="btn btn-danger" type="button" onClick={remove} disabled={busy}>
+          {busy ? "Removing…" : "Yes, remove it"}
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={() => setConfirming(false)} autoFocus>
+          Keep it
+        </button>
+      </div>
+    </div>
   );
 }

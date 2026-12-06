@@ -41,4 +41,21 @@ test("services: add a suggested service for the business, or make your own", asy
   await page.getByRole("button", { name: "Add service" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "You already have a service called signature ritual" })).toBeVisible();
   await expectAccessible(page, "services");
+
+  // Removing a service asks first; "Keep it" leaves it.
+  await page.getByRole("button", { name: "Remove Signature ritual" }).click();
+  const confirm = page.getByRole("group", { name: "Remove Signature ritual?" });
+  await expect(confirm).toContainText("Visits already booked and past sales keep it.");
+  await expect(confirm.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await expectAccessible(page, "services, removing one");
+  await confirm.getByRole("button", { name: "Keep it" }).click();
+  await expect(page.getByText("Signature ritual", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Remove Signature ritual" }).click();
+  await page.getByRole("group", { name: "Remove Signature ritual?" }).getByRole("button", { name: "Yes, remove it" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Signature ritual was removed." })).toBeVisible();
+  await expect(page.getByText("Signature ritual", { exact: true })).toHaveCount(0);
+  // It can be added again later.
+  await page.getByLabel("Service name").fill("Signature ritual");
+  await page.getByRole("button", { name: "Add service" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Signature ritual was added." })).toBeVisible();
 });

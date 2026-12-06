@@ -372,6 +372,20 @@ export async function registerScheduling(
     return reply.status(201).send({ id: rows[0]!.id });
   });
 
+  /**
+   * Removes a service: it leaves the Services list, new bookings, online booking, checkout and the
+   * business page. It is kept (marked inactive) so visits, sales and invoices that used it keep its name.
+   */
+  app.delete<{ Params: { id: string; serviceId: string } }>("/api/businesses/:id/services/:serviceId", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const serviceId = uuid.safeParse(req.params.serviceId);
+    if (!serviceId.success) throw new HttpError(404, "not_found");
+    const r = await db.query("UPDATE services SET active = false WHERE id = $1 AND business_id = $2 AND active", [serviceId.data, m.businessId]);
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "service.remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: serviceId.data, ip: req.ip });
+    return { removed: true };
+  });
+
   // ---- Appointments ----------------------------------------------------------
   const appointmentBody = z.object({
     staffUserId: uuid,
