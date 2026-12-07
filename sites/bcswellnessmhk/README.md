@@ -14,7 +14,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 3. **Photo:** done: `public/doug.jpg` (from the owner, 2026-12-07; cropped, location data removed).
 4. **Services:** done: from the app (owner, 2026-12-07). Keep them in step when prices change.
 5. **Hours:** done: by appointment only.
-6. **Location:** street address (or "I come to you" / "address given when you book"), ZIP, parking.
+6. **Location:** done: 923 Westport Place, Suite 210, Manhattan, KS 66502 (owner, 2026-12-07; ZIP to confirm), with a Get directions link. Parking note optional.
 7. **Phone:** number for calling or texting (as `tel:` and `sms:` links).
 8. **Social links:** Facebook done (footer, owner 2026-12-07); Instagram and Google reviews if any.
 9. **Search details:** add `telephone` and `address` to the JSON-LD in `<head>` once on the page.
