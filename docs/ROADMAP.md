@@ -102,6 +102,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Client emails: when booking, and on the client page (owner: "There's no where to add emails when entering new clients or on the client page")
+- The list's Add a client form already had Email, but a new client made while booking (New appointment, Add a new client) had only name and phone, and a client's page had no way to change contact details. Now: **Email (optional)** when booking a new client; on the client page a **Contact details** card (phone, email; "Add email or phone" or "Edit contact details": name, phone, email, checked before saving). It uses the existing `PUT /api/businesses/:id/clients/:clientId` (phi:write, encrypted, audited `client.update`). Once a client has an email, the reminder and specials choices appear.
+- Tests: browser: booking a new client with an email, and adding one later on the client page (with an error first), axe checks on phone and desktop.
+
 ### 2026-12-07: Remember this device for 30 days (owner: "Is there a way to remember devices…?", chose 30 days)
 - After a correct emailed code, **Remember this device for 30 days** (ticked by default; the hint says to leave it off on a shared computer) sets an httpOnly, SameSite=Strict, Secure cookie `sas_rd` (path `/api/auth`). Only its SHA-256 hash is stored, with the device name encrypted (migration 058 `remembered_devices`). On that browser, sign-in needs the password alone for 30 days; another person's sign-in on it still needs their code. "Confirm it's you" (downloads, emergency access, closing) still asks for a code every time.
 - Forgotten: Account and security, **Forget remembered devices** (shows the count); "Sign out of all other devices" (keeps the device that asked); turning two-step off; a password reset; closing the account. Audited: `user.device_remembered`, `user.devices_forgotten`, and the login records `rememberedDevice: true` (ids only).

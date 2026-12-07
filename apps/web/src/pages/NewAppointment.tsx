@@ -59,6 +59,7 @@ export function NewAppointment() {
   const [newClient, setNewClient] = useState(false);
   const [newClientName, setNewClientName] = useState("");
   const [newClientPhone, setNewClientPhone] = useState("");
+  const [newClientEmail, setNewClientEmail] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [date, setDate] = useState(params.get("date") ?? "");
@@ -160,9 +161,9 @@ export function NewAppointment() {
       let cid = clientId;
       if (newClient) {
         // The new client belongs to the provider being booked (the front desk never owns clients).
-        const created = await api<{ id: string }>(`/api/businesses/${business!.id}/clients`, { body: { name: newClientName, phone: newClientPhone, providerId: staffId } });
+        const created = await api<{ id: string }>(`/api/businesses/${business!.id}/clients`, { body: { name: newClientName, phone: newClientPhone, email: newClientEmail.trim(), providerId: staffId } });
         cid = created.id;
-        setClients((cs) => [...cs, { id: cid, name: newClientName, phone: newClientPhone, email: "" }]);
+        setClients((cs) => [...cs, { id: cid, name: newClientName, phone: newClientPhone, email: newClientEmail.trim() }]);
         setClientId(cid);
         setNewClient(false);
       }
@@ -215,6 +216,7 @@ export function NewAppointment() {
             <>
               <Field label="New client's name" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} error={errors.client} autoComplete="off" />
               <Field label="Phone (optional)" type="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} autoComplete="off" />
+              <Field label="Email (optional)" type="email" inputMode="email" value={newClientEmail} onChange={(e) => setNewClientEmail(e.target.value)} autoComplete="off" />
             </>
           )}
           {clients.length > 0 && (

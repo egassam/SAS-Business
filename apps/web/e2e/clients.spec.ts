@@ -61,3 +61,45 @@ test("clients: the list first, and Add a client opens a short form for one or se
   await page.getByRole("link", { name: "Open their page" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Pat Morgan" })).toBeVisible();
 });
+
+test("clients: add an email when booking a new client, and edit contact details on the client page", async ({ page }) => {
+  test.setTimeout(90_000);
+  await massagePractice(page);
+  // A new client made while booking can have an email.
+  await page.goto("/schedule/new");
+  const add = page.getByRole("button", { name: "Add a new client" });
+  if (await add.isVisible()) await add.click();
+  await page.getByLabel("New client's name").fill("Riley Booked");
+  await expect(page.getByLabel("Email (optional)")).toBeVisible();
+  await expectAccessible(page, "new appointment, new client with email");
+  await page.getByLabel("Email (optional)").fill("riley@example.com");
+  await page.getByLabel("Date", { exact: true }).fill("2031-03-04");
+  await page.getByLabel("Start time").fill("10:00");
+  await page.getByRole("button", { name: "Book appointment" }).click();
+  await page.goto("/clients");
+  await expect(page.getByRole("link", { name: /Riley Booked/ })).toContainText("riley@example.com");
+
+  // A client added without an email gets one later from their page.
+  await page.getByRole("button", { name: "Add a client" }).click();
+  await page.getByLabel("Name").fill("Jordan Noemail");
+  await page.getByRole("button", { name: "Add client" }).click();
+  await page.getByRole("link", { name: "Open their page" }).click();
+  const contact = page.getByRole("region", { name: "Contact details" });
+  await expect(contact).toContainText("None. Add one to email reminders and forms.");
+  await expect(page.getByRole("checkbox", { name: /Email appointment reminders/ })).toHaveCount(0);
+  await contact.getByRole("button", { name: "Add email or phone" }).click();
+  await contact.getByLabel("Email (optional)").fill("not an email");
+  await contact.getByRole("button", { name: "Save" }).click();
+  await expect(contact.getByLabel("Email (optional)")).toHaveAccessibleDescription(/Enter an email address/);
+  await expectAccessible(page, "client contact details, with an error");
+  await noHorizontalScroll(page);
+  await contact.getByLabel("Email (optional)").fill("jordan@example.com");
+  await contact.getByLabel("Phone (optional)").fill("555-010-0199");
+  await contact.getByRole("button", { name: "Save" }).click();
+  await expect(contact.getByRole("status").filter({ hasText: "Contact details saved." })).toBeVisible();
+  await expect(contact).toContainText("jordan@example.com");
+  // With an email, reminders and specials can be turned on.
+  await expect(page.getByRole("checkbox", { name: /Email appointment reminders/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Contact details" })).toContainText("555-010-0199");
+});
