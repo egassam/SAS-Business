@@ -5,6 +5,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
 import { H, setupApp, signUp } from "./helpers.js";
+import { checkWaitingGiftOrders } from "../src/routes/online-gifts.js";
+import { stripeApi } from "../src/stripe.js";
+import type { FieldCrypto } from "../src/crypto.js";
 
 // A stand-in for Stripe's API (fake keys and cards only).
 interface FakeIntent { id: string; status: string; amount: number; client_secret: string; metadata: Record<string, string> }
@@ -16,6 +19,7 @@ let stripeBase = "";
 
 let app: FastifyInstance;
 let db: Db;
+let crypto: FieldCrypto;
 let smtp: SMTPServer;
 let smtpPort = 0;
 const inbox: Array<{ to: string; raw: string }> = [];
@@ -59,7 +63,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => stripeServer.listen(0, "127.0.0.1", r));
   stripeBase = `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`;
-  ({ app, db } = await setupApp({ STRIPE_API_BASE: stripeBase }));
+  ({ app, db, crypto } = await setupApp({ STRIPE_API_BASE: stripeBase }));
   smtp = new SMTPServer({
     authOptional: true,
     disabledCommands: ["STARTTLS"],
@@ -220,6 +224,27 @@ describe("selling gift certificates online", () => {
     expect((await db.query("SELECT count(*)::int AS n FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(1);
     // Emailed to the buyer, to print or forward.
     await expect.poll(() => inbox.filter((m) => m.to === "jamie@example.com" && /sent you a \$50\.00 gift certificate/.test(m.raw)).length).toBeGreaterThan(0);
+  });
+
+  it("a buyer who leaves during the bank's check still gets the certificate (the background check finishes it)", async () => {
+    const t = await practice({ feeBps: 0 });
+    const started = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_3dsleft", choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({}) });
+    const { orderId } = started.json();
+    // Too new to check (the page may still finish it).
+    expect(await checkWaitingGiftOrders(db, crypto, stripeApi(stripeBase))).toEqual({ paid: 0, failed: 0 });
+    await db.query("UPDATE online_gift_orders SET created_at = now() - interval '5 minutes' WHERE id = $1", [orderId]);
+    expect((await checkWaitingGiftOrders(db, crypto, stripeApi(stripeBase))).paid).toBe(0); // the bank's check isn't done
+    [...intents.values()].find((i) => i.metadata.order === orderId)!.status = "succeeded";
+    expect((await checkWaitingGiftOrders(db, crypto, stripeApi(stripeBase))).paid).toBe(1);
+    expect((await db.query("SELECT status FROM online_gift_orders WHERE id = $1", [orderId])).rows[0].status).toBe("paid");
+    expect((await db.query("SELECT count(*)::int AS n FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(1);
+    // Checked again: nothing more.
+    expect((await checkWaitingGiftOrders(db, crypto, stripeApi(stripeBase))).paid).toBe(0);
+    // An abandoned order is closed after a day.
+    const other = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_3dsgone", choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({}) });
+    await db.query("UPDATE online_gift_orders SET created_at = now() - interval '2 days' WHERE id = $1", [other.json().orderId]);
+    await checkWaitingGiftOrders(db, crypto, stripeApi(stripeBase));
+    expect((await db.query("SELECT status FROM online_gift_orders WHERE id = $1", [other.json().orderId])).rows[0].status).toBe("failed");
   });
 
   it("emails on a chosen day, and checks what is offered", async () => {

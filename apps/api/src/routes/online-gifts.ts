@@ -47,6 +47,7 @@ interface OrderDetails {
  * A card fee (credit cards only, at most 3%) can be passed on to the buyer, shown before paying.
  */
 export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, config, stripe }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi }): Promise<void> {
+  const { settle, paidView } = giftOrderBook(db, crypto);
   // ---- The owner's settings ----------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/online-gifts", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
@@ -300,7 +301,12 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return settle(b.id, orderId.data, intent);
   });
 
-  type Settled = { status: "paid"; deliveredTo: string; deliverOn: string } | { status: "action"; orderId: string; clientSecret: string } | { status: "failed"; message: string };
+}
+
+type Settled = { status: "paid"; deliveredTo: string; deliverOn: string } | { status: "action"; orderId: string; clientSecret: string } | { status: "failed"; message: string };
+
+/** Turning a Stripe payment into a sale and a certificate (from the page, or from the background check). */
+function giftOrderBook(db: Db, crypto: FieldCrypto) {
 
   async function paidView(orderId: string) {
     const o = (await db.query("SELECT details_enc FROM online_gift_orders WHERE id = $1", [orderId])).rows[0];
@@ -400,4 +406,37 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       // The certificate itself is what matters; the receipt is a courtesy.
     }
   }
+  return { settle, paidView };
+}
+
+/**
+ * A buyer who closes the page during the bank's check (3-D Secure) may still pay. Every few minutes,
+ * orders still waiting are checked with Stripe: paid ones become certificates; after a day, the rest are closed.
+ */
+export async function checkWaitingGiftOrders(db: Db, crypto: FieldCrypto, stripe: StripeApi): Promise<{ paid: number; failed: number }> {
+  const book = giftOrderBook(db, crypto);
+  const waiting = (
+    await db.query(
+      `SELECT o.id, o.business_id, o.payment_intent_id, o.created_at < now() - interval '1 day' AS old, b.stripe_secret_enc
+         FROM online_gift_orders o JOIN businesses b ON b.id = o.business_id
+        WHERE o.status = 'pending' AND o.payment_intent_id IS NOT NULL AND o.created_at > now() - interval '7 days' AND o.created_at < now() - interval '2 minutes'
+          AND b.stripe_secret_enc IS NOT NULL ORDER BY o.created_at LIMIT 50`,
+    )
+  ).rows;
+  let paid = 0;
+  let failed = 0;
+  for (const o of waiting) {
+    try {
+      const intent = await stripe.intent(crypto.decrypt(o.stripe_secret_enc), o.payment_intent_id);
+      if (intent.status === "succeeded") {
+        if ((await book.settle(o.business_id, o.id, intent)).status === "paid") paid++;
+      } else if (["canceled", "requires_payment_method"].includes(intent.status) || o.old) {
+        await db.query("UPDATE online_gift_orders SET status = 'failed' WHERE id = $1 AND status = 'pending'", [o.id]);
+        failed++;
+      }
+    } catch {
+      // Stripe unreachable: try again next time.
+    }
+  }
+  return { paid, failed };
 }
