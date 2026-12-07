@@ -522,6 +522,12 @@ Resources:
           curl -fsSL --retry 5 -o docker-compose.sha256 "$base.sha256"
           echo "$(cut -d' ' -f1 docker-compose.sha256)  docker-compose" | sha256sum -c -
           chmod +x docker-compose && rm docker-compose.sha256
+          # Buildx: newer Compose needs a newer one than Amazon Linux ships (found 2026-12-07). Checksum checked.
+          V=$(curl -fsSL https://api.github.com/repos/docker/buildx/releases/latest | jq -r .tag_name)
+          curl -fsSL --retry 5 -o docker-buildx "https://github.com/docker/buildx/releases/download/$V/buildx-$V.linux-arm64"
+          curl -fsSL --retry 5 -o buildx-checksums.txt "https://github.com/docker/buildx/releases/download/$V/checksums.txt"
+          grep " \*\?buildx-$V.linux-arm64$" buildx-checksums.txt | awk '{print $1"  docker-buildx"}' | sha256sum -c -
+          chmod +x docker-buildx && rm buildx-checksums.txt
           cd /
 
           [ -d /opt/sas/.git ] || git clone --branch ${GitBranch} https://github.com/egassam/SAS-Business.git /opt/sas
