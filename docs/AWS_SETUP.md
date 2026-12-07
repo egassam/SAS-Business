@@ -26,6 +26,7 @@ With the template below: about an hour of your time, plus about 30 minutes of wa
 What the template does **not** do: lock down the account (step 1.1–1.3), Cost Anomaly Detection (1.5), the website
 health check (12.3; its alarm can only live in us-east-1), and the security and HIPAA checks (13).
 
+0. **Open the AWS account** (owner, 2026-12-07: none opened yet). aws.amazon.com → **Create an AWS account**: an email you keep for this only, account name `No SAS Business`, the **Paid plan** (the Free plan limits services), Business account with your business's details, a card, phone check, **Basic support** (free).
 1. **Lock down the account first** (step 1.1–1.3): MFA on the root user, your own Identity Center admin user with MFA,
    the BAA showing as accepted in AWS Artifact. Sign in as that admin user, and pick **US East (Ohio)** at the top right.
 2. **Make the stack.** Download the template from GitHub (`infra/aws/sas-business.yaml` on the `foundation` branch, the
@@ -86,7 +87,7 @@ database `sas-db`, buckets `sas-<account-id>-archive`, `sas-<account-id>-backups
 1. **Root user**: turn on MFA; create no access keys for it; use it only for billing and account settings.
 2. **IAM Identity Center** → enable → create a user for each person (for example the owner) with MFA required,
    in a group with the `AdministratorAccess` permission set. Do the rest of this plan signed in as that user.
-3. **BAA**: confirm it shows as accepted in **AWS Artifact → Agreements** (accepted 2026-11-29).
+3. **BAA**: **AWS Artifact → Agreements → AWS Business Associate Addendum → Accept**, then confirm it shows as accepted. Do this before any health information goes in.
 4. **Billing → Budgets**: a monthly cost budget of **$60** with email alerts at 80% and 100% (free).
 5. **Billing → Cost Anomaly Detection**: turn on with an email alert (free).
 6. **Billing preferences**: turn on free-tier usage alerts.
