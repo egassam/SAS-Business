@@ -71,6 +71,7 @@ section { padding: 3rem 0; }
 .two { display: grid; gap: 2rem; }
 @media (min-width: 48rem) { .two { grid-template-columns: 3fr 2fr; align-items: start; } }
 .photo { margin: 0; }
+.photo img { display: block; width: 100%; max-width: 24rem; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 1rem; margin-inline: auto; }
 .photo-slot { aspect-ratio: 4 / 5; display: grid; place-items: center; text-align: center; border: 2px dashed var(--fill-line); background: var(--fill-bg); color: var(--fill-ink); border-radius: 1rem; font-weight: 600; padding: 1rem; }
 
 .cards { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: 1rem; }

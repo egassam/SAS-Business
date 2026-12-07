@@ -11,7 +11,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 
 1. **City:** "Manhattan, Kansas" at the top is a guess from "mhk": confirm it.
 2. **About Doug:** training, certifications or license (if shown), teams or athletes worked with.
-3. **Photo:** of Doug or the room, as `public/doug.jpg` (instructions in the HTML).
+3. **Photo:** done: `public/doug.jpg` (from the owner, 2026-12-07; cropped, location data removed).
 4. **Services:** lengths and prices for each; add or remove services.
 5. **Hours:** done: by appointment only.
 6. **Location:** street address (or "I come to you" / "address given when you book"), ZIP, parking.

@@ -101,7 +101,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ## Session log
 ### 2026-12-07: BCS Wellness website, first draft (owner: "build the site generic for now with spots for everything you will need"; Doug Sellers, 33 years of massage therapy, therapy and athletics; bcswellnessmhk@gmail.com; logo image sent in chat)
-- `sites/bcswellnessmhk`: one static page (about Doug, services, hours and location, gift certificates, book by email), plus a 404 page; colors from the logo (purple, with a rainbow line from its petals); phone first, light and dark. Spots still to fill (city to confirm, training, photo, prices, address, phone, social links) show in yellow dashed boxes and are listed in its README, with the Cloudflare publishing steps (Worker `bcs-wellness`, custom domain). Hours: by appointment only (owner, 2026-12-07).
+- `sites/bcswellnessmhk`: one static page (about Doug, services, hours and location, gift certificates, book by email), plus a 404 page; colors from the logo (purple, with a rainbow line from its petals); phone first, light and dark. Spots still to fill (city to confirm, training, prices, address, phone, social links) show in yellow dashed boxes and are listed in its README, with the Cloudflare publishing steps (Worker `bcs-wellness`, custom domain). Hours: by appointment only (owner, 2026-12-07). Photo of Doug added (owner, 2026-12-07; metadata stripped).
 - Booking is by email (and phone, once given) until the app is online; then the Book buttons go to the app's online booking.
 - Tests: browser `bcs-site.spec.ts` (phone and desktop: headings, the email link, navigation, axe light and dark, no sideways scroll at 320px and 200% text; the 404 page). `e2e/serve-site.mjs` now also serves this site on port 5176.
 
