@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
@@ -703,7 +703,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, "ai:use", { allowWithoutMfa: true });
     const body = z.object({ message: z.string().trim().min(1).max(2000), screen: z.string().max(60).optional() }).parse(req.body);
     const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action = 'ai.coach' AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
       [m.businessId],
     );
     if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
@@ -721,6 +721,29 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     });
     await recordAudit(db, { action: "ai.coach", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions } });
     return { reply: reply.text, provider: reply.provider, redactions };
+  });
+
+  // ---- Gift certificate helper ----------------------------------------------
+  // Suggests designs and words from a few words about the occasion. Reads no
+  // stored data; shares the business's daily AI limit with the coach.
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/ai/gift-ideas", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "ai:use");
+    const body = z
+      .object({ prompt: z.string().trim().min(1).max(GIFT_IDEA_PROMPT_MAX), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
+      .parse(req.body);
+    const used = await db.query<{ n: string }>(
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      [m.businessId],
+    );
+    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
+      throw new HttpError(429, "ai_limit_reached", "Your business reached today's AI limit. It resets at midnight UTC.");
+    }
+    const b = (await db.query("SELECT template_id FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    // Safety net: strip identifiers before anything reaches the AI provider.
+    const { text, redactions } = redactPhi(body.prompt);
+    const reply = await ai.giftIdeas({ prompt: text, today: body.today, templateName: getTemplate(b.template_id)?.name ?? "Business" });
+    await recordAudit(db, { action: "ai.gift_ideas", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions } });
+    return { ideas: reply.ideas, provider: reply.provider, redactions };
   });
 
   // ---- Web app (local install) --------------------------------------------

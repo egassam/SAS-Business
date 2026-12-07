@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { GIFT_DESIGNS, formatCents, parseDollars } from "@sas/core";
+import { GIFT_DESIGNS, formatCents, parseDollars, seasonalGiftDesign } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -11,7 +11,9 @@ import { longDate } from "../lib/dates";
 import { onlineGifts, type BuyResult, type GiftChoice, type GiftShop } from "../lib/online-gifts";
 import { loadStripe, type StripeElements, type StripeJs } from "../lib/stripe-js";
 
-const DESIGNS = GIFT_DESIGNS.filter((d) => !d.season || d.id === "holiday");
+// The design for this time of year first, then the ones that suit any time.
+const SEASONAL = seasonalGiftDesign(new Date().toLocaleDateString("en-CA"));
+const DESIGNS = [...GIFT_DESIGNS.filter((d) => d.id === SEASONAL), ...GIFT_DESIGNS.filter((d) => d.id !== SEASONAL && (d.group === "spa" || d.group === "elegant" || d.group === "everyday"))];
 type Pick = { kind: "amount"; cents: number } | { kind: "service"; id: string } | { kind: "other" };
 interface Quote {
   tokenId: string;

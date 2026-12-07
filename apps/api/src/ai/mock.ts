@@ -1,4 +1,5 @@
-import type { AiProvider, CoachReply, CoachRequest } from "./provider.js";
+import { builtInGiftIdeas } from "@sas/core";
+import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest } from "./provider.js";
 
 /**
  * Built-in guidance used in development and whenever no BAA-covered AI provider
@@ -41,5 +42,9 @@ export class MockProvider implements AiProvider {
       ? topic.reply(req)
       : `I can help ${req.businessName} with setup, scheduling, marketing, staff roles, privacy and money. Try asking "How do I set up appointment reminders?" or "What should I post this week?"`;
     return { text, provider: this.name };
+  }
+
+  async giftIdeas(req: GiftIdeasRequest): Promise<GiftIdeasReply> {
+    return { ideas: builtInGiftIdeas(req.prompt, req.today), provider: this.name };
   }
 }

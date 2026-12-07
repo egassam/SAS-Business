@@ -278,6 +278,35 @@ describe("AI coach", () => {
   });
 });
 
+describe("gift certificate helper", () => {
+  it("strips identifiers, suggests designs and records only counts", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/businesses/${id}/ai/gift-ideas`,
+      headers: { ...H, cookie },
+      payload: { prompt: "birthday for sam@example.com, loves yoga", today: "2027-03-01" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().ideas[0].design).toBe("lotus");
+    expect(res.json().redactions).toBe(1);
+    expect(ai.lastGift?.prompt).not.toContain("sam@example.com");
+    expect(ai.lastGift?.today).toBe("2027-03-01");
+    const ev = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'ai.gift_ideas'", [id])).rows;
+    expect(ev).toHaveLength(1);
+    expect(JSON.stringify(ev[0].metadata)).not.toContain("yoga");
+  });
+  it("refuses empty or long requests", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    for (const prompt of ["", "x".repeat(201)]) {
+      const res = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/gift-ideas`, headers: { ...H, cookie }, payload: { prompt, today: "2027-03-01" } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+});
+
 describe("audit log", () => {
   it("is hash-chained and intact", async () => {
     expect(await verifyAuditChain(db)).toBeNull();

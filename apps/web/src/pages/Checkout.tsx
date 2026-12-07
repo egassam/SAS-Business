@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   GIFT_DESIGNS,
+  GIFT_DESIGN_GROUPS,
+  GIFT_IDEA_PROMPT_MAX,
   GIFT_GOOD_FOR_MAX,
   GIFT_HEADLINES,
   GIFT_HEADLINE_MAX,
@@ -11,6 +13,7 @@ import {
   PAYMENT_METHOD_LABELS,
   normalizeGiftCode,
   type GiftDesign,
+  type GiftIdea,
   checkPayments,
   computeTotals,
   formatCents,
@@ -726,6 +729,101 @@ function PayQr({ businessId, method, cents }: { businessId: string; method: "ven
   );
 }
 
+/**
+ * The gift helper: a few words about the occasion, and three ready-made looks to
+ * pick from. Names and health details stay out of it (the API strips identifiers too).
+ */
+function GiftHelper({ businessId, today, brandColor, onUse }: { businessId?: string; today: string; brandColor?: string | null; onUse: (idea: GiftIdea) => void }) {
+  const [prompt, setPrompt] = useState("");
+  const [ideas, setIdeas] = useState<GiftIdea[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [used, setUsed] = useState<string | null>(null);
+
+  async function suggest() {
+    if (!businessId) return;
+    if (!prompt.trim()) return setProblem("Type a few words about the occasion first.");
+    setBusy(true);
+    setProblem(null);
+    setUsed(null);
+    try {
+      const res = await api<{ ideas: GiftIdea[] }>(`/api/businesses/${businessId}/ai/gift-ideas`, { body: { prompt, today } });
+      setIdeas(res.ideas);
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : "Could not get ideas just now. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="gift-helper stack" aria-labelledby="gift-helper-title">
+      <h3 id="gift-helper-title" style={{ margin: 0 }}>
+        Need ideas?
+      </h3>
+      <Field
+        label="Describe the occasion"
+        value={prompt}
+        maxLength={GIFT_IDEA_PROMPT_MAX}
+        placeholder="Birthday, loves gardening"
+        hint="A few words about the occasion or what they enjoy. Leave out names and health details."
+        onChange={(e) => setPrompt(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void suggest();
+          }
+        }}
+      />
+      <div className="row">
+        <button type="button" className="btn btn-secondary" onClick={() => void suggest()} disabled={busy}>
+          {busy ? "Thinking…" : "Suggest designs"}
+        </button>
+      </div>
+      {problem && (
+        <p className="error-text" role="alert">
+          {problem}
+        </p>
+      )}
+      <div aria-live="polite">
+        {ideas && (
+          <>
+            <p className="hint" style={{ margin: 0 }}>
+              {ideas.length} ideas. Pick one to fill in the design and words (and the message, if it's empty). You can still change anything.
+            </p>
+            <ul className="gift-ideas">
+              {ideas.map((idea) => {
+                const look = giftLook(idea.design, brandColor);
+                return (
+                  <li key={idea.design} className="gift-idea">
+                    <span className="gift-swatch" style={{ background: look.background }} aria-hidden="true">
+                      <GiftBand shapes={look.top} />
+                    </span>
+                    <strong>{giftDesignInfo(idea.design).label}</strong>
+                    {idea.headline && <span>“{idea.headline}”</span>}
+                    {idea.message && <span className="hint">{idea.message}</span>}
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        onUse(idea);
+                        setUsed(idea.design);
+                      }}
+                    >
+                      Use {giftDesignInfo(idea.design).label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {used && <p className="hint">Using {giftDesignInfo(used).label}. The preview shows how it looks.</p>}
+      </div>
+    </section>
+  );
+}
+
 /** The details of a gift certificate being sold, with a live preview of the certificate. */
 function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: number, gift: GiftDetails) => void; onCancel: () => void; initialCents?: number; services: Service[] }) {
   const { business } = useCurrentBusiness();
@@ -779,8 +877,6 @@ function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: 
     onAdd(cents, { ...g, headline: g.headline.trim(), goodFor: g.goodFor.trim(), deliverAt });
   }
 
-  const seasonal = GIFT_DESIGNS.filter((d) => d.season);
-  const allYear = GIFT_DESIGNS.filter((d) => !d.season);
   const designTile = (d: (typeof GIFT_DESIGNS)[number]) => {
     const look = giftLook(d.id, business?.branding.brandColor);
     return (
@@ -813,12 +909,25 @@ function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: 
           <Field label="For (recipient's name)" value={g.recipientName} maxLength={80} onChange={(e) => setG({ ...g, recipientName: e.target.value })} />
           <Field label="From" value={g.fromName} maxLength={80} onChange={(e) => setG({ ...g, fromName: e.target.value })} />
           <TextArea label="Message (optional)" rows={3} maxLength={300} value={g.message} onChange={(e) => setG({ ...g, message: e.target.value })} />
+          <GiftHelper
+            businessId={business?.id}
+            today={todayIn(business?.timezone)}
+            brandColor={business?.branding.brandColor}
+            onUse={(idea) => {
+              setOwnHeadline(true);
+              setTyping(false);
+              // A message already typed is kept; the idea only fills an empty one.
+              setG({ ...g, design: idea.design, headline: idea.headline, message: g.message.trim() ? g.message : idea.message });
+            }}
+          />
           <fieldset>
             <legend className="legend">Design</legend>
-            <p className="hint" style={{ margin: "0.25rem 0 0" }}>Holidays and seasons</p>
-            <div className="gift-designs">{seasonal.map(designTile)}</div>
-            <p className="hint" style={{ margin: "0.75rem 0 0" }}>All year</p>
-            <div className="gift-designs">{allYear.map(designTile)}</div>
+            {GIFT_DESIGN_GROUPS.map((group, n) => (
+              <div key={group.id}>
+                <p className="hint" style={{ margin: n ? "0.75rem 0 0" : "0.25rem 0 0" }}>{group.label}</p>
+                <div className="gift-designs">{GIFT_DESIGNS.filter((d) => d.group === group.id).map(designTile)}</div>
+              </div>
+            ))}
           </fieldset>
           <div className="field">
             <label htmlFor="gift-headline">Words at the top</label>

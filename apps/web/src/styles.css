@@ -459,6 +459,11 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .gift-design .gift-swatch svg { display: block; width: 100%; height: auto; }
 .gift-design span.gift-design-name { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; }
 .gift-design input { width: 1.25rem; height: 1.25rem; accent-color: var(--primary); margin: 0; }
+.gift-helper { border: 1px dashed var(--border); border-radius: 0.75rem; padding: 0.75rem; }
+.gift-ideas { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.gift-idea { display: grid; gap: 0.3rem; align-content: start; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface); overflow-wrap: anywhere; }
+.gift-idea .gift-swatch { border-radius: 0.5rem; overflow: hidden; display: block; }
+.gift-idea .gift-swatch svg { display: block; width: 100%; height: auto; }
 .gift-sell { display: grid; gap: 1rem; }
 @media (min-width: 60rem) { .gift-sell { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } .gift-sell .gift-preview { position: sticky; top: 1rem; } }
 

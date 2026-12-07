@@ -114,3 +114,31 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   await expect(page.getByRole("link", { name: /Avery Stone · \$10\.00 left of \$100\.00/ })).toBeVisible();
   await expectAccessible(page, "gift certificate list");
 });
+
+test("the gift helper suggests designs and words, and fills them in", async ({ page }, info) => {
+  await massagePractice(page);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Sales", exact: true }).click();
+  await page.getByRole("link", { name: "New sale" }).click();
+  await page.getByRole("button", { name: "Sell a gift certificate" }).click();
+  // The new design groups are there.
+  for (const name of ["Lavender", "Black and Gold", "Mother's Day", "Autumn"]) await expect(page.getByRole("radio", { name })).toBeVisible();
+  await page.getByLabel("Message (optional)").fill("Our own words stay.");
+  await page.getByLabel("Describe the occasion").fill("birthday, loves gardening");
+  await page.getByRole("button", { name: "Suggest designs" }).click();
+  const helper = page.getByRole("region", { name: "Need ideas?" });
+  await expect(helper.getByRole("listitem")).toHaveCount(3);
+  await snap(page, info, "15-gift-helper");
+  await expectAccessible(page, "gift helper");
+  await helper.getByRole("button", { name: "Use Celebrate" }).click();
+  await expect(page.getByRole("radio", { name: "Celebrate" })).toBeChecked();
+  const preview = page.getByRole("region", { name: "How it will look" });
+  await expect(preview).toContainText("Happy Birthday");
+  await expect(page.getByLabel("Message (optional)")).toHaveValue("Our own words stay.");
+  // With the message empty, the idea fills it in.
+  await page.getByLabel("Message (optional)").fill("");
+  await helper.getByRole("button", { name: "Use Spring" }).click();
+  await expect(page.getByRole("radio", { name: "Spring" })).toBeChecked();
+  await expect(page.getByLabel("Message (optional)")).not.toHaveValue("");
+  const width = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(width).toBeLessThanOrEqual(0);
+});

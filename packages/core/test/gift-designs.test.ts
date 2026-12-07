@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contrastRatio } from "../src/brand.js";
-import { GIFT_BAND_HEIGHT, GIFT_DESIGN_IDS, GIFT_HEADLINES, GIFT_HEADLINE_MAX, giftDesignInfo, giftLook, giftWordsProblem, seasonalGiftDesign } from "../src/gift-designs.js";
+import { GIFT_BAND_HEIGHT, GIFT_DESIGNS, GIFT_DESIGN_GROUPS, GIFT_DESIGN_IDS, easterDay, GIFT_HEADLINES, GIFT_HEADLINE_MAX, giftDesignInfo, giftLook, giftWordsProblem, seasonalGiftDesign } from "../src/gift-designs.js";
 
 describe("gift certificate designs", () => {
   it("keeps the words readable on every design, including any brand color", () => {
@@ -40,8 +40,35 @@ describe("gift certificate designs", () => {
     expect(seasonalGiftDesign("2027-01-05")).toBe("festive");
     expect(seasonalGiftDesign("2027-01-20")).toBe("winter");
     expect(seasonalGiftDesign("2027-02-10")).toBe("hearts");
-    expect(seasonalGiftDesign("2027-05-01")).toBe("floral");
-    expect(seasonalGiftDesign("2027-07-04")).toBe("relax");
+    expect(seasonalGiftDesign("2027-02-20")).toBe("winter");
+    // Easter 2027 is March 28: three weeks before it, Easter.
+    expect(seasonalGiftDesign("2027-03-05")).toBe("spring");
+    expect(seasonalGiftDesign("2027-03-20")).toBe("easter");
+    expect(seasonalGiftDesign("2027-03-28")).toBe("easter");
+    expect(seasonalGiftDesign("2027-04-05")).toBe("spring");
+    // Mother's Day 2027 is May 9; Father's Day June 20.
+    expect(seasonalGiftDesign("2027-05-01")).toBe("mothers");
+    expect(seasonalGiftDesign("2027-05-09")).toBe("mothers");
+    expect(seasonalGiftDesign("2027-05-20")).toBe("spring");
+    expect(seasonalGiftDesign("2027-06-15")).toBe("fathers");
+    expect(seasonalGiftDesign("2027-07-04")).toBe("summer");
+    expect(seasonalGiftDesign("2027-10-10")).toBe("autumn");
+    // Thanksgiving 2026 is November 26; the holiday design follows it.
+    expect(seasonalGiftDesign("2026-11-20")).toBe("thanksgiving");
+    expect(seasonalGiftDesign("2026-11-27")).toBe("holiday");
+  });
+  it("knows Easter", () => {
+    expect(easterDay(2026)).toBe("04-05");
+    expect(easterDay(2027)).toBe("03-28");
+    expect(easterDay(2028)).toBe("04-16");
+  });
+  it("puts every design in a group, with something to tell the AI helper", () => {
+    for (const d of GIFT_DESIGNS) {
+      expect(GIFT_DESIGN_GROUPS.map((g) => g.id)).toContain(d.group);
+      expect(d.about.length).toBeGreaterThan(5);
+      expect(d.headline.length).toBeLessThanOrEqual(GIFT_HEADLINE_MAX);
+    }
+    expect(new Set(GIFT_DESIGN_IDS).size).toBe(GIFT_DESIGN_IDS.length);
   });
   it("checks the words", () => {
     expect(GIFT_HEADLINES.every((h) => h.length <= GIFT_HEADLINE_MAX)).toBe(true);

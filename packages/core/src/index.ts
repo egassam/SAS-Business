@@ -11,6 +11,7 @@ export * from "./pos.js";
 export * from "./soap.js";
 export * from "./booking.js";
 export * from "./gift-designs.js";
+export * from "./gift-ideas.js";
 export * from "./card-fee.js";
 export * from "./payroll.js";
 export * from "./payroll-states.js";
