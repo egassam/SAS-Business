@@ -377,12 +377,14 @@ which the AWS BAA covers. Region us-east-2.
   (MX + SPF) and DMARC `p=none`. All six records are in Cloudflare, DNS only (not proxied).
 - **From address:** `no-reply@nosasbusiness.com`. The domain has no mailbox, so replies bounce; emails already say how
   to reach the business. A mailbox with a BAA (e.g. Google Workspace) can be added later.
-- **Production access:** requested 2026-12-07 as transactional, website https://app.nosasbusiness.com. Until AWS
-  approves, SES only sends to addresses verified in SES. Check: SES console → Account dashboard.
+- **Production access:** granted 2026-12-07 (requested as transactional, website https://app.nosasbusiness.com).
 - **SMTP sign-in (owner does this, the password is shown once):** SES console → SMTP settings → Create SMTP
   credentials. Type it straight into the app: Settings → Email → Outgoing mail server `email-smtp.us-east-2.amazonaws.com`,
   port 465, secure on, the SMTP user name and password, from address `no-reply@nosasbusiness.com`. Then limit that IAM
   user to `ses:SendRawEmail` on `identity/nosasbusiness.com` with `ses:FromAddress` = `no-reply@nosasbusiness.com`.
+  Done 2026-12-07: user `ses-smtp-user.20261206-232337` has only the inline policy `ses-send-no-reply-only` (removed from
+  the console's `AWSSESSendingGroupDoNotRename` group, which allowed sending as anyone). In the policy simulator, add
+  `aws:RequestedRegion` = `us-east-2` or the Region SCP shows a false deny.
 - Bounces and complaints: the account suppression list (bounce, complaint) is on.
 
 ## 16. Monthly cost (lean start)

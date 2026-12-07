@@ -30,7 +30,6 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
   - subscription prices;
-  - app email moves from free Gmail to Amazon SES (AWS_SETUP.md 15b): wait for AWS's production access decision, create the SES SMTP sign-in in the console and enter it in the app's email settings;
   - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
@@ -107,7 +106,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Laptop backup `sas-business-2026-12-06-2333.dump` uploaded to the backups bucket (via a 15-minute upload link and curl; the laptop's Windows could not reach certificate revocation servers, so `--ssl-revoke-best-effort` was needed), restored with `restore.sh`, app restarted: health 200; the online database holds 2 businesses, 2 users, 108 clients, 93 appointments, 876 activity log entries.
 - Email settings screen: new Amazon SES choice with its own SMTP user name (the app used the email address as the SMTP user name, which SES rejects). Tests: typecheck, unit tests, `e2e/email.spec.ts` on phone and desktop (4 passed). Deployed to the server.
 - SES production access GRANTED the same day.
-- Next: owner signs in online, sets up Amazon SES under Email and reminders and sends a test; then narrow the SES IAM user to send only as no-reply; turn two-step sign-in back on; restore test; practice the data key change; stop using the laptop copy for real work.
+- Owner signed in online, set up Amazon SES in the app; the test email arrived. SES IAM user narrowed to send only as `no-reply@nosasbusiness.com`. Risk 6 (email without a BAA) closed.
+- Next: turn two-step sign-in back on; restore test; practice the data key change; stop using the laptop copy for real work.
 
 ### 2026-12-07: App email through Amazon SES (owner: free Gmail has no BAA; chose SES)
 - SES in us-east-2: `nosasbusiness.com` verified (DKIM, MAIL FROM `mail.nosasbusiness.com`, SPF, DMARC p=none; records added in Cloudflare, DNS only). From address `no-reply@nosasbusiness.com` (owner's choice; replies bounce, no mailbox).
