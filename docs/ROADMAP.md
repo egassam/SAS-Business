@@ -103,6 +103,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Online booking offers times back to back (owner: "if I have an opening at 315p for 60 minutes I do not want to offer another time like 330p"; chose "Back to back")
+- Each opening (from the start of a working period, or the end of a visit plus the buffer) offers its start, then the time the visit before would end plus the buffer, and so on; no more 15-minute steps that leave gaps too short to book. With minimum notice, the first time is the earliest allowed, rounded up to a quarter hour. Applies to the booking page and to clients moving a visit from their link or the portal. The buffer's hint says so.
+- Also fixed: the email campaign screen could lose a typed mailing address when an earlier answer arrived late.
+- Tests: core (back to back, the 3:15 case, buffer, break, notice), API (offered times; 10:00 refused when not offered; moving a visit), browser specs updated to the new times. Full runs: core 293, API 302, site 15, browser and accessibility 136, all passed.
+- Not live yet: deploying needs the AWS tools, which didn't load in this session.
+
 ### 2026-12-07: Online booking wording (owner, with a screenshot: "Wording needs to be updated")
 - The "only opens on your own Wi-Fi" notice now shows only on a home install (local, private or Tailscale addresses, which now also count as private for the Ads page); online it is gone. A service's minutes sit on their own line instead of running into its name.
 - Tests: browser: booking checks the notice on localhost. Full runs: core 292, API 302, site 15, browser and accessibility 136, all passed.

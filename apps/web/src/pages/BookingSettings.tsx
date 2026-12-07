@@ -134,7 +134,7 @@ export function BookingSettings() {
         <div className="row">
           <Field label="How many days ahead" inputMode="numeric" value={String(s.daysAhead)} onChange={(e) => setS({ ...s, daysAhead: num(e.target.value) })} />
           <Field label="Minimum notice in hours" inputMode="numeric" value={String(s.noticeHours)} onChange={(e) => setS({ ...s, noticeHours: num(e.target.value) })} />
-          <Field label="Minutes between appointments" hint="Time to reset the room." inputMode="numeric" value={String(s.bufferMinutes)} onChange={(e) => setS({ ...s, bufferMinutes: num(e.target.value) })} />
+          <Field label="Minutes between appointments" hint="Time to reset the room. Online, times are offered back to back with this gap, so no small gaps are left." inputMode="numeric" value={String(s.bufferMinutes)} onChange={(e) => setS({ ...s, bufferMinutes: num(e.target.value) })} />
         </div>
         <button className="btn" type="submit">
           Save online booking

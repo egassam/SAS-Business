@@ -74,10 +74,10 @@ describe("online booking", () => {
   it("offers open times, books one, creates the client and emails a confirmation", async () => {
     const t = await setup();
     const slots = (await t.pub("GET", `/slots?serviceId=${t.svc}&date=${day()}`)).json().times;
-    expect(slots[0]).toBe(540);
-    expect(slots.at(-1)).toBe(660);
+    expect(slots).toEqual([540, 615]); // back to back: 9:00, then 10:15 after the 15-minute buffer; 11:30 would end after noon
     const before = inbox.length;
-    const res = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 600, ...person });
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 600, ...person })).statusCode).toBe(409); // 10:00 isn't offered
+    const res = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 615, ...person });
     expect(res.statusCode).toBe(201);
     expect(res.json().emailed).toBe(true);
     expect(inbox.length).toBe(before + 1);
@@ -85,11 +85,11 @@ describe("online booking", () => {
     expect(inbox.at(-1)!.raw).toContain("Your appointment is booked");
     // The time (and the 15-minute buffer around it) is gone now.
     const after = (await t.pub("GET", `/slots?serviceId=${t.svc}&date=${day()}`)).json().times;
-    expect(after).toEqual([]); // 9:00 ends at 10:00 (buffer to 10:15 overlaps 9:45); 11:15 would end after noon
+    expect(after).toEqual([540]); // 9:00 to 10:00 still fits before the buffer at 10:00
     const clients = (await t.req("GET", "/clients")).json().clients;
     expect(clients).toEqual([expect.objectContaining({ name: "Jamie Rivera", email: "jamie@example.com" })]);
     const visits = (await t.req("GET", `/appointments?from=${day()}&to=${day()}`)).json().visits;
-    expect(visits[0]).toMatchObject({ startMinute: 600, clientName: "Jamie Rivera", serviceName: "60-minute massage" });
+    expect(visits[0]).toMatchObject({ startMinute: 615, clientName: "Jamie Rivera", serviceName: "60-minute massage" });
   });
 
   it("matches a returning client by email instead of adding them twice", async () => {

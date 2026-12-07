@@ -8,33 +8,35 @@ const q = (over: Partial<Parameters<typeof openSlots>[0]> = {}) =>
   openSlots({ date: TUE, durationMinutes: 60, hours: nineToFive, booked: [], timeOff: [], bufferMinutes: 0, earliestMinute: null, ...over });
 
 describe("open times", () => {
-  it("a day with a break: times before and after it, none during it", () => {
+  it("a day with a break: times back to back before and after it, none during it", () => {
     // Tuesday 9:15 to 11:30, back at 2:00 until 6:00.
     const hours = [
       { weekday: 2 as const, startMinute: 555, endMinute: 690 },
       { weekday: 2 as const, startMinute: 840, endMinute: 1080 },
     ];
-    const slots = q({ hours });
-    expect(slots[0]).toBe(555); // 9:15
-    expect(slots).toContain(630); // 10:30 ends at 11:30
-    expect(slots.some((m) => m > 630 && m < 840)).toBe(false); // nothing over lunch
-    expect(slots).toContain(840); // 2:00
-    expect(slots.at(-1)).toBe(1020); // 5:00 ends at 6:00
-  });
-  it("fills working hours in 15-minute steps, ending in time", () => {
-    const slots = q();
-    expect(slots[0]).toBe(540);
-    expect(slots.at(-1)).toBe(960); // 4:00 PM is the last 60-minute start before 5:00 PM
-    expect(slots).toHaveLength(29);
+    expect(q({ hours })).toEqual([555, 615, 840, 900, 960, 1020]); // 9:15, 10:15; 2:00, 3:00, 4:00, 5:00
   });
 
-  it("removes times that overlap a booking plus its buffer", () => {
+  it("offers times back to back from the start of the day, ending in time", () => {
+    expect(q()).toEqual([540, 600, 660, 720, 780, 840, 900, 960]); // 9:00 to 4:00, each an hour apart
+    expect(q({ durationMinutes: 55, bufferMinutes: 5 })).toEqual([540, 600, 660, 720, 780, 840, 900, 960]); // 55 minutes plus 5 to turn over
+  });
+
+  it("an opening at 3:15 offers 3:15, not 3:30: no gap too short to book", () => {
+    const booked: Schedule[] = [{ startDate: TUE, startMinute: 855, durationMinutes: 60, recurrence: null }]; // 2:15 to 3:15
+    const slots = q({ booked });
+    expect(slots).toContain(915); // 3:15
+    expect(slots).not.toContain(930); // 3:30
+    expect(slots.filter((s) => s >= 915)).toEqual([915]); // 3:15 to 4:15; 4:15 to 5:15 would run past 5:00
+    // Before the visit: 9:00 to 2:15 gives 9:00 … 1:00, and nothing that runs into 2:15.
+    expect(slots.filter((s) => s < 915)).toEqual([540, 600, 660, 720, 780]);
+  });
+
+  it("starts after a booking plus its buffer, and keeps the buffer between offered times", () => {
     const booked: Schedule[] = [{ startDate: TUE, startMinute: 600, durationMinutes: 60, recurrence: null }];
     const slots = q({ booked, bufferMinutes: 15 });
-    // Busy 9:45-11:15, so 9:00 is too long (ends 10:00 > 9:45); 8:45 is outside hours; 11:15 is the next start.
-    expect(slots.filter((s) => s < 675)).toEqual([]);
-    expect(slots).toContain(675);
-    expect(slots).not.toContain(660);
+    // Busy 9:45 to 11:15: 9:00 would end at 10:00, too late; then 11:15, 12:30, 1:45, 3:00 (3:00 to 4:00; 4:15 would end after 5:00).
+    expect(slots).toEqual([675, 750, 825, 900]);
   });
 
   it("blocks dates of a never-ending series far in the future", () => {
@@ -45,7 +47,8 @@ describe("open times", () => {
   it("closes days off, non-working days and times too soon", () => {
     expect(q({ timeOff: [{ startDate: TUE, endDate: TUE }] })).toEqual([]);
     expect(q({ date: "2026-12-02" })).toEqual([]); // Wednesday: no hours
-    expect(q({ earliestMinute: 900 })).toEqual([900, 915, 930, 945, 960]);
+    expect(q({ earliestMinute: 900 })).toEqual([900, 960]); // from 3:00, back to back
+    expect(q({ earliestMinute: 905 })).toEqual([915]); // rounded up to 3:15; 4:15 would end after 5:00
   });
 
   it("counts a late visit the day before that runs past midnight", () => {

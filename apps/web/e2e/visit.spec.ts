@@ -60,23 +60,23 @@ test("a client changes, then cancels, their visit from the email link", async ({
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   const day = plusDays(today, 3);
   await client.getByLabel("Or pick another date").fill(day);
-  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByRole("radio", { name: "10:15 AM" }).check();
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
-  await client.getByRole("button", { name: /^Book 60-minute massage at 10:00 AM/ }).click();
+  await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
 
   // Change the time.
   await client.goto(await linkFor(slug, day));
   await expect(client.getByRole("heading", { level: 1, name: "Your appointment with Healing Hands Massage" })).toBeVisible();
-  await expect(client.getByRole("heading", { level: 2, name: /at 10:00 AM$/ })).toBeVisible();
+  await expect(client.getByRole("heading", { level: 2, name: /at 10:15 AM$/ })).toBeVisible();
   await expect(client.getByText("60 minutes with Casey.")).toBeVisible();
   await expect(client.getByText(/Riley|60-minute/)).toHaveCount(0); // general wording only: no client name or service
   await expectAccessible(client, "visit link");
   await client.getByRole("button", { name: "Change the time" }).click();
   await expect(client.getByRole("heading", { name: "Choose a new time" })).toBeFocused();
-  await expect(client.getByRole("radio", { name: "10:00 AM", exact: true })).toHaveCount(0); // its current time is not offered
+  await expect(client.getByRole("radio", { name: "10:15 AM", exact: true })).toHaveCount(0); // its current time is not offered
   await client.getByRole("radio", { name: "2:00 PM", exact: true }).check();
   await expectAccessible(client, "visit link, choosing a new time");
   await client.getByRole("button", { name: /^Move to .* at 2:00 PM$/ }).click();
@@ -89,7 +89,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   await page.getByRole("link", { name: "Schedule", exact: true }).click();
   await page.getByLabel("Go to date").fill(day);
   await expect(page.getByRole("button", { name: /2:00 PM – 3:00 PM\s*Riley Booker/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Riley Booker/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /10:15 AM – 11:15 AM\s*Riley Booker/ })).toHaveCount(0);
 
   // Cancel, from the link in the "changed" email.
   await client.goto(await linkFor(slug, day));

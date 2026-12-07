@@ -83,7 +83,7 @@ describe("clients cancel or change a visit from their email link", () => {
     expect(JSON.stringify(info)).not.toMatch(/Jamie|massage/i);
 
     const times = (await t.visit("slots", { token, date: d })).json().times;
-    expect(times).toEqual([555, 570, 585, 600, 615, 630, 645, 660]); // its own 9:00 is not a change; 9:15 overlaps only itself
+    expect(times).toEqual([600, 660]); // back to back from 9:00, which is its own time and not a change
     const moved = await t.visit("move", { token, date: d, startMinute: 600 });
     expect(moved.statusCode).toBe(200);
 

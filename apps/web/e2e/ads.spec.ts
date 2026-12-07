@@ -83,11 +83,11 @@ test("ads: make an ad with checked words, get its link, count a booking from it,
   await client.getByRole("radio", { name: /60-minute massage/ }).check();
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
-  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByRole("radio", { name: "10:15 AM" }).check();
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
-  await client.getByRole("button", { name: /^Book 60-minute massage at 10:00 AM/ }).click();
+  await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await clientContext.close();
 

@@ -22,14 +22,23 @@ export function Campaigns() {
   const allowed = Boolean(business?.permissions.includes("marketing:write") && business.permissions.includes("phi:read"));
   const load = useCallback(() => {
     if (!businessId || !allowed) return;
-    api.list(businessId).then((r) => setList(r.campaigns)).catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load campaigns." }));
+    // A late answer from an earlier load is dropped, so it can't undo typing.
+    let current = true;
+    api
+      .list(businessId)
+      .then((r) => current && setList(r.campaigns))
+      .catch((e) => current && setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load campaigns." }));
     api
       .settings(businessId)
       .then((s) => {
+        if (!current) return;
         setSettings(s);
         setAddress(s.address || s.suggestedAddress);
       })
-      .catch(() => setSettings(null));
+      .catch(() => current && setSettings(null));
+    return () => {
+      current = false;
+    };
   }, [businessId, allowed]);
   useEffect(load, [load]);
 

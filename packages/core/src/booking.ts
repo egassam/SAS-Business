@@ -5,6 +5,12 @@ import { occurrenceDays, toDay, weekdayOf, type Schedule } from "./recurrence.js
  * Open times for online booking on one date: inside working hours, clear of
  * every booked visit (with a buffer on each side), not during time off, and
  * not too soon. Repeating series count on every date they land on.
+ *
+ * Times are back to back (owner, 2026-12-07: "if I have an opening at 3:15 for 60
+ * minutes I do not want to offer another time like 3:30"): each opening offers its
+ * start, then the time the visit before would end (plus the buffer), and so on, so a
+ * booking never leaves a gap too short to use. With minimum notice, the first time is
+ * the earliest allowed, rounded up to a quarter hour.
  */
 export interface SlotQuery {
   date: string;
@@ -18,7 +24,6 @@ export interface SlotQuery {
   bufferMinutes: number;
   /** Earliest start allowed on this date, in minutes after midnight (for minimum notice); null if none. */
   earliestMinute: number | null;
-  stepMinutes?: number;
 }
 
 /**
@@ -72,15 +77,21 @@ export function openSlots(q: SlotQuery): number[] {
   if (q.timeOff.some((t) => t.startDate <= q.date && q.date <= t.endDate)) return [];
   const ranges = q.hours.filter((h) => h.weekday === weekdayOf(day));
   if (!ranges.length) return [];
-  const busy = busyMinutes(q.booked, q.date, q.bufferMinutes);
-  const step = q.stepMinutes ?? 15;
+  const busy = busyMinutes(q.booked, q.date, q.bufferMinutes).sort((a, b) => a[0] - b[0]);
+  const earliest = q.earliestMinute === null ? null : Math.ceil(q.earliestMinute / 15) * 15;
   const out: number[] = [];
   for (const r of ranges) {
-    for (let start = Math.ceil(r.startMinute / step) * step; start + q.durationMinutes <= r.endMinute; start += step) {
-      if (q.earliestMinute !== null && start < q.earliestMinute) continue;
-      const end = start + q.durationMinutes;
-      if (busy.some(([b0, b1]) => start < b1 && b0 < end)) continue;
-      out.push(start);
+    // The openings inside this working period: what is left once every busy range is taken out.
+    const openings: Array<[number, number]> = [];
+    let from = r.startMinute;
+    for (const [b0, b1] of busy) {
+      if (b1 <= from || b0 >= r.endMinute) continue;
+      if (b0 > from) openings.push([from, b0]);
+      from = Math.max(from, b1);
+    }
+    if (from < r.endMinute) openings.push([from, r.endMinute]);
+    for (const [o0, o1] of openings) {
+      for (let start = earliest !== null && earliest > o0 ? earliest : o0; start + q.durationMinutes <= o1; start += q.durationMinutes + q.bufferMinutes) out.push(start);
     }
   }
   return [...new Set(out)].sort((a, b) => a - b);

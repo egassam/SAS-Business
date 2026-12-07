@@ -39,13 +39,13 @@ test("a client books online without signing in, and it lands on the schedule", a
   await client.getByRole("radio", { name: /60-minute massage/ }).check();
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
-  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByRole("radio", { name: "10:15 AM" }).check();
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
   await expectAccessible(client, "public booking page");
   await snap(client, info, "14-booking-page");
-  await client.getByRole("button", { name: /^Book 60-minute massage at 10:00 AM/ }).click();
+  await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await expectAccessible(client, "booking confirmation");
 
@@ -53,13 +53,15 @@ test("a client books online without signing in, and it lands on the schedule", a
   await client.goto(`/book/${slug}`);
   await client.getByRole("radio", { name: /60-minute massage/ }).check();
   await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
-  await expect(client.getByRole("radio", { name: "11:15 AM" })).toBeVisible(); // after the 15-minute buffer
-  await expect(client.getByRole("radio", { name: "9:00 AM" })).toHaveCount(0); // would run into the buffer
-  await expect(client.getByRole("radio", { name: "10:00 AM" })).toHaveCount(0);
+  // Times are back to back: 9:00 still fits before the 15-minute buffer; 11:30 starts after it, with no 10:30 or 11:45 in between.
+  await expect(client.getByRole("radio", { name: "9:00 AM" })).toBeVisible();
+  await expect(client.getByRole("radio", { name: "11:30 AM" })).toBeVisible();
+  await expect(client.getByRole("radio", { name: "10:15 AM" })).toHaveCount(0);
+  await expect(client.getByRole("radio", { name: "11:45 AM" })).toHaveCount(0);
   await clientContext.close();
 
   // It is on the owner's schedule, with the new client.
   await page.getByRole("link", { name: "Schedule", exact: true }).click();
   await page.getByLabel("Go to date").fill(plusDays(today, 2));
-  await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Riley Booker/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /10:15 AM – 11:15 AM\s*Riley Booker/ })).toBeVisible();
 });
