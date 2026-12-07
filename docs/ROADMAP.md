@@ -103,6 +103,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Moving day: the laptop's data is online (owner: "Do moving day now")
+- Laptop backup `sas-business-2026-12-06-2333.dump` uploaded to the backups bucket (via a 15-minute upload link and curl; the laptop's Windows could not reach certificate revocation servers, so `--ssl-revoke-best-effort` was needed), restored with `restore.sh`, app restarted: health 200; the online database holds 2 businesses, 2 users, 108 clients, 93 appointments, 876 activity log entries.
+- Email settings screen: new Amazon SES choice with its own SMTP user name (the app used the email address as the SMTP user name, which SES rejects). Tests: typecheck, unit tests, `e2e/email.spec.ts` on phone and desktop (4 passed). Deployed to the server.
+- SES production access GRANTED the same day.
+- Next: owner signs in online, sets up Amazon SES under Email and reminders and sends a test; then narrow the SES IAM user to send only as no-reply; turn two-step sign-in back on; restore test; practice the data key change; stop using the laptop copy for real work.
+
 ### 2026-12-07: App email through Amazon SES (owner: free Gmail has no BAA; chose SES)
 - SES in us-east-2: `nosasbusiness.com` verified (DKIM, MAIL FROM `mail.nosasbusiness.com`, SPF, DMARC p=none; records added in Cloudflare, DNS only). From address `no-reply@nosasbusiness.com` (owner's choice; replies bounce, no mailbox).
 - Production access requested as transactional (owner consented); review PENDING.
