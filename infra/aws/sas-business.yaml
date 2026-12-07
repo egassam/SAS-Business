@@ -406,7 +406,9 @@ Resources:
       S3BucketName: !Ref TrailBucket
       KMSKeyId: !GetAtt DataKmsKey.Arn
       IsLogging: true
-      IsMultiRegionTrail: true
+      # One Region: new-experience projects block every Region but their own (checked 2026-12-07: a service
+      # control policy denies other Regions), so an all-Regions trail can't be made and nothing can run elsewhere.
+      IsMultiRegionTrail: false
       IncludeGlobalServiceEvents: true
       EnableLogFileValidation: true
 
