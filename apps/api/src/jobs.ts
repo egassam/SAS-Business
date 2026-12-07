@@ -11,6 +11,8 @@ import { sendCampaignBatch } from "./campaigns.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
+import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
+import type { StripeApi } from "./stripe.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -56,8 +58,10 @@ export function startJobs(opts: {
   archive?: { store: ArchiveStore; keepMonths: number };
   /** The address for links in emails (hosted); otherwise each business's learned Wi-Fi address. */
   publicUrl?: string;
+  /** Stripe, to finish gift certificate orders whose buyer left during the bank's check. */
+  stripe?: StripeApi;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -104,6 +108,10 @@ export function startJobs(opts: {
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
+      if (stripe) {
+        const o = await checkWaitingGiftOrders(db, crypto, stripe);
+        if (o.paid || o.failed) log.info({ paid: o.paid, closed: o.failed }, "online gift certificate orders checked");
+      }
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");
     } finally {

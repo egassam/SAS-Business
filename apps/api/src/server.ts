@@ -4,6 +4,7 @@ import { cryptoFromConfig } from "./crypto.js";
 import { createDb, migrate } from "./db.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { startJobs } from "./jobs.js";
+import { stripeApi } from "./stripe.js";
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL, config.DB_POOL_MAX);
@@ -29,6 +30,7 @@ const stopJobs =
         log: app.log,
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,
+        stripe: stripeApi(config.STRIPE_API_BASE),
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
       })
     : () => {};

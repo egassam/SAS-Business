@@ -6,6 +6,7 @@ import { cryptoFromConfig } from "./crypto.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { createDb } from "./db.js";
 import { startJobs } from "./jobs.js";
+import { stripeApi } from "./stripe.js";
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL, Math.min(config.DB_POOL_MAX, 4));
@@ -20,6 +21,7 @@ const stop = startJobs({
   log,
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
   publicUrl: config.PUBLIC_URL,
+  stripe: stripeApi(config.STRIPE_API_BASE),
   ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
 });
 log.info({}, "background worker started");
