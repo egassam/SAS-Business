@@ -41,6 +41,8 @@ import { Ads } from "./pages/Ads";
 import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
+import { GiftBuyPage } from "./pages/GiftBuyPage";
+import { OnlineGiftSettings } from "./pages/OnlineGiftSettings";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
 import { Branding } from "./pages/Branding";
@@ -118,6 +120,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/portal/:slug" element={<PortalPage />} />
+      </Routes>
+    );
+  }
+
+  // The public gift certificate page: no sign-in, no app menus.
+  if (location.pathname.startsWith("/gift/")) {
+    return (
+      <Routes>
+        <Route path="/gift/:slug" element={<GiftBuyPage />} />
       </Routes>
     );
   }
@@ -208,6 +219,7 @@ export function App() {
         <Route path="/payments" element={<PaymentSettings />} />
         <Route path="/packages" element={<PackagesReport />} />
         <Route path="/gift-certificates" element={<GiftCertificates />} />
+        <Route path="/online-gifts" element={<OnlineGiftSettings />} />
         <Route path="/gift-certificates/:giftId" element={<GiftCertificate />} />
         <Route path="/email" element={<EmailSettings />} />
         <Route path="/online-booking" element={<BookingSettings />} />

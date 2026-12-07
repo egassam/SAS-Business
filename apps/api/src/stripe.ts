@@ -1,0 +1,82 @@
+/**
+ * The few Stripe calls the app makes, with the business's own secret key (owner, 2026-12-07:
+ * "Set up with stripe"). Card numbers never reach the app: the buyer types them into Stripe's
+ * own form, which gives back a confirmation token. Only amounts and our order id are sent.
+ */
+export interface StripeIntent {
+  id: string;
+  status: string; // succeeded, requires_action, requires_payment_method, processing, ...
+  amount: number;
+  client_secret: string | null;
+  metadata?: Record<string, string>;
+  last_payment_error?: { message?: string } | null;
+}
+
+export interface StripeApi {
+  /** Checks a secret key works (a harmless read). */
+  checkKey(secret: string): Promise<void>;
+  /** The card's type, from the token Stripe's form made: credit, debit, prepaid or unknown. */
+  cardFunding(secret: string, confirmationTokenId: string): Promise<string>;
+  /** Charges the card now. Same idempotency key, same answer (a double click never charges twice). */
+  charge(secret: string, p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string }): Promise<StripeIntent>;
+  intent(secret: string, id: string): Promise<StripeIntent>;
+}
+
+export class StripeError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** Stripe's error type: card_error means the buyer's card was refused. */
+    readonly type?: string,
+  ) {
+    super(message);
+  }
+}
+
+export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch = fetch): StripeApi {
+  async function call<T>(secret: string, method: "GET" | "POST", path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T> {
+    const res = await fetchFn(`${base}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${secret}`,
+        "stripe-version": "2025-03-31.basil",
+        ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+        ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+      },
+      body: form ? new URLSearchParams(form).toString() : undefined,
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; type?: string } } & T;
+    if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}.`, res.status, body.error?.type);
+    return body;
+  }
+  return {
+    async checkKey(secret) {
+      await call(secret, "GET", "/v1/payment_intents?limit=1");
+    },
+    async cardFunding(secret, id) {
+      const t = await call<{ payment_method_preview?: { type?: string; card?: { funding?: string } } }>(secret, "GET", `/v1/confirmation_tokens/${encodeURIComponent(id)}`);
+      return t.payment_method_preview?.card?.funding ?? "unknown";
+    },
+    async charge(secret, p) {
+      return call<StripeIntent>(
+        secret,
+        "POST",
+        "/v1/payment_intents",
+        {
+          amount: String(p.amountCents),
+          currency: "usd",
+          confirm: "true",
+          confirmation_token: p.confirmationTokenId,
+          "payment_method_types[0]": "card",
+          return_url: p.returnUrl,
+          "metadata[order]": p.orderId,
+        },
+        p.idempotencyKey,
+      );
+    },
+    async intent(secret, id) {
+      return call<StripeIntent>(secret, "GET", `/v1/payment_intents/${encodeURIComponent(id)}`);
+    },
+  };
+}

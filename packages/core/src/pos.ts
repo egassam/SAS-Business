@@ -3,7 +3,7 @@
  * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
  */
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit"] as const;
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -18,6 +18,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   package: "Package session",
   gift: "Gift certificate",
   credit: "Account credit",
+  card_online: "Card online (Stripe)",
 };
 
 export interface SaleLine {

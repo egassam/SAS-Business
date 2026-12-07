@@ -1,0 +1,158 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { expectAccessible, massagePractice, uid } from "./helpers";
+
+const mailDir = fileURLToPath(new URL("./.mail", import.meta.url));
+const mailTo = (address: string) =>
+  readdirSync(mailDir)
+    .map((f) => readFileSync(`${mailDir}/${f}`, "utf8"))
+    .filter((m) => m.startsWith(`X-Test-To: ${address}`));
+
+const sideways = (page: Page) =>
+  page.evaluate(() => {
+    const main = document.querySelector("main")!;
+    return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, main.scrollWidth - main.clientWidth);
+  });
+
+/**
+ * A stand-in for Stripe.js: a plain card number box. The fake token says the card type:
+ * 4000 0566 5566 5556 is a debit card, 4000 0027 6000 3184 asks for the bank's check, others are credit.
+ */
+const FAKE_STRIPE_JS = `
+window.Stripe = function () {
+  return {
+    elements: function () {
+      return {
+        create: function () {
+          var el = {
+            handler: null,
+            on: function (_e, h) { el.handler = h; },
+            mount: function (target) {
+              target.innerHTML = '<div class="field"><label for="fake-card">Card number</label><input id="fake-card" inputmode="numeric" autocomplete="off"></div>';
+              target.querySelector("input").addEventListener("input", function (e) {
+                if (el.handler) el.handler({ complete: e.target.value.replace(/\\s/g, "").length >= 16 });
+              });
+            },
+            unmount: function () {},
+          };
+          return el;
+        },
+        update: function () {},
+        submit: function () { return Promise.resolve({}); },
+      };
+    },
+    createConfirmationToken: function () {
+      var n = document.getElementById("fake-card").value.replace(/\\s/g, "");
+      var kind = n === "4000056655665556" ? "debit" : n === "4000002760003184" ? "credit3ds" : "credit";
+      return Promise.resolve({ confirmationToken: { id: "ctoken_" + kind + Date.now() + Math.floor(Math.random() * 1e6) } });
+    },
+    handleNextAction: function () { return Promise.resolve({}); },
+  };
+};`;
+
+test("sells a gift certificate online: Stripe settings, the buyer's page, the card fee for credit cards only", async ({ page, browser }, info) => {
+  test.skip(!!process.env.E2E_BASE_URL, "needs the stand-in Stripe and test mail server");
+  test.setTimeout(150_000);
+  await massagePractice(page);
+
+  // Email (certificates bought online are emailed) and a booking page name.
+  await page.goto("/email");
+  await page.getByRole("radio", { name: /Other/ }).check();
+  await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
+  await page.getByLabel("Email password").fill("test-password");
+  await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");
+  await page.getByRole("textbox", { name: "Port" }).fill("2526");
+  await page.getByRole("checkbox", { name: /Use SSL/ }).uncheck();
+  await page.getByLabel("Name clients see").fill("Healing Hands Massage");
+  await page.getByRole("button", { name: "Save email account" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+  await page.goto("/online-booking");
+  const slug = `gifts-${info.project.name}-${uid()}`;
+  await page.getByLabel("Booking page name").fill(slug);
+  await page.getByRole("checkbox", { name: /Turn on online booking/ }).check();
+  await page.getByRole("button", { name: "Save online booking" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Online booking is on." })).toBeVisible();
+
+  // Connect Stripe and choose what's for sale.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Sell gift certificates online/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sell gift certificates online" })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Sell gift certificates online" })).toBeDisabled();
+  await expectAccessible(page, "online gift settings");
+  await page.getByLabel("Publishable key").fill("pk_test_e2e123");
+  await page.getByLabel("Secret key").fill("sk_test_wrong");
+  await page.getByRole("button", { name: "Connect Stripe" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Stripe didn't accept that secret key" })).toBeVisible();
+  await page.getByLabel("Secret key").fill("sk_test_e2e");
+  await page.getByRole("button", { name: "Connect Stripe" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Stripe is connected." })).toBeVisible();
+  await expect(page.getByText(/Connected in test mode/)).toBeVisible();
+  await page.getByLabel("Set amounts in dollars").fill("50, 75, 100");
+  await page.getByRole("checkbox", { name: "Also let buyers type any amount" }).check();
+  await page.getByLabel("Card fee paid by the buyer").selectOption({ label: "3% ($3.00 on $100)" });
+  await expect(page.getByLabel("Card fee paid by the buyer")).toHaveAccessibleDescription(/credit cards only, never debit cards/);
+  await page.getByRole("checkbox", { name: "Sell gift certificates online" }).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Gift certificates are on sale online." })).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(`/gift/${slug}$`) })).toBeVisible();
+  await expectAccessible(page, "online gift settings, on sale");
+
+  // A buyer, not signed in, on their own phone or computer.
+  const buyerContext = await browser.newContext({ ...info.project.use });
+  const buyer = await buyerContext.newPage();
+  await buyer.route("https://js.stripe.com/v3/**", (r) => r.fulfill({ contentType: "application/javascript", body: FAKE_STRIPE_JS }));
+  await buyer.goto(`/book/${slug}`);
+  await buyer.getByRole("link", { name: "Buy a gift certificate" }).click();
+  await expect(buyer.getByRole("heading", { level: 1, name: "Gift certificates from Healing Hands Massage" })).toBeVisible();
+  await expect(buyer.getByText(/A 3% card fee is added for credit cards \(not debit cards\)/)).toBeVisible();
+  await buyer.getByRole("radio", { name: "$100.00" }).check();
+  await buyer.getByLabel("Their name").fill("Pat Morgan");
+  const recipient = `pat.${info.project.name}.${uid()}@example.com`;
+  const buyerEmail = `jamie.${info.project.name}.${uid()}@example.com`;
+  await buyer.getByLabel("Their email").fill(recipient);
+  await buyer.getByLabel("Message (optional)").fill("Happy birthday!");
+  await buyer.getByRole("radio", { name: /Celebrate/ }).check();
+  await buyer.getByLabel("Your name").fill("Jamie Rivera");
+  await buyer.getByLabel("Your email").fill(buyerEmail);
+  await buyer.getByLabel("Card number").fill("4242 4242 4242 4242");
+  await expectAccessible(buyer, "buy a gift certificate");
+  await buyer.setViewportSize({ width: 320, height: 700 });
+  expect(await sideways(buyer)).toBeLessThanOrEqual(0);
+  await buyer.setViewportSize(info.project.use.viewport ?? { width: 412, height: 839 });
+
+  // A credit card: the fee is shown before paying.
+  await buyer.getByRole("button", { name: "Review" }).click();
+  const review = buyer.getByRole("region", { name: "Review and pay" });
+  await expect(review).toContainText("Gift certificate for Pat Morgan$100.00");
+  await expect(review).toContainText("Card fee (3%, credit cards)$3.00");
+  await expect(review).toContainText("Total$103.00");
+  await expectAccessible(buyer, "gift review");
+
+  // A debit card instead: no fee.
+  await review.getByRole("button", { name: "Change something" }).click();
+  await buyer.getByLabel("Card number").fill("4000 0566 5566 5556");
+  await buyer.getByRole("button", { name: "Review" }).click();
+  await expect(review).not.toContainText("Card fee");
+  await expect(review).toContainText("Total$100.00");
+  await review.getByRole("button", { name: "Change something" }).click();
+
+  // Paid with a credit card that asks for the bank's check.
+  await buyer.getByLabel("Card number").fill("4000 0027 6000 3184");
+  await buyer.getByRole("button", { name: "Review" }).click();
+  await review.getByRole("button", { name: "Pay $103.00" }).click();
+  await expect(buyer.getByRole("heading", { name: "Thank you! Your gift certificate is paid." })).toBeVisible();
+  await expect(buyer.getByText(`It was emailed to Pat Morgan. Your receipt was emailed to you at ${buyerEmail}.`)).toBeVisible();
+  await expectAccessible(buyer, "gift paid");
+  await expect.poll(() => mailTo(recipient).length, { timeout: 20_000 }).toBe(1);
+  expect(mailTo(recipient)[0]).toContain("Hi Pat Morgan,");
+  expect(mailTo(recipient)[0]).toMatch(/GFT-[A-Z0-9]{4}-/);
+  await expect.poll(() => mailTo(buyerEmail).length, { timeout: 20_000 }).toBe(1);
+  expect(mailTo(buyerEmail)[0]).toContain("Total paid: $103.00");
+  await buyerContext.close();
+
+  // The owner sees it.
+  await page.goto("/gift-certificates");
+  await expect(page.getByText("Pat Morgan").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Total" })).toContainText("$100.00");
+});

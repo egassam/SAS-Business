@@ -18,6 +18,7 @@ interface PageInfo {
   services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number }>;
   staff: Array<{ id: string; name: string }>;
   portalPath?: string | null;
+  giftPath?: string | null;
 }
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -211,6 +212,11 @@ export function BookingPage() {
       {info.portalPath && (
         <p className="hint">
           Already a client? <a href={info.portalPath}>Sign in</a> to see or change your appointments.
+        </p>
+      )}
+      {info.giftPath && (
+        <p className="hint">
+          Looking for a gift? <a href={info.giftPath}>Buy a gift certificate</a>.
         </p>
       )}
       <PoweredBy />

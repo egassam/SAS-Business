@@ -53,6 +53,41 @@ createServer((req, res) => {
   );
 }).listen(3198, "127.0.0.1");
 
+// A stand-in for Stripe's API (fake keys and cards only). Card type comes from the fake token's name.
+const intents = new Map();
+const byKey = new Map();
+createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const send = (status, json) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+    if (req.headers.authorization !== "Bearer sk_test_e2e") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
+    const url = new URL(req.url, "http://x");
+    if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
+    const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+    if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
+    if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
+      const form = new URLSearchParams(body);
+      const key = req.headers["idempotency-key"];
+      if (key && byKey.has(key)) return send(200, byKey.get(key));
+      const t = form.get("confirmation_token");
+      if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
+      const id = `pi_e2e_${intents.size + 1}`;
+      const pi = { id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]") } };
+      intents.set(id, pi);
+      if (key) byKey.set(key, pi);
+      return send(200, pi);
+    }
+    const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_e2e_\d+)$/)?.[1];
+    if (req.method === "GET" && id && intents.has(id)) {
+      const pi = intents.get(id);
+      if (pi.status === "requires_action") pi.status = "succeeded"; // the buyer passed the bank's check
+      return send(200, pi);
+    }
+    send(404, { error: { type: "invalid_request_error", message: "No such object" } });
+  });
+}).listen(3197, "127.0.0.1");
+
 const admin = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
 const name = "sas_business_e2e";
 const client = new pg.Client({ connectionString: admin });
@@ -65,7 +100,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

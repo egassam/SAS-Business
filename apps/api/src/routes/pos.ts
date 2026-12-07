@@ -260,6 +260,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.post<{ Params: { id: string } }>("/api/businesses/:id/sales", async (req, reply) => {
     const m = await member(req, req.params.id, "sell");
     const b = saleBody.parse(req.body);
+    // Online card payments come only from Stripe (the online gift certificate page), never typed in at checkout.
+    if (b.payments.some((p) => p.method === "card_online")) throw new HttpError(400, "invalid_input", "Choose how the client paid.");
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
     // Packages and gift certificates are prepaid; no-show and late-cancel fees are not sales of anything taxable.
     for (const l of b.lines) if (l.kind === "package" || l.kind === "gift" || l.kind === "fee") l.taxable = false;

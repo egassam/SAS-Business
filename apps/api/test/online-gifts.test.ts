@@ -1,0 +1,264 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { SMTPServer } from "smtp-server";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import type { Db } from "../src/db.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+// A stand-in for Stripe's API (fake keys and cards only).
+interface FakeIntent { id: string; status: string; amount: number; client_secret: string; metadata: Record<string, string> }
+const intents = new Map<string, FakeIntent>();
+const byKey = new Map<string, FakeIntent>();
+const charges: Array<{ form: URLSearchParams; key: string | undefined }> = [];
+let stripeServer: Server;
+let stripeBase = "";
+
+let app: FastifyInstance;
+let db: Db;
+let smtp: SMTPServer;
+let smtpPort = 0;
+const inbox: Array<{ to: string; raw: string }> = [];
+
+beforeAll(async () => {
+  stripeServer = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const send = (status: number, json: object) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+      if (req.headers.authorization !== "Bearer sk_test_good") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
+      const url = new URL(req.url!, "http://x");
+      if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
+      const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && token) {
+        const funding = token.includes("debit") ? "debit" : token.includes("prepaid") ? "prepaid" : "credit";
+        return send(200, { id: token, payment_method_preview: { type: "card", card: { funding } } });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
+        const form = new URLSearchParams(body);
+        const key = req.headers["idempotency-key"] as string | undefined;
+        charges.push({ form, key });
+        if (key && byKey.has(key)) return send(200, byKey.get(key)!);
+        const t = form.get("confirmation_token")!;
+        if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
+        const pi: FakeIntent = {
+          id: `pi_${intents.size + 1}`,
+          status: t.includes("3ds") ? "requires_action" : "succeeded",
+          amount: Number(form.get("amount")),
+          client_secret: `pi_${intents.size + 1}_secret_x`,
+          metadata: { order: form.get("metadata[order]")! },
+        };
+        intents.set(pi.id, pi);
+        if (key) byKey.set(key, pi);
+        return send(200, pi);
+      }
+      const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_\d+)$/)?.[1];
+      if (req.method === "GET" && id && intents.has(id)) return send(200, intents.get(id)!);
+      send(404, { error: { type: "invalid_request_error", message: "No such object" } });
+    });
+  });
+  await new Promise<void>((r) => stripeServer.listen(0, "127.0.0.1", r));
+  stripeBase = `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`;
+  ({ app, db } = await setupApp({ STRIPE_API_BASE: stripeBase }));
+  smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ["STARTTLS"],
+    onAuth: (_a, _s, cb) => cb(null, { user: "test" }),
+    onData(stream, session, cb) {
+      let raw = "";
+      stream.on("data", (c: Buffer) => (raw += c.toString()));
+      stream.on("end", () => {
+        inbox.push({ to: session.envelope.rcptTo.map((r) => r.address).join(","), raw });
+        cb();
+      });
+    },
+  });
+  await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  smtpPort = (smtp.server.address() as AddressInfo).port;
+});
+afterAll(async () => {
+  await new Promise<void>((r) => smtp.close(r));
+  await new Promise<void>((r) => stripeServer.close(() => r()));
+  await app.close();
+  await db.end();
+});
+
+let n = 0;
+async function practice(opts: { connect?: boolean; enable?: boolean; feeBps?: number } = {}) {
+  const { cookie } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "BCS Wellness", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+  await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+  const slug = `gifts-${Date.now().toString(36)}-${++n}`;
+  const req = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
+    app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+  const svc = (await req("POST", "/services", { name: "60-minute massage", durationMinutes: 60, priceCents: 9000 })).json().id as string;
+  await db.query("UPDATE businesses SET booking_slug = $2 WHERE id = $1", [businessId, slug]);
+  await req("PUT", "/email/settings", { host: "127.0.0.1", port: smtpPort, secure: false, user: "", password: "", fromName: "BCS Wellness", fromAddress: "info@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
+  if (opts.connect !== false) expect((await req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_good" })).statusCode).toBe(200);
+  if (opts.enable !== false && opts.connect !== false) {
+    const r = await req("PUT", "/online-gifts", { enabled: true, amountsCents: [10000, 5000, 7500], minCents: 2500, maxCents: 50000, services: true, feeBps: opts.feeBps ?? 300 });
+    expect(r.statusCode, r.body).toBe(200);
+  }
+  const pub = (method: "GET" | "POST", url: string, payload?: object) =>
+    app.inject({ method, url: `/api/gift/${slug}${url}`, headers: method === "GET" ? {} : H, ...(payload ? { payload } : {}) });
+  return { businessId, slug, req, pub, svc };
+}
+
+const buyer = (extra: object) => ({
+  recipientName: "Pat Morgan",
+  recipientEmail: "pat@example.com",
+  fromName: "Jamie Rivera",
+  buyerEmail: "jamie@example.com",
+  message: "Happy birthday!",
+  design: "classic",
+  deliver: "recipient",
+  ...extra,
+});
+
+describe("selling gift certificates online", () => {
+  it("connects Stripe, checks the key, and never sends the secret key back", async () => {
+    const t = await practice({ connect: false });
+    expect((await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [5000], minCents: null, maxCents: null, services: false, feeBps: 0 })).json().message).toMatch(/Connect your Stripe/);
+    const bad = await t.req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_wrong" });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().message).toMatch(/didn't accept that secret key/);
+    expect((await t.req("PUT", "/stripe", { publishableKey: "pk_live_abc123", secretKey: "sk_test_good" })).json().message).toMatch(/both live keys, or both test/);
+    expect((await t.req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_good" })).statusCode).toBe(200);
+    const s = await t.req("GET", "/online-gifts");
+    expect(s.json()).toMatchObject({ stripeConnected: true, publishableKey: "pk_test_abc123", enabled: false, pagePath: `/gift/${t.slug}` });
+    expect(s.body).not.toContain("sk_test");
+    const stored = (await db.query("SELECT stripe_secret_enc FROM businesses WHERE id = $1", [t.businessId])).rows[0].stripe_secret_enc;
+    expect(stored).not.toContain("sk_test_good");
+    // The fee is capped at 3%.
+    expect((await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [5000], minCents: null, maxCents: null, services: false, feeBps: 350 })).statusCode).toBe(400);
+    // Not on sale yet: the page isn't there.
+    expect((await t.pub("GET", "")).statusCode).toBe(404);
+  });
+
+  it("shows the amounts and services, adds the card fee for credit cards only, and charges once", async () => {
+    const t = await practice();
+    const page = (await t.pub("GET", "")).json();
+    expect(page).toMatchObject({ name: "BCS Wellness", amountsCents: [5000, 7500, 10000], minCents: 2500, maxCents: 50000, feeBps: 300, publishableKey: "pk_test_abc123" });
+    expect(page.services).toEqual([{ id: t.svc, name: "60-minute massage", priceCents: 9000 }]);
+    expect(JSON.stringify(page)).not.toContain("sk_test");
+
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_credit1", choice: { amountCents: 10000 } })).json()).toMatchObject({ amountCents: 10000, feeCents: 300, totalCents: 10300 });
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_debit1", choice: { amountCents: 10000 } })).json()).toMatchObject({ feeCents: 0, totalCents: 10000 });
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_credit1", choice: { serviceId: t.svc } })).json()).toMatchObject({ amountCents: 9000, feeCents: 270, totalCents: 9270 });
+    // Any amount within the range; not outside it.
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_debit1", choice: { amountCents: 4000 } })).statusCode).toBe(200);
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_debit1", choice: { amountCents: 60000 } })).json().message).toMatch(/from \$25\.00 to \$500\.00/);
+
+    // The total the buyer saw must still be right, or nothing is charged.
+    const stale = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_credit2", choice: { amountCents: 10000 }, expectedTotalCents: 10000, ...buyer({}) });
+    expect(stale.statusCode).toBe(409);
+    expect(charges.filter((c) => c.form.get("confirmation_token") === "ctoken_credit2")).toHaveLength(0);
+
+    const before = charges.length;
+    const bought = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_credit3", choice: { serviceId: t.svc }, expectedTotalCents: 9270, ...buyer({}) });
+    expect(bought.statusCode, bought.body).toBe(201);
+    expect(bought.json()).toMatchObject({ status: "paid", deliveredTo: "Pat Morgan" });
+    const charge = charges[before]!;
+    expect(charge.form.get("amount")).toBe("9270");
+    expect(charge.form.get("currency")).toBe("usd");
+    // Stripe gets amounts and our order id only: no names, emails or messages.
+    expect(charge.form.toString()).not.toMatch(/Pat|Jamie|example|birthday/i);
+    expect(charge.key).toMatch(/^gift-/);
+
+    // The sale: the certificate (owed, not earned yet) and the card fee, paid by card online.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const sales = await t.req("GET", `/sales?from=${today}&to=${today}`);
+    expect(sales.statusCode, sales.body).toBe(200);
+    expect(sales.json().sales).toEqual([expect.objectContaining({ totalCents: 9270, methods: ["card_online"], clientName: null })]);
+    const sale = (await db.query("SELECT id, total_cents, tax_cents FROM sales WHERE business_id = $1", [t.businessId])).rows[0];
+    expect(sale).toMatchObject({ total_cents: 9270, tax_cents: 0 });
+    const lines = (await db.query("SELECT kind, name, unit_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [sale.id])).rows;
+    expect(lines).toEqual([
+      { kind: "gift", name: "Gift certificate (online)", unit_cents: 9000 },
+      { kind: "custom", name: "Card fee", unit_cents: 270 },
+    ]);
+    expect((await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [sale.id])).rows).toEqual([{ method: "card_online", amount_cents: 9270 }]);
+    const gifts = (await t.req("GET", "/gift-certificates")).json();
+    expect(gifts.outstandingCents).toBe(9000);
+    expect(gifts.giftCertificates[0]).toMatchObject({ recipientName: "Pat Morgan", fromName: "Jamie Rivera", initialCents: 9000, deliverMethod: "email" });
+
+    // Emailed to the recipient, and a receipt to the buyer.
+    await expect.poll(() => inbox.filter((m) => m.to === "pat@example.com").length).toBe(1);
+    await expect.poll(() => inbox.filter((m) => m.to === "jamie@example.com").length).toBe(1);
+    const receipt = inbox.find((m) => m.to === "jamie@example.com")!.raw;
+    expect(receipt).toContain("Card fee: $2.70");
+    expect(receipt).toContain("Total paid: $92.70");
+
+    // A double click with the same card token charges nothing more and makes no second certificate.
+    const again = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_credit3", choice: { serviceId: t.svc }, expectedTotalCents: 9270, ...buyer({}) });
+    expect(again.json().status).toBe("paid");
+    expect((await db.query("SELECT count(*)::int AS n FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(1);
+
+    // The activity log: ids and amounts only.
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'online_gift.pay'", [t.businessId])).rows;
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit)).not.toMatch(/Pat|Jamie|example/);
+  });
+
+  it("finishes after the bank's check, and a declined card makes nothing", async () => {
+    const t = await practice({ feeBps: 0 });
+    const declined = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_declined", choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({ deliver: "me", recipientEmail: "" }) });
+    expect(declined.statusCode).toBe(402);
+    expect(declined.json().message).toBe("Your card was declined.");
+
+    const started = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_3ds", choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({ deliver: "me", recipientEmail: "" }) });
+    expect(started.json()).toMatchObject({ status: "action" });
+    const { orderId, clientSecret } = started.json();
+    expect(clientSecret).toMatch(/_secret_/);
+    expect((await db.query("SELECT count(*)::int AS n FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(0);
+    // The buyer passes the bank's check; Stripe now says it's paid.
+    const pi = [...intents.values()].find((i) => i.metadata.order === orderId)!;
+    pi.status = "succeeded";
+    const done = await t.pub("POST", `/orders/${orderId}/finish`);
+    expect(done.json()).toMatchObject({ status: "paid", deliveredTo: "you" });
+    expect((await t.pub("POST", `/orders/${orderId}/finish`)).json().status).toBe("paid");
+    expect((await db.query("SELECT count(*)::int AS n FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(1);
+    // Emailed to the buyer, to print or forward.
+    await expect.poll(() => inbox.filter((m) => m.to === "jamie@example.com" && /sent you a \$50\.00 gift certificate/.test(m.raw)).length).toBeGreaterThan(0);
+  });
+
+  it("emails on a chosen day, and checks what is offered", async () => {
+    const t = await practice({ feeBps: 0 });
+    const day = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    const r = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_later", choice: { amountCents: 7500 }, expectedTotalCents: 7500, ...buyer({ deliverOn: day }) });
+    expect(r.json()).toMatchObject({ status: "paid", deliverOn: day });
+    const g = (await db.query("SELECT deliver_at, delivered_at FROM gift_certificates WHERE business_id = $1", [t.businessId])).rows[0];
+    expect(g.delivered_at).toBeNull();
+    expect(new Date(g.deliver_at).toISOString().slice(0, 10)).toBe(day);
+
+    expect((await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_x", choice: { amountCents: 7500 }, expectedTotalCents: 7500, ...buyer({ recipientEmail: "" }) })).json().message).toMatch(/recipient's email/);
+    expect((await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_x", choice: { amountCents: 7500 }, expectedTotalCents: 7500, ...buyer({ website: "spam" }) })).statusCode).toBe(400);
+    // Services off: a service can't be bought.
+    await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [7500], minCents: null, maxCents: null, services: false, feeBps: 0 });
+    expect((await t.pub("GET", "")).json().services).toEqual([]);
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_x", choice: { serviceId: t.svc } })).statusCode).toBe(400);
+    expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_x", choice: { amountCents: 4000 } })).json().message).toBe("Choose one of the amounts.");
+    // Disconnecting Stripe takes the page down.
+    await t.req("DELETE", "/stripe");
+    expect((await t.pub("GET", "")).statusCode).toBe(404);
+  });
+
+  it("can't be entered by hand as an online card payment at checkout", async () => {
+    const t = await practice({ connect: false });
+    const r = await t.req("POST", "/sales", { lines: [{ kind: "custom", name: "Thing", unitCents: 1000, quantity: 1, taxable: false }], payments: [{ method: "card_online", amountCents: 1000 }] });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it("lets only owners and admins change it, and the page allows Stripe's card form", async () => {
+    const t = await practice();
+    const staff = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, staffId]);
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/online-gifts`, headers: { cookie: staff.cookie } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "PUT", url: `/api/businesses/${t.businessId}/stripe`, headers: { ...H, cookie: staff.cookie }, payload: { publishableKey: "pk_test_abc", secretKey: "sk_test_good" } })).statusCode).toBe(403);
+    const page = await app.inject({ method: "GET", url: `/gift/${t.slug}` });
+    expect(page.headers["content-security-policy"]).toContain("https://js.stripe.com");
+    const other = await app.inject({ method: "GET", url: "/clients" });
+    expect(other.headers["content-security-policy"]).not.toContain("stripe");
+  });
+});

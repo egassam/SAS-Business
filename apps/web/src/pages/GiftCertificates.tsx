@@ -21,11 +21,18 @@ export function GiftCertificates() {
   return (
     <div className="stack">
       <PageTitle sub="Money received for gift certificates is owed to the holders (a liability) until it is used.">Gift certificates</PageTitle>
-      {business.permissions.includes("sales:write") && (
-        <Link className="btn" to="/checkout" style={{ justifySelf: "start" }}>
-          Sell a gift certificate
-        </Link>
-      )}
+      <div className="row">
+        {business.permissions.includes("sales:write") && (
+          <Link className="btn" to="/checkout">
+            Sell a gift certificate
+          </Link>
+        )}
+        {business.permissions.includes("business:manage") && (
+          <Link className="btn btn-secondary" to="/online-gifts">
+            Sell online
+          </Link>
+        )}
+      </div>
       <section className="card" aria-label="Total">
         <dl className="totals">
           <dt className="total">Owed on gift certificates</dt>

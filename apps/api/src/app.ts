@@ -38,6 +38,8 @@ import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
+import { registerOnlineGifts } from "./routes/online-gifts.js";
+import { stripeApi, type StripeApi } from "./stripe.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
   HttpError,
@@ -76,6 +78,8 @@ export interface AppDeps {
   codeMailer?: CodeMailer;
   /** Sends client portal sign-in codes (tests record them instead). */
   portalMailer?: PortalMailer;
+  /** Stripe, for gift certificates sold online (tests pass a stand-in). */
+  stripe?: StripeApi;
 }
 
 const email = z.email().max(254);
@@ -83,7 +87,7 @@ const password = z.string().min(12, "Use at least 12 characters.").max(128);
 const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.every(isModuleId), "Unknown module");
 
 
-export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   const mailer = codeMailer ?? defaultCodeMailer(db, crypto, config);
   /** Emails a code and says where it went (masked). */
@@ -123,6 +127,23 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       },
     },
     hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
+  });
+  // The online gift certificate page is the only screen that loads Stripe's card form (from Stripe's own site).
+  const STRIPE_CSP = [
+    "default-src 'self'",
+    "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://*.stripe.com",
+    "connect-src 'self' https://api.stripe.com",
+    "frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (req.method === "GET" && /^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url)) reply.header("content-security-policy", STRIPE_CSP);
+    return payload;
   });
   await app.register(cookie);
   await app.register(rateLimit, { max: config.RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" });
@@ -646,6 +667,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   });
   await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE });
   await registerClientMerge(app, { db });
+  await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto });
   await registerNotes(app, { db, crypto });

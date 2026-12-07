@@ -16,6 +16,7 @@ const ITEMS = [
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
   { to: "/payments", label: "Payments, packages and products", hint: "Venmo, Cash App, sales tax, packages and products you sell." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },
+  { to: "/online-gifts", label: "Sell gift certificates online", hint: "Your own page where anyone can buy one and pay by card (Stripe)." },
   { to: "/packages", label: "Packages report", hint: "Sessions clients have left, and the prepaid balance you owe." },
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
   { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },

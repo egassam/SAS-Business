@@ -114,7 +114,8 @@ export function registerBooking(
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, portal_enabled
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, portal_enabled,
+                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
       )
@@ -193,6 +194,7 @@ export function registerBooking(
       services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents })),
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
       portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
+      giftPath: b.gifts_online ? `/gift/${req.params.slug}` : null,
     };
   });
 

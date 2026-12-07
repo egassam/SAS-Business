@@ -155,7 +155,7 @@ describe("refunds and the end-of-day summary", () => {
       tipCents: 1000,
       refundedCents: 2500,
       netCents: 10000 + 3198 + 9000 - 2500,
-      byMethod: { cash: 7500, check: 4000, venmo: 3198, cashapp: 5000, card_external: 0, other: 0, package: 0, gift: 0, credit: 0 },
+      byMethod: { cash: 7500, check: 4000, venmo: 3198, cashapp: 5000, card_external: 0, other: 0, package: 0, gift: 0, credit: 0, card_online: 0 },
       packagesSoldCents: 0,
       packageSessionsUsedCents: 0,
       prepaidOwedCents: 0,
