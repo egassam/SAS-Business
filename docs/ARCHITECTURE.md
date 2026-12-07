@@ -25,6 +25,7 @@ apps/web  ──HTTPS (same origin, /api)──▶  apps/api  ──▶  Postgre
 | Passwords | Argon2id (OWASP parameters), 12+ characters |
 | Sessions | Random 256-bit token in an HttpOnly, SameSite=Strict, Secure cookie; only its SHA-256 is stored; 15 min idle and 12 h absolute limits |
 | Two-step sign-in | A 6-digit code emailed at each sign-in (keyed hash stored; once, 10 minutes, 5 tries); required for health-care businesses. Sent by `SYSTEM_SMTP_URL` when set, otherwise by the business email account. "Remember this device" skips it for 30 days on one browser (`sas_rd` cookie, path `/api/auth`, hash in `remembered_devices`) |
+| Client portal | `/portal/<booking slug>` (owner turns it on). Clients sign in with a code emailed to their address on file (`portal_codes`, keyed hashes); `sas_portal` cookie (path `/api/portal`, hash in `portal_sessions`, 30 min idle, 8 h max). Shows the clients whose email matches: visits, forms due, receipts, contact choices. Changes go through visit and forms links (`src/routes/portal.ts`) |
 | Brute force | 5 failed sign-ins lock the account for 15 min; per-IP rate limits |
 | Forgery (CSRF) | SameSite=Strict cookie plus a required `X-SAS-Request` header on every change |
 | Tenant isolation | Every business route checks membership; other businesses answer 404 |

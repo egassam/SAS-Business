@@ -35,10 +35,14 @@ export function Rewards() {
     text: string;
   } | null>(null);
 
+  // Reloads only for another business, and a late answer from an earlier load is dropped, so typing is kept.
+  const businessId = business?.id;
   const load = useCallback(() => {
-    if (!business) return;
-    api<Settings>(`/api/businesses/${business.id}/reward-settings`)
+    if (!businessId) return;
+    let current = true;
+    api<Settings>(`/api/businesses/${businessId}/reward-settings`)
       .then((r) => {
+        if (!current) return;
         setS(r);
         setLoyaltyOn(r.loyaltyVisits !== null);
         setVisits(String(r.loyaltyVisits ?? 10));
@@ -47,12 +51,16 @@ export function Rewards() {
         setReferralAmount(dollars(r.referralCreditCents) || "10");
       })
       .catch((e) =>
+        current &&
         setMsg({
           kind: "error",
           text: e instanceof ApiError ? e.message : "Could not load rewards.",
         }),
       );
-  }, [business]);
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
   useEffect(load, [load]);
 
   if (!business) return <p role="status">Loading…</p>;

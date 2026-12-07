@@ -20,11 +20,13 @@ export function Branding() {
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // Filled in once per business: a background refresh of its details must not undo typing.
   useEffect(() => {
     if (!business) return;
     setDisplayName(business.branding.displayName);
     setColor(business.branding.brandColor ?? SAS_BRAND_COLOR);
-  }, [business]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.id]);
 
   if (!business) return <p role="status">Loading…</p>;
   const canManage = business.permissions.includes("business:manage");

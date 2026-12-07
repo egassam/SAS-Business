@@ -54,8 +54,11 @@ export function InvoiceEdit() {
 
   useEffect(() => {
     if (!businessId) return;
+    // A late answer from an earlier load is dropped, so it can't undo typing.
+    let current = true;
     Promise.all([scheduling.clients(businessId), invoices.settings(businessId), invoiceId ? invoices.get(businessId, invoiceId) : null, scheduling.services(businessId)])
       .then(([c, s, inv, sv]) => {
+        if (!current) return;
         setClients(c.clients);
         setServices(sv.services);
         setTaxRateBps(s.taxRateBps);
@@ -72,7 +75,10 @@ export function InvoiceEdit() {
         }
         setLoaded(true);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the invoice."));
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load the invoice."));
+    return () => {
+      current = false;
+    };
   }, [businessId, invoiceId]);
 
   // The client's own prices, for the service drop-down.

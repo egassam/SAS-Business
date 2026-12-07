@@ -44,10 +44,15 @@ export function Invoices() {
 
   const load = useCallback(() => {
     if (!businessId || !allowed) return;
+    // A slower answer for the filter picked before must not replace this one.
+    let current = true;
     invoices
       .list(businessId, show, clientFilter)
-      .then(setList)
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load invoices."));
+      .then((r) => current && setList(r))
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load invoices."));
+    return () => {
+      current = false;
+    };
   }, [businessId, allowed, show, clientFilter]);
   useEffect(load, [load]);
 

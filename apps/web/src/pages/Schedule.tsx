@@ -100,17 +100,24 @@ export function Schedule() {
   const from = view === "week" ? startOfWeek(date) : view === "month" ? startOfWeek(monthStart) : date;
   const to = view === "week" ? addDays(from, 6) : view === "month" ? addDays(from, 41) : date;
 
+  // A late answer for a day no longer shown is dropped, so it can't replace the day picked.
+  const scheduleBusinessId = business?.id;
   const load = useCallback(() => {
-    if (!business) return;
+    if (!scheduleBusinessId) return;
+    let current = true;
     scheduling
-      .visits(business.id, from, to)
+      .visits(scheduleBusinessId, from, to)
       .then((r) => {
+        if (!current) return;
         setVisits(r.visits);
         setTimeOff(r.timeOff ?? []);
         setError(null);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the schedule."));
-  }, [business, from, to]);
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load the schedule."));
+    return () => {
+      current = false;
+    };
+  }, [scheduleBusinessId, from, to]);
 
   useEffect(load, [load]);
   const [staff, setStaff] = useState<StaffMember[]>([]);

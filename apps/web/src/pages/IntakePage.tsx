@@ -15,6 +15,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
+import { PortalReturn } from "../components/PortalReturn";
 import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
@@ -113,6 +114,7 @@ export function IntakePage() {
       <main className="booking stack" id="main">
         <h1>Your forms</h1>
         <Alert kind="error">{loadError}</Alert>
+        <PortalReturn />
         <PoweredBy />
       </main>
     );
@@ -316,6 +318,7 @@ export function IntakePage() {
           {info.phone && <p className="hint">Questions? Call {info.business} at {info.phone}.</p>}
         </form>
       )}
+      <PortalReturn />
       <PoweredBy />
     </main>
   );

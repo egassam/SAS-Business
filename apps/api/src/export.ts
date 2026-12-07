@@ -25,7 +25,7 @@ const SKIP_TABLES = new Set([
 
 /** Columns never exported: sign-in secrets, link tokens, lookup hashes and the mailbox password. */
 export function isSecretColumn(table: string, column: string): boolean {
-  if (/_lookup$/.test(column)) return true;
+  if (/_(lookup|hash)$/.test(column)) return true;
   if (/(^|_)(token|secret|password|pass|pin)(_|$)/.test(column)) return true;
   if (table === "businesses" && column === "early_list_key_enc") return true;
   return false;

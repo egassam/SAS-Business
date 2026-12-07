@@ -18,19 +18,26 @@ export function IntakeSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Loads once per business; a late answer from an earlier load is dropped, so typing is kept.
+  const businessId = business?.id;
   useEffect(() => {
-    if (!business) return;
+    if (!businessId) return;
+    let current = true;
     intake
-      .settings(business.id)
+      .settings(businessId)
       .then((s) => {
+        if (!current) return;
         setLoaded(s);
         setText(s.consentText);
         setPrivacy(s.privacyNotice);
         setDays(String(s.linkDays));
         setInEmails(s.linkInEmails);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the settings."));
-  }, [business]);
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load the settings."));
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
 
   async function save(e: FormEvent) {
     e.preventDefault();

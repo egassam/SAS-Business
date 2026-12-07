@@ -4,6 +4,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
+import { PortalReturn } from "../components/PortalReturn";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { addDays, longDate } from "../lib/dates";
 
@@ -127,6 +128,7 @@ export function VisitPage() {
       <main className="booking stack" id="main">
         <h1>Your appointment</h1>
         <Alert kind="error">{loadError}</Alert>
+        <PortalReturn />
         <PoweredBy />
       </main>
     );
@@ -259,6 +261,7 @@ export function VisitPage() {
           )}
         </>
       )}
+      <PortalReturn />
       <PoweredBy />
     </main>
   );

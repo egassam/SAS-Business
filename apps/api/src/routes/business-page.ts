@@ -69,7 +69,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
   async function published(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, page, booking_enabled, booking_slug
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, page, booking_enabled, booking_slug, portal_enabled
            FROM businesses WHERE page_slug = $1 AND page_enabled AND closed_at IS NULL`,
         [slug],
       )
@@ -105,6 +105,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
       services: services.map((s) => ({ name: s.name, durationMinutes: s.duration_minutes, priceCents: page.showPrices ? s.price_cents : null })),
       hours: page.hoursText ? null : hours.length ? openingHours(hours.map((h) => ({ weekday: h.weekday, startMinute: h.start_minute, endMinute: h.end_minute }))) : null,
       bookingPath: b.booking_enabled && b.booking_slug ? `/book/${b.booking_slug}` : null,
+      portalPath: b.portal_enabled && b.booking_slug ? `/portal/${b.booking_slug}` : null,
     };
   });
 

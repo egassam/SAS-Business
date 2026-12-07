@@ -91,16 +91,20 @@ export function PayrollPerson() {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // Loads once per person; a late answer from an earlier load is dropped, so typing is kept.
+  const businessId = business?.id;
   useEffect(() => {
-    if (!business) return;
+    if (!businessId) return;
+    let current = true;
     team
-      .list(business.id)
-      .then((t) => setMembers(t.members))
-      .catch(() => setMembers([]));
+      .list(businessId)
+      .then((t) => current && setMembers(t.members))
+      .catch(() => current && setMembers([]));
     if (isNew) return;
     payroll
-      .person(business.id, personId)
+      .person(businessId, personId)
       .then((p) => {
+        if (!current) return;
         setTinMasked(p.tinMasked ?? "");
         setF({
           kind: p.kind,
@@ -121,8 +125,11 @@ export function PayrollPerson() {
           endDate: p.endDate ?? "",
         });
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load this person."));
-  }, [business, isNew, personId]);
+      .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load this person."));
+    return () => {
+      current = false;
+    };
+  }, [businessId, isNew, personId]);
 
   if (!business) return <p role="status">Loading…</p>;
   const set = (patch: Partial<Form>) => {

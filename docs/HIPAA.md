@@ -113,6 +113,29 @@ client cancel or move that one visit, up to 24 hours before it (owner's rule, `C
 - Links are only put in emails when the app has an address clients can open (the hosted address, or
   one learned from staff); a Tailscale or this-computer-only address is never used.
 
+## Client portal
+
+Clients sign in at `/portal/<booking page name>` (off until the owner turns it on in Online booking)
+to see their own appointments, receipts and forms due, and to choose their emails.
+- Sign-in is a 6-digit code emailed to the address the business has on file: it works once, for 10
+  minutes, 5 tries, a new one after 30 seconds. The answer is the same whether or not the email is on
+  file. Only keyed hashes of the email and the code are stored (`portal_codes`); the email holds the
+  code only. Codes are sent from the business's own mail account (SES under the BAA online), else the
+  install's sender.
+- The session cookie (`sas_portal`) is random, httpOnly, SameSite=Strict, sent only to `/api/portal`;
+  only its SHA-256 is stored (`portal_sessions`). It ends after 30 minutes without activity, after
+  8 hours, on sign out, or as soon as the business removes or changes that email.
+- A session sees only the clients of that one business whose email matches: their visits (date,
+  time, service, the provider's first name), forms due, receipts (date, total, item names) and
+  contact choices. Never SOAP notes, form answers or anyone else. Everyone sharing one email address
+  (for example a parent and child) is shown together; that address's owner already gets their emails.
+- Changing or cancelling goes through the same private visit link as in emails (24-hour rule); forms
+  through a one-day forms link. Clients can change their phone number and email choices, not their
+  email address (that stays with the business).
+- Audited with ids only: `portal.code_sent`, `portal.login` (success and failure), `portal.view`,
+  `portal.contact_update`, `visit_link.create` and `intake.request` (source `portal`). Public
+  endpoints are rate-limited. Hash columns are never in "Download all data".
+
 ## Intake forms
 
 Health history and consent answers, and the typed signature, are encrypted (`intake_forms.content_enc`,

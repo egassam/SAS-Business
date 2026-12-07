@@ -23,6 +23,7 @@ interface PublicPage {
   services: Array<{ name: string; durationMinutes: number; priceCents: number | null }>;
   hours: Array<{ day: string; text: string }> | null;
   bookingPath: string | null;
+  portalPath?: string | null;
 }
 
 /** Sets the page's title and description (what search engines and link previews show). */
@@ -102,6 +103,11 @@ export function PublicBusinessPage() {
           {p.address && (
             <a className="btn btn-secondary" href={mapLink(p.address)} target="_blank" rel="noopener noreferrer">
               Directions<span className="visually-hidden"> (opens a map)</span>
+            </a>
+          )}
+          {p.portalPath && (
+            <a className="btn btn-secondary" href={p.portalPath}>
+              Client sign-in
             </a>
           )}
         </div>

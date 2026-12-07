@@ -33,6 +33,11 @@ export async function emailChangeLink(
   if (!clientMayChange(startsAt, now + MIN_USEFUL_MS)) return null;
   const base = await publicBase(db, opts.businessId, opts.publicUrl);
   if (!base) return null;
+  return `${base}/visit#${await newVisitToken(db, { ...opts, startsAt })}`;
+}
+
+/** Makes a visit's change-or-cancel token (the newest one is the only one that works). */
+export async function newVisitToken(db: Db, opts: { businessId: string; appointmentId: string; visitDate: string; startsAt: number; source?: string }): Promise<string> {
   const token = randomToken(32);
   // Only the newest link for a visit works.
   await db.query("UPDATE visit_links SET expires_at = now() WHERE appointment_id = $1 AND visit_date = $2 AND used_at IS NULL AND expires_at > now()", [
@@ -41,9 +46,12 @@ export async function emailChangeLink(
   const id = (
     await db.query<{ id: string }>(
       "INSERT INTO visit_links (business_id, appointment_id, visit_date, token_hash, expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-      [opts.businessId, opts.appointmentId, opts.visitDate, sha256(token), new Date(startsAt)],
+      [opts.businessId, opts.appointmentId, opts.visitDate, sha256(token), new Date(opts.startsAt)],
     )
   ).rows[0]!.id;
-  await recordAudit(db, { action: "visit_link.create", outcome: "success", businessId: opts.businessId, resourceType: "visit_link", resourceId: id, metadata: { appointmentId: opts.appointmentId } });
-  return `${base}/visit#${token}`;
+  await recordAudit(db, {
+    action: "visit_link.create", outcome: "success", businessId: opts.businessId, resourceType: "visit_link", resourceId: id,
+    metadata: { appointmentId: opts.appointmentId, ...(opts.source ? { source: opts.source } : {}) },
+  });
+  return token;
 }

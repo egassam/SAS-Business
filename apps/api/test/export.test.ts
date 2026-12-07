@@ -125,6 +125,8 @@ describe("download all data", () => {
     expect(isSecretColumn("users", "password_hash")).toBe(true);
     expect(isSecretColumn("visit_links", "token_hash")).toBe(true);
     expect(isSecretColumn("clients", "email_lookup")).toBe(true);
+    expect(isSecretColumn("portal_codes", "code_hash")).toBe(true);
+    expect(isSecretColumn("portal_sessions", "email_hash")).toBe(true);
     expect(isSecretColumn("businesses", "smtp_pass_enc")).toBe(true);
     expect(isSecretColumn("clients", "name_enc")).toBe(false);
   });

@@ -41,6 +41,7 @@ import { Ads } from "./pages/Ads";
 import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
+import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
 import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
@@ -108,6 +109,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/p/:slug" element={<PublicBusinessPage />} />
+      </Routes>
+    );
+  }
+
+  // The client portal: clients sign in with their own emailed code; no staff sign-in, no app menus.
+  if (location.pathname.startsWith("/portal/")) {
+    return (
+      <Routes>
+        <Route path="/portal/:slug" element={<PortalPage />} />
       </Routes>
     );
   }

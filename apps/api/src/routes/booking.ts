@@ -60,11 +60,12 @@ export function registerBooking(
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = (
-      await db.query("SELECT name, display_name, booking_enabled, booking_slug, booking_days_ahead, booking_notice_hours, booking_buffer_minutes FROM businesses WHERE id = $1", [m.businessId])
+      await db.query("SELECT name, display_name, booking_enabled, portal_enabled, booking_slug, booking_days_ahead, booking_notice_hours, booking_buffer_minutes FROM businesses WHERE id = $1", [m.businessId])
     ).rows[0];
     const withHours = (await db.query("SELECT COUNT(DISTINCT user_id) AS n FROM staff_hours WHERE business_id = $1", [m.businessId])).rows[0].n;
     return {
       enabled: b.booking_enabled,
+      portalEnabled: b.portal_enabled,
       slug: b.booking_slug ?? slugify(b.display_name || b.name),
       daysAhead: b.booking_days_ahead,
       noticeHours: b.booking_notice_hours,
@@ -83,6 +84,8 @@ export function registerBooking(
         noticeHours: z.number().int().min(0).max(168),
         bufferMinutes: z.number().int().min(0).max(120),
         bookableServiceIds: z.array(z.uuid()).optional(),
+        /** The client portal (/portal/<slug>); left out keeps it as it is. */
+        portalEnabled: z.boolean().optional(),
       })
       .parse(req.body);
     if ((await db.query("SELECT 1 FROM businesses WHERE booking_slug = $1 AND id <> $2", [b.slug, m.businessId])).rowCount) {
@@ -92,10 +95,11 @@ export function registerBooking(
       "UPDATE businesses SET booking_enabled = $2, booking_slug = $3, booking_days_ahead = $4, booking_notice_hours = $5, booking_buffer_minutes = $6 WHERE id = $1",
       [m.businessId, b.enabled, b.slug, b.daysAhead, b.noticeHours, b.bufferMinutes],
     );
+    if (b.portalEnabled !== undefined) await db.query("UPDATE businesses SET portal_enabled = $2 WHERE id = $1", [m.businessId, b.portalEnabled]);
     if (b.bookableServiceIds) {
       await db.query("UPDATE services SET bookable = (id = ANY($2)) WHERE business_id = $1", [m.businessId, b.bookableServiceIds]);
     }
-    await recordAudit(db, { action: "booking.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: b.enabled } });
+    await recordAudit(db, { action: "booking.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: b.enabled, ...(b.portalEnabled !== undefined ? { portal: b.portalEnabled } : {}) } });
     return { ok: true };
   });
 
@@ -110,7 +114,7 @@ export function registerBooking(
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, portal_enabled
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
       )
@@ -188,6 +192,7 @@ export function registerBooking(
       daysAhead: b.booking_days_ahead,
       services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents })),
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
+      portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
     };
   });
 

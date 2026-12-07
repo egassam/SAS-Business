@@ -83,26 +83,33 @@ export function AdEditor() {
   const [message, setMessage] = useState<Message>(null);
   const [busy, setBusy] = useState(false);
 
+  // Reloads only for another ad; a late answer from an earlier load is dropped, so typing is kept.
+  const adBusinessId = business?.id;
   const load = useCallback(() => {
-    if (!business || !adId) return;
+    if (!adBusinessId || !adId) return;
+    let current = true;
     adsApi
-      .get(business.id, adId)
+      .get(adBusinessId, adId)
       .then((a) => {
+        if (!current) return;
         setAd(a);
         setF(formOf(a));
       })
-      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load this ad." }));
-  }, [business, adId]);
+      .catch((e) => current && setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load this ad." }));
+    return () => {
+      current = false;
+    };
+  }, [adBusinessId, adId]);
 
   useEffect(() => {
-    if (!business) return;
-    designsApi.profile(business.id).then(setProfile).catch(() => setProfile(null));
+    if (!adBusinessId) return;
+    designsApi.profile(adBusinessId).then(setProfile).catch(() => setProfile(null));
     designsApi
-      .list(business.id)
+      .list(adBusinessId)
       .then((d) => setDesignList(d.designs))
       .catch(() => setDesignList([]));
-    load();
-  }, [business, load]);
+    return load();
+  }, [adBusinessId, load]);
 
   if (!business) return <p role="status">Loading…</p>;
   const businessId = business.id;

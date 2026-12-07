@@ -10,9 +10,11 @@ export function Modules() {
   const [selected, setSelected] = useState<string[]>([]);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
+  // Filled in once per business: a background refresh of its details must not undo ticks.
   useEffect(() => {
     if (business) setSelected(business.modules);
-  }, [business]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [business?.id]);
 
   if (!business) return <p role="status">Loading…</p>;
   const canManage = business.permissions.includes("business:manage");

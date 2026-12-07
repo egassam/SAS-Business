@@ -81,9 +81,14 @@ export function Availability() {
     });
   }, [business, canManageOthers, me?.user.id]);
 
+  // Reloads only when the business or person changes (a background refresh must not undo ticks),
+  // and a late answer from an earlier load is dropped.
+  const businessId = business?.id;
   const load = useCallback(() => {
-    if (!business || !userId) return;
-    api<{ hours: Array<{ weekday: number; startMinute: number; endMinute: number }> }>(`/api/businesses/${business.id}/staff/${userId}/hours`).then((r) => {
+    if (!businessId || !userId) return;
+    let current = true;
+    api<{ hours: Array<{ weekday: number; startMinute: number; endMinute: number }> }>(`/api/businesses/${businessId}/staff/${userId}/hours`).then((r) => {
+      if (!current) return;
       const next = emptyWeek();
       for (const h of r.hours) {
         const period = { start: minuteToTime(h.startMinute), end: minuteToTime(h.endMinute === 1440 ? 1439 : h.endMinute) };
@@ -94,8 +99,11 @@ export function Availability() {
       setHoursSet(r.hours.length > 0);
       setLoadedFor(userId);
     });
-    api<{ timeOff: TimeOff[] }>(`/api/businesses/${business.id}/time-off`).then((r) => setTimeOff(r.timeOff.filter((t) => t.userId === userId)));
-  }, [business, userId]);
+    api<{ timeOff: TimeOff[] }>(`/api/businesses/${businessId}/time-off`).then((r) => current && setTimeOff(r.timeOff.filter((t) => t.userId === userId)));
+    return () => {
+      current = false;
+    };
+  }, [businessId, userId]);
   useEffect(load, [load]);
 
   if (!business) return <p role="status">Loading…</p>;

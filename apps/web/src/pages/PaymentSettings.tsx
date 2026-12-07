@@ -37,17 +37,21 @@ export function PaymentSettings() {
     if (editing) typeFormTitle.current?.focus();
   }, [editing]);
 
+  const businessId = business?.id;
   const loadProducts = useCallback(() => {
-    if (!business) return;
-    pos.products(business.id).then((r) => setProducts(r.products));
-    packagesApi.types(business.id).then((r) => setTypes(r.packageTypes));
-    scheduling.services(business.id).then((r) => setServices(r.services));
-  }, [business]);
+    if (!businessId) return;
+    pos.products(businessId).then((r) => setProducts(r.products));
+    packagesApi.types(businessId).then((r) => setTypes(r.packageTypes));
+    scheduling.services(businessId).then((r) => setServices(r.services));
+  }, [businessId]);
 
-  // Load saved settings once, before showing the form, so a late reply can never overwrite typing.
+  // Load saved settings once per business, before showing the form. A background refresh of the
+  // business's details doesn't reload, and a late answer from an earlier load is dropped, so typing is never overwritten.
   useEffect(() => {
-    if (!business) return;
-    pos.settings(business.id).then((s) => {
+    if (!businessId) return;
+    let current = true;
+    pos.settings(businessId).then((s) => {
+      if (!current) return;
       setTax((s.taxRateBps / 100).toString());
       setVenmo(s.venmoUsername);
       setCashtag(s.cashtag);
@@ -57,7 +61,10 @@ export function PaymentSettings() {
       setLoaded(true);
     });
     loadProducts();
-  }, [business, loadProducts]);
+    return () => {
+      current = false;
+    };
+  }, [businessId, loadProducts]);
 
   if (!business || !loaded) return <p role="status">Loading…</p>;
   const canManage = business.permissions.includes("business:manage");

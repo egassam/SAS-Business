@@ -10,6 +10,7 @@ import { scheduling, type Service } from "../lib/scheduling";
 
 interface Settings {
   enabled: boolean;
+  portalEnabled: boolean;
   slug: string;
   daysAhead: number;
   noticeHours: number;
@@ -26,15 +27,24 @@ export function BookingSettings() {
   const [qr, setQr] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
+  // Reloads only when the business changes: a background refresh of its details must not undo typing.
+  const businessId = business?.id;
   const load = useCallback(() => {
-    if (!business) return;
-    api<Settings>(`/api/businesses/${business.id}/booking/settings`).then(setS);
-    scheduling.services(business.id).then((r) => {
+    if (!businessId) return;
+    // Both arrive before the form shows: saving before the services load would mark none bookable.
+    // An answer from an earlier load that arrives late is dropped, so it can't undo typing.
+    let current = true;
+    Promise.all([api<Settings>(`/api/businesses/${businessId}/booking/settings`), scheduling.services(businessId)]).then(([settings, r]) => {
+      if (!current) return;
       const list = r.services as Array<Service & { bookable?: boolean }>;
       setServices(list);
       setBookable(list.filter((x) => x.bookable !== false).map((x) => x.id));
+      setS(settings);
     });
-  }, [business]);
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
   useEffect(load, [load]);
 
   const link = s ? `${window.location.origin}/book/${s.slug}` : "";
@@ -53,9 +63,9 @@ export function BookingSettings() {
     try {
       await api(`/api/businesses/${business!.id}/booking/settings`, {
         method: "PUT",
-        body: { enabled: s!.enabled, slug: s!.slug, daysAhead: s!.daysAhead, noticeHours: s!.noticeHours, bufferMinutes: s!.bufferMinutes, bookableServiceIds: bookable },
+        body: { enabled: s!.enabled, portalEnabled: s!.portalEnabled, slug: s!.slug, daysAhead: s!.daysAhead, noticeHours: s!.noticeHours, bufferMinutes: s!.bufferMinutes, bookableServiceIds: bookable },
       });
-      setMessage({ kind: "success", text: s!.enabled ? "Online booking is on." : "Online booking settings saved." });
+      setMessage({ kind: "success", text: `${s!.enabled ? "Online booking is on." : "Online booking settings saved."}${s!.portalEnabled ? " The client portal is on." : ""}` });
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
@@ -83,6 +93,16 @@ export function BookingSettings() {
           <input type="checkbox" checked={s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} />
           <span>
             <strong>Turn on online booking</strong>
+          </span>
+        </label>
+        <label className="choice">
+          <input type="checkbox" checked={s.portalEnabled} onChange={(e) => setS({ ...s, portalEnabled: e.target.checked })} />
+          <span>
+            <strong>Turn on the client portal</strong>
+            <span className="hint">
+              Clients sign in with a code emailed to the address you have for them, to see their appointments, change or cancel them, fill in forms, see receipts and choose
+              their emails. Works with online booking on or off.
+            </span>
           </span>
         </label>
         <Field
@@ -115,6 +135,18 @@ export function BookingSettings() {
           Save online booking
         </button>
       </form>
+
+      {s.portalEnabled && isSlug(s.slug) && (
+        <section className="card stack" aria-labelledby="portal-link-title">
+          <h2 id="portal-link-title">Your client portal</h2>
+          <p>
+            <a href={`${window.location.origin}/portal/${s.slug}`} target="_blank" rel="noreferrer">
+              {`${window.location.origin}/portal/${s.slug}`}
+            </a>
+          </p>
+          <p className="hint">Share it with clients, or put it on your website. Your booking page and business page link to it too.</p>
+        </section>
+      )}
 
       {s.enabled && isSlug(s.slug) && (
         <section className="card stack" aria-labelledby="link-title">

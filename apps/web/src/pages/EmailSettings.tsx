@@ -94,16 +94,25 @@ export function EmailSettings() {
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Reloads only for another business; a late answer from an earlier load is dropped, so typing is kept.
+  const businessId = business?.id;
   const load = useCallback(() => {
-    if (!business) return;
-    api<Settings>(`/api/businesses/${business.id}/email/settings`).then((r) => {
+    if (!businessId) return;
+    let current = true;
+    api<Settings>(`/api/businesses/${businessId}/email/settings`).then((r) => {
+      if (!current) return;
       setS(r);
       const match = r.host.startsWith("email-smtp.") ? "ses" : (Object.keys(PROVIDERS) as Provider[]).find((p) => p !== "other" && PROVIDERS[p].host === r.host);
       setProvider(r.host ? (match ?? "other") : "gmail");
     });
     // The list of sent emails needs two-step sign-in (it names clients); setting up email does not.
-    api<{ emails: LogRow[] }>(`/api/businesses/${business.id}/email/log`).then((r) => setLog(r.emails)).catch(() => setLog([]));
-  }, [business]);
+    api<{ emails: LogRow[] }>(`/api/businesses/${businessId}/email/log`)
+      .then((r) => current && setLog(r.emails))
+      .catch(() => current && setLog([]));
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
   useEffect(load, [load]);
   useEffect(() => {
     if (me && !testTo) setTestTo(me.user.email);

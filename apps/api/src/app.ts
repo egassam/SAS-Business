@@ -14,6 +14,7 @@ import { registerAvailability } from "./routes/availability.js";
 import { registerEmail } from "./routes/email.js";
 import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
+import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerData } from "./routes/data.js";
@@ -72,6 +73,8 @@ export interface AppDeps {
   ai?: AiProvider;
   /** Sends two-step sign-in codes (tests pass one that keeps them). */
   codeMailer?: CodeMailer;
+  /** Sends client portal sign-in codes (tests record them instead). */
+  portalMailer?: PortalMailer;
 }
 
 const email = z.email().max(254);
@@ -79,7 +82,7 @@ const password = z.string().min(12, "Use at least 12 characters.").max(128);
 const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.every(isModuleId), "Unknown module");
 
 
-export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   const mailer = codeMailer ?? defaultCodeMailer(db, crypto, config);
   /** Emails a code and says where it went (masked). */
@@ -667,6 +670,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerPlanner(app, { db, crypto });
   await registerTeam(app, { db, crypto });
   await registerSharing(app, { db, crypto });
+  registerPortal(app, { db, crypto, config, mailer: portalMailer });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

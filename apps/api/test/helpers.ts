@@ -23,6 +23,14 @@ export function lastCode(to: string, purpose?: string): string {
   return hit.code;
 }
 
+/** Client portal sign-in codes "emailed" during tests. */
+export const portalCodes: Array<{ to: string; code: string; businessId: string }> = [];
+export function lastPortalCode(to: string): string {
+  const hit = [...portalCodes].reverse().find((c) => c.to.toLowerCase() === to.toLowerCase());
+  if (!hit) throw new Error(`no portal code sent to ${to}`);
+  return hit.code;
+}
+
 export async function setupApp(env: Record<string, string> = {}): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi; crypto: FieldCrypto }> {
   const config = loadConfig({
     NODE_ENV: "test",
@@ -37,7 +45,9 @@ export async function setupApp(env: Record<string, string> = {}): Promise<{ app:
   const db = createDb(config.DATABASE_URL);
   await migrate(db);
   const ai = new RecordingAi();
-  const app = await buildApp({ config, db, ai, codeMailer: async (_userId, to, code, purpose) => void sentCodes.push({ to, code, purpose }) });
+  const app = await buildApp({ config, db, ai, codeMailer: async (_userId, to, code, purpose) => void sentCodes.push({ to, code, purpose }),
+    portalMailer: async (to, business, code) => void portalCodes.push({ to, code, businessId: business.id }),
+  });
   return { app, db, ai, crypto: new FieldCrypto(config.DATA_KEY) };
 }
 
