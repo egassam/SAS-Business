@@ -239,8 +239,8 @@ function RemoveService({ businessId, service, onDone }: { businessId: string; se
   const [busy, setBusy] = useState(false);
   if (!confirming) {
     return (
-      <button className="btn btn-danger" type="button" onClick={() => setConfirming(true)}>
-        Remove<span className="visually-hidden"> {service.name}</span>
+      <button className="btn btn-danger" type="button" aria-label={`Remove ${service.name}`} onClick={() => setConfirming(true)}>
+        Remove
       </button>
     );
   }

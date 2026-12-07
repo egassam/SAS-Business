@@ -100,6 +100,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Services: remove a service (owner: "Under services I can't delete services I've created")
+- Services had no way to remove one. Now each service on More, Services has **Remove** (owner only), which asks first ("Yes, remove it" / "Keep it", focus on Keep it). A removed service is kept behind the scenes (`active = false`), so visits already booked, past sales and invoices keep its name; it leaves the Services list, new bookings, online booking, checkout and the business page. The same name can be added again. Inviting someone of a specialty doesn't bring its removed services back.
+- API: `DELETE /api/businesses/:id/services/:serviceId` (`business:manage`; 404 if already removed or another business's), audited `service.remove`.
+- Tests: API `pos.test.ts` (owner only, gone from the list, 404 twice and for another business, booked visit keeps the name, audited, can be re-added), browser `services.spec.ts` (Keep it, remove, add again; axe light and dark on the confirm step).
+
 ### 2026-12-06: Getting ready to go online, part 6: changing the data key (owner: "Begin the next stage")
 - HIPAA's encryption safeguard (164.312(a)(2)(iv)) needs a way to replace a key that may have been exposed, and the go-live checklist asks for a key change plan. Now the data key can be changed without stopping the app (`docs/KEY_CHANGE.md`).
 - `FieldCrypto` holds a key ring: `DATA_KEY` (encrypts) and `DATA_KEY_PREVIOUS` (comma-separated, still read). Values are now `v2.<key id>.<iv>.<tag>.<ct>` (the key id is derived from the key, 8 characters); older `v1` values and `SASARC1` files (no key id) are still read with each loaded key. Files are now `SASARC2` + key id. `cryptoFromConfig` builds it everywhere (server, worker, CLIs).
