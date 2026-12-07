@@ -103,6 +103,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: The server updates itself (owner: "What's the fix for this so I don't have to do this every 12 hours?"; said yes)
+- Why: updates went out through an AWS sign-in (`aws login`, at most 12 hours). Now `sas-update.timer` on the server checks `foundation` every 5 minutes and runs `update.sh` (update, rebuild, health check; back to the old version and skip that commit if the check fails). Installed on the running server and added to `infra/aws/sas-business.yaml`; `docs/AWS_SETUP.md` step 15. No new AWS resources and no stored AWS keys.
+- Checked live: it found 57cadfb, updated from 8a9a5fb and passed the health check by itself (17:15 UTC).
+- An AWS sign-in is now only needed for AWS work itself (backups, logs, security, costs).
+- Not deployed by updating the stack: the template change takes effect only if the server is rebuilt (the running server was set up by hand with the same files).
+
 ### 2026-12-07: Online booking offers times back to back (owner: "if I have an opening at 315p for 60 minutes I do not want to offer another time like 330p"; chose "Back to back")
 - Each opening (from the start of a working period, or the end of a visit plus the buffer) offers its start, then the time the visit before would end plus the buffer, and so on; no more 15-minute steps that leave gaps too short to book. With minimum notice, the first time is the earliest allowed, rounded up to a quarter hour. Applies to the booking page and to clients moving a visit from their link or the portal. The buffer's hint says so.
 - Also fixed: the email campaign screen could lose a typed mailing address when an earlier answer arrived late.

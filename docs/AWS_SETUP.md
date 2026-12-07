@@ -362,7 +362,15 @@ Notes:
 
 ## 15. Updating to a new version
 
-On the server (Session Manager):
+**Automatic (since 2026-12-07):** the timer `sas-update.timer` runs `/opt/sas-config/update.sh` every 5 minutes. When
+`foundation` on GitHub has a newer commit, it updates, rebuilds and restarts the app, and checks `/api/health` for up to
+3 minutes. If the check fails it goes back to the version before and skips that commit until a newer one is pushed
+(build output: `/var/log/sas-update-build.log`). Log: `journalctl -t sas-update`. Pause it with
+`sudo systemctl stop sas-update.timer` (and `start` to resume). Only tested work is pushed to `foundation`.
+It takes no database snapshot first; the daily backups (step 11) are the way back if a database change goes wrong.
+Going back to the old code does not undo a database change, so changes are kept additive.
+
+By hand, when needed, on the server (Session Manager):
 1. **RDS → sas-db → Actions → Take snapshot** (`sas-db-before-update-<date>`).
 2. `cd /opt/sas && sudo git pull` (branch `foundation`).
 3. `sudo /opt/sas-config/start.sh` (rebuilds; new database changes apply automatically at start).

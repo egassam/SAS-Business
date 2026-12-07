@@ -654,6 +654,67 @@ Resources:
           systemctl daemon-reload
           systemctl enable sas    # starts on every boot from now on; first start is by hand (docs/AWS_SETUP.md)
 
+          # update.sh + sas-update.timer: every 5 minutes, installs a newer version pushed to the branch
+          # (owner, 2026-12-07: no AWS sign-in needed for updates). Log: journalctl -t sas-update
+          cat > /opt/sas-config/update.sh <<'EOF'
+          #!/bin/bash
+          # update.sh: run every 5 minutes by sas-update.timer. When the app's branch on GitHub has a
+          # newer version, it updates, rebuilds and restarts the app, then checks it answers. If it doesn't,
+          # it goes back to the version before. Log: journalctl -t sas-update
+          set -euo pipefail
+          exec 9>/run/sas-update.lock
+          flock -n 9 || exit 0
+          . /opt/sas-config/settings.sh
+          cd /opt/sas
+          git fetch --quiet origin ${GitBranch}
+          new=$(git rev-parse FETCH_HEAD)
+          old=$(git rev-parse HEAD)
+          [ "$new" = "$old" ] && exit 0
+          # A version that already failed is not tried again; the next push is.
+          [ "$(cat /var/lib/sas-update/failed 2>/dev/null)" = "$new" ] && exit 0
+          healthy() {
+            for _ in $(seq 1 36); do
+              curl -fsS --max-time 5 "$PUBLIC_URL/api/health" >/dev/null 2>&1 && return 0
+              sleep 5
+            done
+            return 1
+          }
+          logger -t sas-update "updating ${!old:0:7} -> ${!new:0:7}"
+          git merge --ff-only --quiet "$new"
+          if /opt/sas-config/start.sh >/var/log/sas-update-build.log 2>&1 && healthy; then
+            logger -t sas-update "updated to ${!new:0:7}; health check passed"
+            exit 0
+          fi
+          logger -t sas-update "update to ${!new:0:7} failed; going back to ${!old:0:7} (build log: /var/log/sas-update-build.log)"
+          install -d -m 700 /var/lib/sas-update
+          echo "$new" > /var/lib/sas-update/failed
+          git reset --hard --quiet "$old"
+          /opt/sas-config/start.sh >>/var/log/sas-update-build.log 2>&1 && healthy && logger -t sas-update "back on ${!old:0:7}"
+          exit 1
+          EOF
+          chmod 700 /opt/sas-config/update.sh
+          cat > /etc/systemd/system/sas-update.service <<'EOF'
+          [Unit]
+          Description=No SAS Business: install a newer version from GitHub when there is one
+          After=docker.service network-online.target sas.service
+          Requires=docker.service
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/sas-config/update.sh
+          EOF
+          cat > /etc/systemd/system/sas-update.timer <<'EOF'
+          [Unit]
+          Description=Check for a newer No SAS Business every 5 minutes
+          [Timer]
+          OnBootSec=5min
+          OnUnitActiveSec=5min
+          RandomizedDelaySec=30
+          [Install]
+          WantedBy=timers.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable sas-update.timer   # checks from the next boot on (after the first start by hand)
+
           # Pull the images ahead so the first start is quicker.
           docker pull caddy:2.8 && docker pull postgres:16 || true
           echo "sas setup finished"
