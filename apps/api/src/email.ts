@@ -20,12 +20,14 @@ export interface MailSettings {
   pass: string;
   fromName: string;
   fromAddress: string;
+  /** False when nobody reads replies to fromAddress (a send-only address). */
+  repliesRead?: boolean;
 }
 
 export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: string): Promise<MailSettings | null> {
   const b = (
     await db.query(
-      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, name, display_name FROM businesses WHERE id = $1",
+      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, name, display_name FROM businesses WHERE id = $1",
       [businessId],
     )
   ).rows[0];
@@ -38,6 +40,7 @@ export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: stri
     pass: b.smtp_pass_enc ? crypto.decrypt(b.smtp_pass_enc) : "",
     fromName: b.email_from_name || b.display_name || b.name,
     fromAddress: b.email_from_address,
+    repliesRead: b.email_replies_read,
   };
 }
 
@@ -96,9 +99,12 @@ export function longDate(date: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** False for a no-reply sender address: replies to it are not read, so emails don't ask for them. */
-export function acceptsReplies(fromAddress: string): boolean {
-  return !/^(no-?reply|do-?not-?reply)@/i.test(fromAddress.trim());
+/**
+ * Whether client emails may say "reply to this email": not from a no-reply address, and not when the
+ * business says nobody reads replies to its address (a send-only address such as info@ without a mailbox).
+ */
+export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRead">): boolean {
+  return s.repliesRead !== false && !/^(no-?reply|do-?not-?reply)@/i.test(s.fromAddress.trim());
 }
 
 /** The words of an appointment email. Deliberately general: no service or health details. */
@@ -229,7 +235,7 @@ export async function sendDueReminders(
             date,
             minute: a.start_minute,
             phone: b.contact_phone,
-            canReply: acceptsReplies(settings.fromAddress),
+            canReply: acceptsReplies(settings),
           });
           await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);

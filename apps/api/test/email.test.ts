@@ -71,6 +71,16 @@ describe("email settings", () => {
     expect(inbox.at(-1)!.raw).toContain("No SAS Business test email");
   });
 
+  it("keeps whether replies are read; a send-only address leaves it as it was until changed", async () => {
+    const t = await setup();
+    await t.req("PUT", "/email/settings", t.settings);
+    expect((await t.req("GET", "/email/settings")).json().repliesRead).toBe(true);
+    await t.req("PUT", "/email/settings", { ...t.settings, repliesRead: false });
+    expect((await t.req("GET", "/email/settings")).json().repliesRead).toBe(false);
+    await t.req("PUT", "/email/settings", t.settings); // left out: kept
+    expect((await t.req("GET", "/email/settings")).json().repliesRead).toBe(false);
+  });
+
   it("explains when the email server cannot be reached", async () => {
     const t = await setup();
     await t.req("PUT", "/email/settings", { ...t.settings, port: 1, remindersEnabled: false });
@@ -168,9 +178,10 @@ describe("message wording", () => {
   });
 
   it("asks for a reply only when replies reach the business", () => {
-    expect(acceptsReplies("no-reply@nosasbusiness.com")).toBe(false);
-    expect(acceptsReplies("NoReply@example.com")).toBe(false);
-    expect(acceptsReplies("bcswellnessmhk@gmail.com")).toBe(true);
+    expect(acceptsReplies({ fromAddress: "no-reply@nosasbusiness.com" })).toBe(false);
+    expect(acceptsReplies({ fromAddress: "NoReply@example.com" })).toBe(false);
+    expect(acceptsReplies({ fromAddress: "bcswellnessmhk@gmail.com" })).toBe(true);
+    expect(acceptsReplies({ fromAddress: "info@bcswellnessmhk.com", repliesRead: false })).toBe(false); // send-only address
     const v = { clientName: "Jamie", business: "BCS Wellness", date: "2026-12-17", minute: 915, changeLink: "https://app.example/visit#x" };
     const withPhone = appointmentEmail("confirmation", { ...v, phone: "785-341-2331", canReply: false });
     expect(withPhone.text).toContain("After that, please call 785-341-2331.");

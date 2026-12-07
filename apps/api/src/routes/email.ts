@@ -13,7 +13,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
     const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
-        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, contact_phone, reminders_enabled, reminder_hours
+        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, reminders_enabled, reminder_hours
            FROM businesses WHERE id = $1`,
         [m.businessId],
       )
@@ -26,6 +26,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       hasPassword: !!b.smtp_pass_enc, // the password itself is never sent back
       fromName: b.email_from_name ?? "",
       fromAddress: b.email_from_address ?? "",
+      repliesRead: b.email_replies_read,
       contactPhone: b.contact_phone ?? "",
       remindersEnabled: b.reminders_enabled,
       reminderHours: b.reminder_hours,
@@ -44,6 +45,8 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
         password: z.string().max(200).optional(),
         fromName: z.string().trim().max(120),
         fromAddress: z.union([z.literal(""), z.email().max(254)]),
+        /** Leave out to keep the saved choice. */
+        repliesRead: z.boolean().optional(),
         contactPhone: z.string().trim().max(40),
         remindersEnabled: z.boolean(),
         reminderHours: z.number().int().min(1).max(72),
@@ -52,13 +55,13 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
     if (b.remindersEnabled && (!b.host || !b.fromAddress)) throw new HttpError(400, "invalid_input", "Set up the email account before turning reminders on.");
     await db.query(
       `UPDATE businesses SET smtp_host = $2, smtp_port = $3, smtp_secure = $4, smtp_user = $5, email_from_name = $6, email_from_address = $7,
-         contact_phone = $8, reminders_enabled = $9, reminder_hours = $10${b.password !== undefined ? ", smtp_pass_enc = $11" : ""} WHERE id = $1`,
+         contact_phone = $8, reminders_enabled = $9, reminder_hours = $10, email_replies_read = COALESCE($11, email_replies_read)${b.password !== undefined ? ", smtp_pass_enc = $12" : ""} WHERE id = $1`,
       [
         m.businessId, b.host || null, b.port, b.secure, b.user || null, b.fromName || null, b.fromAddress || null, b.contactPhone || null,
-        b.remindersEnabled, b.reminderHours, ...(b.password !== undefined ? [b.password ? crypto.encrypt(b.password) : null] : []),
+        b.remindersEnabled, b.reminderHours, b.repliesRead ?? null, ...(b.password !== undefined ? [b.password ? crypto.encrypt(b.password) : null] : []),
       ],
     );
-    await recordAudit(db, { action: "email.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { reminders: b.remindersEnabled } });
+    await recordAudit(db, { action: "email.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { reminders: b.remindersEnabled, repliesRead: b.repliesRead ?? null } });
     return { ok: true };
   });
 

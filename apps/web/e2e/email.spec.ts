@@ -71,7 +71,12 @@ test("Amazon SES signs in with its own SMTP user name", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Email and reminders" })).toBeVisible();
   await page.getByRole("radio", { name: "Amazon SES" }).check();
   await expect(page.getByText(/IAM SMTP credentials/)).toBeVisible();
-  await page.getByRole("textbox", { name: "Email address" }).fill("no-reply@example.com");
+  await page.getByRole("textbox", { name: "Email address" }).fill("info@example.com");
+  // A send-only address: nobody reads replies, so client emails say to call.
+  const replies = page.getByRole("checkbox", { name: /I read replies sent to this address/ });
+  await expect(replies).toBeChecked();
+  await expect(replies).toHaveAccessibleDescription(/ask clients to call instead of replying/);
+  await replies.uncheck();
   await page.getByRole("textbox", { name: "SMTP user name" }).fill("AKIAEXAMPLEONLY00000");
   await page.getByLabel("SMTP password").fill("fake-smtp-password");
   await page.getByLabel("Name clients see").fill("Healing Hands Massage");
@@ -83,4 +88,5 @@ test("Amazon SES signs in with its own SMTP user name", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Amazon SES" })).toBeChecked();
   await expect(page.getByRole("textbox", { name: "SMTP user name" })).toHaveValue("AKIAEXAMPLEONLY00000");
   await expect(page.getByLabel("SMTP password")).toHaveAttribute("type", "password");
+  await expect(page.getByRole("checkbox", { name: /I read replies sent to this address/ })).not.toBeChecked();
 });

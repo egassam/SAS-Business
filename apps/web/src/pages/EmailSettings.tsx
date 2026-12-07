@@ -68,6 +68,7 @@ interface Settings {
   hasPassword: boolean;
   fromName: string;
   fromAddress: string;
+  repliesRead: boolean;
   contactPhone: string;
   remindersEnabled: boolean;
   reminderHours: number;
@@ -145,6 +146,7 @@ export function EmailSettings() {
           ...(password ? { password } : {}),
           fromName: s!.fromName,
           fromAddress: s!.fromAddress,
+          repliesRead: s!.repliesRead,
           contactPhone: s!.contactPhone,
           remindersEnabled: enable ?? s!.remindersEnabled,
           reminderHours: s!.reminderHours,
@@ -199,6 +201,15 @@ export function EmailSettings() {
           ))}
         </ol>
         <Field label="Email address" type="email" autoComplete="email" value={s.fromAddress} onChange={(e) => setS({ ...s, fromAddress: e.target.value })} />
+        <label className="choice">
+          <input type="checkbox" checked={s.repliesRead} onChange={(e) => setS({ ...s, repliesRead: e.target.checked })} aria-describedby="replies-read-hint" />
+          <span>
+            I read replies sent to this address
+            <span id="replies-read-hint" className="hint" style={{ display: "block" }}>
+              Leave this off for an address with no mailbox (like info@ or no-reply@): client emails then ask clients to call instead of replying.
+            </span>
+          </span>
+        </label>
         {(provider === "ses" || provider === "other") && (
           <Field
             label="SMTP user name"
