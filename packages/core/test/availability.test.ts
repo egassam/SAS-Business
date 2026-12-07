@@ -46,4 +46,17 @@ describe("working hours", () => {
     expect(validateHours([{ weekday: 1, startMinute: 600, endMinute: 540 }])).toMatch(/before/);
     expect(validateHours([{ weekday: 1, startMinute: 540, endMinute: 720 }, { weekday: 1, startMinute: 700, endMinute: 800 }])).toMatch(/overlap/);
   });
+  it("a day with a break: a visit must fit in one working period", () => {
+    const hours: HoursRange[] = [
+      { weekday: 2, startMinute: 555, endMinute: 690 },
+      { weekday: 2, startMinute: 840, endMinute: 1080 },
+    ];
+    const at = (startMinute: number): Schedule => ({ startDate: "2026-12-01", startMinute, durationMinutes: 60, recurrence: null, skipDates: [] });
+    expect(outsideHours(at(570), hours)).toBeNull(); // 9:30
+    expect(outsideHours(at(660), hours)).toBe(2); // 11:00 runs into the break
+    expect(outsideHours(at(780), hours)).toBe(2); // 1:00 starts in the break
+    expect(outsideHours(at(900), hours)).toBeNull(); // 3:00
+    expect(validateHours(hours)).toBeNull();
+    expect(validateHours([...hours, { weekday: 2, startMinute: 600, endMinute: 900 }])).toMatch(/cannot overlap/);
+  });
 });

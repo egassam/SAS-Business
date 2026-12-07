@@ -8,6 +8,19 @@ const q = (over: Partial<Parameters<typeof openSlots>[0]> = {}) =>
   openSlots({ date: TUE, durationMinutes: 60, hours: nineToFive, booked: [], timeOff: [], bufferMinutes: 0, earliestMinute: null, ...over });
 
 describe("open times", () => {
+  it("a day with a break: times before and after it, none during it", () => {
+    // Tuesday 9:15 to 11:30, back at 2:00 until 6:00.
+    const hours = [
+      { weekday: 2 as const, startMinute: 555, endMinute: 690 },
+      { weekday: 2 as const, startMinute: 840, endMinute: 1080 },
+    ];
+    const slots = q({ hours });
+    expect(slots[0]).toBe(555); // 9:15
+    expect(slots).toContain(630); // 10:30 ends at 11:30
+    expect(slots.some((m) => m > 630 && m < 840)).toBe(false); // nothing over lunch
+    expect(slots).toContain(840); // 2:00
+    expect(slots.at(-1)).toBe(1020); // 5:00 ends at 6:00
+  });
   it("fills working hours in 15-minute steps, ending in time", () => {
     const slots = q();
     expect(slots[0]).toBe(540);

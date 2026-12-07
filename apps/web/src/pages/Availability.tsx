@@ -10,10 +10,30 @@ import { DAY_NAMES, minuteToTime, shortDate, timeToMinute, todayIn } from "../li
 import { scheduling, type StaffMember } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
-interface DayHours {
-  works: boolean;
+interface Period {
   start: string;
   end: string;
+}
+
+/** A day's working times: one period, or several with breaks between (for example 9:15 to 11:30, then 2:00 to 6:00). */
+interface DayHours {
+  works: boolean;
+  periods: Period[];
+}
+
+const MAX_PERIODS = 4;
+
+/** "Add a break": splits the last period with an hour off in the middle, or adds a period after it when it is short. */
+function withBreak(periods: Period[]): Period[] {
+  const last = periods[periods.length - 1]!;
+  const s0 = timeToMinute(last.start) ?? 540;
+  const e0 = timeToMinute(last.end) ?? 1020;
+  if (e0 - s0 >= 180) {
+    const breakStart = Math.round((s0 + (e0 - s0 - 60) / 2) / 15) * 15;
+    return [...periods.slice(0, -1), { start: last.start, end: minuteToTime(breakStart) }, { start: minuteToTime(breakStart + 60), end: last.end }];
+  }
+  const start = Math.min(e0 + 60, 1380);
+  return [...periods, { start: minuteToTime(start), end: minuteToTime(Math.min(start + 180, 1439)) }];
 }
 
 interface TimeOff {
@@ -31,7 +51,7 @@ interface Affected {
   clientName: string;
 }
 
-const emptyWeek = (): DayHours[] => DAY_NAMES.map(() => ({ works: false, start: "09:00", end: "17:00" }));
+const emptyWeek = (): DayHours[] => DAY_NAMES.map(() => ({ works: false, periods: [{ start: "09:00", end: "17:00" }] }));
 
 /** Working hours (optional) and time off for each staff member. */
 export function Availability() {
@@ -63,7 +83,11 @@ export function Availability() {
     if (!business || !userId) return;
     api<{ hours: Array<{ weekday: number; startMinute: number; endMinute: number }> }>(`/api/businesses/${business.id}/staff/${userId}/hours`).then((r) => {
       const next = emptyWeek();
-      for (const h of r.hours) next[h.weekday] = { works: true, start: minuteToTime(h.startMinute), end: minuteToTime(h.endMinute === 1440 ? 1439 : h.endMinute) };
+      for (const h of r.hours) {
+        const period = { start: minuteToTime(h.startMinute), end: minuteToTime(h.endMinute === 1440 ? 1439 : h.endMinute) };
+        const day = next[h.weekday]!;
+        next[h.weekday] = day.works ? { works: true, periods: [...day.periods, period] } : { works: true, periods: [period] };
+      }
       setWeek(next);
       setHoursSet(r.hours.length > 0);
     });
@@ -77,7 +101,9 @@ export function Availability() {
   async function saveHours(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
-    const hours = week.flatMap((d, weekday) => (d.works ? [{ weekday, startMinute: timeToMinute(d.start) ?? 0, endMinute: timeToMinute(d.end) ?? 0 }] : []));
+    const hours = week.flatMap((d, weekday) =>
+      d.works ? d.periods.map((p) => ({ weekday, startMinute: timeToMinute(p.start) ?? 0, endMinute: timeToMinute(p.end) ?? 0 })).sort((a, b) => a.startMinute - b.startMinute) : [],
+    );
     try {
       await api(`/api/businesses/${business!.id}/staff/${userId}/hours`, { method: "PUT", body: { hours } });
       setMessage({ kind: "success", text: hours.length ? "Working hours saved." : "Working hours cleared. This person can be booked any time." });
@@ -86,6 +112,9 @@ export function Availability() {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
     }
   }
+
+  const setDay = (i: number, day: DayHours) => setWeek(week.map((w, j) => (j === i ? day : w)));
+  const setPeriod = (i: number, k: number, change: Partial<Period>) => setDay(i, { ...week[i]!, periods: week[i]!.periods.map((p, n) => (n === k ? { ...p, ...change } : p)) });
 
   async function addTimeOff(e: FormEvent) {
     e.preventDefault();
@@ -132,6 +161,7 @@ export function Availability() {
 
       <form className="card stack" onSubmit={saveHours} aria-labelledby="hours-title">
         <h2 id="hours-title">Working hours</h2>
+        <p className="hint">Take a break in the middle of the day? Use Add a break, then set when you stop and when you come back. Remove break joins the times again.</p>
         {!hoursSet && <p className="hint">No hours set yet, so this person can be booked at any time.</p>}
         {week.map((d, i) => (
           <fieldset key={DAY_NAMES[i]} className="hours-day">
@@ -143,9 +173,38 @@ export function Availability() {
               </span>
             </label>
             {d.works && (
-              <div className="row">
-                <Field label={`${DAY_NAMES[i]} start`} type="time" step={300} value={d.start} onChange={(e) => setWeek(week.map((w, j) => (j === i ? { ...w, start: e.target.value } : w)))} />
-                <Field label={`${DAY_NAMES[i]} end`} type="time" step={300} value={d.end} onChange={(e) => setWeek(week.map((w, j) => (j === i ? { ...w, end: e.target.value } : w)))} />
+              <div className="stack">
+                {d.periods.map((p, k) => {
+                  const n = k === 0 ? "" : ` ${k + 1}`;
+                  const prev = d.periods[k - 1];
+                  return (
+                    <div key={k} className="stack">
+                      {prev && (
+                        <div className="row">
+                          <span className="hint">
+                            Break{prev.end && p.start && prev.end < p.start ? `: ${formatMinute(timeToMinute(prev.end) ?? 0)} to ${formatMinute(timeToMinute(p.start) ?? 0)}` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => setDay(i, { ...d, periods: d.periods.flatMap((x, m) => (m === k ? [] : m === k - 1 ? [{ ...x, end: p.end }] : [x])) })}
+                          >
+                            Remove break<span className="visually-hidden">{`${d.periods.length > 2 ? ` ${k}` : ""} on ${DAY_NAMES[i]}`}</span>
+                          </button>
+                        </div>
+                      )}
+                      <div className="row">
+                        <Field label={`${DAY_NAMES[i]} start${n}`} type="time" step={300} value={p.start} onChange={(e) => setPeriod(i, k, { start: e.target.value })} />
+                        <Field label={`${DAY_NAMES[i]} end${n}`} type="time" step={300} value={p.end} onChange={(e) => setPeriod(i, k, { end: e.target.value })} />
+                      </div>
+                    </div>
+                  );
+                })}
+                {d.periods.length < MAX_PERIODS && (
+                  <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setDay(i, { ...d, periods: withBreak(d.periods) })}>
+                    Add a break<span className="visually-hidden">{` on ${DAY_NAMES[i]}`}</span>
+                  </button>
+                )}
               </div>
             )}
           </fieldset>

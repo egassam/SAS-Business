@@ -20,6 +20,13 @@ describe("business page", () => {
     expect(h[5]).toEqual({ day: "Saturday", text: "10 AM to 2 PM" });
     expect(h[6]).toEqual({ day: "Sunday", text: "Closed" });
     expect(openingHours([{ weekday: 2, startMinute: 0, endMinute: 12 * 60 }])[1]!.text).toBe("12 AM to 12 PM");
+    // A lunch break shows; another person working through it fills the gap.
+    const split = [
+      { weekday: 1 as const, startMinute: 9 * 60 + 15, endMinute: 11 * 60 + 30 },
+      { weekday: 1 as const, startMinute: 14 * 60, endMinute: 18 * 60 },
+    ];
+    expect(openingHours(split)[0]!.text).toBe("9:15 AM to 11:30 AM, 2 PM to 6 PM");
+    expect(openingHours([...split, { weekday: 1 as const, startMinute: 11 * 60, endMinute: 14 * 60 }])[0]!.text).toBe("9:15 AM to 6 PM");
   });
   it("links an address to a map", () => {
     expect(mapLink("12 Elm St,\n Springfield, IL")).toBe("https://www.google.com/maps/search/?api=1&query=12%20Elm%20St%2C%20Springfield%2C%20IL");

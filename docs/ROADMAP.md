@@ -102,6 +102,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Working hours with breaks (owner: "On Monday I work 915a to 1130a then I come back at 2p and work until 6p")
+- More, Working hours: each day can have up to 4 working periods. **Add a break** splits the day (an hour off in the middle, or a new period after a short one); set when you stop and when you come back. The break shows between them ("Break: 11:30 AM to 2:00 PM"), and **Remove break** joins the times again. The table (`staff_hours`) and the API already allowed several periods a day (no overlaps, at most 28 a week), and online booking and the "outside working hours" check already used each period, so no migration was needed.
+- Business page: opening hours now show the gap ("9:15 AM to 11:30 AM, 2 PM to 6 PM") instead of first start to last end; another person working through the break fills it.
+- Tests: core: open times around a break, a visit must fit in one period, the business page with a break; browser: the owner's Monday, saved and reloaded, a visit over the break refused with the times, one after it booked, axe and 320px checks on phone and desktop.
+
 ### 2026-12-07: Client emails: when booking, and on the client page (owner: "There's no where to add emails when entering new clients or on the client page")
 - The list's Add a client form already had Email, but a new client made while booking (New appointment, Add a new client) had only name and phone, and a client's page had no way to change contact details. Now: **Email (optional)** when booking a new client; on the client page a **Contact details** card (phone, email; "Add email or phone" or "Edit contact details": name, phone, email, checked before saving). It uses the existing `PUT /api/businesses/:id/clients/:clientId` (phi:write, encrypted, audited `client.update`). Once a client has an email, the reminder and specials choices appear.
 - Tests: browser: booking a new client with an email, and adding one later on the client page (with an error first), axe checks on phone and desktop.

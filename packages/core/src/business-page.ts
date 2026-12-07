@@ -67,8 +67,13 @@ export function openingHours(hours: Array<Pick<HoursRange, "weekday" | "startMin
   return [1, 2, 3, 4, 5, 6, 0].map((d) => {
     const today = hours.filter((h) => h.weekday === d);
     if (!today.length) return { day: DAY_NAMES[d]!, text: "Closed" };
-    const open = Math.min(...today.map((h) => h.startMinute));
-    const close = Math.max(...today.map((h) => h.endMinute));
-    return { day: DAY_NAMES[d]!, text: `${time(open)} to ${time(close)}` };
+    // Everyone's times together; a gap when nobody works (such as a lunch break) shows as two periods.
+    const merged: Array<[number, number]> = [];
+    for (const h of [...today].sort((a, b) => a.startMinute - b.startMinute)) {
+      const last = merged[merged.length - 1];
+      if (last && h.startMinute <= last[1]) last[1] = Math.max(last[1], h.endMinute);
+      else merged.push([h.startMinute, h.endMinute]);
+    }
+    return { day: DAY_NAMES[d]!, text: merged.map(([open, close]) => `${time(open)} to ${time(close)}`).join(", ") };
   });
 }
