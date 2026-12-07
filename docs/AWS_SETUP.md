@@ -339,7 +339,7 @@ Notes:
 - [ ] The data key change practiced once (`docs/KEY_CHANGE.md`) and its schedule set in the security policy.
 - [ ] Archive bucket: Object Lock compliance 6 years; public access blocked.
 - [ ] HTTPS works and `http://` redirects to `https://`; a scan at ssllabs.com rates A.
-- [ ] Two-step sign-in **required again** for the business (owner turned it off for local testing; roadmap 2026-11-30).
+- [x] Two-step sign-in back on: the owner turned it on online with emailed codes (2026-12-07).
 - [ ] `docs/HIPAA.md` go-live checklist done (risk analysis, policies, workforce training, incident plan).
 - [ ] Budget alert and alarm emails received (send a test from SNS).
 
