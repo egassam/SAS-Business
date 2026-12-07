@@ -69,6 +69,9 @@ section { padding: 3rem 0; }
 .lead { font-size: 1.2rem; max-width: 38rem; }
 
 .two { display: grid; gap: 2rem; }
+.facts { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 0.6rem; }
+.facts li { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--primary); border-radius: 0.6rem; padding: 0.6rem 0.8rem; }
+.facts strong { color: var(--primary); }
 @media (min-width: 48rem) { .two { grid-template-columns: 3fr 2fr; align-items: start; } }
 .photo { margin: 0; }
 .photo img { display: block; width: 100%; max-width: 24rem; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 1rem; margin-inline: auto; }

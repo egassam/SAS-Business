@@ -10,7 +10,7 @@ On the page they show with a yellow dashed box (class `fill` or `fill-block`), a
 HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fill` class.
 
 1. **City:** done: Manhattan, Kansas (owner, 2026-12-07).
-2. **About Doug:** training, certifications or license (if shown), teams or athletes worked with.
+2. **About Doug:** done (owner, 2026-12-07): K-State Athletics, 52 countries, medalists, chronic conditions. Training or license can still be added (optional).
 3. **Photo:** done: `public/doug.jpg` (from the owner, 2026-12-07; cropped, location data removed).
 4. **Services:** done: from the app (owner, 2026-12-07). Keep them in step when prices change.
 5. **Hours:** done: by appointment only.
@@ -30,7 +30,7 @@ made from the image the owner sent on 2026-12-07.
    Cloudflare, it already does. If not: Cloudflare dashboard, **Add a domain**, enter
    bcswellnessmhk.com, choose Free, then change the name servers at your registrar to the two
    Cloudflare shows (it can take a few hours).
-2. **Workers & Pages, Create, Import a repository**: pick this repository, branch `foundation`,
+2. **About Doug:** done (owner, 2026-12-07): K-State Athletics, 52 countries, medalists, chronic conditions. Training or license can still be added (optional).
    **root directory** `sites/bcswellnessmhk`, no build command. The Worker is named
    `bcs-wellness` (from `wrangler.jsonc`). Or from a computer: `cd sites/bcswellnessmhk && npx wrangler deploy`.
 3. In the Worker: **Settings, Domains & Routes, Add, Custom domain**: `bcswellnessmhk.com`, then

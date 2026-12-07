@@ -10,7 +10,7 @@ const sideways = (page: import("@playwright/test").Page) => page.evaluate(() => 
 test("BCS Wellness: accessible, fits a small phone and 200% text, and booking emails Doug", async ({ page }) => {
   await page.goto(`${SITE}/`);
   await expect(page.getByRole("heading", { level: 1, name: "Massage for recovery, performance and everyday aches" })).toBeVisible();
-  await expect(page.getByText("33 years of hands-on experience")).toBeVisible();
+  await expect(page.getByText("33 years of experience, 26 of them with K-State Athletics")).toBeVisible();
   for (const name of ["About Doug", "Services", "Hours", "Gift certificates", "Book a massage"]) {
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
   }
