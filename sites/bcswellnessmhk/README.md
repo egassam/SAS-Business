@@ -13,7 +13,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 2. **About Doug:** training, certifications or license (if shown), teams or athletes worked with.
 3. **Photo:** of Doug or the room, as `public/doug.jpg` (instructions in the HTML).
 4. **Services:** lengths and prices for each; add or remove services.
-5. **Hours:** days and times.
+5. **Hours:** done: by appointment only.
 6. **Location:** street address (or "I come to you" / "address given when you book"), ZIP, parking.
 7. **Phone:** number for calling or texting (as `tel:` and `sms:` links).
 8. **Social links:** Facebook, Instagram, Google reviews (footer), if any.
