@@ -26,15 +26,15 @@ made from the image the owner sent on 2026-12-07.
 
 ## Publishing on Cloudflare (free)
 
-1. The domain must use Cloudflare's name servers. If bcswellnessmhk.com is registered at
-   Cloudflare, it already does. If not: Cloudflare dashboard, **Add a domain**, enter
-   bcswellnessmhk.com, choose Free, then change the name servers at your registrar to the two
-   Cloudflare shows (it can take a few hours).
-2. **Workers & Pages, Create, Import a repository**: pick this repository, branch `foundation`,
-   **root directory** `sites/bcswellnessmhk`, no build command. The Worker is named
-   `bcs-wellness` (from `wrangler.jsonc`). Or from a computer: `cd sites/bcswellnessmhk && npx wrangler deploy`.
-3. In the Worker: **Settings, Domains & Routes, Add, Custom domain**: `bcswellnessmhk.com`, then
-   again for `www.bcswellnessmhk.com`.
-4. Open https://bcswellnessmhk.com to check. Each push to `foundation` publishes again.
-5. Optional: Google Search Console (Domain property, DNS record in Cloudflare), then submit
-   `https://bcswellnessmhk.com/sitemap.xml`; and a Google Business Profile with the website link.
+Set up on 2026-12-07: the zone bcswellnessmhk.com is on the Cloudflare account (Free plan;
+name servers `tricia.ns.cloudflare.com` and `vern.ns.cloudflare.com`, to be set at Joker.com,
+where the domain is registered). The Worker `bcs-wellness` is connected to this repository
+(branch `foundation`, root directory `/sites/bcswellnessmhk`, no build command, deploy
+`npx wrangler deploy`, builds only when this folder changes). Custom domains
+`bcswellnessmhk.com` and `www.bcswellnessmhk.com` are in `wrangler.jsonc`. It also has a
+workers.dev address (Worker, Settings, Domains & Routes).
+
+To change the site: edit `public/`, push to `foundation`; Cloudflare publishes it in about a minute.
+
+Optional: Google Search Console (Domain property, DNS record in Cloudflare), then submit
+`https://bcswellnessmhk.com/sitemap.xml`; and a Google Business Profile with the website link.
