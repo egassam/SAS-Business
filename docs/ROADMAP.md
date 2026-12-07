@@ -30,7 +30,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
   - subscription prices;
-  - the security checks and HIPAA go-live checklist, then the date to move the laptop's data online.
+  - review and sign the HIPAA risk analysis draft (a private Claude Doc, not in this public repo), and answer its comment: which service sends the app's emails (BAA);
+  - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
 - 2026-11-29: Hosting will be **AWS**. (Corrected 2026-12-07: the owner has not opened an AWS account yet, so the BAA is not accepted yet; it is step 1.3 of `docs/AWS_SETUP.md`.) No AWS resources yet; nothing on AWS without the owner's approval.
@@ -102,6 +103,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: HIPAA risk analysis draft (owner: "Yes, start the risk analysis")
+- Drafted in a private Claude Doc (kept out of this public repo): scope, roles (owner is security and privacy officer), vendors and BAAs, safeguards in place, 13 risks with likelihood/impact/level/decision, a risk management plan with dates (monthly server updates from 2027-01-04; yearly review 2027-12-07), a data-flow diagram (laptop today, AWS from moving day), and sign-off.
+- Open: the owner reviews and signs; which service sends the app's emails and whether it has a BAA (comment in the doc).
+- Next: HIPAA policies, incident and breach plan, training record; then moving day.
+
 ### 2026-12-07: AWS, part 4: security checks (AWS_SETUP.md step 13; owner: "Let's do the security checks")
 - Passed (read from AWS, 2026-12-07): `sas-web` only 80/443 from anywhere, `sas-db` only 5432 from `sas-web`, no SSH, no key pair; server IMDSv2 required, hop limit 2, termination protection on; database private, encrypted with `alias/sas-business`, deletion protection, 14-day backups, `rds.force_ssl` 1 (in sync); disk, buckets, secrets, CloudTrail all on `alias/sas-business`, yearly rotation on; archive bucket Object Lock compliance 6 years; all three buckets public access blocked and not public; CloudTrail logging with file validation; monthly backup plan; 7 alarms OK; alert email confirmed.
 - Tested live: from the server, an unencrypted database connection is refused ("no encryption") and the app's kind of connection uses TLS 1.3 with the certificate verified; SSL Labs (unpublished) grade **A+**, TLS 1.2 and 1.3 only, HSTS 2 years; http redirects to https. A test alert sent through `sas-alerts` arrived (owner confirmed).
