@@ -37,6 +37,7 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
+import { registerClientMerge } from "./routes/client-merge.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
   HttpError,
@@ -644,6 +645,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     await rememberPublicBase(db, m[1]!, origin).catch(() => {});
   });
   await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE });
+  await registerClientMerge(app, { db });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto });
   await registerNotes(app, { db, crypto });

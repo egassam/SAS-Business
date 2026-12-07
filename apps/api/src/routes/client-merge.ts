@@ -1,0 +1,123 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { recordAudit } from "../audit.js";
+import { HttpError, requireMembership } from "../auth.js";
+import { requireClient } from "../client-access.js";
+import type { Db } from "../db.js";
+
+/**
+ * Tables whose rows simply move to the kept client. Every table with a foreign key to clients is
+ * either here or handled below; test/client-merge.test.ts checks that none is missed.
+ */
+export const MOVED_TABLES = [
+  "appointments",
+  "sales",
+  "soap_notes",
+  "email_log",
+  "client_packages",
+  "visit_outcomes",
+  "intake_requests",
+  "intake_forms",
+  "client_credit_entries",
+  "invoices",
+  "emergency_access",
+] as const;
+
+/** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */
+export const DEDUPED_TABLES: Record<string, string[]> = {
+  client_access: ["user_id"],
+  client_prices: ["item_kind", "item_id"],
+  campaign_recipients: ["campaign_id"],
+  auto_email_log: ["kind", "occasion"],
+  client_rewards: ["kind", "occasion"],
+};
+
+/**
+ * Merging two client records (owner, 2026-12-07: "a merge clients option"). Everything recorded for the
+ * duplicate (visits, notes, forms, sales, invoices, packages, credit, prices, sharing) moves to the kept
+ * client; contact details the kept client lacks are filled in from the duplicate; then the duplicate is
+ * removed. One transaction: all of it happens or none of it.
+ */
+export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
+  const ids = z.object({ duplicateId: z.uuid() });
+
+  app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/merge", async (req) => {
+    // Owners and admins: it changes records across the business and can't be undone.
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const keepId = z.uuid().parse(req.params.clientId);
+    const { duplicateId } = ids.parse(req.body);
+    if (keepId === duplicateId) throw new HttpError(400, "invalid_input", "Choose a different client to merge.");
+    await requireClient(db, m, keepId);
+    await requireClient(db, m, duplicateId);
+
+    const client = await db.connect();
+    const moved: Record<string, number> = {};
+    try {
+      await client.query("BEGIN");
+      const rows = (
+        await client.query(
+          "SELECT id, phone_enc, email_enc, birthday_enc, referred_by FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
+          [m.businessId, [keepId, duplicateId]],
+        )
+      ).rows;
+      const keep = rows.find((r) => r.id === keepId);
+      const dup = rows.find((r) => r.id === duplicateId);
+      if (!keep || !dup) throw new HttpError(404, "not_found");
+
+      // Only one open "opening balance" invoice per client is allowed.
+      const openings = await client.query(
+        "SELECT count(DISTINCT client_id)::int AS n FROM invoices WHERE client_id = ANY($1::uuid[]) AND opening AND state <> 'void'",
+        [[keepId, duplicateId]],
+      );
+      if (openings.rows[0].n > 1) {
+        throw new HttpError(409, "conflict", "Both clients have a starting balance invoice. Void one of them first, then merge.");
+      }
+
+      // Lets signed notes, intake forms and credit entries move to the kept client, and nothing else (migration 061).
+      await client.query("SELECT set_config('sas.merging_client', $1, true)", [duplicateId]);
+      for (const table of MOVED_TABLES) {
+        const r = await client.query(`UPDATE ${table} SET client_id = $1 WHERE client_id = $2`, [keepId, duplicateId]);
+        if (r.rowCount) moved[table] = r.rowCount;
+      }
+      for (const [table, key] of Object.entries(DEDUPED_TABLES)) {
+        const same = key.map((k) => `k.${k} IS NOT DISTINCT FROM d.${k}`).join(" AND ");
+        const r = await client.query(
+          `UPDATE ${table} d SET client_id = $1 WHERE d.client_id = $2 AND NOT EXISTS (SELECT 1 FROM ${table} k WHERE k.client_id = $1 AND ${same})`,
+          [keepId, duplicateId],
+        );
+        if (r.rowCount) moved[table] = r.rowCount;
+        await client.query(`DELETE FROM ${table} WHERE client_id = $1`, [duplicateId]); // the kept client already has these
+      }
+      // Referrals: people the duplicate referred now count for the kept client.
+      await client.query("UPDATE clients SET referred_by = $1 WHERE referred_by = $2 AND id <> $1", [keepId, duplicateId]);
+      await client.query("UPDATE clients SET referred_by = NULL WHERE id = $1 AND referred_by = $1", [keepId]);
+
+      // Contact details the kept client doesn't have yet. Its name, and its email choices, stay.
+      await client.query(
+        `UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), email_enc = COALESCE(email_enc, $3), birthday_enc = COALESCE(birthday_enc, $4),
+           referred_by = COALESCE(referred_by, CASE WHEN $5::uuid = $1 THEN NULL ELSE $5::uuid END) WHERE id = $1`,
+        [keepId, dup.phone_enc, dup.email_enc, dup.birthday_enc, dup.referred_by],
+      );
+      await client.query("SELECT set_config('sas.merging_client', '', true)");
+      await client.query("DELETE FROM clients WHERE id = $1", [duplicateId]);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    // Ids and counts only: never names or contact details.
+    await recordAudit(db, {
+      action: "client.merge",
+      outcome: "success",
+      actorUserId: m.userId,
+      businessId: m.businessId,
+      resourceType: "client",
+      resourceId: keepId,
+      ip: req.ip,
+      metadata: { mergedClientId: duplicateId, movedRecords: Object.values(moved).reduce((a, b) => a + b, 0) },
+    });
+    return { ok: true, moved };
+  });
+}

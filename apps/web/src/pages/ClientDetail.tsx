@@ -5,6 +5,7 @@ import { ClientExtras } from "../components/ClientExtras";
 import { ClientContact } from "../components/ClientContact";
 import { ClientCredit } from "../components/ClientCredit";
 import { ClientPrices } from "../components/ClientPrices";
+import { ClientMerge } from "../components/ClientMerge";
 import { Field } from "../components/Field";
 import { balancesChanged, feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
@@ -26,10 +27,12 @@ export function ClientDetail() {
   const navigate = useNavigate();
   const [client, setClient] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [merged, setMerged] = useState<string | null>(null);
+  const [version, setVersion] = useState(0); // a merge brings in visits, credit and more: every section loads again
 
   useEffect(() => {
     if (business && clientId) notes.client(business.id, clientId).then(setClient).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load."));
-  }, [business, clientId]);
+  }, [business, clientId, version]);
 
   if (error) return <Alert kind="error">{error}</Alert>;
   if (!business || !client) return <p role="status">Loading…</p>;
@@ -46,7 +49,7 @@ export function ClientDetail() {
   }
 
   return (
-    <div className="stack">
+    <div className="stack" key={version}>
       <PageTitle sub={[client.phone, client.email].filter(Boolean).join(" · ") || undefined}>{client.name}</PageTitle>
       {client.emergency && (
         <section className="card stack emergency-banner" aria-labelledby="emergency-banner-title">
@@ -228,6 +231,18 @@ export function ClientDetail() {
           </ul>
         )}
       </section>
+      )}
+      {merged && <Alert kind="success">{merged}</Alert>}
+      {!client.limited && !client.emergency && business.permissions.includes("business:manage") && (
+        <ClientMerge
+          businessId={business.id}
+          clientId={client.id}
+          clientName={client.name}
+          onMerged={(m) => {
+            setMerged(m);
+            setVersion((v) => v + 1);
+          }}
+        />
       )}
     </div>
   );
