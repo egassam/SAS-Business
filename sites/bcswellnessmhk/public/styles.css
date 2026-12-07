@@ -59,6 +59,7 @@ h3 { font-size: 1.2rem; margin: 0 0 0.4em; }
 .btn { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; overflow-wrap: anywhere; min-height: 44px; padding: 0.5rem 1.1rem; border-radius: 999px; background: var(--primary); color: var(--primary-ink); font-weight: 700; text-decoration: none; text-align: center; }
 .btn:hover { filter: brightness(1.08); }
 .btn-big { min-height: 52px; padding: 0.7rem 1.5rem; font-size: 1.05rem; }
+.btn-alt { background: transparent; color: var(--primary); border: 2px solid var(--primary); }
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; margin: 1.25rem 0 0.5rem; }
 .link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 
