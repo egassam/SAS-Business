@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
-import { appointmentEmail, sendDueReminders } from "../src/email.js";
+import { acceptsReplies, appointmentEmail, sendDueReminders } from "../src/email.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -165,5 +165,19 @@ describe("message wording", () => {
     expect(m.text).toContain("Hi Rivera");
     expect(m.text).toContain("at 2:30 PM");
     expect(m.html).not.toContain("<script");
+  });
+
+  it("asks for a reply only when replies reach the business", () => {
+    expect(acceptsReplies("no-reply@nosasbusiness.com")).toBe(false);
+    expect(acceptsReplies("NoReply@example.com")).toBe(false);
+    expect(acceptsReplies("bcswellnessmhk@gmail.com")).toBe(true);
+    const v = { clientName: "Jamie", business: "BCS Wellness", date: "2026-12-17", minute: 915, changeLink: "https://app.example/visit#x" };
+    const withPhone = appointmentEmail("confirmation", { ...v, phone: "785-341-2331", canReply: false });
+    expect(withPhone.text).toContain("After that, please call 785-341-2331.");
+    expect(withPhone.text + withPhone.html).not.toMatch(/reply to this email/);
+    const noPhone = appointmentEmail("cancelled", { ...v, phone: null, canReply: false });
+    expect(noPhone.text).toContain("To book again, please contact BCS Wellness.");
+    const ownMailbox = appointmentEmail("confirmation", { ...v, phone: "785-341-2331", canReply: true });
+    expect(ownMailbox.text).toContain("please call 785-341-2331 or reply to this email.");
   });
 });

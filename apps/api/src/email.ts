@@ -96,10 +96,15 @@ export function longDate(date: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 }
 
+/** False for a no-reply sender address: replies to it are not read, so emails don't ask for them. */
+export function acceptsReplies(fromAddress: string): boolean {
+  return !/^(no-?reply|do-?not-?reply)@/i.test(fromAddress.trim());
+}
+
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null; changeLink?: string | null },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -115,20 +120,21 @@ export function appointmentEmail(
     moved: ["Your appointment with", "is now on"],
     cancelled: ["Your appointment with", "is cancelled. It was on"],
   }[kind] as [string, string];
-  // The private link to cancel or change the visit (until 24 hours before); after that, call.
+  // The private link to cancel or change the visit (until 24 hours before); after that, call or reply.
+  // "Reply to this email" only when replies reach the business (not from a no-reply address).
+  const replies = v.canReply ?? true;
+  const ways = (p: (s: string) => string) =>
+    v.phone ? (replies ? `call ${p(v.phone)} or reply to this email` : `call ${p(v.phone)}`) : replies ? "reply to this email" : `contact ${p(v.business)}`;
+  const plain = (s: string) => s;
   const contact =
     kind === "cancelled"
-      ? v.phone
-        ? `To book again, please call ${v.phone} or reply to this email.`
-        : "To book again, please reply to this email."
+      ? `To book again, please ${ways(plain)}.`
       : v.changeLink
-        ? `Need to cancel or change the time? You can do it here until 24 hours before your appointment:\n${v.changeLink}\n\nAfter that, please ${v.phone ? `call ${v.phone} or ` : ""}reply to this email.`
-        : v.phone
-          ? `If you need to change it, please call ${v.phone} or reply to this email.`
-          : "If you need to change it, please reply to this email.";
+        ? `Need to cancel or change the time? You can do it here until 24 hours before your appointment:\n${v.changeLink}\n\nAfter that, please ${ways(plain)}.`
+        : `If you need to change it, please ${ways(plain)}.`;
   const contactHtml =
     kind !== "cancelled" && v.changeLink
-      ? `<p>Need to cancel or change the time? You can do it until 24 hours before your appointment: <a href="${esc(v.changeLink)}">Cancel or change my appointment</a></p><p>After that, please ${v.phone ? `call ${esc(v.phone)} or ` : ""}reply to this email.</p>`
+      ? `<p>Need to cancel or change the time? You can do it until 24 hours before your appointment: <a href="${esc(v.changeLink)}">Cancel or change my appointment</a></p><p>After that, please ${ways(esc)}.</p>`
       : `<p>${esc(contact)}</p>`;
   // When the client still needs forms: a private link (works once). Wording stays general.
   const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
@@ -223,6 +229,7 @@ export async function sendDueReminders(
             date,
             minute: a.start_minute,
             phone: b.contact_phone,
+            canReply: acceptsReplies(settings.fromAddress),
           });
           await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);

@@ -22,7 +22,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
+import { acceptsReplies, appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
 import { emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
 import type * as S from "./scheduling.js";
@@ -305,7 +305,7 @@ export function registerBooking(
       // The forms link when the client still needs forms. Its address never comes from this public request.
       const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink, changeLink });
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink, changeLink, canReply: acceptsReplies(mail.fromAddress) });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
@@ -394,7 +394,7 @@ export function registerBooking(
       }
     };
     if (client?.email_enc) {
-      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone };
+      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone, canReply: acceptsReplies((mail as MailSettings).fromAddress) };
       const msg =
         change.kind === "cancelled"
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
