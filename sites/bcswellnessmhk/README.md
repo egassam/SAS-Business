@@ -16,7 +16,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 5. **Hours:** done: by appointment only.
 6. **Location:** street address (or "I come to you" / "address given when you book"), ZIP, parking.
 7. **Phone:** number for calling or texting (as `tel:` and `sms:` links).
-8. **Social links:** Facebook, Instagram, Google reviews (footer), if any.
+8. **Social links:** Facebook done (footer, owner 2026-12-07); Instagram and Google reviews if any.
 9. **Search details:** add `telephone` and `address` to the JSON-LD in `<head>` once on the page.
 10. **Booking:** "Email" for now. When the app is online (AWS), the Book buttons go to the online
     booking page, for example `https://app.bcswellnessmhk.com/book/<your page>`.
