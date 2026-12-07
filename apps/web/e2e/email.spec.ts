@@ -64,3 +64,23 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   await expect(page.getByText(/Reminder to Jamie Rivera/)).toBeVisible();
   await expectAccessible(page, "email log");
 });
+
+test("Amazon SES signs in with its own SMTP user name", async ({ page }) => {
+  await massagePractice(page);
+  await page.goto("/email");
+  await expect(page.getByRole("heading", { level: 1, name: "Email and reminders" })).toBeVisible();
+  await page.getByRole("radio", { name: "Amazon SES" }).check();
+  await expect(page.getByText(/IAM SMTP credentials/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Email address" }).fill("no-reply@example.com");
+  await page.getByRole("textbox", { name: "SMTP user name" }).fill("AKIAEXAMPLEONLY00000");
+  await page.getByLabel("SMTP password").fill("fake-smtp-password");
+  await page.getByLabel("Name clients see").fill("Healing Hands Massage");
+  await expectAccessible(page, "email setup, Amazon SES");
+  await page.getByRole("button", { name: "Save email account" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Amazon SES" })).toBeChecked();
+  await expect(page.getByRole("textbox", { name: "SMTP user name" })).toHaveValue("AKIAEXAMPLEONLY00000");
+  await expect(page.getByLabel("SMTP password")).toHaveAttribute("type", "password");
+});

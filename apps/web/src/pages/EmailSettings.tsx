@@ -7,7 +7,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
 import { useSession } from "../lib/session";
 
-type Provider = "gmail" | "yahoo" | "icloud" | "outlook" | "other";
+type Provider = "gmail" | "yahoo" | "icloud" | "outlook" | "ses" | "other";
 
 const PROVIDERS: Record<Provider, { label: string; host: string; port: number; secure: boolean; steps: string[] }> = {
   gmail: {
@@ -44,6 +44,17 @@ const PROVIDERS: Record<Provider, { label: string; host: string; port: number; s
     steps: [
       "Microsoft has been turning off this kind of sign-in for personal Outlook and Hotmail accounts, so it may not work.",
       "If the test email fails, a free Gmail address used only for reminders is the easiest option.",
+    ],
+  },
+  ses: {
+    label: "Amazon SES",
+    host: "email-smtp.us-east-2.amazonaws.com",
+    port: 465,
+    secure: true,
+    steps: [
+      "In the AWS console open Amazon SES, then SMTP settings, choose IAM SMTP credentials and Create SMTP credentials.",
+      "Copy the SMTP user name and SMTP password it shows below. The password is shown only once.",
+      "The email address must be at a domain verified in SES.",
     ],
   },
   other: { label: "Other (my own website's email)", host: "", port: 465, secure: true, steps: ["Your email or website provider lists these settings, usually under “SMTP” or “outgoing mail server”."] },
@@ -87,7 +98,7 @@ export function EmailSettings() {
     if (!business) return;
     api<Settings>(`/api/businesses/${business.id}/email/settings`).then((r) => {
       setS(r);
-      const match = (Object.keys(PROVIDERS) as Provider[]).find((p) => p !== "other" && PROVIDERS[p].host === r.host);
+      const match = r.host.startsWith("email-smtp.") ? "ses" : (Object.keys(PROVIDERS) as Provider[]).find((p) => p !== "other" && PROVIDERS[p].host === r.host);
       setProvider(r.host ? (match ?? "other") : "gmail");
     });
     api<{ emails: LogRow[] }>(`/api/businesses/${business.id}/email/log`).then((r) => setLog(r.emails));
@@ -103,14 +114,16 @@ export function EmailSettings() {
 
   const choose = (p: Provider) => {
     setProvider(p);
-    if (p !== "other") setS({ ...s, host: PROVIDERS[p].host, port: PROVIDERS[p].port, secure: PROVIDERS[p].secure });
+    if (p !== "other") setS({ ...s, host: PROVIDERS[p].host, port: PROVIDERS[p].port, secure: PROVIDERS[p].secure, user: p === "ses" ? s.user : "" });
   };
 
   async function save(e: FormEvent, enable?: boolean) {
     e.preventDefault();
     setMessage(null);
     setBusy(true);
-    const host = provider === "other" ? s!.host : PROVIDERS[provider].host;
+    const host = provider === "other" || provider === "ses" ? s!.host || PROVIDERS[provider].host : PROVIDERS[provider].host;
+    // Amazon SES and some providers sign in with a user name that is not the email address.
+    const user = (provider === "ses" || provider === "other") && s!.user.trim() ? s!.user.trim() : s!.fromAddress;
     try {
       await api(`/api/businesses/${business!.id}/email/settings`, {
         method: "PUT",
@@ -118,7 +131,7 @@ export function EmailSettings() {
           host,
           port: provider === "other" ? s!.port : PROVIDERS[provider].port,
           secure: provider === "other" ? s!.secure : PROVIDERS[provider].secure,
-          user: s!.fromAddress,
+          user,
           ...(password ? { password } : {}),
           fromName: s!.fromName,
           fromAddress: s!.fromAddress,
@@ -176,8 +189,17 @@ export function EmailSettings() {
           ))}
         </ol>
         <Field label="Email address" type="email" autoComplete="email" value={s.fromAddress} onChange={(e) => setS({ ...s, fromAddress: e.target.value })} />
+        {(provider === "ses" || provider === "other") && (
+          <Field
+            label="SMTP user name"
+            hint={provider === "ses" ? "Starts with AKIA. It is not your email address." : "Leave empty if it is the same as the email address."}
+            autoComplete="off"
+            value={s.user === s.fromAddress ? "" : s.user}
+            onChange={(e) => setS({ ...s, user: e.target.value })}
+          />
+        )}
         <Field
-          label={provider === "other" ? "Email password" : "App password"}
+          label={provider === "ses" ? "SMTP password" : provider === "other" ? "Email password" : "App password"}
           type="password"
           autoComplete="new-password"
           hint={s.hasPassword ? "A password is saved. Leave this empty to keep it." : "Stored encrypted. It is never shown again."}
