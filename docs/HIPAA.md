@@ -34,7 +34,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 
 ## Before real patient data (go-live checklist)
 
-- [ ] AWS account created; **BAA accepted in AWS Artifact**
+- [x] AWS account created; **BAA accepted in AWS Artifact** (2026-12-07, account 003063005374 only; any other AWS account that will hold PHI needs its own)
 - [ ] Only HIPAA-eligible AWS services used for PHI
 - [ ] Root data key from KMS/Secrets Manager (not an environment file); key change practiced and scheduled (`docs/KEY_CHANGE.md`)
 - [ ] Database encrypted at rest, backups encrypted, restore tested
