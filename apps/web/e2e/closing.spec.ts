@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, fillEmailedCode, massagePractice } from "./helpers";
 
 const sideways = (page: Page) =>
   page.evaluate(() => {
@@ -20,8 +19,7 @@ async function fits(page: Page) {
 
 test("closing: the owner closes the business, reopens it, closes it again, then closes their account", async ({ page }) => {
   test.setTimeout(150_000);
-  const { email, secret } = await massagePractice(page);
-  const code = () => new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+  const { email } = await massagePractice(page);
 
   // Closing your account is refused while you own the business, and says what to do.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
@@ -29,7 +27,7 @@ test("closing: the owner closes the business, reopens it, closes it again, then 
   const account = page.getByRole("region", { name: "Close your account" });
   await account.getByRole("button", { name: "Close your account…" }).click();
   await account.getByLabel("Your password").fill("a long test password");
-  await account.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(account, email);
   await account.getByLabel(/I understand my account is closed for good/).check();
   await account.getByRole("button", { name: "Close my account" }).click();
   await expect(account.getByRole("alert")).toContainText("You still own Healing Hands Massage. Close it first");
@@ -42,7 +40,7 @@ test("closing: the owner closes the business, reopens it, closes it again, then 
   await closing.getByRole("button", { name: "Close this business…" }).click();
   const closeButton = closing.getByRole("button", { name: "Close business" });
   await closing.getByLabel("Your password").fill("a long test password");
-  await closing.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(closing, email);
   await expect(closeButton).toBeDisabled();
   await closing.getByLabel(/will be deleted on/).check();
   await expectAccessible(page, "close this business");
@@ -64,13 +62,13 @@ test("closing: the owner closes the business, reopens it, closes it again, then 
   await page.getByRole("link", { name: /Your data/ }).click();
   await closing.getByRole("button", { name: "Close this business…" }).click();
   await closing.getByLabel("Your password").fill("a long test password");
-  await closing.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(closing, email);
   await closing.getByLabel(/will be deleted on/).check();
   await closeButton.click();
   await expect(page.getByRole("heading", { level: 1, name: "Healing Hands Massage is closed" })).toBeVisible();
   await account.getByRole("button", { name: "Close your account…" }).click();
   await account.getByLabel("Your password").fill("a long test password");
-  await account.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(account, email);
   await account.getByLabel(/I understand my account is closed for good/).check();
   await account.getByRole("button", { name: "Close my account" }).click();
   await expect(page.getByText("Your account is closed. Your name and email were removed.")).toBeVisible();

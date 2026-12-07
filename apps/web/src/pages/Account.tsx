@@ -75,7 +75,7 @@ export function Account() {
         <h2 id="security-title">Two-step sign-in</h2>
         <p>
           For your account: <strong>{me.user.mfaEnabled ? "On" : "Off"}</strong>
-          {me.user.mfaEnabled ? " (you enter a code from your phone when you sign in)" : " (you sign in with your email and password)"}
+          {me.user.mfaEnabled ? " (we email you a code when you sign in)" : " (you sign in with your email and password)"}
         </p>
         {!me.user.mfaEnabled && (
           <Link className="btn" to="/account/two-step">

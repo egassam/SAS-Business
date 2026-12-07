@@ -3,7 +3,6 @@ import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
-import QRCode from "qrcode";
 import { z } from "zod";
 import { MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
@@ -44,17 +43,20 @@ import {
   MAX_FAILED_LOGINS,
   MAX_PIN_FAILURES,
   SESSION_COOKIE,
-  checkTotp,
+  checkCode,
   clearSessionCookie,
   createSession,
   hashPassword,
-  newTotp,
+  issueCode,
+  maskEmail,
+  type CodeMailer,
   pinProblem,
   requireAuth,
   requireMembership,
   resolveSession,
   verifyPassword,
 } from "./auth.js";
+import { defaultCodeMailer } from "./code-mail.js";
 import { cookieSecure, type Config } from "./config.js";
 import { cryptoFromConfig, randomToken, sha256 } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -63,6 +65,8 @@ export interface AppDeps {
   config: Config;
   db: Db;
   ai?: AiProvider;
+  /** Sends two-step sign-in codes (tests pass one that keeps them). */
+  codeMailer?: CodeMailer;
 }
 
 const email = z.email().max(254);
@@ -70,8 +74,15 @@ const password = z.string().min(12, "Use at least 12 characters.").max(128);
 const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.every(isModuleId), "Unknown module");
 
 
-export async function buildApp({ config, db, ai = createAiProvider(config) }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
+  const mailer = codeMailer ?? defaultCodeMailer(db, crypto, config);
+  /** Emails a code and says where it went (masked). */
+  const sendCode = async (userId: string, purpose: "login" | "enable" | "confirm") => {
+    const fresh = await issueCode(db, crypto, mailer, userId, purpose);
+    const to = maskEmail(crypto.decrypt((await db.query("SELECT email_enc FROM users WHERE id = $1", [userId])).rows[0]!.email_enc));
+    return { sentTo: to, fresh };
+  };
   // A real hash to check against when the email is unknown, so response time does not reveal which accounts exist.
   const dummyHash = await hashPassword(randomToken());
   const app = Fastify({
@@ -175,9 +186,9 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   app.post("/api/auth/login", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req, reply) => {
     const body = z.object({ email, password: z.string().max(128), code: z.string().max(10).optional() }).parse(req.body);
     const { rows } = await db.query<{
-      id: string; password_hash: string; mfa_enabled: boolean; mfa_secret_enc: string | null; locked: boolean;
+      id: string; password_hash: string; mfa_enabled: boolean; locked: boolean;
     }>(
-      "SELECT id, password_hash, mfa_enabled, mfa_secret_enc, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM users WHERE email_lookup = ANY($1)",
+      "SELECT id, password_hash, mfa_enabled, (locked_until IS NOT NULL AND locked_until > now()) AS locked FROM users WHERE email_lookup = ANY($1)",
       [crypto.lookups(body.email)],
     );
     const user = rows[0];
@@ -196,10 +207,15 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
       throw new HttpError(401, "invalid_credentials", "That email and password do not match.");
     }
     if (user.mfa_enabled) {
-      if (!body.code) return reply.status(401).send({ error: "mfa_code_required", message: "Enter the 6-digit code from your authenticator app." });
-      if (!checkTotp(crypto.decrypt(user.mfa_secret_enc!), body.code)) {
+      // Right password: email a code (asking again, after a short wait, sends a new one).
+      if (!body.code) {
+        const { sentTo, fresh } = await sendCode(user.id, "login");
+        if (fresh) await recordAudit(db, { action: "user.login_code_sent", outcome: "success", actorUserId: user.id, ip: ip(req) });
+        return reply.status(401).send({ error: "mfa_code_required", sentTo, message: `We emailed a 6-digit code to ${sentTo}. It works for 10 minutes.` });
+      }
+      if (!(await checkCode(db, crypto, user.id, "login", body.code))) {
         await recordAudit(db, { action: "user.login", outcome: "denied", actorUserId: user.id, ip: ip(req), metadata: { reason: "bad_mfa_code" } });
-        throw new HttpError(401, "invalid_mfa_code", "That code did not work. Check the time on your phone and try again.");
+        throw new HttpError(401, "invalid_mfa_code", "That code did not work. Codes work once, for 10 minutes. Choose Send a new code.");
       }
     }
     await db.query("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
@@ -360,21 +376,18 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     };
   });
 
-  app.post("/api/auth/mfa/setup", async (req) => {
+  /** Turning two-step sign-in on: emails a code to the person's own address, to show it reaches them. */
+  app.post("/api/auth/mfa/setup", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req) => {
     const auth = requireAuth(req);
     if (auth.mfaEnabled) throw new HttpError(409, "mfa_already_enabled");
-    // Keep the first pending secret (set atomically), so loading the setup screen
-    // twice, even at the same moment, cannot show a code that no longer matches.
-    const candidate = newTotp("candidate");
-    const u = (
-      await db.query(
-        "UPDATE users SET mfa_secret_enc = COALESCE(mfa_secret_enc, $2) WHERE id = $1 RETURNING email_enc, mfa_secret_enc",
-        [auth.userId, crypto.encrypt(candidate.secret.base32)],
-      )
-    ).rows[0];
-    const totp = newTotp(crypto.decrypt(u.email_enc), crypto.decrypt(u.mfa_secret_enc));
-    const uri = totp.toString();
-    return { secret: totp.secret.base32, otpauthUrl: uri, qrSvg: await QRCode.toString(uri, { type: "svg", margin: 1 }) };
+    return await sendCode(auth.userId, "enable");
+  });
+
+  /** "Confirm it's you" (downloads, emergency access, closing): emails a code to type with the password. */
+  app.post("/api/auth/mfa/code", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req) => {
+    const auth = requireAuth(req);
+    if (!auth.mfaEnabled) return { sentTo: null, fresh: false };
+    return await sendCode(auth.userId, "confirm");
   });
 
   /** Turns off two-step sign-in for your own account (needs your password). */
@@ -401,7 +414,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
     if (required.rowCount) {
       throw new HttpError(409, "mfa_required_by_business", "Your business requires two-step sign-in. The owner can turn that off under More, Account and security.");
     }
-    await db.query("UPDATE users SET mfa_enabled = false, mfa_secret_enc = NULL WHERE id = $1", [auth.userId]);
+    await db.query("UPDATE users SET mfa_enabled = false WHERE id = $1", [auth.userId]);
     await recordAudit(db, { action: "user.mfa_disable", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
     return { ok: true };
   });
@@ -409,10 +422,9 @@ export async function buildApp({ config, db, ai = createAiProvider(config) }: Ap
   app.post("/api/auth/mfa/enable", async (req) => {
     const auth = requireAuth(req);
     const { code } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }).parse(req.body);
-    const u = (await db.query("SELECT mfa_secret_enc FROM users WHERE id = $1", [auth.userId])).rows[0];
-    if (!u.mfa_secret_enc || !checkTotp(crypto.decrypt(u.mfa_secret_enc), code)) {
+    if (!(await checkCode(db, crypto, auth.userId, "enable", code))) {
       await recordAudit(db, { action: "user.mfa_enable", outcome: "denied", actorUserId: auth.userId, ip: ip(req) });
-      throw new HttpError(400, "invalid_mfa_code", "That code did not work. Try the newest code in your app.");
+      throw new HttpError(400, "invalid_mfa_code", "That code did not work. Codes work once, for 10 minutes. Email yourself a new one.");
     }
     await db.query("UPDATE users SET mfa_enabled = true WHERE id = $1", [auth.userId]);
     // Other sessions were signed in without the second step: end them.

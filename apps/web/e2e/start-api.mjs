@@ -65,7 +65,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

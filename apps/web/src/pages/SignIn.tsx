@@ -13,19 +13,22 @@ export function SignIn() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needCode, setNeedCode] = useState(false);
+  const [codeNote, setCodeNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function submit(e: FormEvent | null, newCode = false) {
+    e?.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/login", { body: { email, password, ...(needCode ? { code } : {}) } });
+      await api("/api/auth/login", { body: { email, password, ...(needCode && !newCode ? { code } : {}) } });
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.code === "mfa_code_required") {
         setNeedCode(true);
+        setCode("");
+        setCodeNote(err.message);
       } else {
         setError(err instanceof ApiError ? err.message : "Could not sign in. Try again.");
       }
@@ -49,10 +52,11 @@ export function SignIn() {
         {error && <Alert kind="error">{error}</Alert>}
         <Field label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        {needCode && codeNote && <p role="status">{codeNote}</p>}
         {needCode && (
           <Field
             label="6-digit code"
-            hint="Open your authenticator app and enter the current code."
+            hint="From the email we just sent. Check your spam folder if it is not there."
             inputMode="numeric"
             autoComplete="one-time-code"
             pattern="[0-9]*"
@@ -65,6 +69,11 @@ export function SignIn() {
         <button className="btn btn-block" type="submit" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
+        {needCode && (
+          <button className="btn btn-secondary btn-block" type="button" disabled={busy} onClick={() => submit(null, true)}>
+            Send a new code
+          </button>
+        )}
         <p>
           New to No SAS Business? <Link to="/register">Create an account</Link>
         </p>

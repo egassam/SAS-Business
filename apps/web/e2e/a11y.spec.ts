@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
+import { emailedCode } from "./helpers";
 
 // A small 8x8 PNG used as a fake business logo.
 const LOGO_PNG =
@@ -59,9 +59,10 @@ test("registration shows errors that screen readers can find", async ({ page }) 
 });
 
 test("a healthcare owner signs up, sets up the business, turns on two-step sign-in and uses the coach", async ({ page }, info) => {
+  const email = `dana${Date.now()}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill("Dana Owner");
-  await page.getByLabel("Email").fill(email());
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("a long test password");
   await page.getByRole("button", { name: "Create account" }).click();
 
@@ -79,10 +80,11 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await page.getByRole("button", { name: "Finish setup" }).click();
 
   await expect(page.getByRole("heading", { name: "Turn on two-step sign-in" })).toBeVisible();
-  const secret = (await page.locator("code.secret").innerText()).replace(/\s/g, "");
   await expectAccessible(page, "two-step");
+  const code = await emailedCode(email, () => page.getByRole("button", { name: "Email me a code" }).click());
+  await expect(page.getByRole("status").filter({ hasText: "We emailed a code" })).toBeVisible();
+  await expectAccessible(page, "two-step, code sent");
   await snap(page, info, "2-two-step");
-  const code = new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
   await page.getByLabel("6-digit code").fill(code);
   await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Your account is protected" })).toBeVisible();

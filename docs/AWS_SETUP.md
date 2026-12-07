@@ -386,6 +386,9 @@ which the AWS BAA covers. Region us-east-2.
   the console's `AWSSESSendingGroupDoNotRename` group, which allowed sending as anyone). In the policy simulator, add
   `aws:RequestedRegion` = `us-east-2` or the Region SCP shows a false deny.
 - Bounces and complaints: the account suppression list (bounce, complaint) is on.
+- Two-step sign-in codes go out through this same account (the business email settings), unless `SYSTEM_SMTP_URL`
+  is set. If email ever stops working and you can't sign in: on the server (Session Manager) turn two-step off for
+  your account with `psql` (`UPDATE users SET mfa_enabled = false WHERE ...`), sign in, fix Email and reminders, turn it on again.
 
 ## 16. Monthly cost (lean start)
 

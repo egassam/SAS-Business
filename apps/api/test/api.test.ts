@@ -1,11 +1,10 @@
-import { TOTP, Secret } from "otpauth";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { canonical, recordAudit, verifyAuditChain } from "../src/audit.js";
 import { sha256 } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
-import { H, RecordingAi, setupApp, signUp, uniqueEmail } from "./helpers.js";
+import { H, RecordingAi, lastCode, sentCodes, setupApp, signUp, turnOnTwoStep, uniqueEmail } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -19,17 +18,8 @@ afterAll(async () => {
   await db.end();
 });
 
-const totpFor = (secret: string) =>
-  new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
-
 async function enableMfa(cookie: string) {
-  const setup = await app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
-  expect(setup.statusCode).toBe(200);
-  const { secret, qrSvg } = setup.json();
-  expect(qrSvg).toContain("<svg");
-  const res = await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code: totpFor(secret) } });
-  expect(res.statusCode).toBe(200);
-  return secret as string;
+  await turnOnTwoStep(app, cookie);
 }
 
 async function createBusiness(cookie: string, templateId: string, name = "Test Biz") {
@@ -104,24 +94,50 @@ describe("accounts", () => {
     expect(me.statusCode).toBe(401);
   });
 
-  it("shows the same setup secret until two-step sign-in is turned on", async () => {
-    const { cookie } = await signUp(app);
-    const call = () => app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
-    const [a, b] = await Promise.all([call(), call()]);
-    const c = await call();
-    expect(a.json().secret).toBe(b.json().secret);
-    expect(c.json().secret).toBe(a.json().secret);
+  it("emails a code to turn it on; only the newest code works, once", async () => {
+    const { cookie, email } = await signUp(app);
+    const send = () => app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
+    const first = await send();
+    expect(first.json()).toMatchObject({ sentTo: `${email.slice(0, 1)}•••@example.com`, fresh: true });
+    const again = await send(); // moments later: no second email
+    expect(again.json().fresh).toBe(false);
+    expect(sentCodes.filter((c) => c.to === email)).toHaveLength(1);
+    const wrong = await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code: lastCode(email) === "123456" ? "654321" : "123456" } });
+    expect(wrong.statusCode).toBe(400);
+    const ok = await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code: lastCode(email) } });
+    expect(ok.statusCode).toBe(200);
+    const rows = (await db.query("SELECT code_hash, used_at FROM sign_in_codes WHERE code_hash = ANY($1)", [[lastCode(email)]])).rows;
+    expect(rows).toHaveLength(0); // only a keyed hash is stored, never the code
   });
 
-  it("requires the authenticator code once two-step sign-in is on", async () => {
+  it("emails a code at sign-in once two-step sign-in is on", async () => {
     const { cookie, email, password } = await signUp(app);
-    const secret = await enableMfa(cookie);
+    await enableMfa(cookie);
     const noCode = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password } });
     expect(noCode.json().error).toBe("mfa_code_required");
-    const bad = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code: "000000" } });
+    expect(noCode.json().message).toMatch(/We emailed a 6-digit code/);
+    const code = lastCode(email, "login");
+    const bad = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code: code === "000000" ? "111111" : "000000" } });
     expect(bad.statusCode).toBe(401);
-    const good = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code: totpFor(secret) } });
+    const good = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code } });
     expect(good.statusCode).toBe(200);
+    const reused = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code } });
+    expect(reused.statusCode).toBe(401); // a code works once
+  });
+
+  it("sends no code for a wrong password, and stops a code after 5 wrong tries", async () => {
+    const { cookie, email, password } = await signUp(app);
+    await enableMfa(cookie);
+    const before = sentCodes.length;
+    const wrongPassword = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password: "not the password" } });
+    expect(wrongPassword.statusCode).toBe(401);
+    expect(sentCodes.length).toBe(before);
+    await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password } });
+    const code = lastCode(email, "login");
+    const other = code === "999999" ? "888888" : "999999";
+    for (let i = 0; i < 5; i++) await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code: other } });
+    const late = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code } });
+    expect(late.statusCode).toBe(401);
   });
 });
 

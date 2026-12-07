@@ -1,8 +1,7 @@
-import { Secret, TOTP } from "otpauth";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { shareClient, H, setupApp, signUp } from "./helpers.js";
+import { shareClient, H, setupApp, signUp, turnOnTwoStep } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -31,9 +30,7 @@ async function setup(templateId = "salon"): Promise<Ctx> {
   const biz = await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Test Practice", templateId, timezone: "America/Chicago" } });
   const businessId = biz.json().id as string;
   if (biz.json().healthcare) {
-    const setupRes = await app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
-    const code = new TOTP({ secret: Secret.fromBase32(setupRes.json().secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
-    await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code } });
+    await turnOnTwoStep(app, cookie);
   }
   const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
   const clientId = await addClient({ cookie, businessId } as Ctx, "Jamie Rivera");

@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
-import { expectAccessible, massagePractice, plusDays } from "./helpers";
+import { emailedCode, expectAccessible, fillEmailedCode, massagePractice, plusDays } from "./helpers";
 
 const TOMORROW = plusDays(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()), 1);
 
@@ -48,9 +47,7 @@ test("emergency access: a provider opens a colleague's client from a Busy visit,
   await robin.goto("/");
   await call(robin, "POST", "/api/auth/register", { name: "Robin Cover", email, password: "a long test password" });
   await call(robin, "POST", "/api/team/invite/accept", { token });
-  const { secret } = (await call(robin, "POST", "/api/auth/mfa/setup", {})).json;
-  const code = () => new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
-  await call(robin, "POST", "/api/auth/mfa/enable", { code: code() });
+  await call(robin, "POST", "/api/auth/mfa/enable", { code: await emailedCode(email, () => call(robin, "POST", "/api/auth/mfa/setup", {})) });
 
   // Searching by name: at least 3 letters, then the client shows with their provider.
   await robin.goto("/more");
@@ -74,13 +71,13 @@ test("emergency access: a provider opens a colleague's client from a Busy visit,
   await robin.getByLabel(/What's happening/).fill("Casey is out today");
   await robin.getByRole("checkbox", { name: /I need this client's record/ }).check();
   await robin.getByLabel("Your password").fill("wrong password here");
-  await robin.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(robin, email);
   await expectAccessible(robin, "emergency access form");
   await fits(robin);
   await open.click();
   await expect(robin.getByRole("alert")).toContainText("That password is not right.");
   await robin.getByLabel("Your password").fill("a long test password");
-  await robin.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(robin, email);
   await open.click();
 
   // The client's record, with the banner.

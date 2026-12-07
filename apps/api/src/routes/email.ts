@@ -10,7 +10,7 @@ import { HIDDEN_CLIENT, requireClient, visibleClientIds } from "../client-access
 
 export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/businesses/:id/email/settings", async (req) => {
-    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
         `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, contact_phone, reminders_enabled, reminder_hours
@@ -33,7 +33,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/email/settings", async (req) => {
-    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = z
       .object({
         host: z.string().trim().max(200).regex(/^[a-zA-Z0-9.-]*$/, "Enter a mail server name like smtp.gmail.com."),
@@ -64,7 +64,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
 
   /** Sends a test email to check the account works. */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/email/test", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
-    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const { to } = z.object({ to: z.email() }).parse(req.body);
     const s = await mailSettings(db, crypto, m.businessId);
     if (!s) throw new HttpError(400, "invalid_input", "Save the email account first.");

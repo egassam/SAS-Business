@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
-import { Secret, TOTP } from "otpauth";
-import { bookAppointment, expectAccessible, massagePractice } from "./helpers";
+import { bookAppointment, expectAccessible, fillEmailedCode, massagePractice } from "./helpers";
 
 const sideways = (page: Page) =>
   page.evaluate(() => {
@@ -12,8 +11,7 @@ const sideways = (page: Page) =>
 
 test("your data: the owner confirms it's them and downloads everything in one file", async ({ page }) => {
   test.setTimeout(120_000);
-  const { secret } = await massagePractice(page);
-  const code = () => new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+  const { email } = await massagePractice(page);
   const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   await bookAppointment(page, { client: "Morgan Fakeclient", newClient: true, date: today, time: "10:00", service: "60-minute massage" });
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
@@ -27,14 +25,14 @@ test("your data: the owner confirms it's them and downloads everything in one fi
 
   // A wrong password is announced.
   await page.getByLabel("Your password").fill("not my password");
-  await page.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(page, email);
   await button.click();
   await expect(page.getByRole("alert")).toContainText("That password is not right.");
   await expectAccessible(page, "your data with an error");
 
   // The right password and code: the file downloads.
   await page.getByLabel("Your password").fill("a long test password");
-  await page.getByLabel("Two-step code").fill(code());
+  await fillEmailedCode(page, email);
   const [download] = await Promise.all([page.waitForEvent("download"), button.click()]);
   expect(download.suggestedFilename()).toMatch(/^business-data-\d{4}-\d{2}-\d{2}\.zip$/);
   await expect(page.getByRole("status").filter({ hasText: "Your data is downloading." })).toBeVisible();

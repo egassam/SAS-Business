@@ -1,5 +1,5 @@
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
-import { Secret, TOTP } from "otpauth";
+import { randomInt } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { can, deviceLabel, isRole, type Permission, type Role } from "@sas/core";
 import type { Config } from "./config.js";
@@ -19,20 +19,62 @@ export function verifyPassword(hash: string, password: string): Promise<boolean>
   return argonVerify(hash, password).catch(() => false);
 }
 
-export function newTotp(label: string, secret?: string): TOTP {
-  return new TOTP({
-    issuer: "No SAS Business",
-    label,
-    algorithm: "SHA1",
-    digits: 6,
-    period: 30,
-    secret: secret ? Secret.fromBase32(secret) : new Secret({ size: 20 }),
-  });
+/** What an emailed two-step code is for: signing in, turning two-step sign-in on, or "confirm it's you". */
+export type CodePurpose = "login" | "enable" | "confirm";
+export const CODE_MINUTES = 10;
+export const CODE_MAX_TRIES = 5;
+/** A new code is not sent while the last one is younger than this (a resend after it is fine). */
+export const CODE_RESEND_SECONDS = 30;
+
+/** Sends a sign-in code by email. The message holds the code only: no health information. */
+export type CodeMailer = (userId: string, to: string, code: string, purpose: CodePurpose) => Promise<void>;
+
+const codeHash = (crypto: FieldCrypto, userId: string, purpose: CodePurpose, code: string) => crypto.lookup(`sign-in-code:${userId}:${purpose}:${code}`);
+
+/**
+ * Makes a new 6-digit code (earlier unused ones for the same purpose stop working) and emails it.
+ * Returns false when a code was sent moments ago, so nothing new is sent.
+ */
+export async function issueCode(db: Db, crypto: FieldCrypto, mailer: CodeMailer, userId: string, purpose: CodePurpose): Promise<boolean> {
+  const recent = await db.query(
+    "SELECT 1 FROM sign_in_codes WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL AND created_at > now() - make_interval(secs => $3)",
+    [userId, purpose, CODE_RESEND_SECONDS],
+  );
+  if (recent.rowCount) return false;
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const to = crypto.decrypt((await db.query("SELECT email_enc FROM users WHERE id = $1", [userId])).rows[0]!.email_enc);
+  await mailer(userId, to, code, purpose);
+  await db.query("UPDATE sign_in_codes SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL", [userId, purpose]);
+  await db.query(
+    "INSERT INTO sign_in_codes (user_id, purpose, code_hash, expires_at) VALUES ($1, $2, $3, now() + make_interval(mins => $4))",
+    [userId, purpose, codeHash(crypto, userId, purpose, code), CODE_MINUTES],
+  );
+  // Keep the table small: codes are useless once expired.
+  await db.query("DELETE FROM sign_in_codes WHERE expires_at < now() - interval '1 day'");
+  return true;
 }
 
-export function checkTotp(secret: string, code: string): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
-  return newTotp("check", secret).validate({ token: code, window: 1 }) !== null;
+/** Checks the newest code for this purpose: right, not expired, not used, under 5 tries. A right code is used up. */
+export async function checkCode(db: Db, crypto: FieldCrypto, userId: string, purpose: CodePurpose, code: string): Promise<boolean> {
+  const row = (
+    await db.query<{ id: string; code_hash: string }>(
+      `UPDATE sign_in_codes SET attempts = attempts + 1
+        WHERE id = (SELECT id FROM sign_in_codes WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL ORDER BY created_at DESC LIMIT 1)
+          AND expires_at > now() AND attempts < $3
+        RETURNING id, code_hash`,
+      [userId, purpose, CODE_MAX_TRIES],
+    )
+  ).rows[0];
+  const clean = code.replace(/\s/g, "");
+  if (!row || !/^\d{6}$/.test(clean) || row.code_hash !== codeHash(crypto, userId, purpose, clean)) return false;
+  const used = await db.query("UPDATE sign_in_codes SET used_at = now() WHERE id = $1 AND used_at IS NULL", [row.id]);
+  return used.rowCount === 1;
+}
+
+/** "c•••@gmail.com": enough to recognise the mailbox without showing the whole address. */
+export function maskEmail(address: string): string {
+  const [name = "", domain = ""] = address.split("@");
+  return `${name.slice(0, 1)}•••@${domain}`;
 }
 
 /** Where a session was started: kept encrypted so the person can see their signed-in devices. */
@@ -186,16 +228,16 @@ export interface Reauth {
  * before something sensitive. `deny` records a wrong one in the activity log.
  */
 export async function confirmItsYou(db: Db, crypto: FieldCrypto, userId: string, body: Reauth, deny: (reason: string) => Promise<void>): Promise<void> {
-  const u = (await db.query("SELECT password_hash, mfa_enabled, mfa_secret_enc FROM users WHERE id = $1", [userId])).rows[0]!;
+  const u = (await db.query("SELECT password_hash, mfa_enabled FROM users WHERE id = $1", [userId])).rows[0]!;
   if (!(await verifyPassword(u.password_hash, body.password))) {
     await deny("bad_password");
     throw new HttpError(401, "invalid_password", "That password is not right.");
   }
   if (u.mfa_enabled) {
-    if (!body.code) throw new HttpError(401, "mfa_code_required", "Enter the 6-digit code from your authenticator app.");
-    if (!checkTotp(crypto.decrypt(u.mfa_secret_enc), body.code)) {
+    if (!body.code) throw new HttpError(401, "mfa_code_required", "Choose Email me a code, then enter the 6-digit code from the email.");
+    if (!(await checkCode(db, crypto, userId, "confirm", body.code))) {
       await deny("bad_mfa_code");
-      throw new HttpError(401, "invalid_mfa_code", "That code did not work. Check the time on your phone and try again.");
+      throw new HttpError(401, "invalid_mfa_code", "That code did not work. Codes work once, for 10 minutes. Email yourself a new one.");
     }
   }
 }

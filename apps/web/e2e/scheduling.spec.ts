@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
+import { turnOnTwoStep } from "./helpers";
 
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -35,9 +35,10 @@ let n = 0;
 
 /** A massage therapist signs up, sets up the practice and turns on two-step sign-in. */
 async function massagePractice(page: Page) {
+  const email = `sched${Date.now()}${++n}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill("Casey Therapist");
-  await page.getByLabel("Email").fill(`sched${Date.now()}${++n}@example.com`);
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill("a long test password");
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByLabel("Business name").fill("Healing Hands Massage");
@@ -45,9 +46,7 @@ async function massagePractice(page: Page) {
   await page.getByRole("radio", { name: /Massage therapy/ }).check();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Finish setup" }).click();
-  const secret = (await page.locator("code.secret").innerText()).replace(/\s/g, "");
-  await page.getByLabel("6-digit code").fill(new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate());
-  await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+  await turnOnTwoStep(page, email);
   await page.getByRole("link", { name: "Go to your dashboard" }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
 }

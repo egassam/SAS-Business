@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -6,31 +6,28 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useSession } from "../lib/session";
 
-interface SetupData {
-  secret: string;
-  otpauthUrl: string;
-  qrSvg: string;
-}
-
-/** Turns on two-step sign-in with an authenticator app (TOTP). */
+/** Turns on two-step sign-in: a 6-digit code is emailed each time you sign in. */
 export function TwoStep() {
   const { me, refresh } = useSession();
   const [params] = useSearchParams();
-  const [data, setData] = useState<SetupData | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; needsEmail: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
-  useEffect(() => {
-    if (me?.user.mfaEnabled) return;
-    let current = true;
-    api<SetupData>("/api/auth/mfa/setup", { body: {} })
-      .then((d) => current && setData(d))
-      .catch((e: Error) => current && setError(e.message));
-    return () => {
-      current = false;
-    };
-  }, [me?.user.mfaEnabled]);
+  async function sendCode() {
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await api<{ sentTo: string }>("/api/auth/mfa/setup", { body: {} });
+      setSentTo(r.sentTo);
+    } catch (err) {
+      setError({ text: err instanceof ApiError ? err.message : "The code was not sent. Try again.", needsEmail: err instanceof ApiError && err.code === "email_not_set_up" });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -40,7 +37,7 @@ export function TwoStep() {
       setDone(true);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
+      setError({ text: err instanceof ApiError ? err.message : "That did not work. Try again.", needsEmail: false });
     }
   }
 
@@ -49,7 +46,7 @@ export function TwoStep() {
       <div className="narrow">
         <PageTitle>Two-step sign-in is on</PageTitle>
         <div className="stack">
-          <Alert kind="success">Your account is protected. You will enter a code from your app each time you sign in.</Alert>
+          <Alert kind="success">Your account is protected. Each time you sign in, we email you a 6-digit code to enter after your password.</Alert>
           <Link className="btn" to="/">Go to your dashboard</Link>
         </div>
       </div>
@@ -58,34 +55,35 @@ export function TwoStep() {
 
   return (
     <div className="narrow">
-      <PageTitle sub={params.get("setup") ? "Your business handles health information, so this is required." : "Adds a code from your phone to every sign-in."}>
+      <PageTitle sub={params.get("setup") ? "Your business handles health information, so this is required." : "Adds an emailed code to every sign-in."}>
         Turn on two-step sign-in
       </PageTitle>
       <form className="card stack" onSubmit={submit} noValidate>
-        {error && <Alert kind="error">{error}</Alert>}
-        <ol className="stack" style={{ paddingLeft: "1.25rem" }}>
-          <li>Install an authenticator app, such as Google Authenticator, Microsoft Authenticator or 1Password.</li>
-          <li>
-            In the app, add an account and scan this code.
-            {data && (
-              <div className="qr" role="img" aria-label="QR code for your authenticator app. If you cannot scan it, use the setup key below." dangerouslySetInnerHTML={{ __html: data.qrSvg }} />
-            )}
-          </li>
-          <li>
-            Cannot scan? Choose “enter a setup key” and type: <br />
-            {data ? <code className="secret">{data.secret.match(/.{1,4}/g)?.join(" ")}</code> : <span className="muted">Loading…</span>}
-            {data && (
-              <p className="hint">
-                On this phone? <a href={data.otpauthUrl}>Open in your authenticator app</a>
-              </p>
-            )}
-          </li>
-          <li>Enter the 6-digit code the app shows.</li>
-        </ol>
-        <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
-        <button className="btn" type="submit" disabled={code.length !== 6}>
-          Turn on two-step sign-in
-        </button>
+        {error && (
+          <Alert kind="error">
+            {error.text} {error.needsEmail && <Link to="/email">Set up email</Link>}
+          </Alert>
+        )}
+        <p>
+          Each time you sign in, we email a 6-digit code to {me ? <strong>{me.user.email}</strong> : "your email address"}. You type it after your password.
+          Keep that mailbox safe: turn on two-step sign-in for it too.
+        </p>
+        {!sentTo ? (
+          <button className="btn" type="button" onClick={sendCode} disabled={busy}>
+            {busy ? "Sending…" : "Email me a code"}
+          </button>
+        ) : (
+          <>
+            <p role="status">We emailed a code to {sentTo}. It works for 10 minutes. Check your spam folder if it is not there.</p>
+            <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+            <button className="btn" type="submit" disabled={code.length !== 6}>
+              Turn on two-step sign-in
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={sendCode} disabled={busy}>
+              Send a new code
+            </button>
+          </>
+        )}
       </form>
     </div>
   );

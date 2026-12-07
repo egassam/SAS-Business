@@ -54,7 +54,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ## Done
 ### Phase 0: Foundation (branch `foundation`)
 - Monorepo: `packages/core`, `apps/api`, `apps/web`.
-- Accounts, sessions (15 min idle), lockout, TOTP two-step sign-in (required for health care).
+- Accounts, sessions (15 min idle), lockout, two-step sign-in with emailed codes (required for health care; authenticator apps replaced 2026-12-07).
 - Businesses from templates, memberships and roles, module on/off.
 - Encryption of identifying fields, append-only hash-chained audit log, Activity screen.
 - AI coach: built-in guidance now, Bedrock adapter ready; redaction, daily limit, audited.
@@ -102,6 +102,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Two-step sign-in by emailed code (owner: "Can we make it an email that sends a one time code?" then "Email codes only")
+- Authenticator apps (TOTP) are replaced: after the right password, a 6-digit code is emailed; it works once, for 10 minutes, at most 5 tries; a new one can be sent after 30 seconds. Only a keyed hash (HMAC with the data key) is stored (migration 057 `sign_in_codes`; authenticator secrets cleared; accounts that had two-step on keep it). Same for turning it on and for "confirm it's you" (downloads, emergency access, closing): **Email me a code**. The email holds the code only.
+- Sender: `SYSTEM_SMTP_URL` + `SYSTEM_MAIL_FROM` when set (tests use the local test mail server); otherwise the email account set up in one of the person's businesses (owner/admin first). Email settings (not the sent-email list, which names clients) now open before two-step sign-in is on, so a new health-care business can set up email first.
+- Tests: API 47 files / 296 tests; browser and accessibility suite (see below).
+- Follow-up: a system sender for the online app (new customers sign up before they have business email): SES with the server's role, or SMTP credentials in Secrets Manager.
+
 ### 2026-12-07: Moving day: the laptop's data is online (owner: "Do moving day now")
 - Laptop backup `sas-business-2026-12-06-2333.dump` uploaded to the backups bucket (via a 15-minute upload link and curl; the laptop's Windows could not reach certificate revocation servers, so `--ssl-revoke-best-effort` was needed), restored with `restore.sh`, app restarted: health 200; the online database holds 2 businesses, 2 users, 108 clients, 93 appointments, 876 activity log entries.
 - Email settings screen: new Amazon SES choice with its own SMTP user name (the app used the email address as the SMTP user name, which SES rejects). Tests: typecheck, unit tests, `e2e/email.spec.ts` on phone and desktop (4 passed). Deployed to the server.

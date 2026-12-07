@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
-import { expectAccessible, massagePractice } from "./helpers";
+import { emailedCode, expectAccessible, massagePractice } from "./helpers";
 
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const TOMORROW = plusDays(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()), 1);
@@ -33,8 +32,7 @@ test("privacy: providers see only their own clients; others' visits are Busy; sh
   await chiro.goto("/");
   await call(chiro, "POST", "/api/auth/register", { name: "Casey Chiro", email, password: "a long test password" });
   await call(chiro, "POST", "/api/team/invite/accept", { token });
-  const { secret } = (await call(chiro, "POST", "/api/auth/mfa/setup", {})).json;
-  await call(chiro, "POST", "/api/auth/mfa/enable", { code: new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate() });
+  await call(chiro, "POST", "/api/auth/mfa/enable", { code: await emailedCode(email, () => call(chiro, "POST", "/api/auth/mfa/setup", {})) });
 
   // The chiropractor sees none of the owner's clients, and the owner's visit only as Busy.
   await chiro.goto("/clients");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { emailedCode, expectAccessible, massagePractice } from "./helpers";
 
 test("the owner turns off two-step sign-in and then signs in with just a password", async ({ page }) => {
   test.setTimeout(90_000);
@@ -27,5 +27,26 @@ test("the owner turns off two-step sign-in and then signs in with just a passwor
   // Signed straight in (back on the page they were on), with no code asked for.
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   await expect(page.getByText(/For your account:\s*Off/)).toBeVisible();
+  await expect(page.getByLabel("6-digit code")).toHaveCount(0);
+});
+
+test("signing in with two-step on: a code is emailed, a used code is refused, a new one can be sent", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { email, password } = await massagePractice(page);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  const first = await emailedCode(email, () => page.getByRole("button", { name: "Sign in" }).click());
+  await expect(page.getByRole("status").filter({ hasText: "We emailed a 6-digit code" })).toBeVisible();
+  await expectAccessible(page, "sign in, code emailed");
+  await page.getByLabel("6-digit code").fill(first === "000000" ? "111111" : "000000");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toContainText("That code did not work");
+  const second = await emailedCode(email, () => page.getByRole("button", { name: "Send a new code" }).click());
+  await page.getByLabel("6-digit code").fill(second);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  // Signed in, back on the page they were on.
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   await expect(page.getByLabel("6-digit code")).toHaveCount(0);
 });

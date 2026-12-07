@@ -53,6 +53,12 @@ const schema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().default(300),
   /** Sign-up and sign-in attempts allowed per IP address per minute. */
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().default(10),
+  /**
+   * Sends two-step sign-in codes for the whole install, e.g. smtps://USER:PASS@email-smtp.us-east-2.amazonaws.com:465
+   * (with SYSTEM_MAIL_FROM). Without it, codes go out through the person's business email account.
+   */
+  SYSTEM_SMTP_URL: z.string().optional(),
+  SYSTEM_MAIL_FROM: z.email().optional(),
   /** The address clients open (hosted version, e.g. https://app.yourbusiness.com). Locally the app learns the Wi-Fi address instead. */
   PUBLIC_URL: z.url().optional(),
   /** Online bookings per IP address per minute (spam guard on the public booking page). */

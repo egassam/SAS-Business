@@ -46,7 +46,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   await page.getByLabel("Send the test to").fill(email);
   await page.getByRole("button", { name: "Send test email" }).click();
   await expect(page.getByRole("status").filter({ hasText: `Test email sent to ${email}` })).toBeVisible();
-  expect(mailTo(email)).toHaveLength(1);
+  expect(mailTo(email).filter((m) => m.includes("No SAS Business test email"))).toHaveLength(1);
 
   // Turn reminders on, 3 days before: tomorrow's visit is due, so it is sent within seconds.
   await page.getByRole("checkbox", { name: /Send reminder emails/ }).check();

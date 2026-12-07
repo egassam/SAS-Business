@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
-import { expectAccessible, massagePractice } from "./helpers";
+import { apiSignIn, expectAccessible, massagePractice } from "./helpers";
 
 const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
@@ -13,14 +12,13 @@ const sideways = (page: Page) =>
 
 test("signed-in devices: see where you're signed in, sign out one other device, then all the rest", async ({ page, browser }) => {
   test.setTimeout(120_000);
-  const { email, password, secret } = await massagePractice(page);
-  const code = () => new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+  const { email, password } = await massagePractice(page);
 
   // Two more devices sign in to the same account.
   const others = [];
   for (const userAgent of [ANDROID, WINDOWS]) {
     const ctx = await browser.newContext({ baseURL: page.url(), userAgent });
-    const res = await ctx.request.post("/api/auth/login", { headers: { "x-sas-request": "1" }, data: { email, password, code: code() } });
+    const res = await apiSignIn(ctx.request, email, password);
     expect(res.ok()).toBe(true);
     others.push(ctx);
   }
@@ -65,12 +63,11 @@ test("signed-in devices: see where you're signed in, sign out one other device, 
 
 test("signed-in devices: sign out of all other devices at once", async ({ page, browser }) => {
   test.setTimeout(120_000);
-  const { email, password, secret } = await massagePractice(page);
-  const code = () => new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate();
+  const { email, password } = await massagePractice(page);
   const others = [];
   for (const userAgent of [ANDROID, WINDOWS]) {
     const ctx = await browser.newContext({ baseURL: page.url(), userAgent });
-    expect((await ctx.request.post("/api/auth/login", { headers: { "x-sas-request": "1" }, data: { email, password, code: code() } })).ok()).toBe(true);
+    expect((await apiSignIn(ctx.request, email, password)).ok()).toBe(true);
     others.push(ctx);
   }
   await page.goto("/account");

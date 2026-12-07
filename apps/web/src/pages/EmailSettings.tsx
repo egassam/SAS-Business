@@ -101,7 +101,8 @@ export function EmailSettings() {
       const match = r.host.startsWith("email-smtp.") ? "ses" : (Object.keys(PROVIDERS) as Provider[]).find((p) => p !== "other" && PROVIDERS[p].host === r.host);
       setProvider(r.host ? (match ?? "other") : "gmail");
     });
-    api<{ emails: LogRow[] }>(`/api/businesses/${business.id}/email/log`).then((r) => setLog(r.emails));
+    // The list of sent emails needs two-step sign-in (it names clients); setting up email does not.
+    api<{ emails: LogRow[] }>(`/api/businesses/${business.id}/email/log`).then((r) => setLog(r.emails)).catch(() => setLog([]));
   }, [business]);
   useEffect(load, [load]);
   useEffect(() => {

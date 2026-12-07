@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { Secret, TOTP } from "otpauth";
-import { expectAccessible, massagePractice } from "./helpers";
+import { emailedCode, expectAccessible, massagePractice } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -46,8 +45,7 @@ test("front desk: sees nothing until the agreement is signed, then names and the
   await desk.goto("/");
   await call(desk, "POST", "/api/auth/register", { name: "Robin Desk", email, password: "a long test password" });
   expect((await call(desk, "POST", "/api/team/invite/accept", { token })).status).toBe(200);
-  const { secret } = (await call(desk, "POST", "/api/auth/mfa/setup", {})).json;
-  await call(desk, "POST", "/api/auth/mfa/enable", { code: new TOTP({ secret: Secret.fromBase32(secret), digits: 6, period: 30, algorithm: "SHA1" }).generate() });
+  await call(desk, "POST", "/api/auth/mfa/enable", { code: await emailedCode(email, () => call(desk, "POST", "/api/auth/mfa/setup", {})) });
 
   // Before signing: a prompt, and the visit shows only as Busy.
   await desk.goto(`/schedule?date=${TOMORROW}&view=day`);

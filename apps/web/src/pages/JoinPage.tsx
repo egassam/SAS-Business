@@ -163,7 +163,7 @@ export function JoinPage() {
             autoComplete={mode === "create" ? "new-password" : "current-password"}
           />
           {mode === "signin" && needCode && (
-            <Field label="6-digit code from your authenticator app" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+            <Field label="6-digit code from the email we just sent" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
           )}
           <button className="btn btn-block" type="submit" disabled={busy}>
             {busy ? "Joining…" : mode === "create" ? `Create account and join` : `Sign in and join`}

@@ -18,7 +18,7 @@ the business also needs signed agreements, policies and training.
 | Audit controls | Append-only, hash-chained `audit_events` (one chain per business); Activity screen; a daily check of every chain, with an alert (log line for the operator's alarm, email to the business's owners and admins, Activity screen) and Check now |
 | Integrity | GCM authentication on every encrypted field; audit hash chain |
 | Return or destruction of PHI (BAA termination) | More, Your data: the owner downloads everything (one ZIP, after password and two-step code); closing the business deletes it all after 30 days (activity log kept, ids only) |
-| Person or entity authentication | Argon2id passwords, TOTP two-step sign-in (required for health care), lockout |
+| Person or entity authentication | Argon2id passwords, two-step sign-in with a code emailed at each sign-in (required for health care; a code works once, for 10 minutes, 5 tries; only a keyed hash is kept; the email holds the code only), lockout |
 | Transmission security | HTTPS only (HSTS); Secure cookies in production |
 | Minimum necessary | Role permissions; bookkeepers never see PHI |
 

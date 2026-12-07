@@ -15,6 +15,14 @@ export class RecordingAi implements AiProvider {
   }
 }
 
+/** Two-step sign-in codes "emailed" in tests, newest last, by address. */
+export const sentCodes: Array<{ to: string; code: string; purpose: string }> = [];
+export function lastCode(to: string, purpose?: string): string {
+  const hit = [...sentCodes].reverse().find((c) => c.to === to && (!purpose || c.purpose === purpose));
+  if (!hit) throw new Error(`no code sent to ${to}`);
+  return hit.code;
+}
+
 export async function setupApp(env: Record<string, string> = {}): Promise<{ app: FastifyInstance; db: Db; ai: RecordingAi; crypto: FieldCrypto }> {
   const config = loadConfig({
     NODE_ENV: "test",
@@ -29,11 +37,20 @@ export async function setupApp(env: Record<string, string> = {}): Promise<{ app:
   const db = createDb(config.DATABASE_URL);
   await migrate(db);
   const ai = new RecordingAi();
-  const app = await buildApp({ config, db, ai });
+  const app = await buildApp({ config, db, ai, codeMailer: async (_userId, to, code, purpose) => void sentCodes.push({ to, code, purpose }) });
   return { app, db, ai, crypto: new FieldCrypto(config.DATA_KEY) };
 }
 
 export const H = { "x-sas-request": "1" };
+
+/** Turns on two-step sign-in with the emailed code. */
+export async function turnOnTwoStep(app: FastifyInstance, cookie: string): Promise<void> {
+  const setup = await app.inject({ method: "POST", url: "/api/auth/mfa/setup", headers: { ...H, cookie } });
+  if (setup.statusCode !== 200) throw new Error(`mfa setup failed: ${setup.body}`);
+  const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+  const res = await app.inject({ method: "POST", url: "/api/auth/mfa/enable", headers: { ...H, cookie }, payload: { code: lastCode(me.json().user.email, "enable") } });
+  if (res.statusCode !== 200) throw new Error(`mfa enable failed: ${res.body}`);
+}
 
 let counter = 0;
 export function uniqueEmail(): string {
