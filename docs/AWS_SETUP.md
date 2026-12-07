@@ -27,6 +27,12 @@ What the template does **not** do: lock down the account (step 1.1–1.3), Cost 
 health check (12.3; its alarm can only live in us-east-1), and the security and HIPAA checks (13).
 
 0. **Open the AWS account** (owner, 2026-12-07: none opened yet). aws.amazon.com → **Create an AWS account**: an email you keep for this only, account name `No SAS Business`, the **Paid plan** (the Free plan limits services), Business account with your business's details, a card, phone check, **Basic support** (free).
+   **Opened 2026-12-07** as a "new AWS experience" project (sign-in with a social provider), Paid plan, us-east-2.
+   That kind of project **cannot accept the HIPAA BAA** and blocks multi-Region features such as this template's
+   all-Regions CloudTrail. Before uploading the template: **settings.aws.com → Projects → Actions → Explore advanced
+   features → activate** (cannot be undone; the project's spend limit goes away, and the template's $60 budget takes
+   its place), then mark the account as HIPAA and accept the BAA in AWS Artifact. Source:
+   docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html and activate-advanced-features.html.
 1. **Lock down the account first** (step 1.1–1.3): MFA on the root user, your own Identity Center admin user with MFA,
    the BAA showing as accepted in AWS Artifact. Sign in as that admin user, and pick **US East (Ohio)** at the top right.
 2. **Make the stack.** Download the template from GitHub (`infra/aws/sas-business.yaml` on the `foundation` branch, the
