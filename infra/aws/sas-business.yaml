@@ -1,0 +1,870 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  No SAS Business online (lean start, about $40-50 a month). One server with the same Docker image as the
+  local install, Caddy for HTTPS, a private encrypted PostgreSQL database, an encrypted key and secrets,
+  activity log archives locked for 6 years, CloudTrail, backups, alarms and a budget alert.
+  Plan and steps: docs/AWS_SETUP.md. Nothing here holds health information until the practice's data is moved.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Where alerts go }
+        Parameters: [AlertEmail]
+      - Label: { default: The app }
+        Parameters: [AppDomain, GitBranch]
+    ParameterLabels:
+      AlertEmail: { default: Email for alarms and budget alerts }
+      AppDomain: { default: Web address of the app }
+      GitBranch: { default: Branch the server runs }
+
+Parameters:
+  AlertEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    ConstraintDescription: an email address
+    Description: Gets alarm and budget emails (confirm the first email AWS sends). Alerts never contain client information.
+  AppDomain:
+    Type: String
+    Default: app.nosasbusiness.com
+    AllowedPattern: "^[a-z0-9.-]+\\.[a-z]{2,}$"
+    Description: Point this name at the server's address (an A record, DNS only) once the stack is made.
+  GitBranch:
+    Type: String
+    Default: foundation
+    Description: The branch of github.com/egassam/SAS-Business the server builds.
+
+Resources:
+  # ---------- Key and secrets (AWS_SETUP.md step 2) ----------
+  DataKmsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: No SAS Business - encrypts the database, disk, secrets, buckets, logs and CloudTrail
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdministers
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root" }
+            Action: kms:*
+            Resource: "*"
+          - Sid: CloudTrailEncryptsLogs
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: kms:GenerateDataKey*
+            Resource: "*"
+            Condition:
+              StringLike:
+                kms:EncryptionContext:aws:cloudtrail:arn: !Sub "arn:${AWS::Partition}:cloudtrail:*:${AWS::AccountId}:trail/*"
+          - Sid: CloudTrailDescribesKey
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: kms:DescribeKey
+            Resource: "*"
+          - Sid: CloudWatchLogsEncrypts
+            Effect: Allow
+            Principal: { Service: !Sub "logs.${AWS::Region}.amazonaws.com" }
+            Action: [kms:Encrypt*, kms:Decrypt*, kms:ReEncrypt*, kms:GenerateDataKey*, kms:Describe*]
+            Resource: "*"
+            Condition:
+              ArnLike:
+                kms:EncryptionContext:aws:logs:arn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"
+
+  DataKmsAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/sas-business
+      TargetKeyId: !Ref DataKmsKey
+
+  DbPasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: sas/db-password
+      Description: Password of the database user sas (letters and digits only, safe in a connection address)
+      KmsKeyId: !Ref DataKmsKey
+      GenerateSecretString:
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  DataKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: sas/data-key
+      Description: >-
+        The app's DATA_KEY. Replace the placeholder with DATA_KEY copied exactly from the laptop's .env
+        (moving the laptop's data). The app will not start while the placeholder is here.
+      KmsKeyId: !Ref DataKmsKey
+      SecretString: PASTE-THE-LAPTOP-DATA-KEY-HERE
+
+  # ---------- Network (step 3) ----------
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: sas-vpc }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: sas-igw }]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: sas-public-a }]
+
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags: [{ Key: Name, Value: sas-public-b }]
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.10.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags: [{ Key: Name, Value: sas-private-a }]
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.11.0/24
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags: [{ Key: Name, Value: sas-private-b }]
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: sas-public }]
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable }
+
+  PublicSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnetB, RouteTableId: !Ref PublicRouteTable }
+
+  # The private subnets have no route to the internet: only the database lives there.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: sas-private }]
+
+  PrivateSubnetARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRouteTable }
+
+  PrivateSubnetBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PrivateSubnetB, RouteTableId: !Ref PrivateRouteTable }
+
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PublicRouteTable, !Ref PrivateRouteTable]
+
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: sas-web
+      GroupDescription: HTTPS to the app server (80 only for the certificate and the redirect). No SSH.
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: Certificate and redirect to HTTPS }
+      Tags: [{ Key: Name, Value: sas-web }]
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: sas-db
+      GroupDescription: PostgreSQL from the app server only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref WebSecurityGroup, Description: App server }
+      Tags: [{ Key: Name, Value: sas-db }]
+
+  # ---------- Database (step 4) ----------
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: sas-db-subnets
+      DBSubnetGroupDescription: Private subnets for the database
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+
+  DbParameterGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      DBParameterGroupName: sas-pg16
+      Description: Encrypted connections only
+      Family: postgres16
+      Parameters:
+        rds.force_ssl: "1"
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: sas-db
+      Engine: postgres
+      EngineVersion: "16.15"      # newest 16.x at writing; minor updates apply automatically
+      DBInstanceClass: db.t4g.micro
+      MultiAZ: false
+      StorageType: gp3
+      AllocatedStorage: "20"
+      MaxAllocatedStorage: 100
+      StorageEncrypted: true
+      KmsKeyId: !Ref DataKmsKey
+      DBName: sas_business
+      MasterUsername: sas
+      MasterUserPassword: !Sub "{{resolve:secretsmanager:${DbPasswordSecret}:SecretString}}"
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      DBParameterGroupName: !Ref DbParameterGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 14
+      PreferredBackupWindow: "07:00-07:30"         # 1:00-1:30 am Central
+      PreferredMaintenanceWindow: "sun:08:00-sun:08:30"
+      AutoMinorVersionUpgrade: true
+      DeletionProtection: true
+      CopyTagsToSnapshot: true
+      Tags: [{ Key: Name, Value: sas-db }]
+
+  # ---------- Buckets (step 5) ----------
+  ArchiveBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "sas-${AWS::AccountId}-archive"
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention: { Mode: COMPLIANCE, Years: 6 }
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: aws:kms, KMSMasterKeyID: !GetAtt DataKmsKey.Arn }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: deep-archive-after-30-days
+            Status: Enabled
+            Transitions: [{ StorageClass: DEEP_ARCHIVE, TransitionInDays: 30 }]
+            NoncurrentVersionTransitions: [{ StorageClass: DEEP_ARCHIVE, TransitionInDays: 30 }]
+
+  BackupsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "sas-${AWS::AccountId}-backups"
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: aws:kms, KMSMasterKeyID: !GetAtt DataKmsKey.Arn }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: glacier-after-30-days-delete-after-400
+            Status: Enabled
+            Transitions: [{ StorageClass: GLACIER, TransitionInDays: 30 }]
+            ExpirationInDays: 400
+            NoncurrentVersionExpiration: { NoncurrentDays: 400 }
+
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "sas-${AWS::AccountId}-trail"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: aws:kms, KMSMasterKeyID: !GetAtt DataKmsKey.Arn }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: deep-archive-after-90-days-keep-6-years
+            Status: Enabled
+            Transitions: [{ StorageClass: DEEP_ARCHIVE, TransitionInDays: 90 }]
+            ExpirationInDays: 2192
+
+  ArchiveBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArchiveBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EncryptedConnectionsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ArchiveBucket.Arn, !Sub "${ArchiveBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  BackupsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EncryptedConnectionsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt BackupsBucket.Arn, !Sub "${BackupsBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EncryptedConnectionsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt TrailBucket.Arn, !Sub "${TrailBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+          - Sid: CloudTrailChecksAcl
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt TrailBucket.Arn
+            Condition:
+              StringEquals: { aws:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/sas-trail" }
+          - Sid: CloudTrailWrites
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub "${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*"
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/sas-trail"
+
+  # ---------- Account activity record (step 6) ----------
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: sas-trail
+      S3BucketName: !Ref TrailBucket
+      KMSKeyId: !GetAtt DataKmsKey.Arn
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  # ---------- Server permissions (step 7) ----------
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: sas-server
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"
+      Policies:
+        - PolicyName: sas-app
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref DbPasswordSecret
+                  - !Ref DataKeySecret
+                  - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:sas/data-key-previous-*"
+              - Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: !GetAtt DataKmsKey.Arn
+              - Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource:
+                  - !Sub "${ArchiveBucket.Arn}/activity-log/*"
+                  - !Sub "${BackupsBucket.Arn}/*"
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: sas-server
+      Roles: [!Ref ServerRole]
+
+  # ---------- Logs (step 12.1); created here so they are encrypted and kept 90 days ----------
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /sas/app
+      RetentionInDays: 90
+      KmsKeyId: !GetAtt DataKmsKey.Arn
+
+  CaddyLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /sas/caddy
+      RetentionInDays: 90
+      KmsKeyId: !GetAtt DataKmsKey.Arn
+
+  # ---------- The server (steps 8-10) ----------
+  ServerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: sas-app
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required          # IMDSv2 only
+          HttpPutResponseHopLimit: 2    # the app runs in Docker and needs one extra hop for its S3 permissions
+          HttpEndpoint: enabled
+
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: [PublicDefaultRoute, AppLogGroup, CaddyLogGroup]
+    Properties:
+      ImageId: "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}}"
+      InstanceType: t4g.small
+      IamInstanceProfile: !Ref ServerInstanceProfile
+      DisableApiTermination: true
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ServerLaunchTemplate
+        Version: !GetAtt ServerLaunchTemplate.LatestVersionNumber
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref PublicSubnetA
+          GroupSet: [!Ref WebSecurityGroup]
+          AssociatePublicIpAddress: true
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, KmsKeyId: !GetAtt DataKmsKey.Arn, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: sas-app }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Sets the server up. It does not start the app: that waits for the data key (and the laptop's data).
+          set -euxo pipefail
+          exec > >(tee -a /var/log/sas-setup.log) 2>&1
+
+          # 2 GB swap (on the encrypted disk) so building the image fits in 2 GB of memory.
+          if [ ! -f /swapfile ]; then
+            fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+            echo '/swapfile none swap defaults 0 0' >> /etc/fstab
+          fi
+
+          for i in 1 2 3 4 5; do dnf install -y docker git jq && break; sleep 20; done
+          systemctl enable --now docker
+
+          # Docker Compose: latest release, checked against its published checksum.
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          cd /usr/local/lib/docker/cli-plugins
+          base=https://github.com/docker/compose/releases/latest/download/docker-compose-linux-aarch64
+          curl -fsSL --retry 5 -o docker-compose "$base"
+          curl -fsSL --retry 5 -o docker-compose.sha256 "$base.sha256"
+          echo "$(cut -d' ' -f1 docker-compose.sha256)  docker-compose" | sha256sum -c -
+          chmod +x docker-compose && rm docker-compose.sha256
+          cd /
+
+          [ -d /opt/sas/.git ] || git clone --branch ${GitBranch} https://github.com/egassam/SAS-Business.git /opt/sas
+
+          install -d -m 755 /opt/sas-config
+          curl -fsSL --retry 5 -o /opt/sas-config/rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+
+          cat > /opt/sas-config/Caddyfile <<'EOF'
+          ${AppDomain} {
+            encode zstd gzip
+            reverse_proxy app:3001
+          }
+          EOF
+
+          cat > /opt/sas-config/docker-compose.aws.yml <<'EOF'
+          name: sas-business
+          services:
+            app:
+              build: /opt/sas
+              image: sas-business:aws
+              restart: unless-stopped
+              env_file: /run/sas/app.env
+              volumes:
+                - /opt/sas-config/rds-ca.pem:/etc/rds-ca.pem:ro
+              logging: { driver: awslogs, options: { awslogs-region: ${AWS::Region}, awslogs-group: /sas/app } }
+            caddy:
+              image: caddy:2.8
+              restart: unless-stopped
+              ports: ["80:80", "443:443"]
+              volumes:
+                - /opt/sas-config/Caddyfile:/etc/caddy/Caddyfile:ro
+                - caddy-data:/data
+              logging: { driver: awslogs, options: { awslogs-region: ${AWS::Region}, awslogs-group: /sas/caddy } }
+          volumes:
+            caddy-data:
+          EOF
+
+          # Shared settings for the scripts below.
+          cat > /opt/sas-config/settings.sh <<'EOF'
+          REGION=${AWS::Region}
+          DB_HOST=${Database.Endpoint.Address}
+          PUBLIC_URL=https://${AppDomain}
+          ARCHIVE_BUCKET=${ArchiveBucket}
+          BACKUPS_BUCKET=${BackupsBucket}
+          COMPOSE="docker compose -f /opt/sas-config/docker-compose.aws.yml"
+          secret() { aws secretsmanager get-secret-value --region "$REGION" --secret-id "$1" --query SecretString --output text; }
+          check_data_key() {
+            if [ "$(printf '%s' "$1" | base64 -d 2>/dev/null | wc -c)" != "32" ]; then
+              echo "The secret sas/data-key does not hold a data key yet. In Secrets Manager, open sas/data-key," >&2
+              echo "choose Retrieve secret value, then Edit, and paste DATA_KEY from the laptop's .env file." >&2
+              exit 1
+            fi
+          }
+          EOF
+
+          # start.sh: reads the secrets into a file that lives only in memory (/run), then starts the app.
+          cat > /opt/sas-config/start.sh <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          . /opt/sas-config/settings.sh
+          DATA_KEY=$(secret sas/data-key)
+          check_data_key "$DATA_KEY"
+          DB_PASSWORD=$(secret sas/db-password)
+          DATA_KEY_PREVIOUS=$(secret sas/data-key-previous 2>/dev/null || true)
+          install -d -m 700 /run/sas
+          umask 077
+          cat > /run/sas/app.env <<ENV
+          NODE_ENV=production
+          HOSTED=true
+          PUBLIC_URL=$PUBLIC_URL
+          DATABASE_URL=postgres://sas:$DB_PASSWORD@$DB_HOST:5432/sas_business?sslmode=verify-full&sslrootcert=/etc/rds-ca.pem
+          DATA_KEY=$DATA_KEY
+          DATA_KEY_PREVIOUS=$DATA_KEY_PREVIOUS
+          AWS_REGION=$REGION
+          AI_PROVIDER=mock
+          RUN_JOBS=true
+          DB_POOL_MAX=10
+          AUDIT_ARCHIVE_AFTER_MONTHS=12
+          AUDIT_ARCHIVE_S3_BUCKET=$ARCHIVE_BUCKET
+          AUDIT_ARCHIVE_S3_PREFIX=activity-log
+          AUDIT_ARCHIVE_KMS_KEY_ID=alias/sas-business
+          ENV
+          $COMPOSE up -d --build
+          EOF
+
+          # restore.sh: moves the laptop's backup (uploaded to the backups bucket) into the database.
+          cat > /opt/sas-config/restore.sh <<'EOF'
+          #!/bin/bash
+          # Usage: sudo /opt/sas-config/restore.sh sas-business-DATE.dump
+          set -euo pipefail
+          . /opt/sas-config/settings.sh
+          FILE=${!1:?Give the backup file name, e.g. sas-business-2026-12-08.dump}
+          check_data_key "$(secret sas/data-key)"
+          echo "This replaces EVERYTHING in the online database with $FILE."
+          read -r -p "Type REPLACE to go on: " answer
+          [ "$answer" = "REPLACE" ] || { echo "Stopped; nothing changed."; exit 1; }
+          DB_PASSWORD=$(secret sas/db-password)
+          URL="postgres://sas:$DB_PASSWORD@$DB_HOST:5432/sas_business?sslmode=verify-full&sslrootcert=/ca.pem"
+          umask 077
+          aws s3 cp --region "$REGION" "s3://$BACKUPS_BUCKET/$FILE" /root/restore.dump
+          trap 'rm -f /root/restore.dump' EXIT
+          $COMPOSE stop app 2>/dev/null || true
+          PG="docker run --rm -v /root/restore.dump:/restore.dump:ro -v /opt/sas-config/rds-ca.pem:/ca.pem:ro postgres:16"
+          $PG psql "$URL" -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+          $PG pg_restore --no-owner --no-acl --exit-on-error -d "$URL" /restore.dump
+          echo "Restored. Start the app with: sudo systemctl restart sas"
+          EOF
+
+          chmod 600 /opt/sas-config/settings.sh
+          chmod 700 /opt/sas-config/start.sh /opt/sas-config/restore.sh
+
+          cat > /etc/systemd/system/sas.service <<'EOF'
+          [Unit]
+          Description=No SAS Business
+          After=docker.service network-online.target
+          Requires=docker.service
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/opt/sas-config/start.sh
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable sas    # starts on every boot from now on; first start is by hand (docs/AWS_SETUP.md)
+
+          # Pull the images ahead so the first start is quicker.
+          docker pull caddy:2.8 && docker pull postgres:16 || true
+          echo "sas setup finished"
+
+  ServerAddress:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+      Tags: [{ Key: Name, Value: sas-app }]
+
+  # ---------- Backups (step 11) ----------
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BackupVaultName: sas-vault
+      EncryptionKeyArn: !GetAtt DataKmsKey.Arn
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: sas-backup
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: backup.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores"
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: sas-monthly
+        BackupPlanRule:
+          - RuleName: monthly-keep-12-months
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: cron(0 8 1 * ? *)
+            Lifecycle: { DeleteAfterDays: 365 }
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: sas-db
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources:
+          - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${Database}"
+
+  # ---------- Alarms and budget (steps 1.4 and 12) ----------
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: sas-alerts
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AlarmsAndBudgetsPublish
+            Effect: Allow
+            Principal: { Service: [cloudwatch.amazonaws.com, budgets.amazonaws.com] }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+
+  ServerRecoverAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-server-hardware-check
+      AlarmDescription: The server's hardware check failed; AWS moves it to healthy hardware.
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref Server }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions: [!Sub "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover", !Ref AlertTopic]
+
+  ServerStatusAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-server-status-check
+      AlarmDescription: The server failed a status check.
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{ Name: InstanceId, Value: !Ref Server }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  ServerCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-server-cpu
+      AlarmDescription: The server has been busier than 80% for 15 minutes.
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: InstanceId, Value: !Ref Server }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  DbStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-db-storage
+      AlarmDescription: The database has less than 3 GB free.
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3221225472
+      ComparisonOperator: LessThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-db-cpu
+      AlarmDescription: The database has been busier than 80% for 15 minutes.
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  DbConnectionsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-db-connections
+      AlarmDescription: More than 60 database connections.
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 60
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  ActivityLogAlertFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogGroup
+      FilterPattern: '"ALERT activity log check"'
+      MetricTransformations:
+        - { MetricNamespace: SAS, MetricName: ActivityLogAlerts, MetricValue: "1" }
+
+  ActivityLogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sas-activity-log-check
+      AlarmDescription: The daily activity log check found a problem or could not run. See the app's Activity log screen.
+      Namespace: SAS
+      MetricName: ActivityLogAlerts
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: sas-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 60, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  ServerAddress:
+    Description: Point the web address at this (A record, DNS only, not proxied)
+    Value: !Ref ServerAddress
+  ServerId:
+    Description: The server (connect with EC2 -> Connect -> Session Manager)
+    Value: !Ref Server
+  DatabaseAddress:
+    Value: !GetAtt Database.Endpoint.Address
+  BackupsBucket:
+    Description: Upload the laptop's backup file here
+    Value: !Ref BackupsBucket
+  ArchiveBucket:
+    Value: !Ref ArchiveBucket
+  AppAddress:
+    Value: !Sub "https://${AppDomain}"

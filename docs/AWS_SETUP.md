@@ -13,6 +13,56 @@ KMS, Secrets Manager, CloudWatch, Systems Manager) is on AWS's HIPAA eligible li
 on the day you build, since it changes: https://aws.amazon.com/compliance/hipaa-eligible-services-reference/
 
 **Time:** about one day for someone comfortable with the AWS console, plus waiting for DNS.
+With the template below: about an hour of your time, plus about 30 minutes of waiting.
+
+---
+
+## Quick way: one template (owner's choice, 2026-12-07)
+
+`infra/aws/sas-business.yaml` (a CloudFormation template) builds steps 2–12 in one go, with the choices made on
+2026-12-07: region **us-east-2 (Ohio)**, web address **app.nosasbusiness.com** (DNS stays at Cloudflare),
+**moving the laptop's data**. The steps below are what's left for you; sections 1–17 explain what each part is.
+
+What the template does **not** do: lock down the account (step 1.1–1.3), Cost Anomaly Detection (1.5), the website
+health check (12.3; its alarm can only live in us-east-1), and the security and HIPAA checks (13).
+
+1. **Lock down the account first** (step 1.1–1.3): MFA on the root user, your own Identity Center admin user with MFA,
+   the BAA showing as accepted in AWS Artifact. Sign in as that admin user, and pick **US East (Ohio)** at the top right.
+2. **Make the stack.** Download the template from GitHub (`infra/aws/sas-business.yaml` on the `foundation` branch, the
+   Raw button, then save). **CloudFormation → Create stack → With new resources → Upload a template file** → choose it.
+   Stack name `sas-business`; enter your email for alerts; leave the rest. On the last page tick
+   *I acknowledge that AWS CloudFormation might create IAM resources with custom names*, then **Submit**.
+   It takes about 20–30 minutes (the database is the slow part). The review page lists everything it makes.
+   One thing can't be undone: archives in `sas-<account>-archive` can't be deleted by anyone for 6 years (that is the HIPAA point).
+3. **Confirm the alert email** AWS sends you ("AWS Notification - Subscription Confirmation").
+4. **Put the laptop's data key in.** On the laptop, open the `.env` file in the No SAS Business folder and copy the
+   value after `DATA_KEY=` (exactly, including any `=` at the end). In AWS: **Secrets Manager → sas/data-key →
+   Retrieve secret value → Edit** → replace `PASTE-THE-LAPTOP-DATA-KEY-HERE` with it → **Save**.
+   The app refuses to start until this is done. Keep your offline copy of the key (step 2.3).
+5. **Point the web address at the server.** CloudFormation → `sas-business` → **Outputs** → `ServerAddress`.
+   In Cloudflare (nosasbusiness.com → DNS): add an **A** record, name `app`, that address, **Proxy status: DNS only**
+   (grey cloud). It must not be proxied: Cloudflare would then see client information, and it has no BAA with us.
+   (Or give Claude the address and it adds the record.)
+6. **First start (empty), to check it works.** EC2 → `sas-app` → **Connect → Session Manager → Connect**, then:
+   `sudo systemctl start sas` (the first start builds the app: about 10–15 minutes). Open
+   https://app.nosasbusiness.com: you should see the sign-in page with a padlock. Don't make accounts there yet.
+   If it doesn't come up: `sudo journalctl -u sas -n 50` and `sudo cat /var/log/sas-setup.log`.
+7. **Before real data:** the security checks (step 13) and the `docs/HIPAA.md` go-live checklist; add the health check
+   (step 12.3, in Route 53, which also offers its alarm) and Cost Anomaly Detection (step 1.5).
+8. **Moving day** (step 14, shortened): on the laptop double-click **Back up (Windows).bat**; upload the new
+   `backups\sas-business-<date>.dump` in **S3 → `sas-<account>-backups` → Upload**. In Session Manager:
+   `sudo /opt/sas-config/restore.sh sas-business-<date>.dump` (type `REPLACE`; it empties the online database first),
+   then `sudo systemctl restart sas`. Sign in with your usual account, check clients, visits, notes, sales and the
+   Activity screen. From then on use only the online copy.
+
+Updates later: step 15 (`cd /opt/sas && sudo git pull`, then `sudo systemctl restart sas`).
+If you ever delete the stack: the database (deletion protection), key, secrets, buckets and backup vault are kept on purpose.
+
+On the server: `/opt/sas-config/start.sh` (reads the secrets into memory and starts), `restore.sh`, `settings.sh`
+(region, database address, buckets), `Caddyfile`, `docker-compose.aws.yml`; boot service `sas`.
+Differences from the hand-made steps: the database password is a plain secret `sas/db-password` (no automatic
+rotation, which would stop the app until a restart); log groups are made by the template, encrypted and kept 90 days;
+all three buckets refuse unencrypted connections; the server has 2 GB swap so the image build fits.
 
 ---
 
