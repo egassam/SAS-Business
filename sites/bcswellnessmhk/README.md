@@ -17,7 +17,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 6. **Location:** done: 923 Westport Place, Suite 210, Manhattan, KS 66502 (owner, 2026-12-07; ZIP confirmed), with a Get directions link. Parking note optional.
 7. **Phone:** done: (785) 341-2331, call and text buttons (owner, 2026-12-07).
 8. **Social links:** Facebook done (footer, owner 2026-12-07); Instagram and Google reviews if any.
-9. **Search details:** add `telephone` and `address` to the JSON-LD in `<head>` once on the page.
+9. **Search details:** done: email, phone, address and Facebook are in the JSON-LD in `<head>`.
 10. **Booking:** "Email" for now. When the app is online (AWS), the Book buttons go to the online
     booking page, for example `https://app.bcswellnessmhk.com/book/<your page>`.
 
@@ -30,7 +30,7 @@ made from the image the owner sent on 2026-12-07.
    Cloudflare, it already does. If not: Cloudflare dashboard, **Add a domain**, enter
    bcswellnessmhk.com, choose Free, then change the name servers at your registrar to the two
    Cloudflare shows (it can take a few hours).
-2. **About Doug:** done (owner, 2026-12-07): K-State Athletics, 52 countries, medalists, chronic conditions. Training or license can still be added (optional).
+2. **Workers & Pages, Create, Import a repository**: pick this repository, branch `foundation`,
    **root directory** `sites/bcswellnessmhk`, no build command. The Worker is named
    `bcs-wellness` (from `wrangler.jsonc`). Or from a computer: `cd sites/bcswellnessmhk && npx wrangler deploy`.
 3. In the Worker: **Settings, Domains & Routes, Add, Custom domain**: `bcswellnessmhk.com`, then
