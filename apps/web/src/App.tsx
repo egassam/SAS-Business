@@ -61,6 +61,7 @@ import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
 import { More } from "./pages/More";
+import { InstallApp } from "./pages/InstallApp";
 import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
 import { PackagesReport } from "./pages/PackagesReport";
@@ -251,6 +252,7 @@ export function App() {
         <Route path="/team" element={<Team />} />
         <Route path="/agreement" element={<AgreementPage />} />
         <Route path="/more" element={<More />} />
+        <Route path="/install" element={<InstallApp />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />

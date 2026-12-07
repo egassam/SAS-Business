@@ -741,3 +741,8 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .emergency-banner { border-left: 4px solid var(--danger); }
 a.cal-event.is-busy { display: block; text-decoration: none; cursor: pointer; }
 a.cal-event.is-busy.is-short { display: flex; }
+
+/* ---- Install on your phone ---- */
+.install-steps { margin: 0; padding-left: 1.4rem; display: grid; gap: 0.4rem; }
+.install-qr { width: 12rem; max-width: 100%; height: auto; border-radius: 0.5rem; }
+.install-address { overflow-wrap: anywhere; }

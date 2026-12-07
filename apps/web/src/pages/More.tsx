@@ -27,6 +27,7 @@ const ITEMS = [
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
   { to: "/branding", label: "Branding", hint: "Your logo, name and color." },
   { to: "/activity", label: "Activity log", hint: "Who did what, and when." },
+  { to: "/install", label: "Install on your phone", hint: "Put No SAS Business on your home screen, like an app." },
   { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
 ];
 
