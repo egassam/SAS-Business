@@ -62,9 +62,11 @@ export async function apiSignIn(request: APIRequestContext, email: string, passw
 }
 
 /** On the two-step page: emails a code and turns two-step sign-in on with it. */
-export async function turnOnTwoStep(page: Page, email: string) {
+/** Turns on two-step sign-in. This browser is not remembered unless asked, so later sign-ins still need a code. */
+export async function turnOnTwoStep(page: Page, email: string, remember = false) {
   const code = await emailedCode(email, () => page.getByRole("button", { name: "Email me a code" }).click());
   await page.getByLabel("6-digit code").fill(code);
+  await page.getByRole("checkbox", { name: /Remember this device/ }).setChecked(remember);
   await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
+import { RememberDevice } from "../components/RememberDevice";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { rememberBusiness } from "../lib/business";
@@ -21,6 +22,7 @@ export function JoinPage() {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [remember, setRemember] = useState(true);
   const [needCode, setNeedCode] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function JoinPage() {
     setBusy(true);
     try {
       if (mode === "create") await api("/api/auth/register", { body: { name: name.trim(), email: info.email, password } });
-      else await api("/api/auth/login", { body: { email: info.email, password, ...(needCode ? { code } : {}) } });
+      else await api("/api/auth/login", { body: { email: info.email, password, ...(needCode ? { code, remember } : {}) } });
       await join();
     } catch (err) {
       if (err instanceof ApiError && err.code === "mfa_code_required") setNeedCode(true);
@@ -163,7 +165,10 @@ export function JoinPage() {
             autoComplete={mode === "create" ? "new-password" : "current-password"}
           />
           {mode === "signin" && needCode && (
-            <Field label="6-digit code from the email we just sent" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+            <>
+              <Field label="6-digit code from the email we just sent" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+              <RememberDevice checked={remember} onChange={setRemember} />
+            </>
           )}
           <button className="btn btn-block" type="submit" disabled={busy}>
             {busy ? "Joining…" : mode === "create" ? `Create account and join` : `Sign in and join`}

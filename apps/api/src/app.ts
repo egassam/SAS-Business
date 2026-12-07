@@ -43,8 +43,13 @@ import {
   MAX_FAILED_LOGINS,
   MAX_PIN_FAILURES,
   SESSION_COOKIE,
+  REMEMBER_COOKIE,
+  REMEMBER_DAYS,
   checkCode,
   clearSessionCookie,
+  forgetDevices,
+  isRememberedDevice,
+  rememberDevice,
   createSession,
   hashPassword,
   issueCode,
@@ -184,7 +189,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   });
 
   app.post("/api/auth/login", { config: { rateLimit: { max: config.AUTH_RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = z.object({ email, password: z.string().max(128), code: z.string().max(10).optional() }).parse(req.body);
+    const body = z.object({ email, password: z.string().max(128), code: z.string().max(10).optional(), remember: z.boolean().optional() }).parse(req.body);
     const { rows } = await db.query<{
       id: string; password_hash: string; mfa_enabled: boolean; locked: boolean;
     }>(
@@ -206,7 +211,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       if (user?.locked) throw new HttpError(429, "locked", `Too many attempts. Try again in ${LOCKOUT_MINUTES} minutes.`);
       throw new HttpError(401, "invalid_credentials", "That email and password do not match.");
     }
-    if (user.mfa_enabled) {
+    const remembered = user.mfa_enabled && !body.code && (await isRememberedDevice(db, user.id, req.cookies[REMEMBER_COOKIE]));
+    if (user.mfa_enabled && !remembered) {
       // Right password: email a code (asking again, after a short wait, sends a new one).
       if (!body.code) {
         const { sentTo, fresh } = await sendCode(user.id, "login");
@@ -217,9 +223,13 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         await recordAudit(db, { action: "user.login", outcome: "denied", actorUserId: user.id, ip: ip(req), metadata: { reason: "bad_mfa_code" } });
         throw new HttpError(401, "invalid_mfa_code", "That code did not work. Codes work once, for 10 minutes. Choose Send a new code.");
       }
+      if (body.remember) {
+        setRememberCookie(reply, await rememberDevice(db, user.id, deviceOf(req)), config);
+        await recordAudit(db, { action: "user.device_remembered", outcome: "success", actorUserId: user.id, ip: ip(req) });
+      }
     }
     await db.query("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
-    await recordAudit(db, { action: "user.login", outcome: "success", actorUserId: user.id, ip: ip(req), metadata: { mfa: user.mfa_enabled } });
+    await recordAudit(db, { action: "user.login", outcome: "success", actorUserId: user.id, ip: ip(req), metadata: { mfa: user.mfa_enabled, ...(remembered ? { rememberedDevice: true } : {}) } });
     setSessionCookie(reply, await createSession(db, config, user.id, deviceOf(req)), config);
     return { ok: true };
   });
@@ -285,8 +295,19 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       "UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
       [auth.userId, auth.sessionId],
     );
-    await recordAudit(db, { action: "session.revoke_others", outcome: "success", actorUserId: auth.userId, ip: ip(req), metadata: { count: rowCount ?? 0 } });
+    // A lost phone should need the code again too: forget every other remembered device.
+    const forgotten = await forgetDevices(db, auth.userId, req.cookies[REMEMBER_COOKIE]);
+    await recordAudit(db, { action: "session.revoke_others", outcome: "success", actorUserId: auth.userId, ip: ip(req), metadata: { count: rowCount ?? 0, rememberedDevicesForgotten: forgotten } });
     return { ok: true, signedOut: rowCount ?? 0 };
+  });
+
+  /** Forgets every remembered device, this one too: the next sign-in anywhere needs an emailed code. */
+  app.post("/api/auth/remembered-devices/forget", async (req, reply) => {
+    const auth = requireAuth(req);
+    const count = await forgetDevices(db, auth.userId);
+    reply.clearCookie(REMEMBER_COOKIE, { path: "/api/auth" });
+    await recordAudit(db, { action: "user.devices_forgotten", outcome: "success", actorUserId: auth.userId, ip: ip(req), metadata: { count } });
+    return { ok: true, forgotten: count };
   });
 
   // ---- PIN lock -------------------------------------------------------------
@@ -356,7 +377,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       return { locked: true, firstName: crypto.decrypt(u.name_enc).split(" ")[0] ?? "" };
     }
     const auth = requireAuth(req);
-    const u = (await db.query("SELECT email_enc, name_enc, mfa_enabled, pin_hash IS NOT NULL AS has_pin FROM users WHERE id = $1", [auth.userId])).rows[0];
+    const u = (
+      await db.query(
+        `SELECT email_enc, name_enc, mfa_enabled, pin_hash IS NOT NULL AS has_pin,
+                (SELECT count(*)::int FROM remembered_devices r WHERE r.user_id = users.id AND r.expires_at > now()) AS remembered
+           FROM users WHERE id = $1`,
+        [auth.userId],
+      )
+    ).rows[0];
     const businesses = (
       await db.query(
         `SELECT b.id, b.name, b.template_id, b.healthcare, b.modules, m.role, b.closed_at, b.delete_after
@@ -370,7 +398,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       ...(b.closed_at ? { closed: { closedAt: new Date(b.closed_at).toISOString(), deleteAfter: new Date(b.delete_after).toISOString() } } : {}),
     }));
     return {
-      user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled, hasPin: u.has_pin },
+      user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled, hasPin: u.has_pin, rememberedDevices: u.remembered },
       businesses,
       sessionIdleMinutes: config.SESSION_IDLE_MINUTES,
     };
@@ -391,7 +419,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   });
 
   /** Turns off two-step sign-in for your own account (needs your password). */
-  app.post("/api/auth/mfa/disable", async (req) => {
+  app.post("/api/auth/mfa/disable", async (req, reply) => {
     const auth = requireAuth(req);
     const { password, stopRequiringFor } = z.object({ password: z.string().max(128), stopRequiringFor: z.uuid().optional() }).parse(req.body);
     const u = (await db.query("SELECT password_hash, mfa_enabled FROM users WHERE id = $1", [auth.userId])).rows[0];
@@ -415,13 +443,15 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       throw new HttpError(409, "mfa_required_by_business", "Your business requires two-step sign-in. The owner can turn that off under More, Account and security.");
     }
     await db.query("UPDATE users SET mfa_enabled = false WHERE id = $1", [auth.userId]);
+    await forgetDevices(db, auth.userId);
+    reply.clearCookie(REMEMBER_COOKIE, { path: "/api/auth" });
     await recordAudit(db, { action: "user.mfa_disable", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
     return { ok: true };
   });
 
-  app.post("/api/auth/mfa/enable", async (req) => {
+  app.post("/api/auth/mfa/enable", async (req, reply) => {
     const auth = requireAuth(req);
-    const { code } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }).parse(req.body);
+    const { code, remember } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code."), remember: z.boolean().optional() }).parse(req.body);
     if (!(await checkCode(db, crypto, auth.userId, "enable", code))) {
       await recordAudit(db, { action: "user.mfa_enable", outcome: "denied", actorUserId: auth.userId, ip: ip(req) });
       throw new HttpError(400, "invalid_mfa_code", "That code did not work. Codes work once, for 10 minutes. Email yourself a new one.");
@@ -430,6 +460,10 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     // Other sessions were signed in without the second step: end them.
     await db.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL", [auth.userId, auth.sessionId]);
     await recordAudit(db, { action: "user.mfa_enable", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    if (remember) {
+      setRememberCookie(reply, await rememberDevice(db, auth.userId, deviceOf(req)), config);
+      await recordAudit(db, { action: "user.device_remembered", outcome: "success", actorUserId: auth.userId, ip: ip(req) });
+    }
     return { ok: true };
   });
 
@@ -672,6 +706,11 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   }
 
   return app;
+}
+
+function setRememberCookie(reply: import("fastify").FastifyReply, token: string, config: Config): void {
+  // Sent only to the sign-in addresses, never readable by the page.
+  reply.setCookie(REMEMBER_COOKIE, token, { path: "/api/auth", httpOnly: true, sameSite: "strict", secure: cookieSecure(config), maxAge: REMEMBER_DAYS * 86400 });
 }
 
 function setSessionCookie(reply: import("fastify").FastifyReply, token: string, config: Config): void {

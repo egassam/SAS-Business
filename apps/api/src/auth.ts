@@ -71,6 +71,39 @@ export async function checkCode(db: Db, crypto: FieldCrypto, userId: string, pur
   return used.rowCount === 1;
 }
 
+/** A browser that may skip the emailed code (after a right one), for this many days. */
+export const REMEMBER_COOKIE = "sas_rd";
+export const REMEMBER_DAYS = 30;
+
+/** Remembers this browser for the person; returns the token for its cookie. */
+export async function rememberDevice(db: Db, userId: string, device?: SessionDevice): Promise<string> {
+  const token = randomToken();
+  await db.query(
+    "INSERT INTO remembered_devices (user_id, token_hash, device_enc, expires_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))",
+    [userId, sha256(token), device ? device.crypto.encrypt(deviceLabel(device.userAgent)) : null, REMEMBER_DAYS],
+  );
+  return token;
+}
+
+/** Whether this browser's token is a remembered device of this person, still in date. */
+export async function isRememberedDevice(db: Db, userId: string, token: string | undefined): Promise<boolean> {
+  if (!token) return false;
+  const { rowCount } = await db.query(
+    "UPDATE remembered_devices SET last_used_at = now() WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()",
+    [sha256(token), userId],
+  );
+  return rowCount === 1;
+}
+
+/** Forgets the person's remembered devices (all, or all but the browser with this token). Returns how many. */
+export async function forgetDevices(db: Db, userId: string, keepToken?: string): Promise<number> {
+  const { rowCount } = await db.query(
+    "DELETE FROM remembered_devices WHERE user_id = $1 AND ($2::text IS NULL OR token_hash <> $2)",
+    [userId, keepToken ? sha256(keepToken) : null],
+  );
+  return rowCount ?? 0;
+}
+
 /** "c•••@gmail.com": enough to recognise the mailbox without showing the whole address. */
 export function maskEmail(address: string): string {
   const [name = "", domain = ""] = address.split("@");

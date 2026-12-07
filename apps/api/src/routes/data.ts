@@ -110,6 +110,7 @@ export async function registerData(app: FastifyInstance, deps: { db: Db; crypto:
         [auth.userId, crypto.encrypt("Closed account"), crypto.encrypt("")],
       );
       await client.query("UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [auth.userId]);
+      await client.query("DELETE FROM remembered_devices WHERE user_id = $1", [auth.userId]);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

@@ -58,7 +58,7 @@ export interface BusinessSummary {
 }
 
 export interface Me {
-  user: { id: string; name: string; email: string; mfaEnabled: boolean; hasPin: boolean };
+  user: { id: string; name: string; email: string; mfaEnabled: boolean; hasPin: boolean; rememberedDevices?: number };
   businesses: BusinessSummary[];
   sessionIdleMinutes: number;
 }

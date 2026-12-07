@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { RememberDevice } from "../components/RememberDevice";
 import { SasMark, TAGLINE, Wordmark } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -13,6 +14,7 @@ export function SignIn() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needCode, setNeedCode] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [codeNote, setCodeNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -22,7 +24,7 @@ export function SignIn() {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/login", { body: { email, password, ...(needCode && !newCode ? { code } : {}) } });
+      await api("/api/auth/login", { body: { email, password, ...(needCode && !newCode ? { code, remember } : {}) } });
       await refresh();
     } catch (err) {
       if (err instanceof ApiError && err.code === "mfa_code_required") {
@@ -66,6 +68,7 @@ export function SignIn() {
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
           />
         )}
+        {needCode && <RememberDevice checked={remember} onChange={setRemember} />}
         <button className="btn btn-block" type="submit" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>

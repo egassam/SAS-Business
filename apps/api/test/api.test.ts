@@ -141,6 +141,68 @@ describe("accounts", () => {
   });
 });
 
+describe("remember this device", () => {
+  async function signInWithCode(email: string, password: string, remember: boolean, cookie?: string) {
+    await app.inject({ method: "POST", url: "/api/auth/login", headers: { ...H, ...(cookie ? { cookie } : {}) }, payload: { email, password } });
+    const res = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password, code: lastCode(email, "login"), remember } });
+    expect(res.statusCode).toBe(200);
+    const rd = res.cookies.find((c) => c.name === "sas_rd");
+    const sid = res.cookies.find((c) => c.name === "sas_sid")!;
+    return { device: rd ? `sas_rd=${rd.value}` : null, rd, session: `sas_sid=${sid.value}` };
+  }
+
+  it("skips the code for 30 days on a remembered browser only", async () => {
+    const { cookie, email, password } = await signUp(app);
+    await enableMfa(cookie);
+    const notRemembered = await signInWithCode(email, password, false);
+    expect(notRemembered.device).toBeNull();
+    const { device, rd } = await signInWithCode(email, password, true);
+    expect(rd).toMatchObject({ httpOnly: true, path: "/api/auth", sameSite: "Strict", maxAge: 30 * 86400 });
+    const sent = sentCodes.length;
+    const again = await app.inject({ method: "POST", url: "/api/auth/login", headers: { ...H, cookie: device! }, payload: { email, password } });
+    expect(again.statusCode).toBe(200); // password alone on this browser
+    expect(sentCodes.length).toBe(sent);
+    const elsewhere = await app.inject({ method: "POST", url: "/api/auth/login", headers: H, payload: { email, password } });
+    expect(elsewhere.json().error).toBe("mfa_code_required");
+    const wrongPassword = await app.inject({ method: "POST", url: "/api/auth/login", headers: { ...H, cookie: device! }, payload: { email, password: "not the password" } });
+    expect(wrongPassword.statusCode).toBe(401); // the password is always needed
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } });
+    expect(me.json().user.rememberedDevices).toBe(1);
+    // Confirm-it's-you still needs a code on a remembered browser.
+    const reauth = await app.inject({ method: "POST", url: "/api/auth/mfa/code", headers: { ...H, cookie: `${cookie}; ${device}` } });
+    expect(reauth.json().fresh).toBe(true);
+  });
+
+  it("another person's remembered browser does not skip my code", async () => {
+    const a = await signUp(app);
+    await enableMfa(a.cookie);
+    const { device } = await signInWithCode(a.email, a.password, true);
+    const b = await signUp(app);
+    await enableMfa(b.cookie);
+    const res = await app.inject({ method: "POST", url: "/api/auth/login", headers: { ...H, cookie: device! }, payload: { email: b.email, password: b.password } });
+    expect(res.json().error).toBe("mfa_code_required");
+  });
+
+  it("forgets remembered browsers: all at once, other devices on sign-out-others, and when two-step goes off", async () => {
+    const { cookie, email, password } = await signUp(app);
+    await enableMfa(cookie);
+    const one = await signInWithCode(email, password, true);
+    const two = await signInWithCode(email, password, true);
+    const signOutOthers = await app.inject({ method: "POST", url: "/api/auth/sessions/sign-out-others", headers: { ...H, cookie: `${one.session}; ${one.device}` } });
+    expect(signOutOthers.statusCode).toBe(200);
+    const tryLogin = (device: string) => app.inject({ method: "POST", url: "/api/auth/login", headers: { ...H, cookie: device }, payload: { email, password } });
+    expect((await tryLogin(two.device!)).json().error).toBe("mfa_code_required");
+    expect((await tryLogin(one.device!)).statusCode).toBe(200); // the device that asked stays remembered
+    const forget = await app.inject({ method: "POST", url: "/api/auth/remembered-devices/forget", headers: { ...H, cookie: one.session } });
+    expect(forget.json().forgotten).toBe(1);
+    expect((await tryLogin(one.device!)).json().error).toBe("mfa_code_required");
+    const three = await signInWithCode(email, password, true);
+    const off = await app.inject({ method: "POST", url: "/api/auth/mfa/disable", headers: { ...H, cookie: three.session }, payload: { password } });
+    expect(off.statusCode).toBe(200);
+    expect((await db.query("SELECT count(*)::int AS n FROM remembered_devices r JOIN users u ON u.id = r.user_id WHERE u.email_lookup IS NOT NULL AND r.token_hash = $1", [sha256(three.rd!.value)])).rows[0].n).toBe(0);
+  });
+});
+
 describe("businesses and access control", () => {
   it("creates a business from a template with the owner role", async () => {
     const { cookie } = await signUp(app);

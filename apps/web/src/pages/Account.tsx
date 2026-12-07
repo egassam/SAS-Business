@@ -38,6 +38,17 @@ export function Account() {
     }
   }
 
+  async function forgetDevices() {
+    setMessage(null);
+    try {
+      await api("/api/auth/remembered-devices/forget", { body: {} });
+      setMessage({ kind: "success", text: "Remembered devices forgotten. Each device asks for a code at its next sign-in." });
+      await refresh();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "That did not work. Try again." });
+    }
+  }
+
   async function setRequirement(requireMfa: boolean) {
     setMessage(null);
     try {
@@ -81,6 +92,16 @@ export function Account() {
           <Link className="btn" to="/account/two-step">
             Turn on two-step sign-in
           </Link>
+        )}
+        {me.user.mfaEnabled && (
+          <p>
+            Remembered devices (no code needed for 30 days): <strong>{me.user.rememberedDevices ?? 0}</strong>
+          </p>
+        )}
+        {me.user.mfaEnabled && (me.user.rememberedDevices ?? 0) > 0 && (
+          <button className="btn btn-secondary" type="button" onClick={forgetDevices}>
+            Forget remembered devices
+          </button>
         )}
         {me.user.mfaEnabled && !turningOff && (
           <button className="btn btn-secondary" onClick={() => setTurningOff(true)}>

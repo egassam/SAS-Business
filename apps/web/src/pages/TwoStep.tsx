@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { RememberDevice } from "../components/RememberDevice";
 import { api, ApiError } from "../lib/api";
 import { useSession } from "../lib/session";
 
@@ -12,6 +13,7 @@ export function TwoStep() {
   const [params] = useSearchParams();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState<{ text: string; needsEmail: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -33,7 +35,7 @@ export function TwoStep() {
     e.preventDefault();
     setError(null);
     try {
-      await api("/api/auth/mfa/enable", { body: { code } });
+      await api("/api/auth/mfa/enable", { body: { code, remember } });
       setDone(true);
       await refresh();
     } catch (err) {
@@ -76,6 +78,7 @@ export function TwoStep() {
           <>
             <p role="status">We emailed a code to {sentTo}. It works for 10 minutes. Check your spam folder if it is not there.</p>
             <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+            <RememberDevice checked={remember} onChange={setRemember} />
             <button className="btn" type="submit" disabled={code.length !== 6}>
               Turn on two-step sign-in
             </button>
