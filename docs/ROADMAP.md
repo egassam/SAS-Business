@@ -30,7 +30,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
   - subscription prices;
-  - review and sign the HIPAA risk analysis draft (a private Claude Doc, not in this public repo), and answer its comment: which service sends the app's emails (BAA);
+  - answer the risk analysis comment: which service sends the app's emails (BAA);
   - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
@@ -105,7 +105,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ## Session log
 ### 2026-12-07: HIPAA risk analysis draft (owner: "Yes, start the risk analysis")
 - Drafted in a private Claude Doc (kept out of this public repo): scope, roles (owner is security and privacy officer), vendors and BAAs, safeguards in place, 13 risks with likelihood/impact/level/decision, a risk management plan with dates (monthly server updates from 2027-01-04; yearly review 2027-12-07), a data-flow diagram (laptop today, AWS from moving day), and sign-off.
-- Open: the owner reviews and signs; which service sends the app's emails and whether it has a BAA (comment in the doc).
+- Signed by the owner (2026-12-06 local date), on a printed copy and in the doc. Still open: which service sends the app's emails and whether it has a BAA (comment in the doc).
 - Next: HIPAA policies, incident and breach plan, training record; then moving day.
 
 ### 2026-12-07: AWS, part 4: security checks (AWS_SETUP.md step 13; owner: "Let's do the security checks")

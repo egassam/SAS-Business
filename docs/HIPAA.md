@@ -44,7 +44,8 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [ ] Payment processor (Stripe/Square) for POS, so card data never touches our servers (PCI)
 - [x] Log retention ≥ 6 years for audit and security records (2026-12-07: archive bucket Object Lock compliance 6 years; CloudTrail bucket kept 6 years; app logs 90 days, no PHI) (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
 - [ ] Penetration test and vulnerability scanning
-- [ ] Written risk analysis (164.308(a)(1)), security policies, incident response and breach notification plan
+- [x] Written risk analysis (164.308(a)(1)): version 1 signed by the owner (security and privacy officer) 2026-12-06, on paper and in the private doc; keep 6 years, review yearly (next 2027-12-07)
+- [ ] Security policies, incident response and breach notification plan
 - [ ] Workforce training; named security and privacy officers
 - [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate)
 - [ ] Legal review by a HIPAA attorney
