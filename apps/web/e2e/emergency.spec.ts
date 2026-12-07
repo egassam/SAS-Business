@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { emailedCode, expectAccessible, fillEmailedCode, massagePractice, plusDays } from "./helpers";
+import { emailedCode, expectAccessible, fillEmailedCode, massagePractice, plusDays, uid } from "./helpers";
 
 const TOMORROW = plusDays(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()), 1);
 
@@ -39,7 +39,7 @@ test("emergency access: a provider opens a colleague's client from a Busy visit,
   await call(page, "POST", `${b}/appointments`, { staffUserId: me.user.id, clientId: jamie, date: TOMORROW, startMinute: 600, durationMinutes: 60, recurrence: null, allowOutsideHours: true });
 
   // A second massage therapist joins (their own browser), with two-step sign-in.
-  const email = `cover${Date.now()}@example.com`;
+  const email = `cover${uid()}@example.com`;
   const { token } = (await call(page, "POST", `${b}/team/invites`, { name: "Robin Cover", email, role: "staff", specialty: "massage" })).json;
   const use = test.info().project.use;
   const ctx = await browser.newContext({ baseURL, viewport: use.viewport, userAgent: use.userAgent, isMobile: use.isMobile, hasTouch: use.hasTouch, timezoneId: use.timezoneId });

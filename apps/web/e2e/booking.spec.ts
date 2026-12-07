@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { expectAccessible, massagePractice, plusDays } from "./helpers";
+import { expectAccessible, massagePractice, plusDays, uid } from "./helpers";
 
 async function snap(page: Page, info: TestInfo, name: string) {
   if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-${name}.png` });
@@ -20,7 +20,7 @@ test("a client books online without signing in, and it lands on the schedule", a
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Online booking/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Online booking" })).toBeVisible();
-  const slug = `healing-${info.project.name}-${Date.now() % 1_000_000}`;
+  const slug = `healing-${info.project.name}-${uid()}`;
   await page.getByLabel("Booking page name").fill(slug);
   await page.getByLabel("Minimum notice in hours").fill("0");
   await page.getByRole("checkbox", { name: /Turn on online booking/ }).check();

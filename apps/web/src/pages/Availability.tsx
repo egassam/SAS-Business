@@ -61,6 +61,8 @@ export function Availability() {
   const [userId, setUserId] = useState("");
   const [week, setWeek] = useState<DayHours[]>(emptyWeek());
   const [hoursSet, setHoursSet] = useState(false);
+  /** Whose hours are on screen; until they have loaded, the form waits so a change can't be overwritten. */
+  const [loadedFor, setLoadedFor] = useState("");
   const [timeOff, setTimeOff] = useState<TimeOff[]>([]);
   const [offStart, setOffStart] = useState("");
   const [offEnd, setOffEnd] = useState("");
@@ -90,6 +92,7 @@ export function Availability() {
       }
       setWeek(next);
       setHoursSet(r.hours.length > 0);
+      setLoadedFor(userId);
     });
     api<{ timeOff: TimeOff[] }>(`/api/businesses/${business.id}/time-off`).then((r) => setTimeOff(r.timeOff.filter((t) => t.userId === userId)));
   }, [business, userId]);
@@ -162,6 +165,10 @@ export function Availability() {
       <form className="card stack" onSubmit={saveHours} aria-labelledby="hours-title">
         <h2 id="hours-title">Working hours</h2>
         <p className="hint">Take a break in the middle of the day? Use Add a break, then set when you stop and when you come back. Remove break joins the times again.</p>
+        {loadedFor !== userId ? (
+          <p role="status">Loading…</p>
+        ) : (
+          <>
         {!hoursSet && <p className="hint">No hours set yet, so this person can be booked at any time.</p>}
         {week.map((d, i) => (
           <fieldset key={DAY_NAMES[i]} className="hours-day">
@@ -212,6 +219,8 @@ export function Availability() {
         <button className="btn" type="submit">
           Save working hours
         </button>
+          </>
+        )}
       </form>
 
       <section className="card stack" aria-labelledby="off-title">

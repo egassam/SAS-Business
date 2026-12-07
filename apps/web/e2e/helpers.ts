@@ -1,4 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -16,6 +17,9 @@ export async function expectAccessible(page: Page, label: string) {
   }
   await page.emulateMedia({ colorScheme: "light" });
 }
+
+/** A short random tag that keeps test emails and web addresses unique when tests run side by side. */
+export const uid = () => randomBytes(5).toString("hex");
 
 export const plusDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
@@ -70,11 +74,10 @@ export async function turnOnTwoStep(page: Page, email: string, remember = false)
   await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
 }
 
-let n = 0;
 
 /** A massage therapist signs up, sets up the practice and turns on two-step sign-in. */
 export async function massagePractice(page: Page, name = "Casey Therapist") {
-  const email = `e2e${Date.now()}${++n}@example.com`;
+  const email = `e2e${uid()}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill(name);
   await page.getByLabel("Email").fill(email);

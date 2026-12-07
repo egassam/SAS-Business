@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice, plusDays } from "./helpers";
+import { expectAccessible, massagePractice, plusDays, uid } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => {
@@ -36,7 +36,7 @@ test("ads: make an ad with checked words, get its link, count a booking from it,
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Online booking/ }).click();
-  const slug = `ads-${info.project.name}-${Date.now() % 1_000_000}`;
+  const slug = `ads-${info.project.name}-${uid()}`;
   await page.getByLabel("Booking page name").fill(slug);
   await page.getByLabel("Minimum notice in hours").fill("0");
   await page.getByRole("checkbox", { name: /Turn on online booking/ }).check();

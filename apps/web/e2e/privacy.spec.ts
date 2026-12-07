@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { emailedCode, expectAccessible, massagePractice } from "./helpers";
+import { emailedCode, expectAccessible, massagePractice, uid } from "./helpers";
 
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const TOMORROW = plusDays(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date()), 1);
@@ -24,7 +24,7 @@ test("privacy: providers see only their own clients; others' visits are Busy; sh
   await call(page, "POST", `${b}/appointments`, { staffUserId: me.user.id, clientId: jamie, date: TOMORROW, startMinute: 600, durationMinutes: 60, recurrence: null, allowOutsideHours: true });
 
   // A chiropractor joins (their own browser), with two-step sign-in as this health-care business requires.
-  const email = `chiro${Date.now()}@example.com`;
+  const email = `chiro${uid()}@example.com`;
   const { token } = (await call(page, "POST", `${b}/team/invites`, { name: "Casey Chiro", email, role: "staff", specialty: "chiropractic" })).json;
   const use = test.info().project.use;
   const ctx = await browser.newContext({ baseURL, viewport: use.viewport, userAgent: use.userAgent, isMobile: use.isMobile, hasTouch: use.hasTouch, timezoneId: use.timezoneId });

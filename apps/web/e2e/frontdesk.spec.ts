@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { emailedCode, expectAccessible, massagePractice } from "./helpers";
+import { emailedCode, expectAccessible, massagePractice, uid } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -31,7 +31,7 @@ test("front desk: sees nothing until the agreement is signed, then names and the
   await page.goto("/team");
   await page.getByRole("button", { name: "Front desk / scheduler" }).click();
   await expect(page.getByText(/never notes, form answers or health details/)).toBeVisible();
-  const email = `desk${Date.now()}@example.com`;
+  const email = `desk${uid()}@example.com`;
   await page.getByLabel("Their name (optional)").fill("Robin Desk");
   await page.getByLabel("Their email").fill(email);
   await page.getByRole("button", { name: "Get an invitation link" }).click();

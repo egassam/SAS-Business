@@ -29,20 +29,20 @@ const smtp = new SMTPServer({
 smtp.listen(2526, "127.0.0.1");
 
 // A stand-in for the No SAS Business website's early list (fake people). A test tells it
-// which key to accept by posting the key to /__key.
-let siteKey = "";
+// which key to accept by posting the key to /__key (each test its own key).
+const siteKeys = new Set(); // one per test run side by side
 createServer((req, res) => {
   if (req.method === "POST" && req.url === "/__key") {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-      siteKey = body;
+      siteKeys.add(body);
       res.writeHead(204).end();
     });
     return;
   }
   if (req.url !== "/api/early-list/export") return res.writeHead(404).end();
-  if (!siteKey || req.headers.authorization !== `Bearer ${siteKey}`) return res.writeHead(401).end();
+  if (![...siteKeys].some((k) => req.headers.authorization === `Bearer ${k}`)) return res.writeHead(401).end();
   res.writeHead(200, { "content-type": "application/json" }).end(
     JSON.stringify({
       signups: [

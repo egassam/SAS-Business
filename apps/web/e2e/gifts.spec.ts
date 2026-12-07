@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { bookAppointment, expectAccessible, massagePractice, plusDays } from "./helpers";
+import { bookAppointment, expectAccessible, massagePractice, plusDays, uid } from "./helpers";
 
 const mailDir = fileURLToPath(new URL("./.mail", import.meta.url));
 const mailTo = (address: string) =>
@@ -18,7 +18,7 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   test.setTimeout(150_000);
   await massagePractice(page);
   const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
-  const avery = `avery.${info.project.name}.${Date.now()}@example.com`;
+  const avery = `avery.${info.project.name}.${uid()}@example.com`;
 
   // Email set up against the local test mail server.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();

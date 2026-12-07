@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { expectAccessible, massagePractice, plusDays } from "./helpers";
+import { expectAccessible, massagePractice, plusDays, uid } from "./helpers";
 
 /**
  * The private link from a client's email. Emails in these tests go to a local
@@ -50,7 +50,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   test.skip(!!process.env.E2E_BASE_URL, "needs the test database");
   test.setTimeout(120_000);
   await massagePractice(page);
-  const slug = `visit-${info.project.name}-${Date.now() % 1_000_000}`;
+  const slug = `visit-${info.project.name}-${uid()}`;
   await openBooking(page, slug);
 
   const clientContext = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });

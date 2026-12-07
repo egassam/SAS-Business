@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { emailedCode } from "./helpers";
+import { emailedCode, uid } from "./helpers";
 
 // A small 8x8 PNG used as a fake business logo.
 const LOGO_PNG =
@@ -29,8 +29,7 @@ async function snap(page: Page, info: TestInfo, name: string) {
   if (dir) await page.screenshot({ path: `${dir}/${info.project.name}-${name}.png`, fullPage: true });
 }
 
-let n = 0;
-const email = () => `e2e${Date.now()}${++n}@example.com`;
+const email = () => `e2e${uid()}@example.com`;
 
 test("sign-in screen is accessible and keyboard-first", async ({ page }) => {
   await page.goto("/");
@@ -59,7 +58,7 @@ test("registration shows errors that screen readers can find", async ({ page }) 
 });
 
 test("a healthcare owner signs up, sets up the business, turns on two-step sign-in and uses the coach", async ({ page }, info) => {
-  const email = `dana${Date.now()}@example.com`;
+  const email = `dana${uid()}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill("Dana Owner");
   await page.getByLabel("Email").fill(email);

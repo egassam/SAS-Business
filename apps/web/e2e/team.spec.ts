@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, uid } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => {
@@ -21,7 +21,7 @@ test("team: add a chiropractor in one click; they join with their own account; b
   await page.getByRole("button", { name: "Chiropractor" }).click();
   await expect(page.getByRole("button", { name: "Chiropractor" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "Invite a chiropractor" })).toBeFocused();
-  const email = `chiro${Date.now()}@example.com`;
+  const email = `chiro${uid()}@example.com`;
   await page.getByLabel("Their name (optional)").fill("Casey Chiro");
   await page.getByLabel("Their email").fill(email);
   await page.getByRole("button", { name: "Get an invitation link" }).click();
@@ -78,7 +78,7 @@ test("team: remove an unfinished sign-up so the person can start again from the 
   await massagePractice(page);
   await page.goto("/team");
   await page.getByRole("button", { name: "Chiropractor" }).click();
-  const email = `spouse${Date.now()}@example.com`;
+  const email = `spouse${uid()}@example.com`;
   await page.getByLabel("Their name (optional)").fill("Sam Spouse");
   await page.getByLabel("Their email").fill(email);
   await page.getByRole("button", { name: "Get an invitation link" }).click();

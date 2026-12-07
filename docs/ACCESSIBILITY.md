@@ -23,6 +23,11 @@ wcag21aa, wcag22aa) on every screen of the main journey, on a Pixel 7 profile an
 a 1280px desktop, in light and dark. It also checks keyboard skip-link behavior,
 error announcements, 200% text and horizontal scrolling.
 
+Three test files run side by side (about 7 minutes instead of 12). Each test makes
+its own business with random emails and web addresses (`uid()` in `e2e/helpers.ts`),
+so tests never share an account. `E2E_WORKERS=1 pnpm test:a11y` runs one at a time,
+which helps when chasing a failure.
+
 Automated tools catch roughly a third to a half of issues. Before launch: manual
 testing with VoiceOver (iPhone, Mac), TalkBack (Android) and NVDA (Windows), plus
 testing with disabled users.

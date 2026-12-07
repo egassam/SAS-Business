@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, uid } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => {
@@ -22,7 +22,7 @@ test("business page: set it up, turn it on, and see it as a visitor", async ({ p
   await page.goto("/marketing");
   await page.getByRole("link", { name: /Business page/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Business page" })).toBeVisible();
-  const slug = `healing-${info.project.name}-${Date.now()}`;
+  const slug = `healing-${info.project.name}-${uid()}`;
   await page.getByLabel("Page address").fill(slug);
   await page.getByLabel("Tagline (optional)").fill("Relax, recover and feel like yourself");
   await page.getByLabel("About us (optional)").fill("Licensed massage therapy in Springfield since 2015.");

@@ -7,8 +7,10 @@ const external = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: "./e2e",
+  // Test files run side by side (each test makes its own business and unique emails; see uid() in helpers).
+  // The tests in one file still run in order. E2E_WORKERS=1 runs everything one at a time.
   fullyParallel: false,
-  workers: 1,
+  workers: Number(process.env.E2E_WORKERS ?? 3),
   reporter: "list",
   // A practice in Chicago: the browser's time zone becomes the business's time zone at setup.
   use: { baseURL: external ?? "http://localhost:5174", timezoneId: "America/Chicago", launchOptions: executablePath ? { executablePath } : {} },

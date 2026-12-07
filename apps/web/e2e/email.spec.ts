@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { bookAppointment, expectAccessible, massagePractice, plusDays } from "./helpers";
+import { bookAppointment, expectAccessible, massagePractice, plusDays, uid } from "./helpers";
 
 const mailDir = fileURLToPath(new URL("./.mail", import.meta.url));
 const mailTo = (address: string) =>
@@ -13,7 +13,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   test.skip(!!process.env.E2E_BASE_URL, "needs the test mail server");
   test.setTimeout(120_000);
   const { email } = await massagePractice(page);
-  const clientEmail = `jamie.${info.project.name}.${Date.now()}@example.com`;
+  const clientEmail = `jamie.${info.project.name}.${uid()}@example.com`;
 
   // A client with an email, booked tomorrow.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();

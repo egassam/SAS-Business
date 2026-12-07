@@ -102,6 +102,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Faster browser tests (owner: "Why are we doing so many tests? Can we speed this up?", then "go with the long fix while I'm sleeping")
+- `pnpm test:a11y` now runs 3 test files at a time (was 1): 134 tests in about 7 minutes instead of 12. Test emails and web addresses use a random tag (`uid()`) instead of the time, so two tests started at once never clash; the stand-in website accepts each test's own key. Tried and not kept: 4 at a time (only 30 seconds faster) and tests inside one file side by side (30 seconds faster, more failures). `E2E_WORKERS=1` runs one at a time.
+- Found by running side by side: the Working hours screen showed the days before saved hours had loaded, so a day ticked in that moment was undone when they arrived (could happen on a slow phone). It now says Loading… until they are in.
+- Suggested (owner to confirm): while building, run only the tests for what changed; the full suite once per batch, before pushing.
+
 ### 2026-12-07: Working hours with breaks (owner: "On Monday I work 915a to 1130a then I come back at 2p and work until 6p")
 - More, Working hours: each day can have up to 4 working periods. **Add a break** splits the day (an hour off in the middle, or a new period after a short one); set when you stop and when you come back. The break shows between them ("Break: 11:30 AM to 2:00 PM"), and **Remove break** joins the times again. The table (`staff_hours`) and the API already allowed several periods a day (no overlaps, at most 28 a week), and online booking and the "outside working hours" check already used each period, so no migration was needed.
 - Business page: opening hours now show the gap ("9:15 AM to 11:30 AM, 2 PM to 6 PM") instead of first start to last end; another person working through the break fills it.

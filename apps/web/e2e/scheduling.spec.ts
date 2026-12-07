@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { turnOnTwoStep } from "./helpers";
+import { turnOnTwoStep, uid } from "./helpers";
 
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -31,11 +31,10 @@ async function snap(page: Page, info: TestInfo, name: string) {
 
 const plusDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const FIRST = "2026-12-01"; // a Tuesday
-let n = 0;
 
 /** A massage therapist signs up, sets up the practice and turns on two-step sign-in. */
 async function massagePractice(page: Page) {
-  const email = `sched${Date.now()}${++n}@example.com`;
+  const email = `sched${uid()}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill("Casey Therapist");
   await page.getByLabel("Email").fill(email);
