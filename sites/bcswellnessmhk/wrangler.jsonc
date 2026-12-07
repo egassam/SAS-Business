@@ -1,0 +1,7 @@
+// bcswellnessmhk.com on Cloudflare: a static site (no server code), the "bcs-wellness" Worker.
+// Publish from this folder: npx wrangler deploy (see README.md).
+{
+  "name": "bcs-wellness",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./public", "not_found_handling": "404-page" }
+}
