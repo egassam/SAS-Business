@@ -75,10 +75,10 @@ section { padding: 3rem 0; }
 .photo-slot { aspect-ratio: 4 / 5; display: grid; place-items: center; text-align: center; border: 2px dashed var(--fill-line); background: var(--fill-bg); color: var(--fill-ink); border-radius: 1rem; font-weight: 600; padding: 1rem; }
 
 .cards { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: 1rem; }
-@media (min-width: 48rem) { .cards { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 48rem) { .cards { grid-template-columns: repeat(2, 1fr); } }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; border-top: 5px solid var(--primary); }
 .card p { margin: 0 0 0.6rem; }
-.price { display: flex; flex-wrap: wrap; gap: 0.5rem; font-weight: 700; }
+.price { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem; font-weight: 700; }
 
 .hours { margin: 0; }
 .hours div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }

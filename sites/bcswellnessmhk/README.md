@@ -12,7 +12,7 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 1. **City:** done: Manhattan, Kansas (owner, 2026-12-07).
 2. **About Doug:** training, certifications or license (if shown), teams or athletes worked with.
 3. **Photo:** done: `public/doug.jpg` (from the owner, 2026-12-07; cropped, location data removed).
-4. **Services:** lengths and prices for each; add or remove services.
+4. **Services:** done: from the app (owner, 2026-12-07). Keep them in step when prices change.
 5. **Hours:** done: by appointment only.
 6. **Location:** street address (or "I come to you" / "address given when you book"), ZIP, parking.
 7. **Phone:** number for calling or texting (as `tel:` and `sms:` links).
