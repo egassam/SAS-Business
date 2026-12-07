@@ -103,6 +103,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: Online booking wording (owner, with a screenshot: "Wording needs to be updated")
+- The "only opens on your own Wi-Fi" notice now shows only on a home install (local, private or Tailscale addresses, which now also count as private for the Ads page); online it is gone. A service's minutes sit on their own line instead of running into its name.
+- Tests: browser: booking checks the notice on localhost. Full runs: core 292, API 302, site 15, browser and accessibility 136, all passed.
+
 ### 2026-12-07: Client portal, part 1 (owner: "yes" to a client portal; "Can I add my hours later if you build it now? If yes then build it")
 - More, Online booking: **Turn on the client portal** (works with booking on or off), with its address `/portal/<booking page name>`. The booking page ("Already a client? Sign in") and the business page ("Client sign-in") link to it.
 - Clients sign in with a 6-digit code emailed to the address the business has for them (same answer for unknown emails; once, 10 minutes, 5 tries). Then: upcoming appointments with **Change or cancel** (the email link's page, 24-hour rule, with "Back to your client portal"), **Book an appointment** when online booking is on (otherwise "isn't open yet", with the phone number), forms due with **Fill in forms**, phone number and email choices (reminders, specials), past appointments and receipts. Several people on one email (a family) are shown together.

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { isPrivateAddress } from "../lib/ads";
 import { Link } from "react-router";
 import { isSlug } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -83,10 +84,12 @@ export function BookingSettings() {
           Set your <Link to="/availability">working hours</Link> first. Online booking only offers times inside them.
         </Alert>
       )}
-      <Alert kind="info">
-        While No SAS Business runs on your computer, this page only opens on your own Wi-Fi (for example on a tablet at your front desk). Clients can book from home once SAS
-        Business is online.
-      </Alert>
+      {isPrivateAddress() && (
+        <Alert kind="info">
+          This copy of No SAS Business runs on your own computer, so your booking page only opens on your own Wi-Fi (for example on a tablet at your front desk). Clients can
+          book from home with the online app.
+        </Alert>
+      )}
 
       <form className="card stack" onSubmit={save} noValidate>
         <label className="choice">
@@ -120,7 +123,9 @@ export function BookingSettings() {
                 <input type="checkbox" checked={bookable.includes(svc.id)} onChange={(e) => setBookable(e.target.checked ? [...bookable, svc.id] : bookable.filter((x) => x !== svc.id))} />
                 <span>
                   {svc.name}
-                  <span className="hint">{svc.durationMinutes} minutes</span>
+                  <span className="hint" style={{ display: "block" }}>
+                    {svc.durationMinutes} minutes
+                  </span>
                 </span>
               </label>
             ))}
