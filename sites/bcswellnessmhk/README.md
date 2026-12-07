@@ -9,7 +9,7 @@ certificates, booking), phone first, light and dark, WCAG 2.2 AA (checked by
 On the page they show with a yellow dashed box (class `fill` or `fill-block`), and in the
 HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fill` class.
 
-1. **City:** "Manhattan, Kansas" at the top is a guess from "mhk": confirm it.
+1. **City:** done: Manhattan, Kansas (owner, 2026-12-07).
 2. **About Doug:** training, certifications or license (if shown), teams or athletes worked with.
 3. **Photo:** done: `public/doug.jpg` (from the owner, 2026-12-07; cropped, location data removed).
 4. **Services:** lengths and prices for each; add or remove services.
