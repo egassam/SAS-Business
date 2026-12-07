@@ -30,7 +30,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - a texting provider with a BAA (for text reminders);
   - a card processor (Square or Stripe);
   - subscription prices;
-  - answer the risk analysis comment: which service sends the app's emails (BAA);
+  - app email moves from free Gmail to Amazon SES (AWS_SETUP.md 15b): wait for AWS's production access decision, create the SES SMTP sign-in in the console and enter it in the app's email settings;
   - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
@@ -103,6 +103,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: App email through Amazon SES (owner: free Gmail has no BAA; chose SES)
+- SES in us-east-2: `nosasbusiness.com` verified (DKIM, MAIL FROM `mail.nosasbusiness.com`, SPF, DMARC p=none; records added in Cloudflare, DNS only). From address `no-reply@nosasbusiness.com` (owner's choice; replies bounce, no mailbox).
+- Production access requested as transactional (owner consented); review PENDING.
+- SMTP credentials not created from here; the owner creates them in the SES console and types them into the app (password shown once). Then narrow that IAM user's policy to send only as no-reply.
+- Closes risk 6 in the risk analysis once the app sends through SES.
+
 ### 2026-12-07: HIPAA risk analysis draft (owner: "Yes, start the risk analysis")
 - Drafted in a private Claude Doc (kept out of this public repo): scope, roles (owner is security and privacy officer), vendors and BAAs, safeguards in place, 13 risks with likelihood/impact/level/decision, a risk management plan with dates (monthly server updates from 2027-01-04; yearly review 2027-12-07), a data-flow diagram (laptop today, AWS from moving day), and sign-off.
 - Signed by the owner (2026-12-06 local date), on a printed copy and in the doc. Still open: which service sends the app's emails and whether it has a BAA (comment in the doc).

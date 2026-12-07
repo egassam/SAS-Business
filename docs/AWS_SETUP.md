@@ -369,6 +369,22 @@ On the server (Session Manager):
 4. Open the site, sign in, check the Activity screen. If something is wrong: `git checkout` the previous commit and
    run `start.sh` again; if the database was changed, restore the snapshot.
 
+## 15b. App email through Amazon SES (set up 2026-12-07)
+
+Free Gmail signs no BAA, so the app's email (reminders, intake links, invoices, campaigns) goes through Amazon SES,
+which the AWS BAA covers. Region us-east-2.
+- **Domain:** `nosasbusiness.com` verified with Easy DKIM (3 CNAMEs), custom MAIL FROM `mail.nosasbusiness.com`
+  (MX + SPF) and DMARC `p=none`. All six records are in Cloudflare, DNS only (not proxied).
+- **From address:** `no-reply@nosasbusiness.com`. The domain has no mailbox, so replies bounce; emails already say how
+  to reach the business. A mailbox with a BAA (e.g. Google Workspace) can be added later.
+- **Production access:** requested 2026-12-07 as transactional, website https://app.nosasbusiness.com. Until AWS
+  approves, SES only sends to addresses verified in SES. Check: SES console → Account dashboard.
+- **SMTP sign-in (owner does this, the password is shown once):** SES console → SMTP settings → Create SMTP
+  credentials. Type it straight into the app: Settings → Email → Outgoing mail server `email-smtp.us-east-2.amazonaws.com`,
+  port 465, secure on, the SMTP user name and password, from address `no-reply@nosasbusiness.com`. Then limit that IAM
+  user to `ses:SendRawEmail` on `identity/nosasbusiness.com` with `ses:FromAddress` = `no-reply@nosasbusiness.com`.
+- Bounces and complaints: the account suppression list (bounce, complaint) is on.
+
 ## 16. Monthly cost (lean start)
 
 | Item | About per month |
