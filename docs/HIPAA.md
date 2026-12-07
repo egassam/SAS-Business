@@ -35,14 +35,14 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 ## Before real patient data (go-live checklist)
 
 - [x] AWS account created; **BAA accepted in AWS Artifact** (2026-12-07, account 003063005374 only; any other AWS account that will hold PHI needs its own)
-- [ ] Only HIPAA-eligible AWS services used for PHI
-- [ ] Root data key from KMS/Secrets Manager (not an environment file); key change practiced and scheduled (`docs/KEY_CHANGE.md`)
-- [ ] Database encrypted at rest, backups encrypted, restore tested
-- [ ] TLS 1.2+ everywhere; `NODE_ENV=production` (Secure cookies)
+- [x] Only HIPAA-eligible AWS services used for PHI (2026-12-07: EC2/EBS, RDS, S3, KMS, Secrets Manager, CloudWatch, Systems Manager, CloudTrail, AWS Backup; stack `sas-business`)
+- [ ] Root data key from KMS/Secrets Manager (not an environment file); key change practiced and scheduled (`docs/KEY_CHANGE.md`) (2026-12-07: key in Secrets Manager `sas/data-key`, read into memory at start; practice the key change after moving day)
+- [ ] Database encrypted at rest, backups encrypted, restore tested (2026-12-07: encryption and backups checked; restore test still to do, AWS_SETUP.md step 11.3)
+- [x] TLS 1.2+ everywhere; `NODE_ENV=production` (Secure cookies) (2026-12-07: SSL Labs A+, TLS 1.2/1.3 only, HSTS 2 years; database refuses unencrypted connections, app connects with TLS 1.3 and a verified certificate)
 - [ ] Bedrock enabled for the AI coach under the BAA (or the coach stays on built-in guidance)
 - [ ] Email/SMS provider covered by a BAA, and messages carry no PHI
 - [ ] Payment processor (Stripe/Square) for POS, so card data never touches our servers (PCI)
-- [ ] Log retention ≥ 6 years for audit and security records (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
+- [x] Log retention ≥ 6 years for audit and security records (2026-12-07: archive bucket Object Lock compliance 6 years; CloudTrail bucket kept 6 years; app logs 90 days, no PHI) (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
 - [ ] Penetration test and vulnerability scanning
 - [ ] Written risk analysis (164.308(a)(1)), security policies, incident response and breach notification plan
 - [ ] Workforce training; named security and privacy officers

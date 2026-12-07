@@ -102,6 +102,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-07: AWS, part 4: security checks (AWS_SETUP.md step 13; owner: "Let's do the security checks")
+- Passed (read from AWS, 2026-12-07): `sas-web` only 80/443 from anywhere, `sas-db` only 5432 from `sas-web`, no SSH, no key pair; server IMDSv2 required, hop limit 2, termination protection on; database private, encrypted with `alias/sas-business`, deletion protection, 14-day backups, `rds.force_ssl` 1 (in sync); disk, buckets, secrets, CloudTrail all on `alias/sas-business`, yearly rotation on; archive bucket Object Lock compliance 6 years; all three buckets public access blocked and not public; CloudTrail logging with file validation; monthly backup plan; 7 alarms OK; alert email confirmed.
+- Tested live: from the server, an unencrypted database connection is refused ("no encryption") and the app's kind of connection uses TLS 1.3 with the certificate verified; SSL Labs (unpublished) grade **A+**, TLS 1.2 and 1.3 only, HSTS 2 years; http redirects to https. A test alert was sent through `sas-alerts` (owner to confirm it arrived).
+- Still open from step 13: practice the data key change (after moving day, so the laptop's data is under the key first), turn two-step sign-in back on for the business (after moving day, in the app), the HIPAA go-live checklist, and a restore test (step 11.3). `docs/HIPAA.md` checklist updated.
+
 ### 2026-12-07: AWS, part 3: the stack is built and the app is online (owner: "Create it from here")
 - Owner's answers: alerts to the business's AWS email; help level MEDIUM (saved in CLAUDE.md).
 - Checks first: the project was empty; a service control policy denies every Region but us-east-2, so CloudTrail is now one Region (template changed); AWS's own template check and a change set (53 resources) found nothing.
