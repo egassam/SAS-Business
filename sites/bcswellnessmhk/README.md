@@ -18,8 +18,11 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 7. **Phone:** done: (785) 341-2331, call and text buttons (owner, 2026-12-07).
 8. **Social links:** Facebook done (footer, owner 2026-12-07); Instagram and Google reviews if any.
 9. **Search details:** done: email, phone, address and Facebook are in the JSON-LD in `<head>`.
-10. **Booking:** "Email" for now. When the app is online (AWS), the Book buttons go to the online
-    booking page, for example `https://app.bcswellnessmhk.com/book/<your page>`.
+10. **Booking and gift certificates:** done (owner, 2026-12-08): the Book online buttons go to
+    `https://app.nosasbusiness.com/book/bcs-wellness` and the gift certificate buttons to
+    `https://app.nosasbusiness.com/gift/bcs-wellness` (the app's booking page name). Call, text and
+    email stay as other ways to book.
+11. **Services:** sports contract massage removed (owner, 2026-12-08); only Massage (30, 60, 90 minutes).
 
 The logo (`public/logo.png`, `favicon.png`, `apple-touch-icon.png`) is the practice's own,
 made from the image the owner sent on 2026-12-07.

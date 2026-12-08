@@ -14,6 +14,14 @@ test("BCS Wellness: accessible, fits a small phone and 200% text, and booking em
   for (const name of ["About Doug", "Services", "Hours", "Gift certificates", "Book a massage"]) {
     await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
   }
+  // Booking and gift certificates go to the app's online pages.
+  for (const link of await page.getByRole("link", { name: "Book online" }).all()) {
+    await expect(link).toHaveAttribute("href", "https://app.nosasbusiness.com/book/bcs-wellness");
+  }
+  expect(await page.getByRole("link", { name: "Book online" }).count()).toBeGreaterThanOrEqual(3);
+  await expect(page.getByRole("link", { name: "Buy a gift certificate online" })).toHaveAttribute("href", "https://app.nosasbusiness.com/gift/bcs-wellness");
+  await expect(page.getByText("Sports contract massage")).toHaveCount(0);
+  await expect(page.getByText("Online booking is coming soon.")).toHaveCount(0);
   const email = page.getByRole("link", { name: "Email bcswellnessmhk@gmail.com" });
   await expect(email).toHaveAttribute("href", /^mailto:bcswellnessmhk@gmail\.com\?subject=/);
   // The navigation jumps to each part of the page.

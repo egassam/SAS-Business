@@ -106,6 +106,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: bcswellnessmhk.com: online booking and gift certificate links (owner: "Remove the sports contract massages and add links for online booking and gift certificate sales")
+- Services: the Sports contract massage card is gone; Massage (30, 60, 90 minutes) remains, with a Book online link.
+- Book online buttons (header, top of the page, services, hours, Book section) go to `https://app.nosasbusiness.com/book/bcs-wellness`; call, text and email stay as other ways. "Online booking is coming soon" removed.
+- Gift certificates: "Buy a gift certificate online" (and a button at the top) go to `https://app.nosasbusiness.com/gift/bcs-wellness`.
+- Tests: `bcs-site.spec.ts` checks the links and that the old service is gone (phone and desktop, axe, 320px, 200% text).
+
 ### 2026-12-08: Card payments in person by QR code (owner: "I want them all", chose "QR code on screen"; second of the three Stripe pieces)
 - Checkout has **Card (QR code)** once Stripe is connected: **Show the QR code for $X**, the client scans it with their phone camera and pays on their own phone through the business's Stripe account (no card reader). The checkout screen checks every 2 seconds and says "$X paid by card. Choose Complete sale."; the sale can't be completed before. Split payments work (each card payment its own code). A code is good for 30 minutes and can be canceled; if the amount changes, it offers a new code.
 - The client's page (`/card/<private code>`) shows only the business and the amount. Stripe gets the amount and our id only (Link off). Bank's check (3-D Secure) handled, with a background check for a client who closed the page; a declined card can try again; a code is paid once.
