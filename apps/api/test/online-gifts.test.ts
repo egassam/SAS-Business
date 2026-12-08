@@ -459,6 +459,16 @@ describe("selling gift certificates online", () => {
     expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(2500);
   });
 
+  it("an unexpected error shows a short code the owner can read off the screen, with no data in it", async () => {
+    const t = await practice({ connect: false });
+    const r = await t.req("POST", "/sales", { lines: [{ kind: "gift", name: "Gift certificate", unitCents: 2500, quantity: 1, taxable: false, gift: { recipientName: "Avery Stone", fromName: "Jamie", design: "classic", deliver: "print" } }], payments: [{ method: "cash", amountCents: 2500 }] });
+    const giftId = (await db.query("SELECT id FROM gift_certificates WHERE sale_id = $1", [r.json().id])).rows[0].id;
+    await db.query("UPDATE gift_certificates SET from_name_enc = 'v2.nokey.a.b.c' WHERE id = $1", [giftId]);
+    const res = await t.req("GET", `/gift-certificates/${giftId}`);
+    expect(res.statusCode).toBe(500);
+    expect(res.json().message).toBe("Something went wrong (error code Error-decrypt-GET-gift-certificates/:giftId).");
+  });
+
   it("won't refund an order in one step once part of the certificate was used", async () => {
     const t = await practice();
     await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditR2", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({}) });

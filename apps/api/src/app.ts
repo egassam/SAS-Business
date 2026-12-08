@@ -186,8 +186,18 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const status = (err as { statusCode?: number }).statusCode;
     if (status === 429) return reply.status(429).send({ error: "rate_limited", message: "Too many tries. Please wait a minute and try again." });
     if (status && status < 500) return reply.status(status).send({ error: "request_error", message: (err as Error).message });
-    req.log.error({ err: { name: (err as Error).name } }, "unhandled error");
-    return reply.status(500).send({ error: "server_error", message: "Something went wrong." });
+    // A short code anyone can read off the screen: the error's kind, a database error number, and
+    // whether a stored field couldn't be decrypted. Never the error's own text (it could hold data).
+    const e = err as { name?: unknown; code?: unknown; message?: unknown };
+    const msg = typeof e.message === "string" ? e.message : "";
+    const errorCode = [
+      typeof e.name === "string" ? e.name.replace(/[^A-Za-z]/g, "").slice(0, 30) : "Error",
+      typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code) ? `db${e.code}` : "",
+      /encrypted with|unable to authenticate data|unrecognized ciphertext/i.test(msg) ? "decrypt" : "",
+      `${req.method}-${(req.routeOptions?.url ?? "").replace(/^\/api\/businesses\/:id\//, "").replace(/[^A-Za-z0-9:/_-]/g, "").slice(0, 60)}`,
+    ].filter(Boolean).join("-");
+    req.log.error({ err: { name: (err as Error).name }, errorCode }, "unhandled error");
+    return reply.status(500).send({ error: "server_error", message: `Something went wrong (error code ${errorCode}).`, errorCode });
   });
 
   const ip = (req: FastifyRequest) => req.ip;
