@@ -35,6 +35,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
+- 2026-12-08: Stripe for everything ("I want them all"): pay-by-card links on invoices, in-person card payments by **QR code on screen** (the client pays on their own phone; no reader for now), and No SAS Business subscriptions built with **placeholder prices** set in one place before anyone signs up (needs a separate Stripe account for No SAS Business). Order: invoices, then in person, then subscriptions.
 - 2026-11-29: Hosting will be **AWS**. (Corrected 2026-12-07: the owner has not opened an AWS account yet, so the BAA is not accepted yet; it is step 1.3 of `docs/AWS_SETUP.md`.) No AWS resources yet; nothing on AWS without the owner's approval.
 - 2026-11-29: First module: **Scheduling**.
 - 2026-11-29: SAS Business logo stays in the app ("Powered by SAS Business"); each business customizes its own logo, name and color.
@@ -105,6 +106,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Invoices paid by card online (owner: "I want them all"; first of the three Stripe pieces)
+- Every emailed invoice and reminder with something owed gets a "Pay $X by card" link (`/pay/<private link>`, made once per invoice, stored encrypted plus a lookup hash). The invoice page has **Pay by card link → Show the link / Copy the link** to text it instead. Uses the same Stripe account as gift certificates; **Invoice settings → Pay by card** turns it off (on by default once Stripe is connected).
+- The client's pay page shows only the business, invoice number, due date and amount owed: no client name, no services. It pays the whole balance; Stripe gets the amount and our id only (Link off, no email or phone). Bank's check (3-D Secure) handled, with a background check that records a payment the client finished but closed the page on. One payment at a time per invoice; the amount must match what's owed right now; a double click charges once (idempotency key).
+- A card payment is recorded once as "Card online (Stripe)", the paid receipt email goes out, and it counts as money in. It can't be removed by hand: owners and admins use **Refund through Stripe** (key `invoice-refund-<payment id>`), which marks it Refunded and puts the balance back.
+- Migration 066. Activity log: `invoice.card_payment`, `invoice.card_refund` (ids and amounts only).
+- Tests: API `invoice-pay.test.ts` (4) plus invoices and follow-ups; browser `invoice-pay.spec.ts` (phone and desktop, axe, 320px). Full batch before pushing.
+- Next: in-person card payments by QR code on the checkout screen, then No SAS Business subscriptions.
+
 ### 2026-12-08: Live preview of the certificate on the buyer's page (owner: "shows the example of the gift certificate as you make it")
 - The online gift page (`/gift/<name>`) shows **How it will look** before the card step: the same `GiftCard` as the in-person sale, updating as the buyer picks the amount or service, names, message and design (the design's headline, the business's name, logo and phone; the code shows as GFT-····-····-···· until paid). The public page now also returns `brandColor` for the Brand design.
 - Tests: browser online gifts (preview starts at $0.00, follows amount, names, message and design), phone and desktop, light and dark. Full run: typecheck clean; site 15, core 303, API 321, browser 144 of 144.

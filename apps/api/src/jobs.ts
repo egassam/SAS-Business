@@ -12,6 +12,7 @@ import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
+import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import type { StripeApi } from "./stripe.js";
 
 export interface JobLog {
@@ -104,13 +105,15 @@ export function startJobs(opts: {
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
       const a = await sendAutoEmails(db, crypto);
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
-      const inv = await runInvoiceFollowUps(db, crypto);
+      const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
       if (stripe) {
         const o = await checkWaitingGiftOrders(db, crypto, stripe);
         if (o.paid || o.failed) log.info({ paid: o.paid, closed: o.failed }, "online gift certificate orders checked");
+        const ip = await checkWaitingInvoicePayments(db, crypto, stripe);
+        if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
       }
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { invoicePayLink } from "./routes/invoice-pay.js";
 import { addDays, daysOverdue, nextRepeatDate, reminderStepDue, utcToZoned, type InvoiceRepeat } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import type { FieldCrypto } from "./crypto.js";
@@ -18,7 +19,7 @@ const LEASE = "invoice-follow-ups";
  * numbers it and emails it. The copy is made once per date (a unique index), and the
  * schedule moves to its next date in the same transaction.
  */
-export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; business_id: string; invoice_id: string; every: InvoiceRepeat; anchor_day: number; next_date: string; mode: "draft" | "email"; email_to_enc: string | null; created_by: string | null }): Promise<{ made: boolean; sent: boolean; failed: boolean }> {
+export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; business_id: string; invoice_id: string; every: InvoiceRepeat; anchor_day: number; next_date: string; mode: "draft" | "email"; email_to_enc: string | null; created_by: string | null }, publicUrl?: string): Promise<{ made: boolean; sent: boolean; failed: boolean }> {
   const core = invoiceCore(db, crypto);
   const job = { businessId: s.business_id, userId: null };
   const from = await core.load(db, job, s.invoice_id);
@@ -69,7 +70,7 @@ export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; 
   const v = await core.view(job, id);
   const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [s.business_id, v.clientId, id])).rows[0]!.id;
   try {
-    const msg = invoiceEmail({ ...core.clientCopy(v), number });
+    const msg = invoiceEmail({ ...core.clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, s.business_id, id, publicUrl));
     await sendMail(settings, to, msg.subject, msg.text, msg.html, [{ filename: core.pdfName({ number }), content: await core.pdfOf(s.business_id, v), contentType: "application/pdf" }]);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     await db.query("UPDATE invoices SET sent_by_email = true, email_to_enc = $2 WHERE id = $1", [id, s.email_to_enc]);
@@ -90,7 +91,7 @@ export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; 
  * Emails go out only between 9 AM and 8 PM business time. One business's problem
  * never stops the others.
  */
-export async function runInvoiceFollowUps(db: Db, crypto: FieldCrypto, now = Date.now(), limit = 40): Promise<{ made: number; sent: number; failed: number }> {
+export async function runInvoiceFollowUps(db: Db, crypto: FieldCrypto, now = Date.now(), limit = 40, opts: { publicUrl?: string } = {}): Promise<{ made: number; sent: number; failed: number }> {
   const holder = `${LEASE}:${randomUUID()}`;
   const out = { made: 0, sent: 0, failed: 0 };
   if (!(await takeLease(db, holder, 300, LEASE))) return out;
@@ -116,7 +117,7 @@ export async function runInvoiceFollowUps(db: Db, crypto: FieldCrypto, now = Dat
         ).rows;
         for (const s of due) {
           try {
-            const r = await runSchedule(db, crypto, s);
+            const r = await runSchedule(db, crypto, s, opts.publicUrl);
             if (r.made) out.made++;
             if (r.sent) out.sent++;
             if (r.failed) out.failed++;
@@ -128,7 +129,7 @@ export async function runInvoiceFollowUps(db: Db, crypto: FieldCrypto, now = Dat
       }
       if (b.invoice_reminder_days.length) {
         try {
-          const r = await sendOverdueReminders(db, crypto, b.id, local.date, b.invoice_reminder_days, limit - out.sent - out.failed);
+          const r = await sendOverdueReminders(db, crypto, b.id, local.date, b.invoice_reminder_days, limit - out.sent - out.failed, opts.publicUrl);
           out.sent += r.sent;
           out.failed += r.failed;
         } catch {
@@ -155,7 +156,7 @@ export async function sendReminder(
   crypto: FieldCrypto,
   businessId: string,
   invoiceId: string,
-  opts: { step: number | null; to?: string; actorUserId?: string | null; ip?: string },
+  opts: { step: number | null; to?: string; actorUserId?: string | null; ip?: string; publicUrl?: string },
 ): Promise<"sent" | "skipped"> {
   const core = invoiceCore(db, crypto);
   const settings = await mailSettings(db, crypto, businessId);
@@ -178,7 +179,7 @@ export async function sendReminder(
   ).rows[0];
   if (!claim) return "skipped";
   try {
-    const msg = invoiceEmail(core.clientCopy(v), { daysPastDue: v.daysOverdue });
+    const msg = invoiceEmail(core.clientCopy(v), { daysPastDue: v.daysOverdue }, await invoicePayLink(db, crypto, businessId, invoiceId, opts.publicUrl));
     await sendMail(settings, to, msg.subject, msg.text, msg.html, [{ filename: core.pdfName(v), content: await core.pdfOf(businessId, v), contentType: "application/pdf" }]);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
     await recordAudit(db, { action: "invoice.reminder", outcome: "success", actorUserId: opts.actorUserId ?? null, businessId, resourceType: "invoice", resourceId: invoiceId, ip: opts.ip, metadata: { step: opts.step ?? "now", daysPastDue: v.daysOverdue } });
@@ -194,7 +195,7 @@ export async function sendReminder(
  * Automatic reminders for one business: invoices emailed from the app, past due with
  * money owed, and not stopped. Each step (days past due) goes out once.
  */
-async function sendOverdueReminders(db: Db, crypto: FieldCrypto, businessId: string, today: string, steps: number[], limit: number): Promise<{ sent: number; failed: number }> {
+async function sendOverdueReminders(db: Db, crypto: FieldCrypto, businessId: string, today: string, steps: number[], limit: number, publicUrl?: string): Promise<{ sent: number; failed: number }> {
   let sent = 0;
   let failed = 0;
   if (limit <= 0) return { sent, failed };
@@ -218,7 +219,7 @@ async function sendOverdueReminders(db: Db, crypto: FieldCrypto, businessId: str
     const step = reminderStepDue(daysOverdue(r.due_date, today), steps, r.sent_steps);
     if (step === null) continue;
     try {
-      if ((await sendReminder(db, crypto, businessId, r.id, { step })) === "sent") sent++;
+      if ((await sendReminder(db, crypto, businessId, r.id, { step, publicUrl })) === "sent") sent++;
     } catch {
       failed++;
     }

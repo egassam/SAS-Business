@@ -218,7 +218,7 @@ function SettingsForm({ businessId }: { businessId: string }) {
     const n = Number(next);
     if (!Number.isInteger(n) || n < 1) return setMessage({ kind: "error", text: "Enter a whole number for the next invoice number." });
     try {
-      await invoices.saveSettings(businessId, { nextNumber: n, termsDays: s!.termsDays, from: s!.from, howToPay: s!.howToPay, footer: s!.footer, reminderDays: s!.reminderDays });
+      await invoices.saveSettings(businessId, { nextNumber: n, termsDays: s!.termsDays, from: s!.from, howToPay: s!.howToPay, footer: s!.footer, reminderDays: s!.reminderDays, cardPayments: s!.cardPayments });
       setMessage({ kind: "success", text: `Saved. The next invoice will be ${formatInvoiceNumber(n)}.` });
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
@@ -257,6 +257,18 @@ function SettingsForm({ businessId }: { businessId: string }) {
           value={s.howToPay}
           onChange={(e) => setS({ ...s, howToPay: e.target.value })}
         />
+        <fieldset className="stack">
+          <legend className="legend">Pay by card</legend>
+          <label className="choice">
+            <input type="checkbox" checked={s.cardPayments} disabled={!s.stripeConnected} aria-describedby="inv-card-hint" onChange={() => setS({ ...s, cardPayments: !s.cardPayments })} />
+            <span>Add a "Pay by card" link to invoice emails and reminders</span>
+          </label>
+          <p className="hint" id="inv-card-hint" style={{ margin: 0 }}>
+            {s.stripeConnected
+              ? "Clients pay what they owe on a secure page through your Stripe account, and the payment is recorded on the invoice. No card fee is added to invoices."
+              : "Connect Stripe first (More, then Sell gift certificates online)."}
+          </p>
+        </fieldset>
         <Field label="Line at the bottom (optional)" hint="For example: Thank you for your business!" value={s.footer} onChange={(e) => setS({ ...s, footer: e.target.value })} autoComplete="off" />
         <fieldset className="stack">
           <legend className="legend">Overdue reminders</legend>

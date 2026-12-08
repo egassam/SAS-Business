@@ -106,6 +106,8 @@ export interface InvoiceSettings {
   taxRateBps: number;
   emailReady: boolean;
   reminderDays: number[];
+  cardPayments: boolean;
+  stripeConnected: boolean;
 }
 
 export interface InvoiceInput {
@@ -131,8 +133,12 @@ export const invoices = {
   pay: (id: string, invoiceId: string, body: { paidDate: string; amountCents: number; method: InvoicePaymentMethod; reference: string }) =>
     api<{ id: string }>(`${b(id)}/invoices/${invoiceId}/payments`, { body }),
   removePayment: (id: string, invoiceId: string, paymentId: string) => api(`${b(id)}/invoices/${invoiceId}/payments/${paymentId}`, { method: "DELETE" }),
+  /** The client's "Pay by card" link (null when card payments are off or nothing is owed). */
+  payLink: (id: string, invoiceId: string) => api<{ url: string | null }>(`${b(id)}/invoices/${invoiceId}/pay-link`),
+  /** Gives a card payment made online back through Stripe (owners and admins). */
+  refundCard: (id: string, invoiceId: string, paymentId: string) => api<{ refundedCents: number }>(`${b(id)}/invoices/${invoiceId}/payments/${paymentId}/refund`, { body: {} }),
   settings: (id: string) => api<InvoiceSettings>(`${b(id)}/invoice-settings`),
-  saveSettings: (id: string, body: { nextNumber: number; termsDays: number; from: string; howToPay: string; footer: string; reminderDays?: number[] }) =>
+  saveSettings: (id: string, body: { nextNumber: number; termsDays: number; from: string; howToPay: string; footer: string; reminderDays?: number[]; cardPayments?: boolean }) =>
     api(`${b(id)}/invoice-settings`, { method: "PUT", body }),
   remind: (id: string, invoiceId: string, to: string) => api(`${b(id)}/invoices/${invoiceId}/remind`, { body: { to } }),
   setReminders: (id: string, invoiceId: string, off: boolean) => api(`${b(id)}/invoices/${invoiceId}/reminders`, { method: "PUT", body: { off } }),

@@ -42,6 +42,7 @@ import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { GiftBuyPage } from "./pages/GiftBuyPage";
+import { PayInvoicePage } from "./pages/PayInvoicePage";
 import { OnlineGiftSettings } from "./pages/OnlineGiftSettings";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -130,6 +131,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/gift/:slug" element={<GiftBuyPage />} />
+      </Routes>
+    );
+  }
+
+  // The public invoice pay page (from an invoice email): no sign-in, no app menus.
+  if (location.pathname.startsWith("/pay/")) {
+    return (
+      <Routes>
+        <Route path="/pay/:token" element={<PayInvoicePage />} />
       </Routes>
     );
   }

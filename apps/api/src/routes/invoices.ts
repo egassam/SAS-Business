@@ -32,6 +32,7 @@ import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
 import { invoicePdf } from "../invoice-pdf.js";
 import { sendReminder } from "../invoice-jobs.js";
+import { invoicePayLink } from "./invoice-pay.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuidParam = (v: string) => {
@@ -97,7 +98,8 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     return (
       await db.query(
         `SELECT name, display_name, contact_phone, logo_mime, logo_version, tax_rate_bps, invoice_next_number, invoice_terms_days,
-                invoice_from_enc, invoice_how_to_pay_enc, invoice_footer_enc, invoice_reminder_days, smtp_host
+                invoice_from_enc, invoice_how_to_pay_enc, invoice_footer_enc, invoice_reminder_days, smtp_host,
+                invoice_card_payments, stripe_secret_enc, stripe_publishable_key
            FROM businesses WHERE id = $1`,
         [businessId],
       )
@@ -232,7 +234,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
   return { today, dec, enc, load, settingsRow, checkLines, writeLines, tx, view, clientCopy, pdfOf, pdfName, assignNumber };
 }
 
-export async function registerInvoices(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+export async function registerInvoices(app: FastifyInstance, { db, crypto, publicUrl }: { db: Db; crypto: FieldCrypto; publicUrl?: string }): Promise<void> {
   const member = async (req: FastifyRequest, businessId: string, need: "read" | "write") => {
     const m = await requireMembership(db, req, businessId, null);
     if (!can(m.role, "phi:read") || !can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden", "Your role can't use invoices.");
@@ -255,6 +257,9 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       taxRateBps: b.tax_rate_bps,
       emailReady: Boolean(b.smtp_host),
       reminderDays: b.invoice_reminder_days as number[],
+      /** A "Pay by card" link in invoice emails, through the business's Stripe account. */
+      cardPayments: b.invoice_card_payments as boolean,
+      stripeConnected: Boolean(b.stripe_secret_enc && b.stripe_publishable_key),
     };
   });
 
@@ -271,6 +276,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
           .array(z.number().int().refine((d) => (INVOICE_REMINDER_DAY_CHOICES as readonly number[]).includes(d), "Choose reminder days from the list."))
           .max(MAX_INVOICE_REMINDER_STEPS, `Choose up to ${MAX_INVOICE_REMINDER_STEPS} reminders.`)
           .optional(),
+        cardPayments: z.boolean().optional(),
       })
       .parse(req.body);
     const used = (await db.query<{ n: number | null }>("SELECT MAX(number) AS n FROM invoices WHERE business_id = $1", [m.businessId])).rows[0]!.n ?? 0;
@@ -279,6 +285,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       "UPDATE businesses SET invoice_next_number = $2, invoice_terms_days = $3, invoice_from_enc = $4, invoice_how_to_pay_enc = $5, invoice_footer_enc = $6 WHERE id = $1",
       [m.businessId, b.nextNumber, b.termsDays, enc(b.from), enc(b.howToPay), enc(b.footer)],
     );
+    if (b.cardPayments !== undefined) await db.query("UPDATE businesses SET invoice_card_payments = $2 WHERE id = $1", [m.businessId, b.cardPayments]);
     if (b.reminderDays) {
       if (b.reminderDays.length && !(await settingsRow(m.businessId)).smtp_host) throw new HttpError(400, "email_not_set_up", "Set up email first (More, then Email and reminders), then turn on reminders.");
       await db.query("UPDATE businesses SET invoice_reminder_days = $2 WHERE id = $1", [m.businessId, [...new Set(b.reminderDays)].sort((x, y) => x - y)]);
@@ -472,7 +479,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     }
     const v = await view(m, id);
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [m.businessId, v.clientId, id])).rows[0]!.id;
-    const msg = invoiceEmail({ ...clientCopy(v), number });
+    const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl));
     const pdf = await pdfOf(m.businessId, v);
     try {
       await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);
@@ -551,6 +558,8 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
       );
       const p = r.rows[0];
       if (!p) throw new HttpError(404, "not_found");
+      // A card paid online goes back through Stripe ("Refund through Stripe"), never by just removing it.
+      if (p.method === "card_online") throw new HttpError(400, "invalid_input", "A card payment made online is given back with Refund through Stripe.");
       // A payment made with account credit goes back on the client's account.
       if (p.method === "credit") await returnCredit(q, { businessId: m.businessId, clientId: i.client_id, amountCents: p.amount_cents, date: t, userId: m.userId, invoicePaymentId: paymentId });
     });
@@ -570,7 +579,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto }: { d
     if (i.paid_cents >= i.total_cents) throw new HttpError(409, "invoice_paid", "This invoice is paid. There is nothing to remind about.");
     if (!(await mailSettings(db, crypto, m.businessId))) throw new HttpError(400, "email_not_set_up", "Set up email first: More, then Email and reminders.");
     try {
-      await sendReminder(db, crypto, m.businessId, id, { step: null, to: b.to, actorUserId: m.userId, ip: req.ip });
+      await sendReminder(db, crypto, m.businessId, id, { step: null, to: b.to, actorUserId: m.userId, ip: req.ip, publicUrl });
     } catch (err) {
       throw new HttpError(502, "email_failed", `The reminder did not go out. ${mailErrorText(err).slice(0, 300)}`);
     }

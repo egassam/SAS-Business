@@ -16,6 +16,7 @@ import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
 import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerInvoices } from "./routes/invoices.js";
+import { registerInvoicePay } from "./routes/invoice-pay.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerData } from "./routes/data.js";
 import { registerEmergency } from "./routes/emergency.js";
@@ -128,7 +129,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     },
     hsts: { maxAge: 63072000, includeSubDomains: true, preload: true },
   });
-  // The online gift certificate page is the only screen that loads Stripe's card form (from Stripe's own site).
+  // The online gift certificate page and the invoice pay page are the only screens that load Stripe's card form (from Stripe's own site).
   const STRIPE_CSP = [
     "default-src 'self'",
     "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
@@ -142,7 +143,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     "frame-ancestors 'none'",
   ].join("; ");
   app.addHook("onSend", async (req, reply, payload) => {
-    if (req.method === "GET" && /^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url)) reply.header("content-security-policy", STRIPE_CSP);
+    if (req.method === "GET" && (/^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/pay\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
     return payload;
   });
   await app.register(cookie);
@@ -675,7 +676,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
   await registerAccountingExtras(app, { db, crypto });
-  await registerInvoices(app, { db, crypto });
+  await registerInvoices(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerRooms(app, { db });
   await registerData(app, { db, crypto, config });
   await registerEmergency(app, { db, crypto, config });

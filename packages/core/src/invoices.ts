@@ -8,9 +8,11 @@
  * is money the client owes the business.
  */
 
+/** How staff can record a payment. A card paid online (Stripe) is recorded by the app itself. */
 export const INVOICE_PAYMENT_METHODS = ["check", "bank", "zelle", "venmo", "cashapp", "cash", "card_external", "other", "credit"] as const;
-export type InvoicePaymentMethod = (typeof INVOICE_PAYMENT_METHODS)[number];
+export type InvoicePaymentMethod = (typeof INVOICE_PAYMENT_METHODS)[number] | "card_online";
 export const INVOICE_PAYMENT_METHOD_LABELS: Record<InvoicePaymentMethod, string> = {
+  card_online: "Card online (Stripe)",
   check: "Check",
   bank: "Bank transfer (ACH)",
   zelle: "Zelle",

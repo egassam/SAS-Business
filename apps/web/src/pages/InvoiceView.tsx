@@ -40,6 +40,8 @@ function InvoicePage() {
   const [payMethod, setPayMethod] = useState<InvoicePaymentMethod>("check");
   const [payRef, setPayRef] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
+  const [refunding, setRefunding] = useState<string | null>(null);
+  const [payLink, setPayLink] = useState<string | null | undefined>(undefined);
   const messageRef = useRef<HTMLDivElement>(null);
   const businessId = business?.id;
 
@@ -68,6 +70,7 @@ function InvoicePage() {
     );
   }
   const canWrite = business.permissions.includes("finance:write");
+  const isOwner = business.permissions.includes("business:manage");
   const title = invoiceTitle(inv);
   const activePayments = inv.payments.filter((p) => !p.removed);
 
@@ -127,6 +130,24 @@ function InvoicePage() {
       setRemoving(null);
       return `Removed the ${formatCents(cents)} payment. It stays in the history, marked removed.`;
     }, "Could not remove the payment.");
+  const refundCard = (paymentId: string, cents: number) =>
+    run(async () => {
+      await invoices.refundCard(business.id, inv.id, paymentId);
+      setRefunding(null);
+      return `${formatCents(cents)} is going back to the client's card through Stripe (5 to 10 days to reach the card). It stays in the history, marked refunded.`;
+    }, "The refund didn't go through. Nothing was changed.");
+  const showPayLink = async () => {
+    try {
+      setPayLink((await invoices.payLink(business.id, inv.id)).url);
+    } catch (err) {
+      show("error", err instanceof ApiError ? err.message : "Couldn't make the link.");
+    }
+  };
+  const copyPayLink = async () => {
+    if (!payLink) return;
+    await navigator.clipboard?.writeText(payLink).catch(() => undefined);
+    show("success", "Link copied. Paste it in a text or email to the client.");
+  };
   const copy = () =>
     run(async () => {
       const r = await invoices.copy(business.id, inv.id);
@@ -424,6 +445,35 @@ function InvoicePage() {
         </section>
       )}
 
+      {canWrite && inv.state === "sent" && inv.balanceCents > 0 && (
+        <section className="card stack no-print" aria-labelledby="paylink-title">
+          <h2 id="paylink-title">Pay by card link</h2>
+          {payLink === undefined ? (
+            <>
+              <p className="hint" style={{ margin: 0 }}>Emailed invoices include it. Get it here to send by text, or to a different address.</p>
+              <div>
+                <button className="btn btn-secondary" onClick={showPayLink}>
+                  Show the link
+                </button>
+              </div>
+            </>
+          ) : payLink ? (
+            <>
+              <Field label="The client's pay link" value={payLink} readOnly onFocus={(e) => e.currentTarget.select()} />
+              <div>
+                <button className="btn btn-secondary" onClick={copyPayLink}>
+                  Copy the link
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>
+              Card payments for invoices are off. Connect Stripe (More, then Sell gift certificates online) and turn on Pay by card in invoice settings.
+            </p>
+          )}
+        </section>
+      )}
+
       {inv.payments.length > 0 && (
         <section className="card stack no-print" aria-labelledby="payments-title">
           <h2 id="payments-title">Payments</h2>
@@ -435,9 +485,28 @@ function InvoicePage() {
                   <span>
                     <strong>{formatCents(p.amountCents)}</strong> · {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
                     {p.reference && ` · ${p.reference}`} · {shortDate(p.date)}
-                    {p.removed && <span className="badge"> Removed</span>}
+                    {p.removed && <span className="badge"> {p.method === "card_online" ? "Refunded" : "Removed"}</span>}
                   </span>
-                  {canWrite && !p.removed && (
+                  {canWrite && !p.removed && p.method === "card_online" && isOwner && (
+                    <span className="row">
+                      {refunding === p.id ? (
+                        <>
+                          <span>Give {formatCents(p.amountCents)} back to the client's card through Stripe? This can't be undone.</span>
+                          <button className="btn btn-danger" onClick={() => refundCard(p.id, p.amountCents)} disabled={busy}>
+                            Yes, refund<span className="visually-hidden"> {what}</span>
+                          </button>
+                          <button className="btn btn-secondary" onClick={() => setRefunding(null)}>
+                            Keep it
+                          </button>
+                        </>
+                      ) : (
+                        <button className="btn btn-secondary" onClick={() => setRefunding(p.id)}>
+                          Refund through Stripe<span className="visually-hidden"> payment of {what}</span>
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  {canWrite && !p.removed && p.method !== "card_online" && (
                     <span className="row">
                       {removing === p.id ? (
                         <>
