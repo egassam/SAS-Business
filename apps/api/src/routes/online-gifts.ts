@@ -183,6 +183,54 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     }
   });
 
+  /**
+   * Removes a test purchase as if it never happened (owners and admins): the sale, its certificate and the
+   * order. Only when Stripe confirms it was a test: the app's keys are live and Stripe has no such payment
+   * under them, so no real money was taken. A real payment is refunded with Refund this order instead.
+   */
+  app.post<{ Params: { id: string; saleId: string } }>("/api/businesses/:id/sales/:saleId/remove-test-order", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const saleId = z.uuid().safeParse(req.params.saleId);
+    if (!saleId.success) throw new HttpError(404, "not_found");
+    const b = (await db.query("SELECT stripe_secret_enc FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const o0 = (await db.query("SELECT payment_intent_id FROM online_gift_orders WHERE sale_id = $1 AND business_id = $2", [saleId.data, m.businessId])).rows[0];
+    if (!o0) throw new HttpError(404, "not_found", "This sale isn't an online gift certificate order.");
+    if (!b.stripe_secret_enc) throw new HttpError(400, "invalid_input", "Connect your live Stripe keys first, so the app can check this payment wasn't real.");
+    const secret = crypto.decrypt(b.stripe_secret_enc);
+    const notReal = "Stripe has this payment under your keys, so real money was taken. Use Refund this order to give it back.";
+    if (!secret.includes("_live_")) throw new HttpError(409, "not_test", "Your app is using Stripe test keys right now, so it can't tell this payment was a test. Connect your live keys, then try again.");
+    try {
+      await stripe.intent(secret, o0.payment_intent_id);
+      throw new HttpError(409, "not_test", notReal);
+    } catch (err) {
+      if (!(err instanceof StripeError && err.status === 404)) {
+        if (err instanceof StripeError) throw new HttpError(400, "stripe_refused", `Stripe couldn't check the payment: ${err.message}`);
+        throw err;
+      }
+    }
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      const o = (await c.query("SELECT * FROM online_gift_orders WHERE sale_id = $1 AND business_id = $2 FOR UPDATE", [saleId.data, m.businessId])).rows[0];
+      if (!o || o.refunded_at) throw new HttpError(409, "not_test", "This order was already refunded.");
+      const used = (await c.query("SELECT COUNT(*)::int AS n FROM gift_redemptions WHERE gift_id = $1", [o.gift_id])).rows[0].n;
+      if (used > 0) throw new HttpError(409, "not_test", "The gift certificate from this order was used, so it can't be removed.");
+      await c.query("DELETE FROM online_gift_orders WHERE id = $1", [o.id]);
+      await c.query("UPDATE email_log SET gift_id = NULL WHERE gift_id = $1", [o.gift_id]);
+      await c.query("DELETE FROM gift_certificates WHERE id = $1", [o.gift_id]);
+      // Lines, payments and refunds go with the sale.
+      await c.query("DELETE FROM sales WHERE id = $1", [saleId.data]);
+      await c.query("COMMIT");
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+    await recordAudit(db, { action: "online_gift.remove_test", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId.data, ip: req.ip });
+    return { ok: true };
+  });
+
   app.delete<{ Params: { id: string } }>("/api/businesses/:id/stripe", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     await db.query("UPDATE businesses SET stripe_publishable_key = NULL, stripe_secret_enc = NULL, online_gifts_enabled = false WHERE id = $1", [m.businessId]);

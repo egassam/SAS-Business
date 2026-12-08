@@ -10,7 +10,7 @@ import { stripeApi } from "../src/stripe.js";
 import type { FieldCrypto } from "../src/crypto.js";
 
 // A stand-in for Stripe's API (fake keys and cards only).
-interface FakeIntent { id: string; status: string; amount: number; client_secret: string; metadata: Record<string, string> }
+interface FakeIntent { id: string; status: string; amount: number; client_secret: string; metadata: Record<string, string>; mode?: string }
 const intents = new Map<string, FakeIntent>();
 const byKey = new Map<string, FakeIntent>();
 const charges: Array<{ form: URLSearchParams; key: string | undefined }> = [];
@@ -34,7 +34,8 @@ beforeAll(async () => {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       const send = (status: number, json: object) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
-      if (req.headers.authorization !== "Bearer sk_test_good") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
+      const mode = req.headers.authorization === "Bearer sk_live_good" ? "live" : "test";
+      if (req.headers.authorization !== "Bearer sk_test_good" && mode !== "live") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
       const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
@@ -55,6 +56,7 @@ beforeAll(async () => {
           amount: Number(form.get("amount")),
           client_secret: `pi_${intents.size + 1}_secret_x`,
           metadata: { order: form.get("metadata[order]")! },
+          mode,
         };
         intents.set(pi.id, pi);
         if (key) byKey.set(key, pi);
@@ -73,7 +75,8 @@ beforeAll(async () => {
         return send(200, re);
       }
       const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_\d+)$/)?.[1];
-      if (req.method === "GET" && id && intents.has(id)) return send(200, intents.get(id)!);
+      // Test-mode and live payments are separate: each set of keys sees only its own.
+      if (req.method === "GET" && id && intents.has(id) && (intents.get(id)!.mode ?? "test") === mode) return send(200, intents.get(id)!);
       send(404, { error: { type: "invalid_request_error", message: "No such object" } });
     });
   });
@@ -467,6 +470,41 @@ describe("selling gift certificates online", () => {
     const res = await t.req("GET", `/gift-certificates/${giftId}`);
     expect(res.statusCode).toBe(500);
     expect(res.json().message).toBe("Something went wrong (error code Error-decrypt-GET-gift-certificates/:giftId).");
+  });
+
+  it("removes a test purchase as if it never happened, only once Stripe's live keys show it wasn't real", async () => {
+    const t = await practice();
+    const bought = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditT1", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    expect(bought.json().status).toBe("paid");
+    const o = (await db.query("SELECT sale_id, gift_id FROM online_gift_orders WHERE business_id = $1", [t.businessId])).rows[0];
+    const remove = () => t.req("POST", `/sales/${o.sale_id}/remove-test-order`, {});
+    // With test keys the app can't tell, and staff can't remove anything.
+    expect((await remove()).json().message).toMatch(/test keys right now/);
+    const staff = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, staffId]);
+    expect((await app.inject({ method: "POST", url: `/api/businesses/${t.businessId}/sales/${o.sale_id}/remove-test-order`, headers: { ...H, cookie: staff.cookie }, payload: {} })).statusCode).toBe(403);
+
+    // A real (live) payment is never removed.
+    expect((await t.req("PUT", "/stripe", { publishableKey: "pk_live_abc123", secretKey: "sk_live_good" })).statusCode).toBe(200);
+    const real = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditT2", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    expect(real.json().status).toBe("paid");
+    const realSale = (await db.query("SELECT sale_id FROM online_gift_orders WHERE business_id = $1 AND sale_id <> $2", [t.businessId, o.sale_id])).rows[0].sale_id;
+    const refused = await t.req("POST", `/sales/${realSale}/remove-test-order`, {});
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().message).toMatch(/real money/);
+
+    // The test one goes: sale, certificate and order, and the day's totals no longer count it.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const r = await remove();
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM sales WHERE id = $1", [o.sale_id])).rows[0].n).toBe(0);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0].n).toBe(0);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM online_gift_orders WHERE sale_id = $1", [o.sale_id])).rows[0].n).toBe(0);
+    const sum = (await t.req("GET", `/sales?from=${today}&to=${today}`)).json().summary;
+    expect(sum.netCents).toBe(5150); // only the real one
+    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(5000);
+    expect((await db.query("SELECT resource_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'online_gift.remove_test'", [t.businessId])).rows).toEqual([{ resource_id: o.sale_id, metadata: {} }]);
   });
 
   it("won't refund an order in one step once part of the certificate was used", async () => {

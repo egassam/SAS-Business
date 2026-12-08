@@ -106,6 +106,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Remove a test purchase (owner: "Can you just go ahead and void it out like it never happened? ... This was just a test")
+- Receipt #13 was paid with Stripe **test** keys, so Refund this order failed under the live keys ("No such payment_intent"). New owner-only **Remove this test purchase** on an online order's receipt: deletes the sale (lines, payments, refunds), its certificate and the order, as if it never happened. Only when the app has live keys and Stripe has no such payment under them (so no real money was taken); a real payment is refused and pointed to Refund this order. Audited (`online_gift.remove_test`, sale id only).
+- Also: unexpected errors now end with a short error code (kind, database error number, "decrypt", route), never the error's text.
+- Tests: API `online-gifts.test.ts` (test vs live payment, staff refused, totals after); browser `online-gifts.spec.ts` with axe.
+
 ### 2026-12-08: Refunds recorded twice, fixed (owner: "Need to look at why I have a negative. It seems like the gift certificate wasn't refunded with the receipt. It went separate")
 - What happened on 12-08: online order #13 ($50 certificate + $1.38 fee, paid by card through Stripe) was refunded on the receipt by hand as **Other** (−$51.38, only written down: nothing went back to the card through Stripe), and its certificate was voided separately with **$50 cash** back. That's the same money refunded twice, so End of day showed −$50.
 - Now: refunding a receipt in full voids the certificates it sold (nothing given back twice, none of it counted as earned). Voiding a certificate whose receipt was refunded gives no money back. A certificate bought online can't get money back on void, and its receipt can't be refunded by hand while Refund this order is available: the money goes back to the card through Stripe. Refund this order works after a void with $0 back, and records it when Stripe says the payment was already refunded in its dashboard.

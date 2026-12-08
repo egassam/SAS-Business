@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { PAYMENT_METHOD_LABELS, formatCents, type PaymentMethod } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -13,6 +13,7 @@ type Range = "day" | "week" | "month";
 /** Sales for a day (end of day), week or month, with totals by payment method. */
 export function Sales() {
   const { business } = useCurrentBusiness();
+  const removedTest = (useLocation().state as { removedTest?: number } | null)?.removedTest;
   const today = todayIn(business?.timezone);
   const [day, setDay] = useState(today);
   const [range, setRange] = useState<Range>("day");
@@ -73,6 +74,7 @@ export function Sales() {
           </button>
         ))}
       </div>
+      {removedTest && <Alert kind="success">{`Test purchase removed: receipt #${removedTest} is gone, with its gift certificate.`}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {!data && !error && <p role="status">Loading…</p>}
       {data && (

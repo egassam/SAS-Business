@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { PAYMENT_METHOD_LABELS, PAYMENT_METHODS, formatCents, parseDollars, type PaymentMethod } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -26,6 +26,8 @@ export function Receipt() {
   const [reason, setReason] = useState("");
   const [confirmOrderRefund, setConfirmOrderRefund] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState<string | null>(null);
+  const [confirmRemoveTest, setConfirmRemoveTest] = useState(false);
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(params.get("new") ? { kind: "success", text: "Sale complete." } : null);
 
@@ -61,6 +63,20 @@ export function Receipt() {
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The refund didn't go through. Nothing was changed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeTest() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      await api(`/api/businesses/${business!.id}/sales/${r!.id}/remove-test-order`, { body: {} });
+      navigate("/sales", { state: { removedTest: r!.receiptNumber } });
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "It wasn't removed. Nothing was changed." });
+      setConfirmRemoveTest(false);
     } finally {
       setBusy(false);
     }
@@ -284,6 +300,29 @@ export function Receipt() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {online && !online.refunded && isOwner && (
+        <section className="card stack no-print" aria-labelledby="test-title">
+          <h2 id="test-title">Was this a test purchase?</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            If it was paid with Stripe test keys, no real money was taken. Remove it and it's gone as if it never happened: the sale, the gift certificate and the order. The app checks with Stripe first and won't remove a real payment.
+          </p>
+          {confirmRemoveTest ? (
+            <div className="row">
+              <button className="btn" onClick={removeTest} disabled={busy}>
+                {busy ? "Removing…" : `Yes, remove receipt #${r.receiptNumber}`}
+              </button>
+              <button className="btn btn-secondary" onClick={() => setConfirmRemoveTest(false)} disabled={busy}>
+                Keep it
+              </button>
+            </div>
+          ) : (
+            <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setConfirmRemoveTest(true)}>
+              Remove this test purchase
+            </button>
+          )}
         </section>
       )}
 

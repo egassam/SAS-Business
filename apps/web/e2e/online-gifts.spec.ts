@@ -178,6 +178,12 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await page.goto("/sales");
   await page.getByRole("link", { name: /\$103\.00/ }).click();
   await expect(page.getByRole("button", { name: "Refund", exact: true })).toHaveCount(0); // not by hand
+  // A test purchase can be removed outright (the server checks with Stripe first); here, just kept.
+  const testBuy = page.getByRole("region", { name: "Was this a test purchase?" });
+  await testBuy.getByRole("button", { name: "Remove this test purchase" }).click();
+  await expect(testBuy.getByRole("button", { name: /Yes, remove receipt #/ })).toBeVisible();
+  await expectAccessible(page, "remove a test purchase");
+  await testBuy.getByRole("button", { name: "Keep it" }).click();
   await page.getByRole("button", { name: "Refund this order" }).click();
   await expect(page.getByRole("heading", { name: "Refund this order?" })).toBeVisible();
   await expectAccessible(page, "refund online order");
