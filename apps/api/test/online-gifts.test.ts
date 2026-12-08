@@ -13,7 +13,7 @@ import type { FieldCrypto } from "../src/crypto.js";
 interface FakeIntent { id: string; status: string; amount: number; client_secret: string; metadata: Record<string, string>; mode?: string }
 const intents = new Map<string, FakeIntent>();
 const byKey = new Map<string, FakeIntent>();
-const charges: Array<{ form: URLSearchParams; key: string | undefined }> = [];
+const charges: Array<{ form: URLSearchParams; key: string | undefined; version?: string }> = [];
 const refunds: Array<{ form: URLSearchParams; key: string }> = [];
 const refundsByKey = new Map<string, { id: string; status: string; amount: number }>();
 /** Payments refunded in Stripe's own dashboard, so Stripe refuses a second refund. */
@@ -46,10 +46,14 @@ beforeAll(async () => {
       if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
         const form = new URLSearchParams(body);
         const key = req.headers["idempotency-key"] as string | undefined;
-        charges.push({ form, key });
+        charges.push({ form, key, version: req.headers["stripe-version"] as string });
         if (key && byKey.has(key)) return send(200, byKey.get(key)!);
         const t = form.get("confirmation_token")!;
         if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
+        // Stripe's surcharge check refusing the fee on this card (it looks at the card's country and type).
+        if (t.includes("nosurcharge") && form.get("amount_details[surcharge][amount]")) {
+          return send(400, { error: { type: "invalid_request_error", message: "Surcharging is not available for this payment method." } });
+        }
         const pi: FakeIntent = {
           id: `pi_${intents.size + 1}`,
           status: t.includes("3ds") ? "requires_action" : "succeeded",
@@ -189,6 +193,10 @@ describe("selling gift certificates online", () => {
     // Stripe gets amounts and our order id only: no names, emails or messages.
     expect(charge.form.toString()).not.toMatch(/Pat|Jamie|example|birthday/i);
     expect(charge.key).toMatch(/^gift-/);
+    // The card fee is flagged to Stripe as a surcharge, with Stripe checking it's allowed (its surcharge API version).
+    expect(charge.form.get("amount_details[surcharge][amount]")).toBe("270");
+    expect(charge.form.get("amount_details[surcharge][enforce_validation]")).toBe("enabled");
+    expect(charge.version).toBe("2026-03-25.preview");
 
     // The sale: the certificate (owed, not earned yet) and the card fee, paid by card online.
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
@@ -505,6 +513,20 @@ describe("selling gift certificates online", () => {
     expect(sum.netCents).toBe(5150); // only the real one
     expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(5000);
     expect((await db.query("SELECT resource_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'online_gift.remove_test'", [t.businessId])).rows).toEqual([{ resource_id: o.sale_id, metadata: {} }]);
+  });
+
+  it("sends no surcharge for a debit card, and tells the buyer when Stripe won't take the fee on a card", async () => {
+    const t = await practice();
+    const before = charges.length;
+    const debit = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_debitS1", choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({ deliver: "me" }) });
+    expect(debit.json().status).toBe("paid");
+    expect(charges[before]!.form.has("amount_details[surcharge][amount]")).toBe(false);
+    expect(charges[before]!.version).toBe("2025-03-31.basil");
+
+    const refused = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditnosurcharge", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    expect(refused.statusCode, refused.body).toBe(402);
+    expect(refused.json().message).toMatch(/card fee can't be added for this card, so it wasn't charged/);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM online_gift_orders WHERE business_id = $1 AND status = 'failed'", [t.businessId])).rows[0].n).toBe(1);
   });
 
   it("won't refund an order in one step once part of the certificate was used", async () => {

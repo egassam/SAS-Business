@@ -106,6 +106,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Card fee sent to Stripe as a surcharge (owner: "Stripe surcharge")
+- Stripe's surcharge API (docs.stripe.com/payments/cards/surcharge, read 2026-12-08; public preview, `Stripe-Version: 2026-03-25.preview`): when an online gift order has a card fee, the charge carries `amount_details[surcharge][amount]` (the fee, inside the total) and `[enforce_validation]=enabled`. Orders without a fee keep the usual API version. If Stripe won't take the fee on a card, the buyer is told and nothing is charged.
+- Already in place: credit cards only, at most 3%, fee and total shown before paying (Kansas K.S.A. 16a-2-403 notice at the point of sale, per the owner), "Card fee" line on the receipt, the fee returned with Refund this order. Partial card refunds don't apply to online orders.
+- Owner to do before turning the fee on: notify the card networks or acquirer 30 days ahead (Stripe doesn't). The settings hint says so.
+- Watch: preview API versions can change. If Stripe moves surcharges to a stable version, update `STRIPE_SURCHARGE_VERSION` in `apps/api/src/stripe.ts`.
+- Tests: API `online-gifts.test.ts` (surcharge fields and version on a credit card fee, none on debit, Stripe refusing the fee).
+
 ### 2026-12-08: Remove a test purchase (owner: "Can you just go ahead and void it out like it never happened? ... This was just a test")
 - Receipt #13 was paid with Stripe **test** keys, so Refund this order failed under the live keys ("No such payment_intent"). New owner-only **Remove this test purchase** on an online order's receipt: deletes the sale (lines, payments, refunds), its certificate and the order, as if it never happened. Only when the app has live keys and Stripe has no such payment under them (so no real money was taken); a real payment is refused and pointed to Refund this order. Audited (`online_gift.remove_test`, sale id only).
 - Also: unexpected errors now end with a short error code (kind, database error number, "decrypt", route), never the error's text.

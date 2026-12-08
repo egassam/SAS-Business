@@ -372,11 +372,16 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
         orderId,
         // A token pays once: the same token never charges twice, even on a double click.
         idempotencyKey: `gift-${createHash("sha256").update(body.confirmationTokenId).digest("hex").slice(0, 40)}`,
+        surchargeCents: feeCents,
       });
     } catch (err) {
       await db.query("UPDATE online_gift_orders SET status = 'failed' WHERE id = $1", [orderId]);
       await recordAudit(db, { action: "online_gift.pay", outcome: "failure", actorUserId: null, businessId: b.id, resourceType: "online_gift_order", resourceId: orderId, ip: req.ip });
       if (err instanceof StripeError && err.type === "card_error") throw new HttpError(402, "card_declined", err.message);
+      // Stripe wouldn't take the card fee on this card (its surcharge check): nothing was charged.
+      if (err instanceof StripeError && feeCents > 0 && err.status === 400 && /surcharg/i.test(err.message)) {
+        throw new HttpError(402, "surcharge_refused", "The card fee can't be added for this card, so it wasn't charged. Please try a debit card.");
+      }
       throw new HttpError(502, "stripe_unavailable", "The payment didn't go through. Your card wasn't charged. Please try again.");
     }
     // A double click: Stripe answers with the first payment, so the first order is the one.

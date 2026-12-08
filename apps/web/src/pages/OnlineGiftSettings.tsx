@@ -182,8 +182,9 @@ export function OnlineGiftSettings() {
         <div className="field">
           <label htmlFor="card-fee">Card fee paid by the buyer</label>
           <span className="hint" id="card-fee-hint">
-            Added for credit cards only, never debit cards, and shown before they pay. Before you turn it on: tell Stripe (card networks need 30 days' notice), check
-            it's allowed in your state, and put a notice on your website. Stripe charges you about 2.9% + 30¢ per sale.
+            Added for credit cards only, never debit cards, and shown with the total before they pay. It's sent to Stripe as a surcharge, and Stripe won't charge it on a
+            card where it isn't allowed. Before you turn it on: give the card networks (or your acquirer) 30 days' notice yourself, since Stripe doesn't do it for
+            you, and check your state allows it. Stripe charges you about 2.9% + 30¢ per sale.
           </span>
           <select id="card-fee" aria-describedby="card-fee-hint" value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))}>
             {FEES.map((f) => (
