@@ -106,6 +106,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Payroll links hidden (owner: "remove payroll links in the app. I want to wait until I get an expert to help with it")
+- More no longer lists Payroll (owners) or Payroll tax tables (bookkeepers). One switch, `PAYROLL_LINKS` in `apps/web/src/pages/More.tsx`, brings them back. Payroll screens, data and the data download are unchanged; `/payroll` still opens if typed in.
+- Tests: `payroll.spec.ts` checks the link is gone, then uses the screens by address. Full browser batch before pushing.
+
 ### 2026-12-08: "Text" instead of "Call" for businesses that take texts only (owner: "Yes change those to text", after "I only accept text")
 - New setting under More, Email and reminders, next to the phone number: **Clients can reach you at that number by** Call (the default, as before), Text only, or Call or text. Migration 068 (`businesses.phone_contact`). Core `phone-contact.ts` (`phoneVerb`, `reachBy`, `ReachBy`, `phoneHref`).
 - Every client-facing message with the business phone follows it: appointment confirmation, reminder, moved and cancelled emails; intake form emails; invoice emails, PDFs and the invoice page; the invoice paid email; gift certificates (page, email, PDF: "To book, text …"); the online booking, visit change, client portal, intake, gift buying, invoice pay and card QR pages; "too late to change online" messages. The public business page shows a Text button (sms: link) for text only, and both buttons for call or text.

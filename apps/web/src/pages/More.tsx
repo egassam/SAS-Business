@@ -31,6 +31,13 @@ const ITEMS = [
   { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
 ];
 
+/**
+ * Payroll is hidden from the menus until an expert has looked it over (owner, 2026-12-08: "I want to
+ * wait until I get an expert to help with it"). The screens and saved data are kept; set this to true
+ * to bring the links back.
+ */
+const PAYROLL_LINKS = false;
+
 const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and contractors, with federal taxes worked out and pay stubs." };
 
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
@@ -52,7 +59,7 @@ export function More() {
     earlyListEnabled().then(setEarly);
   }, []);
   const perms = business?.permissions ?? [];
-  const base = perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
+  const base = !PAYROLL_LINKS ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
   const owner = perms.includes("business:manage");
   const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
   // Your data goes just before Account and security (the last item).

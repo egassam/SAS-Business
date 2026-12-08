@@ -19,8 +19,11 @@ test("payroll: set up, add an employee and a contractor, run payroll, approve, a
   test.setTimeout(120_000);
   page.on("dialog", (d) => d.accept());
   await massagePractice(page);
+  // Payroll is off the menus until an expert looks it over (owner, 2026-12-08); its screens still work.
   await page.getByRole("link", { name: "More", exact: true }).click();
-  await page.getByRole("link", { name: /^Payroll/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "More" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Payroll/ })).toHaveCount(0);
+  await page.goto("/payroll");
   await expect(page.getByRole("heading", { level: 1, name: "Payroll" })).toBeVisible();
 
   // Business details first; the EIN is checked.
