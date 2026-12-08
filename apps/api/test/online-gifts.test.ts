@@ -174,6 +174,12 @@ describe("selling gift certificates online", () => {
     const sales = await t.req("GET", `/sales?from=${today}&to=${today}`);
     expect(sales.statusCode, sales.body).toBe(200);
     expect(sales.json().sales).toEqual([expect.objectContaining({ totalCents: 9270, methods: ["card_online"], clientName: null })]);
+    // Counted as money taken in: end of day and the Money in and out report (owner's first test, 2026-12-08).
+    expect(sales.json().summary).toMatchObject({ netCents: 9270, byMethod: expect.objectContaining({ card_online: 9270 }) });
+    const money = (await t.req("GET", `/reports/money-in-out?from=${today}&to=${today}`)).json();
+    expect(money.summary[0]).toMatchObject({ label: "Money in", cents: 9270 });
+    expect(money.tables[0].rows[0].cells.slice(0, 2)).toEqual(["Card online (Stripe)", 9270]);
+    expect(money.tables[1].rows[0].cells[2]).toBe(9270);
     const sale = (await db.query("SELECT id, total_cents, tax_cents FROM sales WHERE business_id = $1", [t.businessId])).rows[0];
     expect(sale).toMatchObject({ total_cents: 9270, tax_cents: 0 });
     const lines = (await db.query("SELECT kind, name, unit_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [sale.id])).rows;

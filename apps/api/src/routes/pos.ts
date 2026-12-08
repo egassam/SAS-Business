@@ -22,6 +22,7 @@ import {
   GIFT_GOOD_FOR_MAX,
   GIFT_HEADLINE_MAX,
   type GiftDesign,
+  MONEY_IN_METHODS,
   MONEY_METHODS,
   type PaymentMethod,
   type Recurrence,
@@ -728,7 +729,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         tipCents: sales.reduce((t, s) => t + s.tip_cents, 0),
         refundedCents,
         // Money actually taken in (package sessions are paid from money received earlier).
-        netCents: MONEY_METHODS.reduce((t, k) => t + byMethod[k], 0),
+        netCents: MONEY_IN_METHODS.reduce((t, k) => t + byMethod[k], 0),
         byMethod,
         packagesSoldCents: Number(packagesSold.rows[0]!.t),
         packageSessionsUsedCents: Number(sessionsUsed.rows[0]!.t),

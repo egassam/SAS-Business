@@ -6,6 +6,12 @@
 export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
+/**
+ * Every method that brings in money, for totals and reports: MONEY_METHODS plus cards paid online
+ * through Stripe. (MONEY_METHODS alone is what staff can choose to pay back with; a Stripe payment
+ * can't be typed in or paid back by hand.)
+ */
+export const MONEY_IN_METHODS = [...MONEY_METHODS, "card_online"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
