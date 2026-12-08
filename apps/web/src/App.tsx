@@ -43,6 +43,7 @@ import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { GiftBuyPage } from "./pages/GiftBuyPage";
 import { PayInvoicePage } from "./pages/PayInvoicePage";
+import { CardPayPage } from "./pages/CardPayPage";
 import { OnlineGiftSettings } from "./pages/OnlineGiftSettings";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -140,6 +141,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/pay/:token" element={<PayInvoicePage />} />
+      </Routes>
+    );
+  }
+
+  // Paying by card on the client's own phone, from the QR code at checkout: no sign-in, no app menus.
+  if (location.pathname.startsWith("/card/")) {
+    return (
+      <Routes>
+        <Route path="/card/:token" element={<CardPayPage />} />
       </Routes>
     );
   }

@@ -40,8 +40,10 @@ export function Receipt() {
   const canSell = business.permissions.includes("sales:write");
   const isOwner = business.permissions.includes("business:manage");
   const online = r.onlineOrder;
-  // A card paid online goes back through Stripe ("Refund this order"), never recorded by hand.
-  const handMethods = PAYMENT_METHODS.filter((m) => m !== "card_online");
+  // A card paid online goes back through Stripe, never recorded by hand: a gift certificate order with
+  // "Refund this order"; a card paid by QR code at checkout here, by owners and admins.
+  const cardBack = isOwner ? r.cardRefundableCents : 0;
+  const handMethods: PaymentMethod[] = [...(cardBack > 0 ? (["card_online"] as PaymentMethod[]) : []), ...PAYMENT_METHODS.filter((m) => m !== "card_online")];
 
   async function refundOrder() {
     setMessage(null);
@@ -63,15 +65,21 @@ export function Receipt() {
     setMessage(null);
     const cents = parseDollars(refundText);
     if (!cents) return setMessage({ kind: "error", text: "Enter the amount to refund." });
+    setBusy(true);
     try {
       await api(`/api/businesses/${business!.id}/sales/${r!.id}/refund`, { body: { method: refundMethod, amountCents: cents, reason } });
-      setMessage({ kind: "success", text: `${formatCents(cents)} refunded by ${label(refundMethod)}.` });
+      setMessage({
+        kind: "success",
+        text: refundMethod === "card_online" ? `${formatCents(cents)} refunded to the client's card through Stripe. Refunds take 5 to 10 days to reach the card.` : `${formatCents(cents)} refunded by ${label(refundMethod)}.`,
+      });
       setRefunding(false);
       setRefundText("");
       setReason("");
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The refund was not saved." });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -258,13 +266,14 @@ export function Receipt() {
         <form className="card stack no-print" onSubmit={refund} noValidate>
           <h2>Refund</h2>
           <p>Up to {formatCents(left)} can be refunded. The sale itself stays on record.</p>
+          {r.cardRefundableCents > 0 && !isOwner && <p className="hint">An owner or admin can send card money back through Stripe.</p>}
           <fieldset>
             <legend className="legend">Refunded how?</legend>
             <div className="method-grid">
               {handMethods.map((m) => (
                 <label key={m} className="choice">
                   <input type="radio" name="refund-method" checked={refundMethod === m} onChange={() => setRefundMethod(m)} />
-                  <span>{PAYMENT_METHOD_LABELS[m]}</span>
+                  <span>{m === "card_online" ? `Back to the card through Stripe (up to ${formatCents(cardBack)})` : PAYMENT_METHOD_LABELS[m]}</span>
                 </label>
               ))}
             </div>
@@ -272,8 +281,8 @@ export function Receipt() {
           <Field label="Refund amount in dollars" inputMode="decimal" value={refundText} onChange={(e) => setRefundText(e.target.value)} />
           <Field label="Reason (optional)" hint="Do not include health details." maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
           <div className="row">
-            <button className="btn" type="submit">
-              Record refund
+            <button className="btn" type="submit" disabled={busy}>
+              {refundMethod === "card_online" ? "Refund to the card" : "Record refund"}
             </button>
             <button className="btn btn-secondary" type="button" onClick={() => setRefunding(false)}>
               Cancel

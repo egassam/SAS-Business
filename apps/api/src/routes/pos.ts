@@ -29,10 +29,13 @@ import {
   type SaleLine,
 } from "@sas/core";
 import QRCode from "qrcode";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
 import { onlineOrderProblem } from "./online-gifts.js";
+import { useCardRequest } from "./card-requests.js";
+import type { StripeApi } from "../stripe.js";
+import { StripeError } from "../stripe.js";
 import { grantRewards, type GrantedReward } from "../rewards.js";
 import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
@@ -45,7 +48,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01
 const cents = z.number().int().min(0).max(100_000_000);
 const method = z.enum(PAYMENT_METHODS);
 
-export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: { db: Db; crypto: FieldCrypto; stripe: StripeApi }): Promise<void> {
   /** Selling needs sales:write; reports also open to bookkeepers (finance:read). */
   async function member(req: FastifyRequest, businessId: string, need: "sell" | "report" | "manage") {
     const m = await requireMembership(db, req, businessId, null);
@@ -64,7 +67,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.get<{ Params: { id: string } }>("/api/businesses/:id/pos/settings", async (req) => {
     const m = await member(req, req.params.id, "report");
     const b = (
-      await db.query("SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours FROM businesses WHERE id = $1", [m.businessId])
+      await db.query(
+        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
+        [m.businessId],
+      )
     ).rows[0];
     return {
       taxRateBps: b.tax_rate_bps,
@@ -73,6 +79,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       noShowFeeCents: b.no_show_fee_cents,
       lateCancelFeeCents: b.late_cancel_fee_cents,
       lateCancelHours: b.late_cancel_hours,
+      /** Card payments by QR code at checkout need Stripe connected. */
+      stripeConnected: b.stripe as boolean,
     };
   });
 
@@ -252,6 +260,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
           clientPackageId: z.uuid().optional(),
           /** For method "gift": the certificate's code. */
           giftCode: z.string().max(40).optional(),
+          /** For method "card_online": the QR code payment the client made on their phone. */
+          cardRequestId: z.uuid().optional(),
         }),
       )
       .max(10),
@@ -262,8 +272,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.post<{ Params: { id: string } }>("/api/businesses/:id/sales", async (req, reply) => {
     const m = await member(req, req.params.id, "sell");
     const b = saleBody.parse(req.body);
-    // Online card payments come only from Stripe (the online gift certificate page), never typed in at checkout.
-    if (b.payments.some((p) => p.method === "card_online")) throw new HttpError(400, "invalid_input", "Choose how the client paid.");
+    // Card payments through Stripe come only from a QR code the client paid on their phone, never typed in.
+    if (b.payments.some((p) => (p.method === "card_online") !== !!p.cardRequestId)) throw new HttpError(400, "invalid_input", "Choose how the client paid.");
+    const cardIds = b.payments.flatMap((p) => (p.cardRequestId ? [p.cardRequestId] : []));
+    if (new Set(cardIds).size !== cardIds.length) throw new HttpError(400, "invalid_input", "Use each card payment once.");
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
     // Packages and gift certificates are prepaid; no-show and late-cancel fees are not sales of anything taxable.
     for (const l of b.lines) if (l.kind === "package" || l.kind === "gift" || l.kind === "fee") l.taxable = false;
@@ -390,8 +402,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
         );
       }
       for (const p of b.payments) {
-        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc, client_package_id) VALUES ($1,$2,$3,$4,$5,$6)", [
-          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null,
+        if (p.cardRequestId) await useCardRequest(client, { businessId: m.businessId, requestId: p.cardRequestId, saleId, amountCents: p.amountCents });
+        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc, client_package_id, card_request_id) VALUES ($1,$2,$3,$4,$5,$6,$7)", [
+          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null, p.cardRequestId ?? null,
         ]);
       }
       // Account credit used: spent from the client's balance (refused if they don't have enough).
@@ -520,6 +533,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       )
     ).rows;
     const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
+    const cardLeft = await cardRefundable(db, s.id);
     const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
     const orderProblem = order ? await onlineOrderProblem(db, order) : null;
     const rewards = (
@@ -560,6 +574,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       rewards: rewards.map((r) => ({ kind: r.kind, cents: r.cents, forThisClient: r.client_id === s.client_id })),
       giftCertificates: gifts.map((g) => ({ id: g.id, amountCents: g.initial_cents, recipient: crypto.decrypt(g.recipient_name_enc) })),
       /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
+      /** Paid by QR code card payment: what can still go back to the card through Stripe (owners and admins). */
+      cardRefundableCents: cardLeft.reduce((t, c) => t + c.left, 0),
       onlineOrder: order ? { refunded: !!order.refunded_at, canRefund: !orderProblem, problem: order.refunded_at ? null : orderProblem } : null,
     };
   });
@@ -568,9 +584,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.post<{ Params: { id: string; saleId: string } }>("/api/businesses/:id/sales/:saleId/refund", async (req, reply) => {
     const m = await member(req, req.params.id, "sell");
     const b = z.object({ method, amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
-    // A Stripe payment goes back through Stripe ("Refund this order"), not by recording it here.
-    if (b.method === "card_online") throw new HttpError(400, "invalid_input", "A card paid online is refunded with Refund this order, which sends the money back through Stripe.");
     const saleId = z.uuid().parse(req.params.saleId);
+    // A card paid by QR code goes back to the card through Stripe (owners and admins).
+    if (b.method === "card_online" && (await cardRefundable(db, saleId)).length) return refundCard(req, m, saleId, b, reply);
+    // A gift certificate bought online goes back through Stripe with "Refund this order".
+    if (b.method === "card_online") throw new HttpError(400, "invalid_input", "A card paid online is refunded with Refund this order, which sends the money back through Stripe.");
     const client = await db.connect();
     try {
       await client.query("BEGIN");
@@ -636,6 +654,68 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     await recordAudit(db, { action: "sale.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip, metadata: { amountCents: b.amountCents, method: b.method } });
     return reply.status(201).send({ ok: true });
   });
+
+  /** Each QR code card payment on a sale, with what can still be refunded on it. */
+  async function cardRefundable(q: { query: Db["query"] }, saleId: string): Promise<Array<{ id: string; paymentIntentId: string; left: number }>> {
+    const rows = (
+      await q.query(
+        `SELECT r.id, r.payment_intent_id, r.amount_cents - COALESCE((SELECT SUM(f.amount_cents) FROM sale_refunds f WHERE f.card_request_id = r.id), 0)::int AS left
+           FROM sale_payments p JOIN card_requests r ON r.id = p.card_request_id WHERE p.sale_id = $1 ORDER BY p.seq`,
+        [saleId],
+      )
+    ).rows;
+    return rows.map((r) => ({ id: r.id, paymentIntentId: r.payment_intent_id, left: r.left }));
+  }
+
+  /** Gives card money back through Stripe, spread over the sale's card payments, each refund recorded once. */
+  async function refundCard(
+    req: FastifyRequest,
+    m: Awaited<ReturnType<typeof member>>,
+    saleId: string,
+    b: { amountCents: number; reason?: string },
+    reply: { status(code: number): { send(body: unknown): unknown } },
+  ) {
+    if (!can(m.role, "business:manage")) throw new HttpError(403, "forbidden", "Only owners and admins can send money back to a card.");
+    const secret = (await db.query("SELECT stripe_secret_enc FROM businesses WHERE id = $1", [m.businessId])).rows[0].stripe_secret_enc;
+    if (!secret) throw new HttpError(400, "stripe_not_connected", "Connect Stripe first (More, then Sell gift certificates online).");
+    const today = await businessToday(m.businessId);
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const s = (await client.query("SELECT total_cents FROM sales WHERE id = $1 AND business_id = $2 FOR UPDATE", [saleId, m.businessId])).rows[0];
+      if (!s) throw new HttpError(404, "not_found");
+      const done = (await client.query<{ t: string }>("SELECT COALESCE(SUM(amount_cents), 0) AS t FROM sale_refunds WHERE sale_id = $1", [saleId])).rows[0]!.t;
+      if (b.amountCents > s.total_cents - Number(done)) throw new HttpError(400, "invalid_input", `At most ${formatCents(s.total_cents - Number(done))} can still be refunded.`);
+      // One card at a time, so a refund Stripe made is never left unrecorded by a later one failing.
+      const card = (await cardRefundable(client, saleId)).find((c) => c.left > 0);
+      if (!card) throw new HttpError(400, "invalid_input", "Nothing paid by card is left to refund.");
+      if (b.amountCents > card.left) throw new HttpError(400, "invalid_input", `At most ${formatCents(card.left)} can go back to this card at a time.`);
+      {
+        const back = b.amountCents;
+        const refundRowId = randomUUID();
+        let refund: { id: string; status: string };
+        try {
+          refund = await stripe.refund(crypto.decrypt(secret), { paymentIntentId: card.paymentIntentId, orderId: saleId, amountCents: back, idempotencyKey: `sale-refund-${refundRowId}` });
+        } catch (err) {
+          if (err instanceof StripeError) throw new HttpError(400, "stripe_refused", `Stripe didn't refund it: ${err.message}`);
+          throw err;
+        }
+        if (refund.status === "failed" || refund.status === "canceled") throw new HttpError(400, "stripe_refused", "Stripe couldn't refund this card. Check the payment in your Stripe account.");
+        await client.query(
+          "INSERT INTO sale_refunds (id, sale_id, method, amount_cents, reason_enc, refund_date, created_by, stripe_refund_id, card_request_id) VALUES ($1,$2,'card_online',$3,$4,$5,$6,$7,$8)",
+          [refundRowId, saleId, back, b.reason ? crypto.encrypt(b.reason) : null, today, m.userId, refund.id, card.id],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "sale.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip, metadata: { amountCents: b.amountCents, method: "card_online" } });
+    return reply.status(201).send({ ok: true });
+  }
 
   /**
    * Sales between two dates with an end-of-day style summary: what came in by

@@ -106,6 +106,15 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Card payments in person by QR code (owner: "I want them all", chose "QR code on screen"; second of the three Stripe pieces)
+- Checkout has **Card (QR code)** once Stripe is connected: **Show the QR code for $X**, the client scans it with their phone camera and pays on their own phone through the business's Stripe account (no card reader). The checkout screen checks every 2 seconds and says "$X paid by card. Choose Complete sale."; the sale can't be completed before. Split payments work (each card payment its own code). A code is good for 30 minutes and can be canceled; if the amount changes, it offers a new code.
+- The client's page (`/card/<private code>`) shows only the business and the amount. Stripe gets the amount and our id only (Link off). Bank's check (3-D Secure) handled, with a background check for a client who closed the page; a declined card can try again; a code is paid once.
+- A card payment that never reached a sale (checkout closed) is listed at checkout under **Card payments not on a sale yet**: **Use on this sale** or **Refund** (through Stripe).
+- Receipt → Refund → **Back to the card through Stripe** (owners and admins), full or partial, recorded once per Stripe refund. Counts as money in like other card payments.
+- Migration 067 (`card_requests`). Activity log: `card_request.create/paid/cancel/refund` (ids and amounts only).
+- Tests: API `card-requests.test.ts` (2); browser `card-qr.spec.ts` (phone and desktop, axe, 320px). Full batch before pushing.
+- Next: No SAS Business subscriptions (placeholder prices; needs a separate Stripe account for No SAS Business).
+
 ### 2026-12-08: Invoices paid by card online (owner: "I want them all"; first of the three Stripe pieces)
 - Every emailed invoice and reminder with something owed gets a "Pay $X by card" link (`/pay/<private link>`, made once per invoice, stored encrypted plus a lookup hash). The invoice page has **Pay by card link → Show the link / Copy the link** to text it instead. Uses the same Stripe account as gift certificates; **Invoice settings → Pay by card** turns it off (on by default once Stripe is connected).
 - The client's pay page shows only the business, invoice number, due date and amount owed: no client name, no services. It pays the whole balance; Stripe gets the amount and our id only (Link off, no email or phone). Bank's check (3-D Secure) handled, with a background check that records a payment the client finished but closed the page on. One payment at a time per invoice; the amount must match what's owed right now; a double click charges once (idempotency key).

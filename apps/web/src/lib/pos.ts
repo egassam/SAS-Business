@@ -7,6 +7,18 @@ export interface PosSettings {
   noShowFeeCents: number;
   lateCancelFeeCents: number;
   lateCancelHours: number;
+  stripeConnected?: boolean;
+}
+
+/** A QR code the client scans to pay by card on their own phone (checkout). */
+export interface CardRequest {
+  id: string;
+  amountCents: number;
+  status: "open" | "paying" | "paid" | "canceled" | "refunded" | "expired";
+  createdAt: string;
+  saleId: string | null;
+  url?: string;
+  svg?: string;
 }
 
 /** A no-show or late-cancel fee a client still owes. */
@@ -74,6 +86,8 @@ export interface Receipt {
   payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null; giftLast4: string | null }>;
   giftCertificates: Array<{ id: string; amountCents: number; recipient: string }>;
   /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
+  /** Paid by QR code card payment: what can still go back to the card through Stripe. */
+  cardRefundableCents: number;
   onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
   refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
   /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
@@ -83,6 +97,10 @@ export interface Receipt {
 export const pos = {
   settings: (b: string) => api<PosSettings>(`/api/businesses/${b}/pos/settings`),
   products: (b: string) => api<{ products: Product[] }>(`/api/businesses/${b}/products`),
+  cardRequest: (b: string, amountCents: number) => api<CardRequest>(`/api/businesses/${b}/card-requests`, { body: { amountCents } }),
+  cardRequestStatus: (b: string, id: string) => api<CardRequest>(`/api/businesses/${b}/card-requests/${id}`),
+  cardRequestsUnused: (b: string) => api<{ requests: CardRequest[] }>(`/api/businesses/${b}/card-requests`),
+  cancelCardRequest: (b: string, id: string) => api<{ status: CardRequest["status"] }>(`/api/businesses/${b}/card-requests/${id}/cancel`, { method: "POST", body: {} }),
   payQr: (b: string, method: "venmo" | "cashapp", cents: number) => api<{ url: string; svg: string }>(`/api/businesses/${b}/pos/pay-qr?method=${method}&cents=${cents}`),
   sales: (b: string, from: string, to: string) => api<{ sales: SaleRow[]; summary: SaleSummary }>(`/api/businesses/${b}/sales?from=${from}&to=${to}`),
   receipt: (b: string, id: string) => api<Receipt>(`/api/businesses/${b}/sales/${id}`),

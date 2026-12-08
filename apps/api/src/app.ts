@@ -17,6 +17,7 @@ import { registerIntake } from "./routes/intake.js";
 import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerInvoicePay } from "./routes/invoice-pay.js";
+import { registerCardRequests } from "./routes/card-requests.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerData } from "./routes/data.js";
 import { registerEmergency } from "./routes/emergency.js";
@@ -143,7 +144,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     "frame-ancestors 'none'",
   ].join("; ");
   app.addHook("onSend", async (req, reply, payload) => {
-    if (req.method === "GET" && (/^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/pay\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
+    if (req.method === "GET" && (/^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/(pay|card)\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
     return payload;
   });
   await app.register(cookie);
@@ -670,7 +671,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClientMerge(app, { db });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerAvailability(app, { db, crypto });
-  await registerPos(app, { db, crypto });
+  await registerPos(app, { db, crypto, stripe });
   await registerNotes(app, { db, crypto });
   await registerEmail(app, { db, crypto });
   await registerGifts(app, { db, crypto });
@@ -678,6 +679,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerAccountingExtras(app, { db, crypto });
   await registerInvoices(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   await registerInvoicePay(app, { db, crypto, config, stripe });
+  await registerCardRequests(app, { db, crypto, config, stripe });
   await registerRooms(app, { db });
   await registerData(app, { db, crypto, config });
   await registerEmergency(app, { db, crypto, config });

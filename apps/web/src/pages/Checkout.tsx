@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   GIFT_DESIGNS,
@@ -30,7 +30,7 @@ import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
-import { clientPrices, credit as creditApi, feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type PackageType, type PosSettings, type Product } from "../lib/pos";
+import { clientPrices, credit as creditApi, feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
 interface Line extends SaleLine {
@@ -56,6 +56,8 @@ interface PaymentRow {
   amountText: string;
   givenText: string;
   reference: string;
+  /** For a card payment: the QR code the client pays on their phone. */
+  card?: CardRequest | null;
 }
 
 const METHODS: PaymentMethod[] = ["cash", "check", "venmo", "cashapp", "card_external", "other"];
@@ -177,7 +179,15 @@ export function Checkout() {
       .then((r) => setCreditBalance(r.balanceCents))
       .catch(() => setCreditBalance(0));
   }, [business, clientId]);
-  const methods: PaymentMethod[] = creditBalance > 0 ? [...METHODS, "credit"] : METHODS;
+  const methods: PaymentMethod[] = [...(settings?.stripeConnected ? (["card_online"] as PaymentMethod[]) : []), ...METHODS, ...(creditBalance > 0 ? (["credit"] as PaymentMethod[]) : [])];
+
+  // Card payments made by QR code that never reached a sale (the page was closed): use one here, or give it back.
+  const [unusedCards, setUnusedCards] = useState<CardRequest[]>([]);
+  const loadUnusedCards = useCallback(() => {
+    if (!business || !settings?.stripeConnected) return;
+    pos.cardRequestsUnused(business.id).then((r) => setUnusedCards(r.requests)).catch(() => setUnusedCards([]));
+  }, [business, settings?.stripeConnected]);
+  useEffect(loadUnusedCards, [loadUnusedCards]);
 
   // The client's own prices (if they pay something other than the usual price), filled in on services and packages.
   const [ownPrices, setOwnPrices] = useState<Map<string, number>>(new Map());
@@ -240,7 +250,9 @@ export function Checkout() {
   const toPay = totals.totalCents - packagePaid - giftPaid;
   const moneyTenders = payments.map((p) => ({
     method: p.method,
-    amountCents: parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
+    // A card payment is for what the client paid on their phone.
+    amountCents: p.method === "card_online" && p.card?.status === "paid" ? p.card.amountCents : parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
+    ...(p.method === "card_online" && p.card?.status === "paid" ? { cardRequestId: p.card.id } : {}),
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
   }));
@@ -302,6 +314,9 @@ export function Checkout() {
   async function complete(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    if (payments.some((p) => p.method === "card_online" && p.card?.status !== "paid")) {
+      return setError("The card payment isn't finished: wait until it shows as paid, or choose another way to pay.");
+    }
     const problem = validateSale(saleInput) ?? paymentCheck.problem;
     if (problem) return setError(problem);
     setBusy(true);
@@ -626,6 +641,18 @@ export function Checkout() {
               {giftPaid > 0 && <p role="status" style={{ margin: 0 }}>{toPay > 0 ? `${formatCents(toPay)} is left to pay.` : "Nothing else to pay."}</p>}
             </details>
           )}
+          {unusedCards.filter((c) => !payments.some((p) => p.card?.id === c.id)).length > 0 && (
+            <UnusedCards
+              businessId={business.id}
+              cards={unusedCards.filter((c) => !payments.some((p) => p.card?.id === c.id))}
+              onUse={(card) => {
+                const blank = payments.length === 1 && !payments[0]!.amountText && !payments[0]!.card;
+                const row = { key: ++seq, method: "card_online" as PaymentMethod, amountText: (card.amountCents / 100).toFixed(2), givenText: "", reference: "", card };
+                setPayments(blank && card.amountCents === toPay ? [{ ...row, amountText: "" }] : blank ? [row, { key: ++seq, method: "cash", amountText: "", givenText: "", reference: "" }] : [...payments, row]);
+              }}
+              onRefunded={loadUnusedCards}
+            />
+          )}
           {(toPay > 0 || payments.length > 1) && payments.map((p, i) => {
             const amount = moneyTenders[i]!.amountCents;
             return (
@@ -635,9 +662,9 @@ export function Checkout() {
                   <div className="method-grid">
                     {methods.map((mth) => (
                       <label key={mth} className="choice">
-                        <input type="radio" name={`method-${p.key}`} checked={p.method === mth} onChange={() => updatePayment(p.key, { method: mth })} />
+                        <input type="radio" name={`method-${p.key}`} checked={p.method === mth} disabled={!!p.card && p.card.status !== "canceled" && p.card.status !== "expired" && mth !== p.method} onChange={() => updatePayment(p.key, { method: mth })} />
                         <span>
-                          {PAYMENT_METHOD_LABELS[mth]}
+                          {mth === "card_online" ? "Card (QR code)" : PAYMENT_METHOD_LABELS[mth]}
                           {mth === "credit" && ` (${formatCents(creditBalance)})`}
                         </span>
                       </label>
@@ -665,7 +692,10 @@ export function Checkout() {
                 )}
                 {p.method === "check" && <Field label={payments.length > 1 ? `Check number for payment ${i + 1} (optional)` : "Check number (optional)"} value={p.reference} maxLength={60} onChange={(e) => updatePayment(p.key, { reference: e.target.value })} />}
                 {(p.method === "venmo" || p.method === "cashapp") && amount > 0 && <PayQr businessId={business.id} method={p.method} cents={amount} />}
-                {payments.length > 1 && (
+                {p.method === "card_online" && (
+                  <CardQr businessId={business.id} cents={amount} card={p.card ?? null} label={payments.length > 1 ? `payment ${i + 1}` : null} onChange={(card) => updatePayment(p.key, { card })} />
+                )}
+                {payments.length > 1 && p.card?.status !== "paid" && p.card?.status !== "paying" && (
                   <button type="button" className="btn btn-secondary" onClick={() => setPayments(payments.filter((x) => x.key !== p.key))}>
                     Remove payment {i + 1}
                   </button>
@@ -695,6 +725,169 @@ export function Checkout() {
         </button>
       </form>
     </div>
+  );
+}
+
+/**
+ * Card by QR code: the client scans it and pays on their own phone through Stripe. The screen
+ * checks every few seconds and says when it's paid; then Complete sale puts it on the sale.
+ */
+function CardQr({ businessId, cents, card, label, onChange }: { businessId: string; cents: number; card: CardRequest | null; label: string | null; onChange: (c: CardRequest | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const waiting = card && (card.status === "open" || card.status === "paying");
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+
+  // Ask every 2 seconds until the client has paid (or the code is no longer good).
+  useEffect(() => {
+    if (!waiting || !card) return;
+    let current = true;
+    const t = setInterval(() => {
+      pos
+        .cardRequestStatus(businessId, card.id)
+        .then((r) => current && r.status !== card.status && changeRef.current({ ...card, ...r }))
+        .catch(() => undefined);
+    }, 2000);
+    return () => {
+      current = false;
+      clearInterval(t);
+    };
+  }, [businessId, card, waiting]);
+
+  async function show() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      if (card && card.status === "open") await pos.cancelCardRequest(businessId, card.id).catch(() => undefined);
+      onChange(await pos.cardRequest(businessId, cents));
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : "Could not make the code. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function cancel() {
+    if (!card) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await pos.cancelCardRequest(businessId, card.id);
+      onChange(null);
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : "Could not cancel the code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const forWhat = label ? ` for ${label}` : "";
+
+  if (card?.status === "paid") {
+    return (
+      <div role="status">
+        <Alert kind="success">{`${formatCents(card.amountCents)} paid by card${forWhat}. Choose Complete sale.`}</Alert>
+      </div>
+    );
+  }
+  return (
+    <div className="stack">
+      {problem && <Alert kind="error">{problem}</Alert>}
+      {waiting && card ? (
+        <>
+          <p style={{ margin: 0 }}>
+            The client scans this with their phone camera and pays <strong>{formatCents(card.amountCents)}</strong> by card. This screen updates by itself when they've paid.
+          </p>
+          <div className="qr" role="img" aria-label={`QR code to pay ${formatCents(card.amountCents)} by card`} dangerouslySetInnerHTML={{ __html: card.svg ?? "" }} />
+          <p role="status" className="muted" style={{ margin: 0 }}>
+            {card.status === "paying" ? "The client is paying…" : "Waiting for the client to pay…"}
+          </p>
+          {card.status === "open" && card.amountCents !== cents && cents > 0 && (
+            <button type="button" className="btn" onClick={show} disabled={busy}>
+              The amount changed: show a new code for {formatCents(cents)}
+            </button>
+          )}
+          {card.status === "open" && (
+            <div>
+              <button type="button" className="btn btn-secondary" onClick={cancel} disabled={busy}>
+                Cancel this code{label ? <span className="visually-hidden"> for {label}</span> : null}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {card && (card.status === "expired" || card.status === "canceled") && <p className="hint" style={{ margin: 0 }}>That code was canceled or is too old.</p>}
+          <div>
+            <button type="button" className="btn" onClick={show} disabled={busy || cents <= 0}>
+              {busy ? "Making the code…" : `Show the QR code for ${formatCents(Math.max(0, cents))}`}
+              {label ? <span className="visually-hidden"> ({label})</span> : null}
+            </button>
+          </div>
+          <p className="hint" style={{ margin: 0 }}>The client pays on their own phone through your Stripe account. Their card number never reaches the app.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Card payments a client made by QR code that aren't on a sale yet: use one on this sale, or give it back. */
+function UnusedCards({ businessId, cards, onUse, onRefunded }: { businessId: string; cards: CardRequest[]; onUse: (c: CardRequest) => void; onRefunded: () => void }) {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  async function refund(c: CardRequest) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await pos.cancelCardRequest(businessId, c.id);
+      setMessage({ kind: "success", text: `${formatCents(c.amountCents)} was refunded to the client's card through Stripe.` });
+      setConfirm(null);
+      onRefunded();
+    } catch (e) {
+      setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "The refund didn't go through." });
+    } finally {
+      setBusy(false);
+    }
+  }
+  const time = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <section className="card stack" aria-labelledby="unused-cards-title">
+      <h2 id="unused-cards-title" style={{ margin: 0 }}>Card payments not on a sale yet</h2>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      <ul className="visit-list">
+        {cards.map((c) => {
+          const what = `${formatCents(c.amountCents)} from ${time(c.createdAt)}`;
+          return (
+            <li key={c.id} className="stack">
+              <span>
+                <strong>{formatCents(c.amountCents)}</strong> · {c.status === "paid" ? "paid by card" : "the client is paying"} · {time(c.createdAt)}
+              </span>
+              {c.status === "paid" &&
+                (confirm === c.id ? (
+                  <span className="row">
+                    <span>Give {formatCents(c.amountCents)} back to the client's card through Stripe?</span>
+                    <button type="button" className="btn btn-danger" onClick={() => refund(c)} disabled={busy}>
+                      Yes, refund<span className="visually-hidden"> {what}</span>
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setConfirm(null)}>
+                      Keep it
+                    </button>
+                  </span>
+                ) : (
+                  <span className="row">
+                    <button type="button" className="btn" onClick={() => onUse(c)}>
+                      Use on this sale<span className="visually-hidden"> ({what})</span>
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setConfirm(c.id)}>
+                      Refund<span className="visually-hidden"> {what}</span>
+                    </button>
+                  </span>
+                ))}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

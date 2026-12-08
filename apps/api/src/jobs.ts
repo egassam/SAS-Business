@@ -13,6 +13,7 @@ import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
+import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import type { StripeApi } from "./stripe.js";
 
 export interface JobLog {
@@ -114,6 +115,8 @@ export function startJobs(opts: {
         if (o.paid || o.failed) log.info({ paid: o.paid, closed: o.failed }, "online gift certificate orders checked");
         const ip = await checkWaitingInvoicePayments(db, crypto, stripe);
         if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
+        const cr = await checkWaitingCardRequests(db, crypto, stripe);
+        if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
       }
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");
