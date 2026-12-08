@@ -67,23 +67,42 @@ ${g.message ? `<p style="font-family:Georgia,serif;font-style:italic">“${esc(g
   return { subject, text, html };
 }
 
-/** Emails one certificate to its recipient. Returns false when it cannot be sent. */
-export async function sendGiftEmail(db: Db, crypto: FieldCrypto, giftId: string): Promise<{ ok: boolean; error?: string }> {
-  const g = (await db.query("SELECT * FROM gift_certificates WHERE id = $1", [giftId])).rows[0];
-  if (!g || g.voided_at) return { ok: false, error: "This certificate is void." };
-  if (!g.recipient_email_enc) return { ok: false, error: "There is no email address for the recipient." };
-  const settings = await mailSettings(db, crypto, g.business_id);
+/**
+ * Emails one certificate to its recipient. Returns false when it cannot be sent.
+ * Only one send of a certificate runs at a time (`busy` when another is under way). With
+ * `onlyIfNotDelivered` (the first delivery, not a re-send), a certificate already delivered is skipped.
+ */
+export async function sendGiftEmail(
+  db: Db,
+  crypto: FieldCrypto,
+  giftId: string,
+  opts: { onlyIfNotDelivered?: boolean } = {},
+): Promise<{ ok: boolean; error?: string; busy?: boolean; skipped?: boolean }> {
+  const first = (await db.query("SELECT * FROM gift_certificates WHERE id = $1", [giftId])).rows[0];
+  if (!first || first.voided_at) return { ok: false, error: "This certificate is void." };
+  if (!first.recipient_email_enc) return { ok: false, error: "There is no email address for the recipient." };
+  const settings = await mailSettings(db, crypto, first.business_id);
   if (!settings) return { ok: false, error: "Set up email under More, Email and reminders first." };
-  const log = (
-    await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, gift_id, status, attempts) VALUES ($1,'gift',$2,'sending',1) RETURNING id", [g.business_id, g.id])
-  ).rows[0]!.id;
+  const claimed = await db.query<{ id: string }>(
+    "INSERT INTO email_log (business_id, kind, gift_id, status, attempts) VALUES ($1,'gift',$2,'sending',1) ON CONFLICT (gift_id) WHERE kind = 'gift' AND status = 'sending' DO NOTHING RETURNING id",
+    [first.business_id, first.id],
+  );
+  if (!claimed.rows[0]) return { ok: false, busy: true, error: "This certificate is being emailed right now." };
+  const log = claimed.rows[0].id;
+  // Read it again now that this send holds it: another send may have just finished.
+  const g = (await db.query("SELECT * FROM gift_certificates WHERE id = $1", [giftId])).rows[0];
+  if (opts.onlyIfNotDelivered && g.delivered_at) {
+    await db.query("DELETE FROM email_log WHERE id = $1", [log]);
+    return { ok: true, skipped: true };
+  }
   const card = await giftCardData(db, crypto, g);
   const msg = giftEmail(card);
   try {
     const pdf = await giftPdf(card);
     await sendMail(settings, crypto.decrypt(g.recipient_email_enc), msg.subject, msg.text, msg.html, [{ filename: giftPdfName(card.code), content: pdf, contentType: "application/pdf" }]);
-    await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+    // Delivered first, then the send is let go, so a waiting send sees it was delivered.
     await db.query("UPDATE gift_certificates SET delivered_at = now() WHERE id = $1", [g.id]);
+    await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     return { ok: true };
   } catch (err) {
     const error = mailErrorText(err).slice(0, 400);
@@ -94,6 +113,10 @@ export async function sendGiftEmail(db: Db, crypto: FieldCrypto, giftId: string)
 
 /** Sends certificates whose chosen delivery time has come (each is tried at most 3 times). */
 export async function sendDueGifts(db: Db, crypto: FieldCrypto, now = Date.now()): Promise<{ sent: number; failed: number }> {
+  // A send still "sending" after 10 minutes was stopped (the server restarted): count it as failed.
+  await db.query(
+    "UPDATE email_log SET status = 'failed', error = 'Interrupted before it finished.' WHERE kind = 'gift' AND status = 'sending' AND created_at < now() - interval '10 minutes'",
+  );
   const due = (
     await db.query<{ id: string }>(
       `SELECT g.id FROM gift_certificates g
@@ -106,7 +129,8 @@ export async function sendDueGifts(db: Db, crypto: FieldCrypto, now = Date.now()
   let sent = 0;
   let failed = 0;
   for (const g of due) {
-    const r = await sendGiftEmail(db, crypto, g.id);
+    const r = await sendGiftEmail(db, crypto, g.id, { onlyIfNotDelivered: true });
+    if (r.busy || r.skipped) continue;
     if (r.ok) sent++;
     else failed++;
   }

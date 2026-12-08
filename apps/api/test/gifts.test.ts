@@ -143,6 +143,34 @@ describe("gift certificates", () => {
     expect((await t.req("GET", `/gift-certificates/${later.id}`)).json().deliveredAt).not.toBeNull();
   });
 
+  it("is emailed once when two sends start together (two app copies, or the sale and the job)", async () => {
+    const t = await setup();
+    const when = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    const g = await sellGift(t, 4000, { deliver: "email", recipientEmail: "twice@example.com", deliverAt: when });
+    const due = Date.parse(when) + 60_000;
+    const copies = () => inbox.filter((m) => m.raw.includes(g.code)).length;
+    await Promise.all([sendDueGifts(db, crypto, due), sendDueGifts(db, crypto, due), sendDueGifts(db, crypto, due)]);
+    expect(copies()).toBe(1);
+    await sendDueGifts(db, crypto, due + 60_000);
+    expect(copies()).toBe(1);
+    // A staff re-send still works once it's delivered.
+    expect((await t.req("POST", `/gift-certificates/${g.id}/send`)).statusCode).toBe(200);
+    expect(copies()).toBe(2);
+  });
+
+  it("tries again when a send was stopped part way (server restart)", async () => {
+    const t = await setup();
+    const when = new Date(Date.now() + 6 * 86_400_000).toISOString();
+    const g = await sellGift(t, 3000, { deliver: "email", recipientEmail: "restart@example.com", deliverAt: when });
+    const log = (await db.query("INSERT INTO email_log (business_id, kind, gift_id, status, attempts) VALUES ($1,'gift',$2,'sending',1) RETURNING id", [t.businessId, g.id])).rows[0].id;
+    const copies = () => inbox.filter((m) => m.raw.includes(g.code)).length;
+    await sendDueGifts(db, crypto, Date.parse(when) + 60_000); // still under way: left alone
+    expect(copies()).toBe(0);
+    await db.query("UPDATE email_log SET created_at = now() - interval '11 minutes' WHERE id = $1", [log]);
+    await sendDueGifts(db, crypto, Date.parse(when) + 120_000); // stopped 11 minutes ago: counted as failed, sent again
+    expect(copies()).toBe(1);
+  });
+
   it("can be re-sent to a new address, and lists every certificate with the total owed", async () => {
     const t = await setup();
     const g = await sellGift(t, 2500);

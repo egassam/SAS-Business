@@ -387,7 +387,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
   async function deliver(businessId: string, orderId: string, giftId: string) {
     const o = (await db.query("SELECT amount_cents, fee_cents, details_enc FROM online_gift_orders WHERE id = $1", [orderId])).rows[0];
     const d = JSON.parse(crypto.decrypt(o.details_enc)) as OrderDetails;
-    if (!d.deliverOn) await sendGiftEmail(db, crypto, giftId); // a failure is retried by the regular gift email job
+    if (!d.deliverOn) await sendGiftEmail(db, crypto, giftId, { onlyIfNotDelivered: true }); // a failure is retried by the regular gift email job
     const mail = await mailSettings(db, crypto, businessId);
     if (!mail) return;
     const b = (await db.query("SELECT name, display_name FROM businesses WHERE id = $1", [businessId])).rows[0];

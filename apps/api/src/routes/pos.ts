@@ -490,7 +490,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
     // Gift certificates to email right away (scheduled ones are sent by the background job).
     for (const id of giftIds) {
       const due = (await db.query("SELECT 1 FROM gift_certificates WHERE id = $1 AND deliver_method = 'email' AND deliver_at <= now()", [id])).rowCount;
-      if (due) await sendGiftEmail(db, crypto, id);
+      if (due) await sendGiftEmail(db, crypto, id, { onlyIfNotDelivered: true });
     }
     return reply.status(201).send({ id: saleId, receiptNumber, ...totals, changeCents: pay.changeCents, giftIds });
   });
