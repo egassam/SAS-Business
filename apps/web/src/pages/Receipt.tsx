@@ -24,6 +24,8 @@ export function Receipt() {
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>("cash");
   const [refundText, setRefundText] = useState("");
   const [reason, setReason] = useState("");
+  const [confirmOrderRefund, setConfirmOrderRefund] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(params.get("new") ? { kind: "success", text: "Sale complete." } : null);
 
   const load = useCallback(() => {
@@ -36,6 +38,25 @@ export function Receipt() {
   if (!business || !r) return <p role="status">Loading…</p>;
   const left = r.totalCents - r.refundedCents;
   const canSell = business.permissions.includes("sales:write");
+  const isOwner = business.permissions.includes("business:manage");
+  const online = r.onlineOrder;
+  // A card paid online goes back through Stripe ("Refund this order"), never recorded by hand.
+  const handMethods = PAYMENT_METHODS.filter((m) => m !== "card_online");
+
+  async function refundOrder() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const res = await api<{ refundedCents: number }>(`/api/businesses/${business!.id}/sales/${r!.id}/refund-online-order`, { body: {} });
+      setMessage({ kind: "success", text: `${formatCents(res.refundedCents)} refunded to the buyer's card through Stripe, and the gift certificate is void. Stripe's refunds take 5 to 10 days to reach the card.` });
+      setConfirmOrderRefund(false);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The refund didn't go through. Nothing was changed." });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function refund(e: FormEvent) {
     e.preventDefault();
@@ -193,12 +214,45 @@ export function Receipt() {
         <Link className="btn btn-secondary" to="/sales">
           All sales
         </Link>
-        {canSell && left > 0 && !refunding && (
+        {online?.canRefund && isOwner && !confirmOrderRefund && (
+          <button className="btn btn-secondary" onClick={() => setConfirmOrderRefund(true)}>
+            Refund this order
+          </button>
+        )}
+        {canSell && left > 0 && !refunding && !online?.canRefund && !online?.refunded && (
           <button className="btn btn-secondary" onClick={() => setRefunding(true)}>
             Refund
           </button>
         )}
       </div>
+
+      {online?.refunded && (
+        <p className="hint no-print">This online order was refunded through Stripe and its gift certificate is void.</p>
+      )}
+      {online && !online.refunded && !online.canRefund && online.problem && (
+        <p className="hint no-print">Refund this order isn't available: {online.problem}</p>
+      )}
+      {online?.canRefund && !isOwner && (
+        <p className="hint no-print">An owner or admin can refund this online order through Stripe.</p>
+      )}
+
+      {confirmOrderRefund && (
+        <section className="card stack no-print" aria-labelledby="order-refund-title">
+          <h2 id="order-refund-title">Refund this order?</h2>
+          <p>
+            All {formatCents(left)} goes back to the buyer's card through Stripe, and the gift certificate is voided so it can't be used. This can't be
+            undone.
+          </p>
+          <div className="row">
+            <button className="btn" onClick={refundOrder} disabled={busy}>
+              {busy ? "Refunding…" : `Refund ${formatCents(left)}`}
+            </button>
+            <button className="btn btn-secondary" type="button" onClick={() => setConfirmOrderRefund(false)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
 
       {refunding && (
         <form className="card stack no-print" onSubmit={refund} noValidate>
@@ -207,7 +261,7 @@ export function Receipt() {
           <fieldset>
             <legend className="legend">Refunded how?</legend>
             <div className="method-grid">
-              {PAYMENT_METHODS.map((m) => (
+              {handMethods.map((m) => (
                 <label key={m} className="choice">
                   <input type="radio" name="refund-method" checked={refundMethod === m} onChange={() => setRefundMethod(m)} />
                   <span>{PAYMENT_METHOD_LABELS[m]}</span>

@@ -123,6 +123,56 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return { ok: true };
   });
 
+  /**
+   * Refunds an online gift certificate order in one step (owners and admins): the whole payment goes
+   * back to the card through Stripe, the refund is recorded on the sale, and the certificate is voided.
+   * Only while none of the certificate has been used and nothing of the sale was refunded by hand.
+   */
+  app.post<{ Params: { id: string; saleId: string } }>("/api/businesses/:id/sales/:saleId/refund-online-order", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const saleId = z.uuid().parse(req.params.saleId);
+    const b = (await db.query("SELECT stripe_secret_enc, timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      const o = (await c.query("SELECT * FROM online_gift_orders WHERE sale_id = $1 AND business_id = $2 FOR UPDATE", [saleId, m.businessId])).rows[0];
+      if (!o) throw new HttpError(404, "not_found", "This sale isn't an online gift certificate order.");
+      if (o.refunded_at) throw new HttpError(409, "already_refunded", "This order was already refunded.");
+      const problem = await onlineOrderProblem(c, o);
+      if (problem) throw new HttpError(409, "not_refundable", problem);
+      if (!b.stripe_secret_enc) throw new HttpError(400, "invalid_input", "Connect your Stripe account first (More, Sell gift certificates online).");
+      let refund: { id: string; status: string };
+      try {
+        refund = await stripe.refund(crypto.decrypt(b.stripe_secret_enc), { paymentIntentId: o.payment_intent_id, orderId: o.id, idempotencyKey: `refund-${o.id}` });
+      } catch (err) {
+        if (err instanceof StripeError) {
+          const other = err.status === 404 ? " It may have been paid with your other Stripe keys (test or live): connect those keys, refund, then switch back." : "";
+          throw new HttpError(400, "stripe_refused", `Stripe didn't refund it: ${err.message}${other}`);
+        }
+        throw err;
+      }
+      if (refund.status === "failed" || refund.status === "canceled") throw new HttpError(400, "stripe_refused", "Stripe couldn't refund this card. Check the payment in your Stripe account.");
+      const total = o.amount_cents + o.fee_cents;
+      const today = utcToZoned(Date.now(), b.timezone).date;
+      await c.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,'card_online',$2,$3,$4,$5)", [
+        saleId, total, crypto.encrypt("Online order refunded through Stripe"), today, m.userId,
+      ]);
+      await c.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = 0, voided_by_order_refund = true WHERE id = $1", [o.gift_id, today]);
+      await c.query("UPDATE online_gift_orders SET refunded_at = now(), stripe_refund_id = $2 WHERE id = $1", [o.id, refund.id]);
+      await c.query("COMMIT");
+      await recordAudit(db, { action: "online_gift.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "online_gift_order", resourceId: o.id, ip: req.ip, metadata: { amountCents: total } });
+      return { ok: true, refundedCents: total };
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => {});
+      if (err instanceof HttpError && err.status !== 404) {
+        await recordAudit(db, { action: "online_gift.refund", outcome: "failure", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip });
+      }
+      throw err;
+    } finally {
+      c.release();
+    }
+  });
+
   app.delete<{ Params: { id: string } }>("/api/businesses/:id/stripe", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     await db.query("UPDATE businesses SET stripe_publishable_key = NULL, stripe_secret_enc = NULL, online_gifts_enabled = false WHERE id = $1", [m.businessId]);
@@ -439,4 +489,17 @@ export async function checkWaitingGiftOrders(db: Db, crypto: FieldCrypto, stripe
     }
   }
   return { paid, failed };
+}
+
+/** Why an online order can't be refunded in one step, or null when it can. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function onlineOrderProblem(q: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> }, o: { status: string; payment_intent_id: string | null; sale_id: string | null; gift_id: string | null; refunded_at: Date | null }): Promise<string | null> {
+  if (o.refunded_at) return "This order was already refunded.";
+  if (o.status !== "paid" || !o.payment_intent_id || !o.sale_id || !o.gift_id) return "This order isn't paid.";
+  const g = (await q.query("SELECT voided_at, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = $1), 0)::int AS used FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0];
+  if (g.voided_at) return "The gift certificate is already void.";
+  if (g.used > 0) return "Part of the gift certificate was already used, so the whole order can't be refunded. Refund what's fair by hand.";
+  const done = (await q.query("SELECT COUNT(*)::int AS n FROM sale_refunds WHERE sale_id = $1", [o.sale_id])).rows[0].n;
+  if (done > 0) return "Part of this sale was already refunded by hand.";
+  return null;
 }

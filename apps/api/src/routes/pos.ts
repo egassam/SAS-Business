@@ -32,6 +32,7 @@ import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
+import { onlineOrderProblem } from "./online-gifts.js";
 import { grantRewards, type GrantedReward } from "../rewards.js";
 import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
@@ -519,6 +520,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       )
     ).rows;
     const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
+    const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
+    const orderProblem = order ? await onlineOrderProblem(db, order) : null;
     const rewards = (
       await db.query<{ kind: "loyalty" | "referral"; client_id: string; cents: number }>(
         "SELECT r.kind, r.client_id, e.amount_cents AS cents FROM client_rewards r JOIN client_credit_entries e ON e.id = r.credit_entry_id WHERE r.sale_id = $1 ORDER BY r.created_at",
@@ -556,6 +559,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
       /** Rewards this visit earned: for this client (loyalty), or for whoever referred them (no name). */
       rewards: rewards.map((r) => ({ kind: r.kind, cents: r.cents, forThisClient: r.client_id === s.client_id })),
       giftCertificates: gifts.map((g) => ({ id: g.id, amountCents: g.initial_cents, recipient: crypto.decrypt(g.recipient_name_enc) })),
+      /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
+      onlineOrder: order ? { refunded: !!order.refunded_at, canRefund: !orderProblem, problem: order.refunded_at ? null : orderProblem } : null,
     };
   });
 
@@ -563,6 +568,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto }: { db: Db
   app.post<{ Params: { id: string; saleId: string } }>("/api/businesses/:id/sales/:saleId/refund", async (req, reply) => {
     const m = await member(req, req.params.id, "sell");
     const b = z.object({ method, amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
+    // A Stripe payment goes back through Stripe ("Refund this order"), not by recording it here.
+    if (b.method === "card_online") throw new HttpError(400, "invalid_input", "A card paid online is refunded with Refund this order, which sends the money back through Stripe.");
     const saleId = z.uuid().parse(req.params.saleId);
     const client = await db.connect();
     try {

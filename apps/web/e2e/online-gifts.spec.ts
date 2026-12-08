@@ -164,4 +164,18 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await page.goto("/gift-certificates");
   await expect(page.getByText("Pat Morgan").first()).toBeVisible();
   await expect(page.getByRole("region", { name: "Total" })).toContainText("$100.00");
+
+  // The owner refunds the order in one step: the card through Stripe, and the certificate voided.
+  await page.goto("/sales");
+  await page.getByRole("link", { name: /\$103\.00/ }).click();
+  await expect(page.getByRole("button", { name: "Refund", exact: true })).toHaveCount(0); // not by hand
+  await page.getByRole("button", { name: "Refund this order" }).click();
+  await expect(page.getByRole("heading", { name: "Refund this order?" })).toBeVisible();
+  await expectAccessible(page, "refund online order");
+  await page.getByRole("button", { name: "Refund $103.00" }).click();
+  await expect(page.getByText("$103.00 refunded to the buyer's card through Stripe, and the gift certificate is void.")).toBeVisible();
+  await expect(page.getByText("This online order was refunded through Stripe and its gift certificate is void.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refund this order" })).toHaveCount(0);
+  await expectAccessible(page, "online order refunded");
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
 });

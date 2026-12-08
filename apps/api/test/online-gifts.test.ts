@@ -14,6 +14,8 @@ interface FakeIntent { id: string; status: string; amount: number; client_secret
 const intents = new Map<string, FakeIntent>();
 const byKey = new Map<string, FakeIntent>();
 const charges: Array<{ form: URLSearchParams; key: string | undefined }> = [];
+const refunds: Array<{ form: URLSearchParams; key: string }> = [];
+const refundsByKey = new Map<string, { id: string; status: string; amount: number }>();
 let stripeServer: Server;
 let stripeBase = "";
 
@@ -56,6 +58,17 @@ beforeAll(async () => {
         if (key) byKey.set(key, pi);
         return send(200, pi);
       }
+      if (req.method === "POST" && url.pathname === "/v1/refunds") {
+        const form = new URLSearchParams(body);
+        const key = req.headers["idempotency-key"] as string;
+        refunds.push({ form, key });
+        if (refundsByKey.has(key)) return send(200, refundsByKey.get(key)!);
+        const pi = intents.get(form.get("payment_intent")!);
+        if (!pi) return send(404, { error: { type: "invalid_request_error", message: `No such payment_intent: '${form.get("payment_intent")}'` } });
+        const re = { id: `re_${refundsByKey.size + 1}`, status: "succeeded", amount: pi.amount };
+        refundsByKey.set(key, re);
+        return send(200, re);
+      }
       const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_\d+)$/)?.[1];
       if (req.method === "GET" && id && intents.has(id)) return send(200, intents.get(id)!);
       send(404, { error: { type: "invalid_request_error", message: "No such object" } });
@@ -93,8 +106,10 @@ async function practice(opts: { connect?: boolean; enable?: boolean; feeBps?: nu
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "BCS Wellness", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
   await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
   const slug = `gifts-${Date.now().toString(36)}-${++n}`;
+  // Each test business comes from its own address, so the per-minute limits apply per test.
+  const remoteAddress = `10.0.0.${n}`;
   const req = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
-    app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    app.inject({ method, url: `/api/businesses/${businessId}${url}`, remoteAddress, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
   const svc = (await req("POST", "/services", { name: "60-minute massage", durationMinutes: 60, priceCents: 9000 })).json().id as string;
   await db.query("UPDATE businesses SET booking_slug = $2 WHERE id = $1", [businessId, slug]);
   await req("PUT", "/email/settings", { host: "127.0.0.1", port: smtpPort, secure: false, user: "", password: "", fromName: "BCS Wellness", fromAddress: "info@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
@@ -104,7 +119,7 @@ async function practice(opts: { connect?: boolean; enable?: boolean; feeBps?: nu
     expect(r.statusCode, r.body).toBe(200);
   }
   const pub = (method: "GET" | "POST", url: string, payload?: object) =>
-    app.inject({ method, url: `/api/gift/${slug}${url}`, headers: method === "GET" ? {} : H, ...(payload ? { payload } : {}) });
+    app.inject({ method, url: `/api/gift/${slug}${url}`, remoteAddress, headers: method === "GET" ? {} : H, ...(payload ? { payload } : {}) });
   return { businessId, slug, req, pub, svc };
 }
 
@@ -278,6 +293,69 @@ describe("selling gift certificates online", () => {
     const t = await practice({ connect: false });
     const r = await t.req("POST", "/sales", { lines: [{ kind: "custom", name: "Thing", unitCents: 1000, quantity: 1, taxable: false }], payments: [{ method: "card_online", amountCents: 1000 }] });
     expect(r.statusCode).toBe(400);
+  });
+
+  it("refunds an online order in one step: the card through Stripe, the sale, and the certificate voided; the books net to zero", async () => {
+    const t = await practice();
+    const bought = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditR1", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    expect(bought.json().status).toBe("paid");
+    const o = (await db.query("SELECT id, sale_id, gift_id, payment_intent_id FROM online_gift_orders WHERE business_id = $1", [t.businessId])).rows[0];
+    const receipt = () => t.req("GET", `/sales/${o.sale_id}`).then((r) => r.json());
+    expect((await receipt()).onlineOrder).toEqual({ refunded: false, canRefund: true, problem: null });
+
+    // A Stripe payment can't be "refunded" by just recording it.
+    expect((await t.req("POST", `/sales/${o.sale_id}/refund`, { method: "card_online", amountCents: 5150 })).json().message).toMatch(/Refund this order/);
+    // Staff can't refund money through Stripe.
+    const staff = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, staffId]);
+    const url = `/api/businesses/${t.businessId}/sales/${o.sale_id}/refund-online-order`;
+    expect((await app.inject({ method: "POST", url, headers: { ...H, cookie: staff.cookie }, payload: {} })).statusCode).toBe(403);
+    expect(refunds).toHaveLength(0);
+
+    const r = await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {});
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().refundedCents).toBe(5150);
+    // Stripe: the whole payment, our order id only, refunded once per order.
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0]!.form.get("payment_intent")).toBe(o.payment_intent_id);
+    expect(refunds[0]!.key).toBe(`refund-${o.id}`);
+    expect(refunds[0]!.form.toString()).not.toMatch(/Pat|Jamie|example/i);
+    // A second press refunds nothing more.
+    expect((await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {})).statusCode).toBe(409);
+    expect(refunds).toHaveLength(1);
+
+    const after = await receipt();
+    expect(after.onlineOrder).toMatchObject({ refunded: true, canRefund: false });
+    expect(after.refunds).toEqual([expect.objectContaining({ method: "card_online", amountCents: 5150 })]);
+    expect((await db.query("SELECT voided_at IS NOT NULL AS void, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0]).toEqual({ void: true, void_refund_cents: 0, voided_by_order_refund: true });
+    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(0);
+
+    // The books: in and back out the same day, nothing earned.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const report = async (id: string) => (await t.req("GET", `/reports/${id}?from=${today}&to=${today}`)).json();
+    expect((await t.req("GET", `/sales?from=${today}&to=${today}`)).json().summary.netCents).toBe(0);
+    const pl = await report("profit-loss");
+    expect(pl.summary.find((x: { label: string }) => x.label === "Income").cents).toBe(0);
+    const money = await report("money-in-out");
+    expect(money.summary).toEqual([expect.objectContaining({ cents: 5150 }), expect.objectContaining({ cents: 5150 }), expect.objectContaining({ cents: 0 })]);
+
+    // The activity log: ids and amounts only.
+    const audit = (await db.query("SELECT outcome, metadata FROM audit_events WHERE business_id = $1 AND action = 'online_gift.refund' ORDER BY seq", [t.businessId])).rows;
+    expect(audit.map((a) => a.outcome)).toEqual(["success", "failure"]);
+    expect(JSON.stringify(audit)).not.toMatch(/Pat|Jamie|example/);
+  });
+
+  it("won't refund an order in one step once part of the certificate was used", async () => {
+    const t = await practice();
+    await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditR2", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({}) });
+    const o = (await db.query("SELECT o.sale_id, g.code_enc FROM online_gift_orders o JOIN gift_certificates g ON g.id = o.gift_id WHERE o.business_id = $1", [t.businessId])).rows[0];
+    const used = await t.req("POST", "/sales", { lines: [{ kind: "custom", name: "Hot stones", unitCents: 2000, quantity: 1, taxable: false }], payments: [{ method: "gift", amountCents: 2000, giftCode: crypto.decrypt(o.code_enc) }] });
+    expect(used.statusCode, used.body).toBe(201);
+    const receipt = (await t.req("GET", `/sales/${o.sale_id}`)).json();
+    expect(receipt.onlineOrder).toMatchObject({ refunded: false, canRefund: false, problem: expect.stringMatching(/already used/) });
+    expect((await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {})).statusCode).toBe(409);
+    expect(refunds.filter((x) => x.form.get("metadata[order]"))).toHaveLength(1); // only the earlier test's refund
   });
 
   it("lets only owners and admins change it, and the page allows Stripe's card form", async () => {

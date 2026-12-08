@@ -20,6 +20,8 @@ export interface StripeApi {
   /** Charges the card now. Same idempotency key, same answer (a double click never charges twice). */
   charge(secret: string, p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string }): Promise<StripeIntent>;
   intent(secret: string, id: string): Promise<StripeIntent>;
+  /** Refunds a payment in full. Same idempotency key, same refund (never refunded twice). */
+  refund(secret: string, p: { paymentIntentId: string; orderId: string; idempotencyKey: string }): Promise<{ id: string; status: string }>;
 }
 
 export class StripeError extends Error {
@@ -77,6 +79,9 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
     },
     async intent(secret, id) {
       return call<StripeIntent>(secret, "GET", `/v1/payment_intents/${encodeURIComponent(id)}`);
+    },
+    async refund(secret, p) {
+      return call<{ id: string; status: string }>(secret, "POST", "/v1/refunds", { payment_intent: p.paymentIntentId, "metadata[order]": p.orderId }, p.idempotencyKey);
     },
   };
 }

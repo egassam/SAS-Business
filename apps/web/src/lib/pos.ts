@@ -73,6 +73,8 @@ export interface Receipt {
   lines: Array<{ kind: string; name: string; unitCents: number; quantity: number; taxable: boolean; discountCents: number }>;
   payments: Array<{ method: string; amountCents: number; tenderedCents: number | null; reference: string; packageName: string | null; giftLast4: string | null }>;
   giftCertificates: Array<{ id: string; amountCents: number; recipient: string }>;
+  /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
+  onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
   refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
   /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
   rewards: Array<{ kind: "loyalty" | "referral"; cents: number; forThisClient: boolean }>;

@@ -78,6 +78,11 @@ createServer((req, res) => {
       if (key) byKey.set(key, pi);
       return send(200, pi);
     }
+    if (req.method === "POST" && url.pathname === "/v1/refunds") {
+      const pi = intents.get(new URLSearchParams(body).get("payment_intent"));
+      if (!pi) return send(404, { error: { type: "invalid_request_error", message: "No such payment_intent" } });
+      return send(200, { id: `re_${pi.id}`, status: "succeeded", amount: pi.amount });
+    }
     const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_e2e_\d+)$/)?.[1];
     if (req.method === "GET" && id && intents.has(id)) {
       const pi = intents.get(id);

@@ -215,7 +215,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const giftKept = (
       await db.query(
         `SELECT g.voided_date AS d, (g.initial_cents - g.void_refund_cents - COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0))::int AS c
-           FROM gift_certificates g WHERE g.business_id = $1 AND g.voided_date BETWEEN $2 AND $3`,
+           FROM gift_certificates g WHERE g.business_id = $1 AND g.voided_date BETWEEN $2 AND $3 AND NOT g.voided_by_order_refund`,
         [businessId, from, to],
       )
     ).rows.filter((r) => r.c > 0) as Array<{ d: string; c: number }>;
