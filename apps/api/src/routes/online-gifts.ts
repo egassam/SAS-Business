@@ -203,6 +203,8 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return {
       name: b.display_name || b.name,
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
+      /** For the live preview of the certificate (the "Brand" design uses it). */
+      brandColor: b.brand_color ?? null,
       logoUrl: b.logo_mime ? `/api/book/${req.params.slug}/logo?v=${b.logo_version}` : null,
       phone: b.contact_phone ?? "",
       today: utcToZoned(Date.now(), b.timezone).date,

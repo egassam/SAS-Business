@@ -17,6 +17,7 @@ export interface OnlineGiftSettings {
 export interface GiftShop {
   name: string;
   palette: BrandPalette | null;
+  brandColor: string | null;
   logoUrl: string | null;
   phone: string;
   today: string;

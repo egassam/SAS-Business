@@ -115,7 +115,11 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await buyer.getByRole("link", { name: "Buy a gift certificate" }).click();
   await expect(buyer.getByRole("heading", { level: 1, name: "Gift certificates from Healing Hands Massage" })).toBeVisible();
   await expect(buyer.getByText(/A 3% card fee is added for credit cards \(not debit cards\)/)).toBeVisible();
+  // The certificate is shown as the buyer fills it in.
+  const preview = buyer.getByRole("region", { name: "How it will look" });
+  await expect(preview).toContainText("$0.00");
   await buyer.getByRole("radio", { name: "$100.00" }).check();
+  await expect(preview).toContainText("$100.00");
   await buyer.getByLabel("Their name").fill("Pat Morgan");
   const recipient = `pat.${info.project.name}.${uid()}@example.com`;
   const buyerEmail = `jamie.${info.project.name}.${uid()}@example.com`;
@@ -124,7 +128,12 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await buyer.getByRole("radio", { name: /Celebrate/ }).check();
   await buyer.getByLabel("Your name").fill("Jamie Rivera");
   await buyer.getByLabel("Your email").fill(buyerEmail);
+  await expect(preview).toContainText("For Pat Morgan · From Jamie Rivera");
+  await expect(preview).toContainText("“Happy birthday!”");
+  await expect(preview).toContainText("Happy Birthday"); // the Celebrate design
+  await expect(preview).toContainText("GFT-····-····-····");
   await buyer.getByLabel("Card number").fill("4242 4242 4242 4242");
+  if (info.project.name === "phone" && process.env.GIFT_SCREENSHOT) await preview.screenshot({ path: process.env.GIFT_SCREENSHOT });
   await expectAccessible(buyer, "buy a gift certificate");
   await buyer.setViewportSize({ width: 320, height: 700 });
   expect(await sideways(buyer)).toBeLessThanOrEqual(0);

@@ -4,6 +4,7 @@ import { GIFT_DESIGNS, formatCents, parseDollars, seasonalGiftDesign } from "@sa
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
+import { GiftCard } from "../components/GiftCard";
 import { TextArea } from "../components/TextArea";
 import { PoweredBy } from "../components/SasLogo";
 import { ApiError } from "../lib/api";
@@ -288,6 +289,29 @@ export function GiftBuyPage() {
               </label>
             </div>
           </fieldset>
+
+          <section className="card stack gift-preview" aria-labelledby="gift-preview-title">
+            <h2 id="gift-preview-title" className="legend">
+              How it will look
+            </h2>
+            <GiftCard
+              design={design}
+              brandColor={shop.brandColor}
+              business={shop.name}
+              logoUrl={shop.logoUrl}
+              headline={DESIGNS.find((d) => d.id === design)?.headline ?? ""}
+              amountCents={valueCents && valueCents > 0 ? valueCents : null}
+              goodFor={pick?.kind === "service" ? (shop.services.find((x) => x.id === pick.id)?.name ?? "") : ""}
+              recipient={recipientName.trim()}
+              from={fromName.trim()}
+              message={message.trim()}
+              code={null}
+              phone={shop.phone || null}
+            />
+            <p className="hint" style={{ margin: 0 }}>
+              It changes as you fill in the form. The code is made when you pay; it's emailed as a PDF to print or keep on a phone.
+            </p>
+          </section>
 
           <section className="card stack" aria-labelledby="gift-card-title">
             <h2 id="gift-card-title" className="legend">
