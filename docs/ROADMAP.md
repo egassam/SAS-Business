@@ -106,6 +106,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: Refunds recorded twice, fixed (owner: "Need to look at why I have a negative. It seems like the gift certificate wasn't refunded with the receipt. It went separate")
+- What happened on 12-08: online order #13 ($50 certificate + $1.38 fee, paid by card through Stripe) was refunded on the receipt by hand as **Other** (−$51.38, only written down: nothing went back to the card through Stripe), and its certificate was voided separately with **$50 cash** back. That's the same money refunded twice, so End of day showed −$50.
+- Now: refunding a receipt in full voids the certificates it sold (nothing given back twice, none of it counted as earned). Voiding a certificate whose receipt was refunded gives no money back. A certificate bought online can't get money back on void, and its receipt can't be refunded by hand while Refund this order is available: the money goes back to the card through Stripe. Refund this order works after a void with $0 back, and records it when Stripe says the payment was already refunded in its dashboard.
+- Owner-only fixes: **Undo** a refund written down by hand on the receipt ("Refund recorded by mistake?"; the row moves to `sale_refunds_undone`, and a certificate voided only by that refund comes back). **Undo the money given back** on a voided certificate (it stays void; `void_refund_undone_cents` keeps the amount). Both audited, ids and amounts only. Migration 069.
+- Owner to do for #13: on its gift certificate, Undo the $50.00 given back; on receipt #13, Undo the $51.38 Other refund; then Refund this order (sends $51.38 back through Stripe, or records it if it was already refunded there). End of day then nets to $0.
+- Tests: API `online-gifts.test.ts` (the #13 sequence untangled, Stripe already refunded, full and part refunds of a gift sale), `pos.test.ts`; browser `refund-fix.spec.ts` with axe on phone and desktop.
+
 ### 2026-12-08: Payroll links hidden (owner: "remove payroll links in the app. I want to wait until I get an expert to help with it")
 - More no longer lists Payroll (owners) or Payroll tax tables (bookkeepers). One switch, `PAYROLL_LINKS` in `apps/web/src/pages/More.tsx`, brings them back. Payroll screens, data and the data download are unchanged; `/payroll` still opens if typed in.
 - Tests: `payroll.spec.ts` checks the link is gone, then uses the screens by address. Full browser batch before pushing.

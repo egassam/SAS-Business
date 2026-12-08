@@ -25,6 +25,7 @@ export function Receipt() {
   const [refundText, setRefundText] = useState("");
   const [reason, setReason] = useState("");
   const [confirmOrderRefund, setConfirmOrderRefund] = useState(false);
+  const [confirmUndo, setConfirmUndo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(params.get("new") ? { kind: "success", text: "Sale complete." } : null);
 
@@ -49,12 +50,32 @@ export function Receipt() {
     setMessage(null);
     setBusy(true);
     try {
-      const res = await api<{ refundedCents: number }>(`/api/businesses/${business!.id}/sales/${r!.id}/refund-online-order`, { body: {} });
-      setMessage({ kind: "success", text: `${formatCents(res.refundedCents)} refunded to the buyer's card through Stripe, and the gift certificate is void. Stripe's refunds take 5 to 10 days to reach the card.` });
+      const res = await api<{ refundedCents: number; alreadyInStripe?: boolean }>(`/api/businesses/${business!.id}/sales/${r!.id}/refund-online-order`, { body: {} });
+      setMessage({
+        kind: "success",
+        text: res.alreadyInStripe
+          ? `Stripe says this payment was already refunded, so ${formatCents(res.refundedCents)} is now recorded as refunded to the card, and the gift certificate is void.`
+          : `${formatCents(res.refundedCents)} refunded to the buyer's card through Stripe, and the gift certificate is void. Stripe's refunds take 5 to 10 days to reach the card.`,
+      });
       setConfirmOrderRefund(false);
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "The refund didn't go through. Nothing was changed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undoRefund(refundId: string, cents: number) {
+    setMessage(null);
+    setBusy(true);
+    try {
+      await api(`/api/businesses/${business!.id}/sales/${r!.id}/refunds/${refundId}/undo`, { body: {} });
+      setMessage({ kind: "success", text: `The ${formatCents(cents)} refund is undone and no longer counts in your totals.` });
+      setConfirmUndo(null);
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not undo the refund." });
     } finally {
       setBusy(false);
     }
@@ -233,6 +254,38 @@ export function Receipt() {
           </button>
         )}
       </div>
+
+      {isOwner && r.refunds.some((f) => f.canUndo) && (
+        <section className="card stack no-print" aria-labelledby="undo-title">
+          <h2 id="undo-title">Refund recorded by mistake?</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            Undo a refund that was written down but never given back, such as one recorded twice. Only refunds written down by hand can be undone.
+          </p>
+          <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {r.refunds.filter((f) => f.canUndo).map((f) => (
+              <li key={f.id} className="stack" style={{ gap: "0.5rem" }}>
+                <span>
+                  {formatCents(f.amountCents)} by {label(f.method)} on {longDate(f.date)}
+                </span>
+                {confirmUndo === f.id ? (
+                  <div className="row">
+                    <button className="btn" onClick={() => undoRefund(f.id, f.amountCents)} disabled={busy}>
+                      {busy ? "Undoing…" : `Yes, undo ${formatCents(f.amountCents)}`}
+                    </button>
+                    <button className="btn btn-secondary" onClick={() => setConfirmUndo(null)} disabled={busy}>
+                      Keep it
+                    </button>
+                  </div>
+                ) : (
+                  <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setConfirmUndo(f.id)}>
+                    Undo the {formatCents(f.amountCents)} {label(f.method)} refund
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {online?.refunded && (
         <p className="hint no-print">This online order was refunded through Stripe and its gift certificate is void.</p>

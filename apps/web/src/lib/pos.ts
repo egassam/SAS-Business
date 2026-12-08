@@ -89,7 +89,8 @@ export interface Receipt {
   /** Paid by QR code card payment: what can still go back to the card through Stripe. */
   cardRefundableCents: number;
   onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
-  refunds: Array<{ method: string; amountCents: number; reason: string; date: string }>;
+  /** canUndo: written down by hand only, so an owner can undo it if it was a mistake. */
+  refunds: Array<{ id: string; method: string; amountCents: number; reason: string; date: string; canUndo: boolean }>;
   /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
   rewards: Array<{ kind: "loyalty" | "referral"; cents: number; forThisClient: boolean }>;
 }
@@ -157,6 +158,14 @@ export interface GiftCertificate {
   createdDate: string;
   voided: boolean;
   receiptNumber: number | null;
+  saleId: string | null;
+  /** What the void said was given back. */
+  voidRefundCents: number;
+  voidMethod: string | null;
+  /** Its receipt was already refunded, so voiding it gives no money back again. */
+  saleRefunded: boolean;
+  /** Bought online and not refunded yet: the money goes back with Refund this order. */
+  boughtOnline: boolean;
 }
 
 export const gifts = {

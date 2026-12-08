@@ -32,7 +32,9 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const g = (
       await db.query(
         `SELECT g.*, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used,
-                s.receipt_number
+                s.receipt_number, s.total_cents AS sale_total,
+                (SELECT COALESCE(SUM(f.amount_cents), 0) FROM sale_refunds f WHERE f.sale_id = g.sale_id)::int AS sale_refunded,
+                (SELECT o.refunded_at IS NULL FROM online_gift_orders o WHERE o.gift_id = g.id) AS online_unrefunded
            FROM gift_certificates g LEFT JOIN sales s ON s.id = g.sale_id WHERE g.id = $1 AND g.business_id = $2`,
         [giftId.data, businessId],
       )
@@ -59,6 +61,14 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     createdDate: g.created_date as string,
     voided: g.voided_at !== null,
     receiptNumber: (g.receipt_number as number | null) ?? null,
+    saleId: (g.sale_id as string | null) ?? null,
+    /** What the void said was given back (0 when nothing, or when the money went back through its sale). */
+    voidRefundCents: (g.void_refund_cents as number) ?? 0,
+    voidMethod: (g.void_method as string | null) ?? null,
+    /** Money for it already went back on its receipt, so voiding it gives nothing back again. */
+    saleRefunded: ((g.sale_refunded as number | undefined) ?? 0) > 0,
+    /** Bought online and not refunded: the money goes back through Stripe with Refund this order. */
+    boughtOnline: g.online_unrefunded === true,
   });
 
   /** Balance check by code (the code itself is never stored in plain text). */
@@ -132,11 +142,37 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     if (g.voided_at) throw new HttpError(409, "gift_void", "This gift certificate is already void.");
     const left = g.initial_cents - g.used;
     if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${formatCents(left)} is left on it.`);
+    // Money is given back once: on the receipt, or here, never both.
+    if (b.amountCents > 0 && g.sale_refunded > 0) {
+      throw new HttpError(400, "already_refunded", `Receipt #${g.receipt_number} was already refunded, so no money goes back again. Void it with $0.00.`);
+    }
+    if (b.amountCents > 0 && g.online_unrefunded) {
+      throw new HttpError(400, "bought_online", `This certificate was bought online by card. Use Refund this order on receipt #${g.receipt_number}, which sends the money back through Stripe.`);
+    }
     const tz = (await db.query("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0].timezone;
-    await db.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = $3, void_method = $4 WHERE id = $1", [
-      g.id, utcToZoned(Date.now(), tz).date, b.amountCents, b.method,
+    // Its sale was refunded in full: that refund was the money back, so none of it counts as earned.
+    const bySale = g.sale_id !== null && g.sale_refunded >= g.sale_total;
+    await db.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = $3, void_method = $4, voided_by_order_refund = $5 WHERE id = $1", [
+      g.id, utcToZoned(Date.now(), tz).date, b.amountCents, b.amountCents > 0 ? b.method : null, bySale,
     ]);
     await recordAudit(db, { action: "gift.void", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip, metadata: { refundCents: b.amountCents } });
+    return { ok: true };
+  });
+
+  /**
+   * Undoes the money part of a void (owners and admins), for money that was recorded but never left,
+   * such as a refund recorded twice. The certificate stays void.
+   */
+  app.post<{ Params: { id: string; giftId: string } }>("/api/businesses/:id/gift-certificates/:giftId/undo-void-refund", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const g = await load(m.businessId, req.params.giftId);
+    if (!g.voided_at || g.void_refund_cents <= 0) throw new HttpError(400, "invalid_input", "No money was given back when this certificate was voided.");
+    const bySale = g.sale_id !== null && g.sale_refunded >= g.sale_total;
+    await db.query(
+      "UPDATE gift_certificates SET void_refund_undone_cents = void_refund_cents, void_refund_cents = 0, void_method = NULL, voided_by_order_refund = $2 WHERE id = $1",
+      [g.id, bySale],
+    );
+    await recordAudit(db, { action: "gift.void_refund_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip, metadata: { refundCents: g.void_refund_cents } });
     return { ok: true };
   });
 }

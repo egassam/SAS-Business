@@ -44,9 +44,24 @@ export function GiftCertificate() {
     }
   }
 
+  const isOwner = business.permissions.includes("business:manage");
+  // Money goes back once: on the receipt (or through Stripe for an online order), never again here.
+  const noMoneyBack = g.saleRefunded || g.boughtOnline;
+
+  async function undoVoidRefund() {
+    setMessage(null);
+    try {
+      await api(`/api/businesses/${business!.id}/gift-certificates/${g!.id}/undo-void-refund`, { body: {} });
+      setMessage({ kind: "success", text: `Undone: the ${formatCents(g!.voidRefundCents)} no longer counts as given back. The certificate stays void.` });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not undo." });
+    }
+  }
+
   async function voidIt(e: FormEvent) {
     e.preventDefault();
-    const cents = parseDollars(voidText || "0");
+    const cents = noMoneyBack ? 0 : parseDollars(voidText || "0");
     if (cents === null) return setMessage({ kind: "error", text: "Enter the amount to refund (0 if none)." });
     try {
       await api(`/api/businesses/${business!.id}/gift-certificates/${g!.id}/void`, { body: { method: voidMethod, amountCents: cents } });
@@ -112,13 +127,24 @@ export function GiftCertificate() {
             </button>
           </form>
           {!voiding ? (
-            <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => { setVoiding(true); setVoidText((g.balanceCents / 100).toFixed(2)); }}>
+            <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => { setVoiding(true); setVoidText(noMoneyBack ? "0" : (g.balanceCents / 100).toFixed(2)); }}>
               Void this certificate
             </button>
           ) : (
             <form className="card stack" onSubmit={voidIt} noValidate>
               <h2>Void</h2>
-              <p>The code stops working. Refund some or all of the {formatCents(g.balanceCents)} left, or 0; anything kept counts as earned.</p>
+              {g.saleRefunded ? (
+                <p>The code stops working. Receipt #{g.receiptNumber} was already refunded, so no money goes back again.</p>
+              ) : g.boughtOnline ? (
+                <p>
+                  The code stops working and no money goes back here. To give the buyer their money back, use Refund this order on{" "}
+                  <Link to={`/sales/${g.saleId}`}>receipt #{g.receiptNumber}</Link> instead: it sends it back to their card through Stripe and voids this certificate.
+                </p>
+              ) : (
+                <p>The code stops working. Refund some or all of the {formatCents(g.balanceCents)} left, or 0; anything kept counts as earned.</p>
+              )}
+              {!noMoneyBack && (
+              <>
               <fieldset>
                 <legend className="legend">Refund how?</legend>
                 <div className="method-grid">
@@ -131,6 +157,8 @@ export function GiftCertificate() {
                 </div>
               </fieldset>
               <Field label="Refund amount in dollars" inputMode="decimal" value={voidText} onChange={(e) => setVoidText(e.target.value)} />
+              </>
+              )}
               <div className="row">
                 <button className="btn" type="submit">
                   Void certificate
@@ -142,6 +170,28 @@ export function GiftCertificate() {
             </form>
           )}
         </div>
+      )}
+
+      {g.voided && g.voidRefundCents > 0 && (
+        <section className="card stack no-print" aria-labelledby="void-money-title">
+          <h2 id="void-money-title">Money given back</h2>
+          <p style={{ margin: 0 }}>
+            When it was voided, {formatCents(g.voidRefundCents)} was recorded as given back
+            {g.voidMethod ? ` by ${PAYMENT_METHOD_LABELS[g.voidMethod as (typeof MONEY_METHODS)[number]] ?? g.voidMethod}` : ""}.
+          </p>
+          {isOwner ? (
+            <>
+              <p className="hint" style={{ margin: 0 }}>
+                If that money never left (for example, it was already refunded on the receipt), undo it. The certificate stays void.
+              </p>
+              <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={undoVoidRefund}>
+                Undo the {formatCents(g.voidRefundCents)} given back
+              </button>
+            </>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>If that money never left, an owner or admin can undo it here.</p>
+          )}
+        </section>
       )}
     </div>
   );

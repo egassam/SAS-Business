@@ -16,6 +16,8 @@ const byKey = new Map<string, FakeIntent>();
 const charges: Array<{ form: URLSearchParams; key: string | undefined }> = [];
 const refunds: Array<{ form: URLSearchParams; key: string }> = [];
 const refundsByKey = new Map<string, { id: string; status: string; amount: number }>();
+/** Payments refunded in Stripe's own dashboard, so Stripe refuses a second refund. */
+const refundedInDashboard = new Set<string>();
 let stripeServer: Server;
 let stripeBase = "";
 
@@ -64,6 +66,7 @@ beforeAll(async () => {
         refunds.push({ form, key });
         if (refundsByKey.has(key)) return send(200, refundsByKey.get(key)!);
         const pi = intents.get(form.get("payment_intent")!);
+        if (pi && refundedInDashboard.has(pi.id)) return send(400, { error: { type: "invalid_request_error", code: "charge_already_refunded", message: "Charge ch_1 has already been refunded." } });
         if (!pi) return send(404, { error: { type: "invalid_request_error", message: `No such payment_intent: '${form.get("payment_intent")}'` } });
         const re = { id: `re_${refundsByKey.size + 1}`, status: "succeeded", amount: pi.amount };
         refundsByKey.set(key, re);
@@ -346,6 +349,116 @@ describe("selling gift certificates online", () => {
     expect(JSON.stringify(audit)).not.toMatch(/Pat|Jamie|example/);
   });
 
+  it("untangles a refund recorded twice: undo the hand refund and the void's money, then Refund this order", async () => {
+    const t = await practice();
+    await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditU1", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    const o = (await db.query("SELECT id, sale_id, gift_id, payment_intent_id FROM online_gift_orders WHERE business_id = $1", [t.businessId])).rows[0];
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const net = async () => (await t.req("GET", `/sales?from=${today}&to=${today}`)).json().summary;
+
+    // Now refused: a hand refund of an online order, and money back on voiding its certificate.
+    expect((await t.req("POST", `/sales/${o.sale_id}/refund`, { method: "other", amountCents: 5150 })).json().message).toMatch(/Refund this order/);
+    const voidMoney = await t.req("POST", `/gift-certificates/${o.gift_id}/void`, { method: "cash", amountCents: 5000 });
+    expect(voidMoney.statusCode).toBe(400);
+    expect(voidMoney.json().message).toMatch(/bought online/);
+    const gift = (await t.req("GET", `/gift-certificates/${o.gift_id}`)).json();
+    expect(gift).toMatchObject({ boughtOnline: true, saleRefunded: false, voided: false, saleId: o.sale_id });
+
+    // What the app allowed before: the receipt refunded by hand as Other, then the certificate voided with $50 cash back.
+    const owner = (await db.query("SELECT user_id FROM memberships WHERE business_id = $1 AND role = 'owner'", [t.businessId])).rows[0].user_id;
+    await db.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, refund_date, created_by) VALUES ($1,'other',5150,$2,$3)", [o.sale_id, today, owner]);
+    await db.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = 5000, void_method = 'cash' WHERE id = $1", [o.gift_id, today]);
+    expect(await net()).toMatchObject({ netCents: -5000 });
+    let receipt = (await t.req("GET", `/sales/${o.sale_id}`)).json();
+    expect(receipt.onlineOrder.canRefund).toBe(false);
+    const handRefund = receipt.refunds[0];
+    expect(handRefund).toMatchObject({ method: "other", amountCents: 5150, canUndo: true });
+
+    // Only owners and admins can undo.
+    const staff = await signUp(app);
+    const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, staffId]);
+    const asStaff = (url: string) => app.inject({ method: "POST", url: `/api/businesses/${t.businessId}${url}`, headers: { ...H, cookie: staff.cookie }, payload: {} });
+    expect((await asStaff(`/sales/${o.sale_id}/refunds/${handRefund.id}/undo`)).statusCode).toBe(403);
+    expect((await asStaff(`/gift-certificates/${o.gift_id}/undo-void-refund`)).statusCode).toBe(403);
+
+    expect((await t.req("POST", `/gift-certificates/${o.gift_id}/undo-void-refund`, {})).statusCode).toBe(200);
+    expect((await t.req("POST", `/gift-certificates/${o.gift_id}/undo-void-refund`, {})).statusCode).toBe(400);
+    expect((await t.req("POST", `/sales/${o.sale_id}/refunds/${handRefund.id}/undo`, {})).statusCode).toBe(200);
+    expect((await t.req("POST", `/sales/${o.sale_id}/refunds/${handRefund.id}/undo`, {})).statusCode).toBe(404);
+    expect(await net()).toMatchObject({ netCents: 5150 });
+    // The undone refund is kept on record.
+    expect((await db.query("SELECT method, amount_cents, undone_by FROM sale_refunds_undone WHERE id = $1", [handRefund.id])).rows[0]).toEqual({ method: "other", amount_cents: 5150, undone_by: owner });
+    expect((await db.query("SELECT void_refund_cents, void_refund_undone_cents FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0]).toEqual({ void_refund_cents: 0, void_refund_undone_cents: 5000 });
+
+    // Now the money really goes back through Stripe, once.
+    receipt = (await t.req("GET", `/sales/${o.sale_id}`)).json();
+    expect(receipt.onlineOrder).toEqual({ refunded: false, canRefund: true, problem: null });
+    const r = await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {});
+    expect(r.statusCode, r.body).toBe(200);
+    expect(await net()).toMatchObject({ netCents: 0, refundedCents: 5150 });
+    expect((await t.req("GET", `/sales/${o.sale_id}`)).json().refunds).toEqual([expect.objectContaining({ method: "card_online", amountCents: 5150, canUndo: false })]);
+    const pl = (await t.req("GET", `/reports/profit-loss?from=${today}&to=${today}`)).json();
+    expect(pl.summary.find((x: { label: string }) => x.label === "Income").cents).toBe(0);
+
+    const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action IN ('sale.refund_undo','gift.void_refund_undo') ORDER BY seq", [t.businessId])).rows;
+    expect(audit).toEqual([
+      { action: "gift.void_refund_undo", metadata: { refundCents: 5000 } },
+      { action: "sale.refund_undo", metadata: { amountCents: 5150, method: "other" } },
+    ]);
+  });
+
+  it("records an order Stripe already refunded in its dashboard, and keeps a certificate voided with nothing back void", async () => {
+    const t = await practice();
+    await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditD1", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
+    const o = (await db.query("SELECT sale_id, gift_id, payment_intent_id FROM online_gift_orders WHERE business_id = $1", [t.businessId])).rows[0];
+    expect((await t.req("POST", `/gift-certificates/${o.gift_id}/void`, { method: "cash", amountCents: 0 })).statusCode).toBe(200);
+    const voidedDate = (await db.query("SELECT voided_date FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0].voided_date;
+    refundedInDashboard.add(o.payment_intent_id);
+    const r = await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {});
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json()).toMatchObject({ refundedCents: 5150, alreadyInStripe: true });
+    expect((await db.query("SELECT voided_date, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0]).toEqual({ voided_date: voidedDate, void_refund_cents: 0, voided_by_order_refund: true });
+  });
+
+  it("refunding a receipt in full voids the certificates it sold, and voiding one then gives no money back again", async () => {
+    const t = await practice({ connect: false });
+    const line = (name: string) => ({ kind: "gift", name: "Gift certificate", unitCents: 2500, quantity: 1, taxable: false, gift: { recipientName: name, fromName: "Jamie", design: "classic", deliver: "print" } });
+    const sell = async (name: string) => {
+      const r = await t.req("POST", "/sales", { lines: [line(name)], payments: [{ method: "cash", amountCents: 2500 }] });
+      expect(r.statusCode, r.body).toBe(201);
+      const saleId = r.json().id as string;
+      const giftId = (await db.query("SELECT id FROM gift_certificates WHERE sale_id = $1", [saleId])).rows[0].id as string;
+      return { saleId, giftId };
+    };
+    const voided = async (id: string) => (await db.query("SELECT voided_at IS NOT NULL AS v, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE id = $1", [id])).rows[0];
+
+    // Part refunded: the certificate stays; voiding it can't give money back a second time.
+    const a = await sell("Avery Stone");
+    expect((await t.req("POST", `/sales/${a.saleId}/refund`, { method: "cash", amountCents: 1000 })).statusCode).toBe(201);
+    expect(await voided(a.giftId)).toEqual({ v: false, void_refund_cents: 0, voided_by_order_refund: false });
+    expect((await t.req("GET", `/gift-certificates/${a.giftId}`)).json().saleRefunded).toBe(true);
+    const twice = await t.req("POST", `/gift-certificates/${a.giftId}/void`, { method: "cash", amountCents: 1500 });
+    expect(twice.statusCode).toBe(400);
+    expect(twice.json().message).toMatch(/already refunded/);
+    // The rest refunded on the receipt: the certificate is voided with it, nothing given back twice.
+    expect((await t.req("POST", `/sales/${a.saleId}/refund`, { method: "cash", amountCents: 1500 })).statusCode).toBe(201);
+    expect(await voided(a.giftId)).toEqual({ v: true, void_refund_cents: 0, voided_by_order_refund: true });
+
+    // Undoing a refund written down by mistake brings the certificate back.
+    const b = await sell("Riley Park");
+    expect((await t.req("POST", `/sales/${b.saleId}/refund`, { method: "other", amountCents: 2500 })).statusCode).toBe(201);
+    expect((await voided(b.giftId)).v).toBe(true);
+    const refundId = (await t.req("GET", `/sales/${b.saleId}`)).json().refunds[0].id;
+    expect((await t.req("POST", `/sales/${b.saleId}/refunds/${refundId}/undo`, {})).statusCode).toBe(200);
+    expect(await voided(b.giftId)).toEqual({ v: false, void_refund_cents: 0, voided_by_order_refund: false });
+
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const sum = (await t.req("GET", `/sales?from=${today}&to=${today}`)).json().summary;
+    expect(sum.netCents).toBe(2500);
+    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(2500);
+  });
+
   it("won't refund an order in one step once part of the certificate was used", async () => {
     const t = await practice();
     await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditR2", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({}) });
@@ -354,8 +467,9 @@ describe("selling gift certificates online", () => {
     expect(used.statusCode, used.body).toBe(201);
     const receipt = (await t.req("GET", `/sales/${o.sale_id}`)).json();
     expect(receipt.onlineOrder).toMatchObject({ refunded: false, canRefund: false, problem: expect.stringMatching(/already used/) });
+    const before = refunds.length;
     expect((await t.req("POST", `/sales/${o.sale_id}/refund-online-order`, {})).statusCode).toBe(409);
-    expect(refunds.filter((x) => x.form.get("metadata[order]"))).toHaveLength(1); // only the earlier test's refund
+    expect(refunds).toHaveLength(before);
   });
 
   it("lets only owners and admins change it, and the page allows Stripe's card form", async () => {

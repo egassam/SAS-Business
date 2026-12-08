@@ -165,7 +165,7 @@ describe("refunds and the end-of-day summary", () => {
     });
     expect(list.sales.find((s: { id: string }) => s.id === a.id)).toMatchObject({ refundedCents: 2500, clientName: "Jamie Rivera" });
     const receipt = (await t.get(`/sales/${a.id}`)).json();
-    expect(receipt.refunds).toEqual([{ method: "cash", amountCents: 2500, reason: "Short session", date: day }]);
+    expect(receipt.refunds).toEqual([{ id: expect.any(String), canUndo: true, method: "cash", amountCents: 2500, reason: "Short session", date: day }]);
   });
 });
 

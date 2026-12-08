@@ -30,6 +30,8 @@ export class StripeError extends Error {
     readonly status: number,
     /** Stripe's error type: card_error means the buyer's card was refused. */
     readonly type?: string,
+    /** Stripe's error code, e.g. charge_already_refunded. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -48,8 +50,8 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
       body: form ? new URLSearchParams(form).toString() : undefined,
       signal: AbortSignal.timeout(30_000),
     });
-    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; type?: string } } & T;
-    if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}.`, res.status, body.error?.type);
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; type?: string; code?: string } } & T;
+    if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}.`, res.status, body.error?.type, body.error?.code);
     return body;
   }
   return {

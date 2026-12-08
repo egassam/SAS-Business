@@ -532,7 +532,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         [s.id],
       )
     ).rows;
-    const refunds = (await db.query("SELECT method, amount_cents, reason_enc, refund_date FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
+    const refunds = (await db.query("SELECT id, method, amount_cents, reason_enc, refund_date, stripe_refund_id FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const cardLeft = await cardRefundable(db, s.id);
     const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
     const orderProblem = order ? await onlineOrderProblem(db, order) : null;
@@ -569,7 +569,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "", packageName: p.package_name ?? null,
         giftLast4: p.gift_code_enc ? crypto.decrypt(p.gift_code_enc).slice(-4) : null,
       })),
-      refunds: refunds.map((r) => ({ method: r.method, amountCents: r.amount_cents, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", date: r.refund_date })),
+      refunds: refunds.map((r) => ({
+        id: r.id as string, method: r.method, amountCents: r.amount_cents, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", date: r.refund_date,
+        /** Only written down by hand (no money moved through the app), so an owner can undo it if it was a mistake. */
+        canUndo: handRefund(r),
+      })),
       /** Rewards this visit earned: for this client (loyalty), or for whoever referred them (no name). */
       rewards: rewards.map((r) => ({ kind: r.kind, cents: r.cents, forThisClient: r.client_id === s.client_id })),
       giftCertificates: gifts.map((g) => ({ id: g.id, amountCents: g.initial_cents, recipient: crypto.decrypt(g.recipient_name_enc) })),
@@ -597,6 +601,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       const done = (await client.query<{ t: string }>("SELECT COALESCE(SUM(amount_cents), 0) AS t FROM sale_refunds WHERE sale_id = $1", [saleId])).rows[0]!.t;
       const left = s.total_cents - Number(done);
       if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${(left / 100).toFixed(2)} can still be refunded.`);
+      // A gift certificate bought online is refunded through Stripe, never written down as another method.
+      const order = (await client.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [saleId])).rows[0];
+      if (order && !(await onlineOrderProblem(client, order))) {
+        throw new HttpError(400, "invalid_input", "This was paid online by card. Use Refund this order, which sends the money back to the card through Stripe.");
+      }
       if (b.method === "gift") {
         // Put the amount back on the certificate(s) this sale used.
         const used = (
@@ -644,6 +653,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       await client.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,$2,$3,$4,$5,$6)", [
         saleId, b.method, b.amountCents, b.reason ? crypto.encrypt(b.reason) : null, await businessToday(m.businessId), m.userId,
       ]);
+      await voidGiftsOfRefundedSale(client, saleId, await businessToday(m.businessId));
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -653,6 +663,69 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     }
     await recordAudit(db, { action: "sale.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId, ip: req.ip, metadata: { amountCents: b.amountCents, method: b.method } });
     return reply.status(201).send({ ok: true });
+  });
+
+  /** A refund that was only written down (cash, check and the like): no money moved through the app or Stripe. */
+  function handRefund(r: { method: string; stripe_refund_id: string | null }): boolean {
+    return !r.stripe_refund_id && (MONEY_METHODS as readonly string[]).includes(r.method);
+  }
+
+  /**
+   * Once a sale is refunded in full, the gift certificates it sold are voided with it: the money went back
+   * through the sale's refunds, so the void gives nothing back again and none of it counts as earned.
+   */
+  async function voidGiftsOfRefundedSale(c: { query: Db["query"] }, saleId: string, today: string): Promise<void> {
+    const s = (await c.query<{ total_cents: number; done: number }>(
+      "SELECT total_cents, (SELECT COALESCE(SUM(amount_cents), 0) FROM sale_refunds WHERE sale_id = $1)::int AS done FROM sales WHERE id = $1",
+      [saleId],
+    )).rows[0]!;
+    if (s.done < s.total_cents) return;
+    await c.query(
+      "UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = 0, void_method = NULL, voided_by_order_refund = true WHERE sale_id = $1 AND voided_at IS NULL",
+      [saleId, today],
+    );
+  }
+
+  /**
+   * Undoes a refund that was written down by mistake (owners and admins). Only hand-recorded refunds:
+   * one Stripe made, or one that put value back on a certificate, package or account, can't be undone here.
+   * The row is kept in sale_refunds_undone. Certificates voided only because the sale was fully refunded come back.
+   */
+  app.post<{ Params: { id: string; saleId: string; refundId: string } }>("/api/businesses/:id/sales/:saleId/refunds/:refundId/undo", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const saleId = z.uuid().safeParse(req.params.saleId);
+    const refundId = z.uuid().safeParse(req.params.refundId);
+    if (!saleId.success || !refundId.success) throw new HttpError(404, "not_found");
+    const client = await db.connect();
+    let r: { method: string; amount_cents: number };
+    try {
+      await client.query("BEGIN");
+      const s = (await client.query("SELECT total_cents FROM sales WHERE id = $1 AND business_id = $2 FOR UPDATE", [saleId.data, m.businessId])).rows[0];
+      if (!s) throw new HttpError(404, "not_found");
+      r = (await client.query("SELECT * FROM sale_refunds WHERE id = $1 AND sale_id = $2", [refundId.data, saleId.data])).rows[0];
+      if (!r) throw new HttpError(404, "not_found");
+      if (!handRefund(r as never)) throw new HttpError(400, "invalid_input", "Only a refund that was written down by hand (cash, check, Venmo, Cash App, card on another machine or other) can be undone.");
+      await client.query(
+        `INSERT INTO sale_refunds_undone (id, sale_id, method, amount_cents, reason_enc, refund_date, created_by, created_at, undone_by)
+         SELECT id, sale_id, method, amount_cents, reason_enc, refund_date, created_by, created_at, $2 FROM sale_refunds WHERE id = $1`,
+        [refundId.data, m.userId],
+      );
+      await client.query("DELETE FROM sale_refunds WHERE id = $1", [refundId.data]);
+      await client.query(
+        `UPDATE gift_certificates SET voided_at = NULL, voided_date = NULL, voided_by_order_refund = false
+          WHERE sale_id = $1 AND voided_by_order_refund
+            AND NOT EXISTS (SELECT 1 FROM online_gift_orders o WHERE o.gift_id = gift_certificates.id AND o.refunded_at IS NOT NULL)`,
+        [saleId.data],
+      );
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "sale.refund_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: saleId.data, ip: req.ip, metadata: { amountCents: r.amount_cents, method: r.method } });
+    return { ok: true };
   });
 
   /** Each QR code card payment on a sale, with what can still be refunded on it. */
@@ -706,6 +779,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           [refundRowId, saleId, back, b.reason ? crypto.encrypt(b.reason) : null, today, m.userId, refund.id, card.id],
         );
       }
+      await voidGiftsOfRefundedSale(client, saleId, today);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

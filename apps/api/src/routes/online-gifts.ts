@@ -141,27 +141,37 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       const problem = await onlineOrderProblem(c, o);
       if (problem) throw new HttpError(409, "not_refundable", problem);
       if (!b.stripe_secret_enc) throw new HttpError(400, "invalid_input", "Connect your Stripe account first (More, Sell gift certificates online).");
-      let refund: { id: string; status: string };
+      let refund: { id: string | null; status: string };
+      let alreadyInStripe = false;
       try {
         refund = await stripe.refund(crypto.decrypt(b.stripe_secret_enc), { paymentIntentId: o.payment_intent_id, orderId: o.id, idempotencyKey: `refund-${o.id}` });
       } catch (err) {
-        if (err instanceof StripeError) {
+        // Refunded in the Stripe dashboard already: the money is back on the card, so record it here too.
+        if (err instanceof StripeError && err.code === "charge_already_refunded") {
+          refund = { id: null, status: "succeeded" };
+          alreadyInStripe = true;
+        } else if (err instanceof StripeError) {
           const other = err.status === 404 ? " It may have been paid with your other Stripe keys (test or live): connect those keys, refund, then switch back." : "";
           throw new HttpError(400, "stripe_refused", `Stripe didn't refund it: ${err.message}${other}`);
+        } else {
+          throw err;
         }
-        throw err;
       }
       if (refund.status === "failed" || refund.status === "canceled") throw new HttpError(400, "stripe_refused", "Stripe couldn't refund this card. Check the payment in your Stripe account.");
       const total = o.amount_cents + o.fee_cents;
       const today = utcToZoned(Date.now(), b.timezone).date;
       await c.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,'card_online',$2,$3,$4,$5)", [
-        saleId, total, crypto.encrypt("Online order refunded through Stripe"), today, m.userId,
+        saleId, total, crypto.encrypt(alreadyInStripe ? "Online order already refunded in Stripe" : "Online order refunded through Stripe"), today, m.userId,
       ]);
-      await c.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = 0, voided_by_order_refund = true WHERE id = $1", [o.gift_id, today]);
+      // A certificate voided earlier with nothing given back stays void from that day.
+      await c.query(
+        "UPDATE gift_certificates SET voided_at = COALESCE(voided_at, now()), voided_date = COALESCE(voided_date, $2), void_refund_cents = 0, voided_by_order_refund = true WHERE id = $1",
+        [o.gift_id, today],
+      );
       await c.query("UPDATE online_gift_orders SET refunded_at = now(), stripe_refund_id = $2 WHERE id = $1", [o.id, refund.id]);
       await c.query("COMMIT");
       await recordAudit(db, { action: "online_gift.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "online_gift_order", resourceId: o.id, ip: req.ip, metadata: { amountCents: total } });
-      return { ok: true, refundedCents: total };
+      return { ok: true, refundedCents: total, alreadyInStripe };
     } catch (err) {
       await c.query("ROLLBACK").catch(() => {});
       if (err instanceof HttpError && err.status !== 404) {
@@ -499,8 +509,11 @@ export async function checkWaitingGiftOrders(db: Db, crypto: FieldCrypto, stripe
 export async function onlineOrderProblem(q: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> }, o: { status: string; payment_intent_id: string | null; sale_id: string | null; gift_id: string | null; refunded_at: Date | null }): Promise<string | null> {
   if (o.refunded_at) return "This order was already refunded.";
   if (o.status !== "paid" || !o.payment_intent_id || !o.sale_id || !o.gift_id) return "This order isn't paid.";
-  const g = (await q.query("SELECT voided_at, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = $1), 0)::int AS used FROM gift_certificates WHERE id = $1", [o.gift_id])).rows[0];
-  if (g.voided_at) return "The gift certificate is already void.";
+  const g = (
+    await q.query("SELECT voided_at, void_refund_cents, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = $1), 0)::int AS used FROM gift_certificates WHERE id = $1", [o.gift_id])
+  ).rows[0];
+  // Voided with nothing given back: the order can still be refunded through Stripe.
+  if (g.voided_at && g.void_refund_cents > 0) return "The gift certificate was voided and money was given back for it. If that money never left, an owner can undo it on the certificate's page.";
   if (g.used > 0) return "Part of the gift certificate was already used, so the whole order can't be refunded. Refund what's fair by hand.";
   const done = (await q.query("SELECT COUNT(*)::int AS n FROM sale_refunds WHERE sale_id = $1", [o.sale_id])).rows[0].n;
   if (done > 0) return "Part of this sale was already refunded by hand.";
