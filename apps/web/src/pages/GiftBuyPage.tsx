@@ -85,7 +85,10 @@ export function GiftBuyPage() {
       .then((stripe) => {
         if (!current || !cardRef.current) return;
         const elements = stripe.elements({ mode: "payment", amount: 5000, currency: "usd", paymentMethodCreation: "manual", paymentMethodTypes: ["card"] });
-        const card = elements.create("payment", { layout: "tabs", fields: { billingDetails: { email: "never" } } });
+        // Link (Stripe's saved-checkout) is off, so the form asks only for the card, country and ZIP:
+        // no buyer email or phone goes to Stripe. (Telling it to never collect email made Stripe refuse
+        // every card unless the page passed one in.)
+        const card = elements.create("payment", { layout: "tabs", wallets: { link: "never" } });
         card.on("change", (e) => setCardReady(e.complete));
         card.mount(cardRef.current);
         stripeRef.current = { stripe, elements };

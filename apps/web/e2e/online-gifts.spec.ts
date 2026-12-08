@@ -18,13 +18,17 @@ const sideways = (page: Page) =>
 /**
  * A stand-in for Stripe.js: a plain card number box. The fake token says the card type:
  * 4000 0566 5566 5556 is a debit card, 4000 0027 6000 3184 asks for the bank's check, others are credit.
+ * Like the real Stripe.js, it refuses a token when the card form was told never to collect a billing
+ * detail and the page doesn't pass it in (owner's first real test, 2026-12-08).
  */
 const FAKE_STRIPE_JS = `
 window.Stripe = function () {
+  var options = {};
   return {
     elements: function () {
       return {
-        create: function () {
+        create: function (_type, o) {
+          options = o || {};
           var el = {
             handler: null,
             on: function (_e, h) { el.handler = h; },
@@ -42,7 +46,12 @@ window.Stripe = function () {
         submit: function () { return Promise.resolve({}); },
       };
     },
-    createConfirmationToken: function () {
+    createConfirmationToken: function (args) {
+      var bd = (options.fields && options.fields.billingDetails) || {};
+      var passed = (args && args.params && args.params.payment_method_data && args.params.payment_method_data.billing_details) || {};
+      var missing = ["name", "email", "phone"].filter(function (f) { return (bd === "never" || bd[f] === "never") && passed[f] === undefined; });
+      if (missing.length) return Promise.resolve({ error: { message: 'You specified "never" for fields.billing_details.' + missing[0] + ' when creating the payment Element, but did not pass it when calling stripe.createConfirmationToken().' } });
+      if (!options.wallets || options.wallets.link !== "never") return Promise.resolve({ error: { message: "Link should be off: no buyer email or phone goes to Stripe." } });
       var n = document.getElementById("fake-card").value.replace(/\\s/g, "");
       var kind = n === "4000056655665556" ? "debit" : n === "4000002760003184" ? "credit3ds" : "credit";
       return Promise.resolve({ confirmationToken: { id: "ctoken_" + kind + Date.now() + Math.floor(Math.random() * 1e6) } });
