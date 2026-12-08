@@ -7,32 +7,51 @@ test.skip(!!process.env.E2E_BASE_URL, "The website is tested against its own ser
 
 const sideways = (page: import("@playwright/test").Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-test("BCS Wellness: accessible, fits a small phone and 200% text, and booking emails Doug", async ({ page }) => {
+const BOOK = "https://app.nosasbusiness.com/book/bcs-wellness";
+const GIFT = "https://app.nosasbusiness.com/gift/bcs-wellness";
+
+test("BCS Wellness: a home page with booking and gift certificates, and pages for Doug, services and contact", async ({ page }) => {
   await page.goto(`${SITE}/`);
   await expect(page.getByRole("heading", { level: 1, name: "Massage for recovery, performance and everyday aches" })).toBeVisible();
-  await expect(page.getByText("33 years of experience, 26 of them with K-State Athletics")).toBeVisible();
-  for (const name of ["About Doug", "Services", "Hours", "Gift certificates", "Book a massage"]) {
-    await expect(page.getByRole("heading", { level: 2, name })).toBeVisible();
+  // Booking and gift certificates first, going to the app's online pages.
+  for (const link of await page.getByRole("link", { name: "Book online" }).all()) await expect(link).toHaveAttribute("href", BOOK);
+  await expect(page.getByRole("link", { name: "Buy a gift certificate online" })).toHaveAttribute("href", GIFT);
+  await expect(page.getByRole("link", { name: "Buy a gift certificate", exact: true })).toHaveAttribute("href", GIFT);
+  await expect(page.getByText("60 minutes · $100").first()).toBeVisible();
+
+  const pages: Array<[string, string, string]> = [
+    ["About Doug", "/about", "About Doug"],
+    ["Services", "/services", "Services"],
+    ["Hours and contact", "/contact", "Hours and contact"],
+    ["Home", "/", "Massage for recovery, performance and everyday aches"],
+  ];
+  for (const [link, path, heading] of pages) {
+    if (path !== "/") {
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: link }).click();
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+    } else {
+      await page.goto(`${SITE}/`);
+    }
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: link })).toHaveAttribute("aria-current", "page");
+    // Doug takes texts only: no call links anywhere.
+    await expect(page.locator('a[href^="tel:"]')).toHaveCount(0);
+    await expect(page.locator('a[href^="sms:+17853412331"]').first()).toBeVisible();
+    await expectAccessible(page, `BCS Wellness ${link}`);
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await sideways(page)).toBeLessThanOrEqual(0);
+    }
+    await page.setViewportSize({ width: 412, height: 800 });
   }
-  // Booking and gift certificates go to the app's online pages.
-  for (const link of await page.getByRole("link", { name: "Book online" }).all()) {
-    await expect(link).toHaveAttribute("href", "https://app.nosasbusiness.com/book/bcs-wellness");
-  }
-  expect(await page.getByRole("link", { name: "Book online" }).count()).toBeGreaterThanOrEqual(3);
-  await expect(page.getByRole("link", { name: "Buy a gift certificate online" })).toHaveAttribute("href", "https://app.nosasbusiness.com/gift/bcs-wellness");
+
+  await page.goto(`${SITE}/about`);
+  await expect(page.getByText("I'm Doug Sellers, and I've been a massage therapist for 33 years.")).toBeVisible();
+  await page.goto(`${SITE}/services`);
   await expect(page.getByText("Sports contract massage")).toHaveCount(0);
-  await expect(page.getByText("Online booking is coming soon.")).toHaveCount(0);
-  const email = page.getByRole("link", { name: "Email bcswellnessmhk@gmail.com" });
-  await expect(email).toHaveAttribute("href", /^mailto:bcswellnessmhk@gmail\.com\?subject=/);
-  // The navigation jumps to each part of the page.
-  await page.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Services" }).click();
-  await expect(page).toHaveURL(/#services$/);
-  await expectAccessible(page, "BCS Wellness home");
-  for (const width of [320, 1280]) {
-    await page.setViewportSize({ width, height: 800 });
-    expect(await sideways(page)).toBeLessThanOrEqual(0);
-  }
-  await page.setViewportSize({ width: 412, height: 800 });
+  await page.goto(`${SITE}/contact`);
+  await expect(page.getByText("Doug takes texts, not calls.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Email bcswellnessmhk@gmail.com" })).toHaveAttribute("href", "mailto:bcswellnessmhk@gmail.com");
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   expect(await sideways(page)).toBeLessThanOrEqual(0);
 });

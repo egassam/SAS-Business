@@ -106,6 +106,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: bcswellnessmhk.com: a landing page, separate pages, a smoother bio, texts only (owner: "rewrite the bio so it reads better", "Remove the call button. I only accept text", "a landing page that has the important information like booking and gift certificates then put the other things on separate pages")
+- Home (`/`): Book online and Buy a gift certificate up top, a Book a massage card with prices, a Gift certificates card, visiting (by appointment, address, text or email) and a short Meet Doug with a link.
+- New pages: `/about` (the rewritten bio, facts and photo), `/services`, `/contact` (hours, location and directions, Text and Email buttons, "Doug takes texts, not calls."). Navigation: Home, About Doug, Services, Hours and contact (current page marked).
+- No call buttons or `tel:` links anywhere; the phone number left the search details (JSON-LD) so Google doesn't offer a call button. Sitemap lists the four pages.
+- Tests: `bcs-site.spec.ts` walks every page (axe, 320px and desktop, 200% text, no `tel:` links); phone and desktop. App code unchanged since the last full run.
+
 ### 2026-12-08: bcswellnessmhk.com: online booking and gift certificate links (owner: "Remove the sports contract massages and add links for online booking and gift certificate sales")
 - Services: the Sports contract massage card is gone; Massage (30, 60, 90 minutes) remains, with a Book online link.
 - Book online buttons (header, top of the page, services, hours, Book section) go to `https://app.nosasbusiness.com/book/bcs-wellness`; call, text and email stay as other ways. "Online booking is coming soon" removed.
