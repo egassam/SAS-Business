@@ -69,7 +69,7 @@ export interface Invoice {
   reminderDays: number[];
   madeBySchedule: boolean;
   repeat: InvoiceRepeatSettings | null;
-  business: { name: string; phone: string | null; logoUrl: string | null; from: string; howToPay: string; footer: string; emailReady: boolean };
+  business: { name: string; phone: string | null; phoneVia?: string; logoUrl: string | null; from: string; howToPay: string; footer: string; emailReady: boolean };
   today: string;
 }
 

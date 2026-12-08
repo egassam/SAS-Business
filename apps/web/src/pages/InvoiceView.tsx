@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, parseDollars, type InvoicePaymentMethod } from "@sas/core";
+import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, parseDollars, type InvoicePaymentMethod, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
@@ -419,7 +419,7 @@ function InvoicePage() {
           <p className="muted" style={{ textAlign: "center", margin: 0 }}>
             {inv.business.footer}
             {inv.business.footer && inv.business.phone && " · "}
-            {inv.business.phone && `Questions? Call ${inv.business.phone}.`}
+            {inv.business.phone && `Questions? ${ReachBy(inv.business.phoneVia, inv.business.phone)}.`}
           </p>
         )}
       </article>

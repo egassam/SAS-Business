@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { formatCents } from "@sas/core";
+import { formatCents, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
@@ -121,7 +121,7 @@ export function PayInvoicePage() {
             {paid.amountCents ? `${formatCents(paid.amountCents)} was paid on invoice ${inv.invoiceNumber}. ` : `Invoice ${inv.invoiceNumber} is updated. `}
             {paid.balanceCents > 0 ? `Still owed: ${formatCents(paid.balanceCents)}.` : "It's paid in full."} A receipt is on its way by email.
           </p>
-          {inv.phone && <p>Questions? Call {inv.phone}.</p>}
+          {inv.phone && <p>Questions? {ReachBy(inv.phoneVia, inv.phone)}.</p>}
         </section>
       ) : (
         <>
@@ -140,7 +140,7 @@ export function PayInvoicePage() {
             {inv.void && <Alert kind="info">This invoice was canceled, so nothing is owed.</Alert>}
             {!inv.void && inv.balanceCents === 0 && <Alert kind="success">This invoice is paid. Thank you!</Alert>}
             {!inv.void && inv.balanceCents > 0 && !inv.cardsOn && (
-              <Alert kind="info">{inv.business} isn't taking card payments online right now.{inv.phone ? ` Call ${inv.phone} to pay.` : " Please contact them to pay."}</Alert>
+              <Alert kind="info">{inv.business} isn't taking card payments online right now.{inv.phone ? ` ${ReachBy(inv.phoneVia, inv.phone)} to pay.` : " Please contact them to pay."}</Alert>
             )}
           </section>
 
@@ -155,7 +155,7 @@ export function PayInvoicePage() {
               </button>
             </form>
           )}
-          {inv.phone && <p className="hint">Questions about this invoice? Call {inv.phone}.</p>}
+          {inv.phone && <p className="hint">Questions about this invoice? {ReachBy(inv.phoneVia, inv.phone)}.</p>}
         </>
       )}
       <PoweredBy />

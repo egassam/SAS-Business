@@ -9,8 +9,7 @@ import {
   healthHistoryProblems,
   signatureProblems,
   type HealthHistory,
-  type Signature,
-} from "@sas/core";
+  type Signature, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -315,7 +314,7 @@ export function IntakePage() {
               {busy ? "Sending…" : "Sign and send"}
             </button>
           </fieldset>
-          {info.phone && <p className="hint">Questions? Call {info.business} at {info.phone}.</p>}
+          {info.phone && <p className="hint">Questions? {ReachBy(info.phoneVia, info.phone)} ({info.business}).</p>}
         </form>
       )}
       <PortalReturn />

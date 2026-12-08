@@ -184,7 +184,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
   async function giftBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, contact_phone, booking_enabled, stripe_publishable_key, stripe_secret_enc,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, contact_phone, phone_contact, booking_enabled, stripe_publishable_key, stripe_secret_enc,
                 online_gift_amounts, online_gift_min_cents, online_gift_max_cents, online_gift_services, card_fee_bps
            FROM businesses WHERE booking_slug = $1 AND online_gifts_enabled AND stripe_secret_enc IS NOT NULL AND closed_at IS NULL`,
         [slug],
@@ -207,6 +207,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       brandColor: b.brand_color ?? null,
       logoUrl: b.logo_mime ? `/api/book/${req.params.slug}/logo?v=${b.logo_version}` : null,
       phone: b.contact_phone ?? "",
+      phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       amountsCents: b.online_gift_amounts,
       minCents: b.online_gift_min_cents,

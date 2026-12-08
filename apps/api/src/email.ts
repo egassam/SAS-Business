@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, formatMinute, type Recurrence } from "@sas/core";
+import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
@@ -110,7 +110,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -130,7 +130,7 @@ export function appointmentEmail(
   // "Reply to this email" only when replies reach the business (not from a no-reply address).
   const replies = v.canReply ?? true;
   const ways = (p: (s: string) => string) =>
-    v.phone ? (replies ? `call ${p(v.phone)} or reply to this email` : `call ${p(v.phone)}`) : replies ? "reply to this email" : `contact ${p(v.business)}`;
+    v.phone ? (replies ? `${phoneVerb(v.phoneVia)} ${p(v.phone)} or reply to this email` : `${phoneVerb(v.phoneVia)} ${p(v.phone)}`) : replies ? "reply to this email" : `contact ${p(v.business)}`;
   const plain = (s: string) => s;
   const contact =
     kind === "cancelled"
@@ -182,8 +182,8 @@ export async function sendDueReminders(
   let sent = 0;
   let failed = 0;
   const businesses = (
-    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null }>(
-      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone FROM businesses WHERE closed_at IS NULL AND reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
+    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string }>(
+      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone, phone_contact FROM businesses WHERE closed_at IS NULL AND reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
       opts.businessId ? [opts.businessId] : [],
     )
   ).rows;
@@ -235,6 +235,7 @@ export async function sendDueReminders(
             date,
             minute: a.start_minute,
             phone: b.contact_phone,
+            phoneVia: b.phone_contact,
             canReply: acceptsReplies(settings),
           });
           await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);

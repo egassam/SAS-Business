@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { brandPalette, can, formatCents, formatInvoiceNumber, utcToZoned } from "@sas/core";
+import { brandPalette, can, formatCents, formatInvoiceNumber, utcToZoned, ReachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
@@ -104,14 +104,14 @@ async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, in
   const r = (await db.query("SELECT i.number, i.email_to_enc, c.email_enc FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1", [invoiceId])).rows[0];
   const to = r?.email_to_enc ? crypto.decrypt(r.email_to_enc) : r?.email_enc ? crypto.decrypt(r.email_enc) : null;
   if (!to) return;
-  const b = (await db.query("SELECT name, display_name, contact_phone FROM businesses WHERE id = $1", [businessId])).rows[0];
+  const b = (await db.query("SELECT name, display_name, contact_phone, phone_contact FROM businesses WHERE id = $1", [businessId])).rows[0];
   const business = b.display_name || b.name;
   const no = formatInvoiceNumber(r.number);
   const v = await invoiceCore(db, crypto).view({ businessId, userId: null }, invoiceId);
   const lines = [
     `Thank you. ${business} received your card payment of ${formatCents(amountCents)} for invoice ${no}.`,
     v.balanceCents > 0 ? `Still owed on this invoice: ${formatCents(v.balanceCents)}.` : "This invoice is paid in full.",
-    ...(b.contact_phone ? [`Questions? Call ${b.contact_phone}.`] : []),
+    ...(b.contact_phone ? [`Questions? ${ReachBy(b.phone_contact, b.contact_phone)}.`] : []),
   ];
   const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   await sendMail(settings, to, `Payment received: invoice ${no} from ${business}`, lines.join("\n\n"), `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>`);
@@ -128,7 +128,7 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       await q.query(
         `SELECT i.id, i.business_id, i.state, i.number, i.due_date, i.total_cents,
                 COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0)::int AS paid,
-                b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.contact_phone, b.timezone, b.closed_at,
+                b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.contact_phone, b.phone_contact, b.timezone, b.closed_at,
                 b.invoice_card_payments, b.stripe_secret_enc, b.stripe_publishable_key
            FROM invoices i JOIN businesses b ON b.id = i.business_id
           WHERE i.pay_token_lookup = $1 ${lock ? "FOR UPDATE OF i" : ""}`,
@@ -149,6 +149,7 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       palette: r.brand_color ? brandPalette(r.brand_color) : null,
       logoUrl: r.logo_mime && r.booking_slug ? `/api/book/${r.booking_slug}/logo?v=${r.logo_version}` : null,
       phone: r.contact_phone ?? "",
+      phoneVia: r.phone_contact,
       invoiceNumber: formatInvoiceNumber(r.number),
       dueDate: r.due_date,
       totalCents: r.total_cents,

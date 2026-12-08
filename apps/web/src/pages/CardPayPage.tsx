@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { formatCents } from "@sas/core";
+import { formatCents, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
@@ -141,7 +141,7 @@ export function CardPayPage() {
             </form>
           )}
           {error && info.status !== "open" && <Alert kind="error">{error}</Alert>}
-          {info.phone && <p className="hint">Questions? Call {info.phone}.</p>}
+          {info.phone && <p className="hint">Questions? {ReachBy(info.phoneVia, info.phone)}.</p>}
         </>
       )}
       <PoweredBy />

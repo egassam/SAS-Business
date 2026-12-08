@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { formatCents, mapLink } from "@sas/core";
+import { formatCents, mapLink, phoneHref } from "@sas/core";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
@@ -13,6 +13,7 @@ interface PublicPage {
   about: string;
   address: string;
   phone: string;
+  phoneVia?: string;
   email: string;
   website: string;
   instagram: string;
@@ -96,8 +97,13 @@ export function PublicBusinessPage() {
             </a>
           )}
           {tel && (
-            <a className={p.bookingPath ? "btn btn-secondary" : "btn"} href={`tel:${tel}`}>
-              Call {p.phone}
+            <a className={p.bookingPath ? "btn btn-secondary" : "btn"} href={phoneHref(p.phoneVia, p.phone)}>
+              {p.phoneVia === "text" ? "Text" : "Call"} {p.phone}
+            </a>
+          )}
+          {tel && p.phoneVia === "both" && (
+            <a className="btn btn-secondary" href={phoneHref("text", p.phone)}>
+              Text {p.phone}
             </a>
           )}
           {p.address && (
@@ -176,7 +182,11 @@ export function PublicBusinessPage() {
           )}
           {(p.phone || p.email) && (
             <p style={{ margin: 0 }}>
-              {p.phone && tel && <a href={`tel:${tel}`}>{p.phone}</a>}
+              {p.phone && tel && (
+                <a href={phoneHref(p.phoneVia, p.phone)}>
+                  {p.phoneVia === "text" ? `Text ${p.phone}` : p.phone}
+                </a>
+              )}
               {p.phone && p.email && <br />}
               {p.email && <a href={`mailto:${p.email}`}>{p.email}</a>}
             </p>

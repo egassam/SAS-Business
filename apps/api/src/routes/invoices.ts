@@ -97,7 +97,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
   async function settingsRow(businessId: string) {
     return (
       await db.query(
-        `SELECT name, display_name, contact_phone, logo_mime, logo_version, tax_rate_bps, invoice_next_number, invoice_terms_days,
+        `SELECT name, display_name, contact_phone, phone_contact, logo_mime, logo_version, tax_rate_bps, invoice_next_number, invoice_terms_days,
                 invoice_from_enc, invoice_how_to_pay_enc, invoice_footer_enc, invoice_reminder_days, smtp_host,
                 invoice_card_payments, stripe_secret_enc, stripe_publishable_key
            FROM businesses WHERE id = $1`,
@@ -194,6 +194,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       business: {
         name: b.display_name || b.name,
         phone: b.contact_phone as string | null,
+        phoneVia: b.phone_contact as string,
         logoUrl: b.logo_mime ? `/api/businesses/${m.businessId}/logo?v=${b.logo_version}` : null,
         from: dec(b.invoice_from_enc),
         howToPay: dec(b.invoice_how_to_pay_enc),
@@ -207,7 +208,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
   /** What the client sees on the invoice (email and PDF): never the private notes. */
   function clientCopy(v: Awaited<ReturnType<typeof view>>): InvoiceEmailData {
     return {
-      business: v.business.name, phone: v.business.phone, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
+      business: v.business.name, phone: v.business.phone, phoneVia: v.business.phoneVia, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
       number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
       lines: v.lines.map((l) => ({ serviceDate: l.serviceDate, description: l.description, quantityHundredths: l.quantityHundredths, unitCents: l.unitCents, amountCents: l.amountCents })),
       subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,

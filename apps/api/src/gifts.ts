@@ -9,8 +9,8 @@ const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 /** Everything drawn on a certificate, from its row (decrypted here, only to draw or send it). */
 export async function giftCardData(db: Db, crypto: FieldCrypto, g: Record<string, unknown>): Promise<GiftCardData> {
   const b = (
-    await db.query<{ name: string; display_name: string | null; contact_phone: string | null; brand_color: string | null; logo: Buffer | null; logo_mime: string | null }>(
-      "SELECT name, display_name, contact_phone, brand_color, logo, logo_mime FROM businesses WHERE id = $1",
+    await db.query<{ name: string; display_name: string | null; contact_phone: string | null; phone_contact: string; brand_color: string | null; logo: Buffer | null; logo_mime: string | null }>(
+      "SELECT name, display_name, contact_phone, phone_contact, brand_color, logo, logo_mime FROM businesses WHERE id = $1",
       [g.business_id],
     )
   ).rows[0]!;
@@ -18,6 +18,7 @@ export async function giftCardData(db: Db, crypto: FieldCrypto, g: Record<string
   return {
     business: b.display_name || b.name,
     phone: b.contact_phone,
+    phoneVia: b.phone_contact,
     recipient: dec(g.recipient_name_enc),
     from: dec(g.from_name_enc),
     message: dec(g.message_enc),
@@ -37,7 +38,7 @@ export function giftEmail(g: Omit<GiftCardData, "logo" | "brandColor"> & { brand
   const onBand = readableTextOn(look.background);
   const amount = formatCents(g.cents);
   const subject = `${g.from} sent you a ${amount} gift certificate for ${g.business}`;
-  const how = giftHowTo(g.phone);
+  const how = giftHowTo(g.phone, g.phoneVia);
   const text = [
     `Hi ${g.recipient},`,
     "",

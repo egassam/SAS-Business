@@ -6,6 +6,7 @@ export interface PayInvoice {
   palette: BrandPalette | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   invoiceNumber: string;
   dueDate: string;
   totalCents: number;

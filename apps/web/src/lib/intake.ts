@@ -29,6 +29,7 @@ export interface IntakePageInfo {
   palette: BrandPalette | null;
   logoDataUrl: string | null;
   phone: string;
+  phoneVia?: string;
   kinds: IntakeKind[];
   consentText: string;
   privacyNotice: boolean;

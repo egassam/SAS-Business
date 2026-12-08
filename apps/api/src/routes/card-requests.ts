@@ -166,7 +166,7 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
     if (!TOKEN.test(token)) throw gone;
     const r = (
       await q.query(
-        `SELECT r.*, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.contact_phone, b.closed_at, b.stripe_secret_enc, b.stripe_publishable_key
+        `SELECT r.*, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.contact_phone, b.phone_contact, b.closed_at, b.stripe_secret_enc, b.stripe_publishable_key
            FROM card_requests r JOIN businesses b ON b.id = r.business_id WHERE r.token_lookup = $1 ${lock ? "FOR UPDATE OF r" : ""}`,
         [crypto.lookup(token)],
       )
@@ -184,6 +184,7 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
       palette: r.brand_color ? brandPalette(r.brand_color) : null,
       logoUrl: r.logo_mime && r.booking_slug ? `/api/book/${r.booking_slug}/logo?v=${r.logo_version}` : null,
       phone: r.contact_phone ?? "",
+      phoneVia: r.phone_contact,
       amountCents: r.amount_cents,
       status: s === "refunded" ? "canceled" : s,
       publishableKey: s === "open" && r.stripe_secret_enc ? r.stripe_publishable_key : null,

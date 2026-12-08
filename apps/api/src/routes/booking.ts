@@ -16,8 +16,7 @@ import {
   type Schedule,
   clientMayChange,
   occurrenceDays,
-  timesWithARoom,
-} from "@sas/core";
+  timesWithARoom, reachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -114,7 +113,7 @@ export function registerBooking(
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, portal_enabled,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
@@ -189,6 +188,7 @@ export function registerBooking(
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
       logoUrl: b.logo_mime ? `/api/book/${req.params.slug}/logo?v=${b.logo_version}` : null,
       phone: b.contact_phone ?? "",
+      phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       daysAhead: b.booking_days_ahead,
       services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents })),
@@ -307,7 +307,7 @@ export function registerBooking(
       // The forms link when the client still needs forms. Its address never comes from this public request.
       const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, formsLink, changeLink, canReply: acceptsReplies(mail) });
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail) });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
@@ -332,7 +332,7 @@ export function registerBooking(
     startsAt: number;
     business: {
       id: string; name: string; display_name: string | null; brand_color: string | null; logo_mime: string | null; logo_version: number; booking_slug: string | null; booking_enabled: boolean;
-      timezone: string; booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number; contact_phone: string | null;
+      timezone: string; booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number; contact_phone: string | null; phone_contact: string;
     };
     staff: { id: string; name: string; hours: HoursRange[] };
   }
@@ -342,7 +342,7 @@ export function registerBooking(
       await db.query(
         `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
                 b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
-                b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, u.name_enc AS staff_name_enc
+                b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, b.phone_contact, u.name_enc AS staff_name_enc
            FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
           WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND a.cancelled_at IS NULL AND b.closed_at IS NULL`,
         [sha256(token)],
@@ -373,7 +373,7 @@ export function registerBooking(
 
   function tooLate(v: OpenVisit): HttpError {
     const phone = v.business.contact_phone;
-    return new HttpError(409, "too_late", `It is less than 24 hours before your appointment, so it can't be changed online. Please ${phone ? `call ${phone}` : "contact the business"}.`);
+    return new HttpError(409, "too_late", `It is less than 24 hours before your appointment, so it can't be changed online. Please ${phone ? reachBy(v.business.phone_contact, phone) : "contact the business"}.`);
   }
 
   /** Emails the client and the business after a change (best effort; the change stands either way). */
@@ -396,7 +396,7 @@ export function registerBooking(
       }
     };
     if (client?.email_enc) {
-      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone, canReply: acceptsReplies(mail as MailSettings) };
+      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone, phoneVia: v.business.phone_contact, canReply: acceptsReplies(mail as MailSettings) };
       const msg =
         change.kind === "cancelled"
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
@@ -424,6 +424,7 @@ export function registerBooking(
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
       logoUrl: b.logo_mime && b.booking_enabled && b.booking_slug ? `/api/book/${b.booking_slug}/logo?v=${b.logo_version}` : null,
       phone: b.contact_phone ?? "",
+      phoneVia: b.phone_contact,
       date: v.date,
       startMinute: v.appointment.start_minute,
       durationMinutes: v.appointment.duration_minutes,

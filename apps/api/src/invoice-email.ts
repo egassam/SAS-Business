@@ -1,4 +1,4 @@
-import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, formatQuantity, type InvoicePaymentMethod } from "@sas/core";
+import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, formatQuantity, type InvoicePaymentMethod, ReachBy } from "@sas/core";
 import { longDate } from "./email.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -8,6 +8,7 @@ const lines = (v: string) => esc(v).replace(/\n/g, "<br>");
 export interface InvoiceEmailData {
   business: string;
   phone: string | null;
+  phoneVia?: string | null;
   from: string;
   howToPay: string;
   footer: string;
@@ -66,7 +67,7 @@ export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: numb
     ...(v.note ? ["", v.note] : []),
     ...(v.howToPay ? ["", "How to pay:", v.howToPay] : []),
     ...(v.footer ? ["", v.footer] : []),
-    ...(v.phone ? ["", `Questions? Call ${v.phone}.`] : []),
+    ...(v.phone ? ["", `Questions? ${ReachBy(v.phoneVia, v.phone)}.`] : []),
   ]
     .filter((l) => l !== undefined)
     .join("\n");
@@ -96,7 +97,7 @@ ${pay ? `<p style="margin:20px 0"><a href="${esc(pay)}" style="display:inline-bl
 ${v.note ? `<p style="margin:16px 0">${lines(v.note)}</p>` : ""}
 ${v.howToPay ? `<h3 style="font-size:1rem;margin:16px 0 4px">How to pay</h3><p style="margin:0">${lines(v.howToPay)}</p>` : ""}
 ${v.footer ? `<p style="margin:16px 0;color:#4b5563">${lines(v.footer)}</p>` : ""}
-${v.phone ? `<p style="margin:16px 0;color:#4b5563">Questions? Call ${esc(v.phone)}.</p>` : ""}
+${v.phone ? `<p style="margin:16px 0;color:#4b5563">Questions? ${esc(ReachBy(v.phoneVia, v.phone))}.</p>` : ""}
 </div>`;
   return { subject, text, html };
 }

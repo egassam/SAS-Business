@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, formatQuantity } from "@sas/core";
+import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, formatQuantity, ReachBy } from "@sas/core";
 import type { InvoiceEmailData } from "./invoice-email.js";
 
 export interface InvoicePdfData extends InvoiceEmailData {
@@ -160,7 +160,7 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
     y += 12;
     if (v.note) block(null, v.note);
     if (v.howToPay) block("HOW TO PAY", v.howToPay);
-    const foot = [v.footer, v.phone ? `Questions? Call ${v.phone}.` : ""].filter(Boolean).join("  ·  ");
+    const foot = [v.footer, v.phone ? `Questions? ${ReachBy(v.phoneVia, v.phone)}.` : ""].filter(Boolean).join("  ·  ");
     if (foot) {
       doc.font("Helvetica").fontSize(9).fillColor(MUTED).text(t(foot), left, Math.min(Math.max(y, bottom - 24), bottom - 14), { width, align: "center" });
     }

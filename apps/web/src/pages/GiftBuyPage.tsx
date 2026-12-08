@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { GIFT_DESIGNS, formatCents, parseDollars, seasonalGiftDesign } from "@sas/core";
+import { GIFT_DESIGNS, formatCents, parseDollars, seasonalGiftDesign, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -200,7 +200,7 @@ export function GiftBuyPage() {
                 : `It was emailed to ${done.deliveredTo}.`}{" "}
             Your receipt was emailed to you{buyerEmail ? ` at ${buyerEmail}` : ""}.
           </p>
-          {shop.phone && <p>Questions? Call {shop.phone}.</p>}
+          {shop.phone && <p>Questions? {ReachBy(shop.phoneVia, shop.phone)}.</p>}
         </section>
       ) : (
         <form className="stack" onSubmit={review} noValidate>
@@ -307,6 +307,7 @@ export function GiftBuyPage() {
               message={message.trim()}
               code={null}
               phone={shop.phone || null}
+              phoneVia={shop.phoneVia}
             />
             <p className="hint" style={{ margin: 0 }}>
               It changes as you fill in the form. The code is made when you pay; it's emailed as a PDF to print or keep on a phone.

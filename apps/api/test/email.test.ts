@@ -190,5 +190,10 @@ describe("message wording", () => {
     expect(noPhone.text).toContain("To book again, please contact BCS Wellness.");
     const ownMailbox = appointmentEmail("confirmation", { ...v, phone: "785-341-2331", canReply: true });
     expect(ownMailbox.text).toContain("please call 785-341-2331 or reply to this email.");
+    // A business that takes texts only (owner, 2026-12-08: "I only accept text").
+    const texts = appointmentEmail("confirmation", { ...v, phone: "785-341-2331", phoneVia: "text", canReply: false });
+    expect(texts.text).toContain("After that, please text 785-341-2331.");
+    expect(texts.text + texts.html).not.toMatch(/call/i);
+    expect(appointmentEmail("cancelled", { ...v, phone: "785-341-2331", phoneVia: "both", canReply: true }).text).toContain("please call or text 785-341-2331 or reply to this email.");
   });
 });

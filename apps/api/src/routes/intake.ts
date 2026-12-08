@@ -16,8 +16,7 @@ import {
   type Consent,
   type HealthHistory,
   type IntakeKind,
-  type Signature,
-} from "@sas/core";
+  type Signature, reachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
@@ -227,7 +226,7 @@ export async function registerIntake(
       })
       .parse(req.body);
     const kinds = INTAKE_KINDS.filter((k) => b.kinds.includes(k));
-    const biz = (await db.query("SELECT name, display_name, intake_link_days, contact_phone FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const biz = (await db.query("SELECT name, display_name, intake_link_days, contact_phone, phone_contact FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     const token = randomToken(32);
     // A front-desk session is short; a link lasts the business's chosen number of days.
     const expiresSql = b.mode === "in_person" ? "now() + interval '2 hours'" : "now() + $6 * interval '1 day'";
@@ -249,7 +248,7 @@ export async function registerIntake(
       const mail = await mailSettings(db, crypto, m.businessId);
       if (!mail) throw new HttpError(400, "no_mailbox", "Set up Email and reminders first, or copy the link.");
       const link = `${base.origin}/intake#${token}`;
-      const msg = intakeEmail({ business: biz.display_name || biz.name, clientName: crypto.decrypt(client.name_enc), link, days: biz.intake_link_days, phone: biz.contact_phone });
+      const msg = intakeEmail({ business: biz.display_name || biz.name, clientName: crypto.decrypt(client.name_enc), link, days: biz.intake_link_days, phone: biz.contact_phone, phoneVia: biz.phone_contact });
       const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,'intake',$2,'sending',1) RETURNING id", [m.businessId, clientId])).rows[0]!.id;
       try {
         await sendMail(mail, to, msg.subject, msg.text, msg.html);
@@ -282,7 +281,7 @@ export async function registerIntake(
     const r = (
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
-                b.intake_consent_text, b.intake_privacy_notice, b.contact_phone,
+                b.intake_consent_text, b.intake_privacy_notice, b.contact_phone, b.phone_contact,
                 (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','front_desk')) > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now() AND b.closed_at IS NULL`,
@@ -302,6 +301,7 @@ export async function registerIntake(
       palette: r.brand_color ? brandPalette(r.brand_color) : null,
       logoDataUrl: r.logo_mime ? `data:${r.logo_mime};base64,${Buffer.from(r.logo).toString("base64")}` : null,
       phone: r.contact_phone ?? "",
+      phoneVia: r.phone_contact,
       kinds: r.kinds as IntakeKind[],
       consentText: consentText(r),
       privacyNotice: r.intake_privacy_notice,
@@ -394,11 +394,11 @@ function cleanHealthHistory(h: HealthHistory): HealthHistory {
 }
 
 /** The email with the link. General wording: no health details. */
-export function intakeEmail(v: { business: string; clientName: string; link: string; days: number; phone?: string | null }) {
+export function intakeEmail(v: { business: string; clientName: string; link: string; days: number; phone?: string | null; phoneVia?: string | null }) {
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const subject = `Forms to fill in before your visit with ${v.business}`;
-  const contact = v.phone ? ` If you have questions, call ${v.phone}.` : "";
+  const contact = v.phone ? ` If you have questions, ${reachBy(v.phoneVia, v.phone)}.` : "";
   const text = `Hi ${first},\n\nPlease fill in your forms before your visit with ${v.business}. It takes about 5 minutes:\n\n${v.link}\n\nThe link works for ${v.days} ${v.days === 1 ? "day" : "days"} and only once.${contact}\n\n${v.business}`;
   const html = `<p>Hi ${esc(first)},</p><p>Please fill in your forms before your visit with <strong>${esc(v.business)}</strong>. It takes about 5 minutes:</p><p><a href="${esc(v.link)}">Fill in my forms</a></p><p>The link works for ${v.days} ${v.days === 1 ? "day" : "days"} and only once.${esc(contact)}</p><p>${esc(v.business)}</p>`;
   return { subject, text, html };

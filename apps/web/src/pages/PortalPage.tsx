@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router";
-import { formatCents, formatMinute } from "@sas/core";
+import { formatCents, formatMinute, reachBy, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -13,6 +13,7 @@ interface PortalInfo {
   palette: BrandPalette | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   bookingPath: string | null;
 }
 
@@ -205,7 +206,7 @@ function SignIn({ slug, info, notice, onSignedIn }: { slug: string; info: Portal
           </div>
         </form>
       )}
-      {info.phone && <p className="hint">No code arriving? Call {info.phone}.</p>}
+      {info.phone && <p className="hint">No code arriving? {ReachBy(info.phoneVia, info.phone)}.</p>}
     </section>
   );
 }
@@ -269,7 +270,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
                     Change or cancel<span className="visually-hidden">{` the appointment on ${longDate(v.date)} at ${formatMinute(v.startMinute)}`}</span>
                   </button>
                 ) : (
-                  <span className="hint">Less than 24 hours away. To change it, {info.phone ? `call ${info.phone}` : "contact us"}.</span>
+                  <span className="hint">Less than 24 hours away. To change it, {info.phone ? reachBy(info.phoneVia, info.phone) : "contact us"}.</span>
                 )}
               </li>
             ))}
@@ -280,7 +281,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
             Book an appointment
           </a>
         ) : (
-          <p className="hint">Online booking isn't open yet{info.phone ? `. To book, call ${info.phone}.` : "."}</p>
+          <p className="hint">Online booking isn't open yet{info.phone ? `. To book, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
         )}
       </section>
 

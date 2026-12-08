@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { PHONE_VIA, PHONE_VIA_LABELS, type PhoneVia } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -70,6 +71,7 @@ interface Settings {
   fromAddress: string;
   repliesRead: boolean;
   contactPhone: string;
+  phoneVia: PhoneVia;
   remindersEnabled: boolean;
   reminderHours: number;
 }
@@ -148,6 +150,7 @@ export function EmailSettings() {
           fromAddress: s!.fromAddress,
           repliesRead: s!.repliesRead,
           contactPhone: s!.contactPhone,
+          phoneVia: s!.phoneVia,
           remindersEnabled: enable ?? s!.remindersEnabled,
           reminderHours: s!.reminderHours,
         },
@@ -238,7 +241,19 @@ export function EmailSettings() {
           </div>
         )}
         <Field label="Name clients see" hint="For example your business name." value={s.fromName} onChange={(e) => setS({ ...s, fromName: e.target.value })} />
-        <Field label="Phone number for changes (optional)" hint="Shown in reminders so clients can call to reschedule." type="tel" value={s.contactPhone} onChange={(e) => setS({ ...s, contactPhone: e.target.value })} />
+        <Field label="Phone number for changes (optional)" hint="Shown in client emails and pages so clients can reach you." type="tel" value={s.contactPhone} onChange={(e) => setS({ ...s, contactPhone: e.target.value })} />
+        <fieldset>
+          <legend className="legend">Clients can reach you at that number by</legend>
+          <div className="method-grid">
+            {PHONE_VIA.map((v) => (
+              <label key={v} className="choice">
+                <input type="radio" name="phone-via" checked={s.phoneVia === v} onChange={() => setS({ ...s, phoneVia: v })} />
+                <span>{PHONE_VIA_LABELS[v]}</span>
+              </label>
+            ))}
+          </div>
+          <p className="hint" style={{ margin: "0.5rem 0 0" }}>Client emails and pages say "call", "text" or "call or text" to match.</p>
+        </fieldset>
         <button className="btn" type="submit" disabled={busy}>
           Save email account
         </button>

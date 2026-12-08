@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatMinute } from "@sas/core";
+import { formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -13,6 +13,7 @@ interface VisitInfo {
   palette: BrandPalette | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   date: string;
   startMinute: number;
   durationMinutes: number;
@@ -142,7 +143,7 @@ export function VisitPage() {
   }
 
   const when = `${longDate(info.date)} at ${formatMinute(info.startMinute)}`;
-  const call = info.phone ? `please call ${info.phone}` : "please contact us";
+  const call = info.phone ? `please ${reachBy(info.phoneVia, info.phone)}` : "please contact us";
   const days = Array.from({ length: Math.min(14, info.daysAhead + 1) }, (_, i) => addDays(info.today, i));
 
   return (

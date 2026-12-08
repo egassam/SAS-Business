@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { formatCents, formatMinute } from "@sas/core";
+import { formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -13,6 +13,7 @@ interface PageInfo {
   palette: BrandPalette | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   today: string;
   daysAhead: number;
   services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number }>;
@@ -124,9 +125,9 @@ export function BookingPage() {
           </p>
           <p>{done.emailed ? `A confirmation was sent to ${email}.` : "Please keep a note of this time."}</p>
           {done.changeByLink ? (
-            <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, call ${info.phone}.` : "."}</p>
+            <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
           ) : (
-            info.phone && <p>To change or cancel, call {info.phone}.</p>
+            info.phone && <p>To change or cancel, {reachBy(info.phoneVia, info.phone)}.</p>
           )}
         </section>
       ) : (
@@ -135,7 +136,7 @@ export function BookingPage() {
           <fieldset className="card stack">
             <legend className="legend">1. What would you like to book?</legend>
             {info.services.length === 0 ? (
-              <p>Online booking is not available right now{info.phone ? `. Please call ${info.phone}.` : "."}</p>
+              <p>Online booking is not available right now{info.phone ? `. Please ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
             ) : (
               <div className="choice-list">
                 {info.services.map((s) => (

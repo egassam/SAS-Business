@@ -29,3 +29,4 @@ export * from "./planner.js";
 export * from "./retention.js";
 export * from "./ads.js";
 export * from "./devices.js";
+export * from "./phone-contact.js";

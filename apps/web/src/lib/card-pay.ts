@@ -6,6 +6,7 @@ export interface CardPay {
   palette: BrandPalette | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   amountCents: number;
   status: "open" | "paying" | "paid" | "canceled" | "expired";
   publishableKey: string | null;

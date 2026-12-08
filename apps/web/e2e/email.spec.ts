@@ -40,8 +40,13 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   await page.getByRole("checkbox", { name: /Use SSL/ }).uncheck();
   await page.getByLabel("Name clients see").fill("Healing Hands Massage");
   await page.getByLabel("Phone number for changes (optional)").fill("(555) 010-0000");
+  // Texts only (owner, 2026-12-08): client emails say "text", not "call".
+  const via = page.getByRole("group", { name: "Clients can reach you at that number by" });
+  await expect(via.getByRole("radio", { name: "Call", exact: true })).toBeChecked();
+  await via.getByRole("radio", { name: "Text only" }).check();
   await page.getByRole("button", { name: "Save email account" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+  await expect(via.getByRole("radio", { name: "Text only" })).toBeChecked();
 
   await page.getByLabel("Send the test to").fill(email);
   await page.getByRole("button", { name: "Send test email" }).click();
@@ -58,6 +63,8 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   expect(reminder).toContain("Hi Jamie");
   expect(reminder).toContain("10:00 AM");
   expect(reminder).toContain("(555) 010-0000");
+  expect(reminder).toMatch(/text \(555\) 010-0000/);
+  expect(reminder).not.toMatch(/call \(555\) 010-0000/i);
   expect(reminder).not.toMatch(/massage service|SOAP|60-minute/i);
 
   await page.reload();

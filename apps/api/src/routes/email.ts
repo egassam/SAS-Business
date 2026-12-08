@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { redactPhi } from "@sas/core";
+import { PHONE_VIA, redactPhi } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -13,7 +13,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
     const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
-        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, reminders_enabled, reminder_hours
+        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours
            FROM businesses WHERE id = $1`,
         [m.businessId],
       )
@@ -28,6 +28,8 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       fromAddress: b.email_from_address ?? "",
       repliesRead: b.email_replies_read,
       contactPhone: b.contact_phone ?? "",
+      /** How clients may use that number: call, text only, or call or text. */
+      phoneVia: b.phone_contact,
       remindersEnabled: b.reminders_enabled,
       reminderHours: b.reminder_hours,
     };
@@ -48,6 +50,8 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
         /** Leave out to keep the saved choice. */
         repliesRead: z.boolean().optional(),
         contactPhone: z.string().trim().max(40),
+        /** Leave out to keep the saved choice. */
+        phoneVia: z.enum(PHONE_VIA).optional(),
         remindersEnabled: z.boolean(),
         reminderHours: z.number().int().min(1).max(72),
       })
@@ -61,6 +65,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
         b.remindersEnabled, b.reminderHours, b.repliesRead ?? null, ...(b.password !== undefined ? [b.password ? crypto.encrypt(b.password) : null] : []),
       ],
     );
+    if (b.phoneVia) await db.query("UPDATE businesses SET phone_contact = $2 WHERE id = $1", [m.businessId, b.phoneVia]);
     await recordAudit(db, { action: "email.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { reminders: b.remindersEnabled, repliesRead: b.repliesRead ?? null } });
     return { ok: true };
   });

@@ -20,6 +20,7 @@ export interface GiftShop {
   brandColor: string | null;
   logoUrl: string | null;
   phone: string;
+  phoneVia?: string;
   today: string;
   amountsCents: number[];
   minCents: number | null;

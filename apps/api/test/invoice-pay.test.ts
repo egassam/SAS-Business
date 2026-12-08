@@ -211,6 +211,21 @@ describe("paying invoices by card", () => {
     expect(refunds.length).toBe(before + 1);
   });
 
+  it("says text instead of call when the business takes texts only", async () => {
+    const t = await practice();
+    const s = (await t.req("GET", "/email/settings")).json();
+    expect(s.phoneVia).toBe("call");
+    expect((await t.req("PUT", "/email/settings", { ...s, password: undefined, hasPassword: undefined, phoneVia: "text" })).statusCode).toBe(200);
+    expect((await t.req("GET", "/email/settings")).json().phoneVia).toBe("text");
+    expect((await t.req("PUT", "/email/settings", { ...s, password: undefined, hasPassword: undefined, phoneVia: "fax" })).statusCode).toBe(400);
+    await t.invoice(2000);
+    const mail = plain(inbox.filter((m) => m.to === t.email).at(-1)!.raw);
+    expect(mail).toContain("Questions? Text (785) 555-0100.");
+    expect(mail).not.toMatch(/Call \(785\)/);
+    const token = linkIn(mail)!;
+    expect((await t.pub("GET", `/${token}`)).json()).toMatchObject({ phone: "(785) 555-0100", phoneVia: "text" });
+  });
+
   it("leaves the link out when card payments are off or Stripe isn't connected, and the page says to call", async () => {
     const t = await practice();
     const s = (await t.req("GET", "/invoice-settings")).json();

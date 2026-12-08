@@ -106,6 +106,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-08: "Text" instead of "Call" for businesses that take texts only (owner: "Yes change those to text", after "I only accept text")
+- New setting under More, Email and reminders, next to the phone number: **Clients can reach you at that number by** Call (the default, as before), Text only, or Call or text. Migration 068 (`businesses.phone_contact`). Core `phone-contact.ts` (`phoneVerb`, `reachBy`, `ReachBy`, `phoneHref`).
+- Every client-facing message with the business phone follows it: appointment confirmation, reminder, moved and cancelled emails; intake form emails; invoice emails, PDFs and the invoice page; the invoice paid email; gift certificates (page, email, PDF: "To book, text …"); the online booking, visit change, client portal, intake, gift buying, invoice pay and card QR pages; "too late to change online" messages. The public business page shows a Text button (sms: link) for text only, and both buttons for call or text.
+- Owner to do: choose **Text only** in Email and reminders (the app can't choose it for you).
+- Tests: core `phone-contact.test.ts`; API email wording and invoice email/pay page; browser `email.spec.ts` (setting saved, reminder says "text").
+
 ### 2026-12-08: bcswellnessmhk.com: a landing page, separate pages, a smoother bio, texts only (owner: "rewrite the bio so it reads better", "Remove the call button. I only accept text", "a landing page that has the important information like booking and gift certificates then put the other things on separate pages")
 - Home (`/`): Book online and Buy a gift certificate up top, a Book a massage card with prices, a Gift certificates card, visiting (by appointment, address, text or email) and a short Meet Doug with a link.
 - New pages: `/about` (the rewritten bio, facts and photo), `/services`, `/contact` (hours, location and directions, Text and Email buttons, "Doug takes texts, not calls."). Navigation: Home, About Doug, Services, Hours and contact (current page marked).

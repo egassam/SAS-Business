@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule } from "@sas/core";
+import { brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { systemMailSettings } from "../code-mail.js";
@@ -41,6 +41,7 @@ interface PortalBusiness {
   name: string;
   timezone: string;
   contact_phone: string | null;
+  phone_contact: string;
   booking_enabled: boolean;
   booking_slug: string;
   brand_color: string | null;
@@ -76,7 +77,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
   async function business(slug: string): Promise<PortalBusiness> {
     const b = (
       await db.query(
-        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, booking_enabled, booking_slug, brand_color, logo_mime, logo_version
+        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version
            FROM businesses WHERE booking_slug = $1 AND portal_enabled AND closed_at IS NULL`,
         [slug.toLowerCase()],
       )
@@ -136,6 +137,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
       logoUrl: b.logo_mime && b.booking_enabled ? `/api/book/${b.booking_slug}/logo?v=${b.logo_version}` : null,
       phone: b.contact_phone ?? "",
+      phoneVia: b.phone_contact,
       bookingPath: b.booking_enabled ? `/book/${b.booking_slug}` : null,
     };
   });
@@ -274,6 +276,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     return {
       business: b.name,
       phone: b.contact_phone ?? "",
+      phoneVia: b.phone_contact,
       bookingPath: b.booking_enabled ? `/book/${b.booking_slug}` : null,
       clients: s.clients,
       upcoming: upcoming.slice(0, 30),
@@ -301,7 +304,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     }
     const startsAt = visitStartsAt(body.date, a.start_minute, b.timezone);
     if (!clientMayChange(startsAt, Date.now())) {
-      throw new HttpError(409, "too_late", `It is less than 24 hours before your appointment, so it can't be changed online. Please ${b.contact_phone ? `call ${b.contact_phone}` : "contact the business"}.`);
+      throw new HttpError(409, "too_late", `It is less than 24 hours before your appointment, so it can't be changed online. Please ${b.contact_phone ? reachBy(b.phone_contact, b.contact_phone) : "contact the business"}.`);
     }
     const token = await newVisitToken(db, { businessId: b.id, appointmentId: a.id, visitDate: body.date, startsAt, source: "portal" });
     return { token };
