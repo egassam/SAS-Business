@@ -44,7 +44,7 @@ test("a client books online without signing in, and it lands on the schedule", a
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
   // The cancellation policy is shown, and booking waits until the client agrees to it.
-  await expect(client.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give at least 24 hours' notice");
+  await expect(client.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give more than 24 hours' notice");
   await expect(client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ })).toBeDisabled();
   await expectAccessible(client, "public booking page");
   await snap(client, info, "14-booking-page");

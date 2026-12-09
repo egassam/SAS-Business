@@ -74,7 +74,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   await expect(client.getByRole("heading", { level: 2, name: /at 10:15 AM$/ })).toBeVisible();
   await expect(client.getByText("60 minutes with Casey.")).toBeVisible();
   await expect(client.getByText(/Riley|60-minute/)).toHaveCount(0); // general wording only: no client name or service
-  await expect(client.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give at least 24 hours' notice");
+  await expect(client.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give more than 24 hours' notice");
   await expectAccessible(client, "visit link");
   await client.getByRole("button", { name: "Change the time" }).click();
   await expect(client.getByRole("heading", { name: "Choose a new time" })).toBeFocused();

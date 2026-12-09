@@ -512,14 +512,17 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         const [y, mo, d] = visit.date.split("-").map(Number) as [number, number, number];
         const startsAt = zonedToUtc(y, mo, d, Math.floor(visit.startMinute / 60), visit.startMinute % 60, 0, tz);
         const hoursLeft = (startsAt - Date.now()) / 3_600_000;
-        if (!lateTouched.current) setLate(hoursLeft < s.lateCancelHours);
+        // "24 hours or less" is late.
+        if (!lateTouched.current) setLate(hoursLeft <= s.lateCancelHours);
       })
       .catch(() => setFeeSettings(null));
     // Only when the visit changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, visit.appointmentId, visit.date, canWrite]);
   const noShowFee = feeSettings?.noShowFeeCents ?? 0;
+  const lateFull = feeSettings?.lateCancelFullPrice === true;
   const lateFee = feeSettings?.lateCancelFeeCents ?? 0;
+  const lateCharges = lateFull || lateFee > 0;
   const [contact, setContact] = useState<{ phone: string; email: string } | null>(null);
   useEffect(() => {
     // Phone and email are read only when a visit is opened, and each read is audited.
@@ -756,8 +759,14 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           onSubmit={(e) =>
             run(
               e,
-              () => api(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateFee > 0 ? chargeFee : false } }),
-              late ? (lateFee && chargeFee ? `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.` : "Visit cancelled and recorded as a late cancellation.") : "Visit cancelled.",
+              () => api(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateCharges ? chargeFee : false } }),
+              late
+                ? lateCharges && chargeFee
+                  ? lateFull
+                    ? "Visit cancelled. The full price of the visit is owed as a late-cancel fee."
+                    : `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.`
+                  : "Visit cancelled and recorded as a late cancellation."
+                : "Visit cancelled.",
             )
           }
         >
@@ -775,14 +784,17 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
               Late cancellation
               <span className="hint">
                 Kept on the client's page, so you can see who cancels late.
-                {feeSettings && ` Checked for you when it is less than ${feeSettings.lateCancelHours} hours before the visit.`}
+                {feeSettings && ` Checked for you when it is ${feeSettings.lateCancelHours} hours or less before the visit.`}
               </span>
             </span>
           </label>
-          {late && lateFee > 0 && (
+          {late && lateCharges && (
             <label className="choice">
               <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
-              <span>Charge the {formatCents(lateFee)} late-cancel fee</span>
+              <span>
+                {lateFull ? "Charge the full price of the visit" : `Charge the ${formatCents(lateFee)} late-cancel fee`}
+                {lateFull && <span className="hint">Uncheck this if the time was filled by another client.</span>}
+              </span>
             </label>
           )}
           <button className="btn" type="submit">

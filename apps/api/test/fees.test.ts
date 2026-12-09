@@ -31,7 +31,7 @@ async function setup() {
     await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,$3)", [businessId, uid, role]);
     return u.cookie;
   };
-  const settings = (fees: { noShowFeeCents?: number; lateCancelFeeCents?: number; lateCancelHours?: number }) =>
+  const settings = (fees: { noShowFeeCents?: number; lateCancelFeeCents?: number; lateCancelHours?: number; lateCancelFullPrice?: boolean }) =>
     req("PUT", "/pos/settings", { taxRateBps: 825, venmoUsername: "", cashtag: "", ...fees });
   const bookPast = async (daysAgo: number, cid = clientId) =>
     (await req("POST", "/appointments", { staffUserId: ownerId, clientId: cid, date: plusDays(today(), -daysAgo), startMinute: 600 + daysAgo, durationMinutes: 60, recurrence: null, allowOutsideHours: true })).json().id as string;
@@ -116,6 +116,26 @@ describe("no-show and late-cancel fees", () => {
     expect(await t.fees(t.otherClient)).toEqual([]);
     const audit = (await db.query("SELECT metadata FROM audit_events WHERE resource_id = $1 AND action = 'appointment.cancel_visit'", [appt])).rows[0].metadata;
     expect(audit).toEqual({ date: tomorrow, late: true, feeCents: 2500 });
+  });
+
+  it("a late cancellation can cost the full price of the visit: the client's own price, else the service's", async () => {
+    const t = await setup();
+    await t.settings({ lateCancelFeeCents: 2500, lateCancelFullPrice: true });
+    expect((await t.req("GET", "/pos/settings")).json().lateCancelFullPrice).toBe(true);
+    const svc = (await t.req("POST", "/services", { name: "60-minute massage", durationMinutes: 60, priceCents: 10000 })).json().id as string;
+    await t.req("PUT", `/clients/${t.otherClient}/prices`, { prices: [{ kind: "service", itemId: svc, priceCents: 8500 }] });
+    const tomorrow = plusDays(today(), 1);
+    const book = async (clientId: string, startMinute: number) =>
+      (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId, serviceId: svc, date: tomorrow, startMinute, durationMinutes: 60, recurrence: null })).json().id as string;
+    const res = await t.req("POST", `/appointments/${await book(t.clientId, 600)}/cancel`, { date: tomorrow, late: true });
+    expect(res.json().feeCents).toBe(10000);
+    expect(await t.fees()).toEqual([expect.objectContaining({ kind: "late_cancel", cents: 10000 })]);
+    await t.req("POST", `/appointments/${await book(t.otherClient, 700)}/cancel`, { date: tomorrow, late: true });
+    expect(await t.fees(t.otherClient)).toEqual([expect.objectContaining({ kind: "late_cancel", cents: 8500 })]);
+    // The time was filled: staff don't charge it, and it is still recorded as late.
+    const third = (await t.req("POST", "/clients", { name: "Sam Lee" })).json().id as string;
+    expect((await t.req("POST", `/appointments/${await book(third, 800)}/cancel`, { date: tomorrow, late: true, chargeFee: false })).json().feeCents).toBe(0);
+    expect(await t.fees(third)).toEqual([]);
   });
 
   it("a fee can be waived (recorded); then it cannot be paid; bookkeepers cannot waive", async () => {

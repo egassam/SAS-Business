@@ -97,10 +97,10 @@ describe("online booking", () => {
     await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500, noShowFeeCents: 5000, lateCancelHours: 48, cancelPolicyNote: "Emergencies are always excused." });
     const page = (await t.pub("GET", "")).json();
     expect(page.cancelPolicy).toEqual([
-      "Please give at least 48 hours' notice to cancel or change your appointment.",
-      "Cancelling with less than 48 hours' notice has a $25.00 fee.",
+      "Please give more than 48 hours' notice to cancel or change your appointment.",
+      "Cancelling with 48 hours' notice or less has a $25.00 fee.",
       "Missing your appointment without notice has a $50.00 fee.",
-      "You can cancel or change online, with the link in your confirmation email, until 24 hours before your appointment.",
+      "You can cancel or change online, with the link in your confirmation email, until 24 hours before your appointment. After that, you must contact us.",
       "Emergencies are always excused.",
     ]);
     expect((await t.req("GET", "/pos/settings")).json().cancelPolicyNote).toBe("Emergencies are always excused.");

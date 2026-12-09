@@ -131,7 +131,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     expect(r.sent).toBeGreaterThanOrEqual(1);
     const reminder = inbox.slice(before).find((m) => m.to === "jamie@example.com")!;
     expect(body(reminder.raw)).toContain("This is a reminder");
-    expect(body(reminder.raw)).toContain("Cancellation policy: Please give at least 24 hours' notice");
+    expect(body(reminder.raw)).toContain("Cancellation policy: Please give more than 24 hours' notice");
     const second = linkIn(reminder.raw)!;
     expect(second).not.toBe(first);
     const open = (token: string) => app.inject({ method: "POST", url: "/api/intake/open", headers: H, payload: { token } });

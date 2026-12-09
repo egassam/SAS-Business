@@ -62,15 +62,15 @@ test("BCS Wellness: the cancellation policy comes from the app's settings, with 
   await page.route(POLICY, (r) => r.abort());
   await page.goto(`${SITE}/`);
   await expect(page.getByRole("heading", { name: "Cancellation policy" })).toBeVisible();
-  await expect(page.getByText("Please give at least 24 hours' notice to cancel or change your appointment.")).toBeVisible();
+  await expect(page.getByText("Please give more than 24 hours' notice to cancel or change your appointment.")).toBeVisible();
   // The app answers: the page shows the owner's current policy, as text (never as markup).
   await page.unroute(POLICY);
   await page.route(POLICY, (r) =>
-    r.fulfill({ json: { business: "BCS Wellness", lines: ["Please give at least 48 hours' notice to cancel or change your appointment.", "<b>Emergencies</b> are always excused."] }, headers: { "access-control-allow-origin": "*" } }),
+    r.fulfill({ json: { business: "BCS Wellness", lines: ["Please give more than 48 hours' notice to cancel or change your appointment.", "<b>Emergencies</b> are always excused."] }, headers: { "access-control-allow-origin": "*" } }),
   );
   await page.goto(`${SITE}/contact`);
   const policy = page.getByRole("region", { name: "Cancellation policy" });
-  await expect(policy).toContainText("Please give at least 48 hours' notice");
+  await expect(policy).toContainText("Please give more than 48 hours' notice");
   await expect(policy).toContainText("<b>Emergencies</b> are always excused.");
   await expect(policy).not.toContainText("24 hours");
   await expectAccessible(page, "BCS Wellness contact with cancellation policy");

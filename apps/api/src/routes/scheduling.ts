@@ -656,7 +656,21 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
     const { date: day, late, chargeFee } = z.object({ date, late: z.boolean().optional(), chargeFee: z.boolean().optional() }).parse(req.body);
-    const lateFee = late && chargeFee !== false ? (await db.query<{ c: number }>("SELECT late_cancel_fee_cents AS c FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.c : 0;
+    let lateFee = 0;
+    if (late && chargeFee !== false) {
+      const fees = (await db.query<{ c: number; full: boolean }>("SELECT late_cancel_fee_cents AS c, late_cancel_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+      // The full price: the client's own price for the service, else the service's price.
+      lateFee = fees.full
+        ? ((
+            await db.query<{ p: number }>(
+              `SELECT COALESCE(cp.price_cents, s.price_cents) AS p FROM services s
+                 LEFT JOIN client_prices cp ON cp.client_id = $2 AND cp.item_kind = 'service' AND cp.item_id = s.id
+                WHERE s.id = $1 AND s.business_id = $3`,
+              [row.service_id, row.client_id, m.businessId],
+            )
+          ).rows[0]?.p ?? 0)
+        : fees.c;
+    }
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
     await inTransaction(db, async (c) => {
@@ -675,7 +689,7 @@ export async function registerScheduling(
       }
     });
     await recordAudit(db, { action: "appointment.cancel_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day, late: late === true, feeCents: lateFee } });
-    return { ok: true };
+    return { ok: true, feeCents: lateFee };
   });
 
   /** Marks one visit as a no-show (it stays on the schedule, marked), or takes the mark off. Only for today or earlier. */

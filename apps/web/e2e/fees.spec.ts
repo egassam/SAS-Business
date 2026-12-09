@@ -45,7 +45,7 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
   await page.getByLabel("Anything else for your cancellation policy (optional)").fill("Emergencies are always excused.");
   // The policy clients will see, written as the owner types.
   const policy = page.getByRole("region", { name: "Cancellation policy" });
-  await expect(policy).toContainText("Cancelling with less than 48 hours' notice has a $25.00 fee.");
+  await expect(policy).toContainText("Cancelling with 48 hours' notice or less has a $25.00 fee.");
   await expect(policy).toContainText("Missing your appointment without notice has a $40.00 fee.");
   await expect(policy).toContainText("Emergencies are always excused.");
   await page.getByRole("button", { name: "Save payment settings" }).click();
@@ -91,6 +91,15 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
   await feeList.getByRole("button", { name: /Waive/ }).click();
   await expect(feeList).not.toContainText("Owed");
   await expect(feeList).toContainText("Waived");
+
+  // A late cancellation can cost the full price of the visit instead of a set fee.
+  await page.goto("/payments");
+  await page.getByRole("radio", { name: /The full price of the appointment/ }).check();
+  await expect(page.getByLabel("Late-cancel fee ($)")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Cancellation policy" })).toContainText("charged the full price of your appointment, unless the time can be filled by another client");
+  await expectAccessible(page, "payment settings, full price for late cancellations");
+  await page.getByRole("button", { name: "Save payment settings" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Payment settings saved." })).toBeVisible();
 
   // Profit and loss counts the fee as income.
   await page.goto("/accounting/reports/profit-loss");

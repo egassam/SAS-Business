@@ -11,6 +11,8 @@ export interface CancelPolicyInput {
   /** Cancelling closer than this many hours before the visit is late. */
   lateHours: number;
   lateFeeCents: number;
+  /** A late cancellation costs the full price of the appointment (instead of lateFeeCents). */
+  lateFullPrice?: boolean;
   noShowFeeCents: number;
   /** The owner's own words, added after the standard lines (optional). */
   note?: string | null;
@@ -26,10 +28,11 @@ function hours(n: number): string {
 /** The policy as short sentences, in order. Always at least one. */
 export function cancelPolicyLines(p: CancelPolicyInput): string[] {
   const late = p.lateHours === 1 ? "1 hour's" : `${p.lateHours} hours'`;
-  const lines = [`Please give at least ${late} notice to cancel or change your appointment.`];
-  if (p.lateFeeCents > 0) lines.push(`Cancelling with less than ${late} notice has a ${formatCents(p.lateFeeCents)} fee.`);
+  const lines = [`Please give more than ${late} notice to cancel or change your appointment.`];
+  if (p.lateFullPrice) lines.push(`Cancelling with ${late} notice or less is charged the full price of your appointment, unless the time can be filled by another client.`);
+  else if (p.lateFeeCents > 0) lines.push(`Cancelling with ${late} notice or less has a ${formatCents(p.lateFeeCents)} fee.`);
   if (p.noShowFeeCents > 0) lines.push(`Missing your appointment without notice has a ${formatCents(p.noShowFeeCents)} fee.`);
-  lines.push(`You can cancel or change online, with the link in your confirmation email, until ${hours(CLIENT_CHANGE_HOURS)} before your appointment.`);
+  lines.push(`You can cancel or change online, with the link in your confirmation email, until ${hours(CLIENT_CHANGE_HOURS)} before your appointment. After that, you must contact us.`);
   const note = p.note?.trim();
   if (note) lines.push(note);
   return lines;

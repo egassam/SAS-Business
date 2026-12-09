@@ -53,7 +53,7 @@ test("business page: set it up, turn it on, and see it as a visitor", async ({ p
   await expect(services).toContainText("Signature massage");
   await expect(services).toContainText("$70.00");
   await expect(visitor.getByRole("region", { name: "Hours" })).toContainText("Saturdays by appointment");
-  await expect(visitor.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give at least 24 hours' notice");
+  await expect(visitor.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give more than 24 hours' notice");
   await expect(visitor.getByRole("link", { name: "Call (555) 010-0000" })).toHaveAttribute("href", "tel:5550100000");
   await expect(visitor.getByRole("link", { name: /Directions/ })).toHaveAttribute("href", /google\.com\/maps\/search/);
   await expect(visitor.getByRole("link", { name: /Instagram/ })).toHaveAttribute("href", "https://instagram.com/healinghands");
