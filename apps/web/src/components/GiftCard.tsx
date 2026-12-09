@@ -1,4 +1,4 @@
-import { GIFT_BAND_HEIGHT, GIFT_BAND_WIDTH, formatCents, giftLook, type GiftShape, reachBy } from "@sas/core";
+import { GIFT_BAND_HEIGHT, GIFT_BAND_WIDTH, formatCents, giftHowTo, giftLook, type GiftShape } from "@sas/core";
 
 /** One decorated band (decoration only: hidden from screen readers). */
 export function GiftBand({ shapes, className }: { shapes: GiftShape[]; className?: string }) {
@@ -36,6 +36,8 @@ export interface GiftCardProps {
   code: string | null;
   phone?: string | null;
   phoneVia?: string;
+  /** Its last day (YYYY-MM-DD); null or left out when it never expires. */
+  expiresOn?: string | null;
 }
 
 /**
@@ -62,9 +64,7 @@ export function GiftCard(p: GiftCardProps) {
         </p>
         {p.message && <p className="gift-message">“{p.message}”</p>}
         <p className="gift-code">{p.code ?? "GFT-····-····-····"}</p>
-        <p className="gift-howto">
-          {p.phone ? `To book, ${reachBy(p.phoneVia, p.phone)} and mention your gift certificate. ` : ""}Show this code when you book or check out. This certificate does not expire.
-        </p>
+        <p className="gift-howto">{giftHowTo(p.phone, p.phoneVia, p.expiresOn)}</p>
       </div>
       <GiftBand shapes={look.bottom} className="gift-band" />
     </div>

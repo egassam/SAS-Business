@@ -18,6 +18,9 @@ import {
   nextSessionValue,
   newGiftCode,
   normalizeGiftCode,
+  giftExpired,
+  giftExpiresOn,
+  giftLongDate,
   GIFT_DESIGN_IDS,
   GIFT_GOOD_FOR_MAX,
   GIFT_HEADLINE_MAX,
@@ -422,7 +425,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           );
         }
       }
-      // Gift certificates sold: each is a balance owed to whoever holds it.
+      // Gift certificates sold: each is a balance owed to whoever holds it, until its last day if the business sets one.
+      const expireYears = giftLines.length
+        ? (await client.query<{ y: number | null }>("SELECT gift_expire_years AS y FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.y
+        : null;
       for (const l of giftLines) {
         const g = l.gift!;
         let code = "";
@@ -433,11 +439,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         const id = (
           await client.query<{ id: string }>(
             `INSERT INTO gift_certificates (business_id, code_lookup, code_enc, initial_cents, sale_id, recipient_name_enc, recipient_email_enc, from_name_enc, message_enc,
-               design, deliver_method, deliver_at, created_by, created_date, headline_enc, good_for_enc)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+               design, deliver_method, deliver_at, created_by, created_date, headline_enc, good_for_enc, expires_on)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
             [m.businessId, crypto.lookup(code), crypto.encrypt(code), l.unitCents, saleId, crypto.encrypt(g.recipientName), g.recipientEmail ? crypto.encrypt(g.recipientEmail) : null,
               crypto.encrypt(g.fromName), g.message ? crypto.encrypt(g.message) : null, g.design, g.deliver, g.deliver === "email" ? (g.deliverAt ?? new Date().toISOString()) : null,
-              m.userId, saleDate, g.headline ? crypto.encrypt(g.headline) : null, g.goodFor ? crypto.encrypt(g.goodFor) : null],
+              m.userId, saleDate, g.headline ? crypto.encrypt(g.headline) : null, g.goodFor ? crypto.encrypt(g.goodFor) : null, giftExpiresOn(saleDate, expireYears)],
           )
         ).rows[0]!.id;
         giftIds.push(id);
@@ -446,13 +452,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       for (const [i, p] of giftPayments.entries()) {
         const g = (
           await client.query(
-            `SELECT g.id, g.initial_cents, g.voided_at, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used
+            `SELECT g.id, g.initial_cents, g.voided_at, g.expires_on, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used
                FROM gift_certificates g WHERE g.code_lookup = ANY($1) AND g.business_id = $2 FOR UPDATE`,
             [crypto.lookups(giftCodes[i]!), m.businessId],
           )
         ).rows[0];
         if (!g) throw new HttpError(400, "gift_not_found", "No gift certificate has that code.");
         if (g.voided_at) throw new HttpError(400, "gift_void", "That gift certificate is void.");
+        if (giftExpired(g.expires_on, saleDate)) throw new HttpError(400, "gift_expired", `That gift certificate expired on ${giftLongDate(g.expires_on)}.`);
         const balance = g.initial_cents - g.used;
         if (p.amountCents > balance) throw new HttpError(400, "gift_balance", `That gift certificate has ${formatCents(balance)} left.`);
         await client.query("UPDATE sale_payments SET gift_certificate_id = $2 WHERE id = (SELECT id FROM sale_payments WHERE sale_id = $1 AND method = 'gift' AND gift_certificate_id IS NULL ORDER BY seq LIMIT 1)", [saleId, g.id]);
@@ -614,6 +621,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
             [saleId],
           )
         ).rows;
+        // An expired certificate can't take money back: its balance was already counted as kept.
+        const today = await businessToday(m.businessId);
+        const ended = (await client.query<{ expires_on: string }>("SELECT expires_on FROM gift_certificates WHERE id = ANY($1) AND expires_on < $2", [used.map((u) => u.gift_id), today])).rows[0];
+        if (ended) throw new HttpError(400, "gift_expired", `The gift certificate used on this sale expired on ${giftLongDate(ended.expires_on)}. Give the money back another way.`);
         const total = used.reduce((t, u) => t + u.net, 0);
         if (b.amountCents > total) throw new HttpError(400, "invalid_input", `At most ${formatCents(total)} can go back to gift certificates.`);
         let left = b.amountCents;

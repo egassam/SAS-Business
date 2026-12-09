@@ -158,3 +158,25 @@ describe("gift certificate codes", () => {
     expect(normalizeGiftCode("GFT-0O1I-Q9XD-2WPA")).toBeNull();
   });
 });
+
+import { giftExpired, giftExpiresOn, giftExpiryRule, giftExpiryText, giftHowTo, giftLongDate } from "../src/pos.js";
+
+describe("gift certificate expiration", () => {
+  it("is the same day, the chosen years later; February 29 lasts to March 1", () => {
+    expect(giftExpiresOn("2026-12-09", 5)).toBe("2031-12-09");
+    expect(giftExpiresOn("2028-02-29", 5)).toBe("2033-03-01");
+    expect(giftExpiresOn("2026-12-09", null)).toBeNull();
+  });
+  it("is good through its last day", () => {
+    expect(giftExpired("2031-12-09", "2031-12-09")).toBe(false);
+    expect(giftExpired("2031-12-09", "2031-12-10")).toBe(true);
+    expect(giftExpired(null, "2099-01-01")).toBe(false);
+  });
+  it("says so on the certificate and before buying", () => {
+    expect(giftLongDate("2031-12-09")).toBe("December 9, 2031");
+    expect(giftExpiryText("2031-12-09")).toBe("Expires December 9, 2031.");
+    expect(giftExpiryText(null)).toBe("This certificate does not expire.");
+    expect(giftExpiryRule(5)).toBe("Gift certificates expire 5 years after purchase.");
+    expect(giftHowTo(null, null, "2031-12-09")).toBe("Show this code when you book or check out. Expires December 9, 2031.");
+  });
+});

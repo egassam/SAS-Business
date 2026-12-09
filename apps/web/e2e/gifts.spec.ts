@@ -142,3 +142,27 @@ test("the gift helper suggests designs and words, and fills them in", async ({ p
   const width = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(width).toBeLessThanOrEqual(0);
 });
+
+test("the owner sets gift certificates to expire 5 years after purchase, printed on each one", async ({ page }, info) => {
+  await massagePractice(page);
+  await page.goto("/gift-certificates");
+  const section = page.getByRole("region", { name: "Expiration" });
+  await expect(section.getByRole("radio", { name: "Never expire" })).toBeChecked();
+  await section.getByRole("radio", { name: "Expire 5 years after purchase" }).check();
+  await expect(section.getByRole("status")).toContainText("expire 5 years after purchase");
+  await snap(page, info, "16-gift-expiry");
+  await expectAccessible(page, "gift certificate expiration");
+
+  // Selling one shows the date it will expire, the same day 5 years from now.
+  await page.goto("/checkout");
+  await page.getByRole("button", { name: "Sell a gift certificate" }).click();
+  const year = new Date().getFullYear() + 5;
+  await expect(page.getByRole("region", { name: "How it will look" })).toContainText(new RegExp(`Expires \\w+ \\d+, ${year}\\.`));
+  const width = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(width).toBeLessThanOrEqual(0);
+
+  // Back to never.
+  await page.goto("/gift-certificates");
+  await page.getByRole("region", { name: "Expiration" }).getByRole("radio", { name: "Never expire" }).check();
+  await expect(page.getByRole("region", { name: "Expiration" }).getByRole("status")).toContainText("do not expire");
+});

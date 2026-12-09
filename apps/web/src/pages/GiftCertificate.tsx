@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
+import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, giftLongDate, parseDollars } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -76,7 +76,13 @@ export function GiftCertificate() {
   return (
     <div className="stack" style={{ maxWidth: "40rem" }}>
       <div className="no-print">
-        <PageTitle sub={`Balance ${formatCents(g.balanceCents)} of ${formatCents(g.initialCents)}${g.voided ? " · void" : ""}`}>Gift certificate</PageTitle>
+        <PageTitle
+          sub={`Balance ${formatCents(g.balanceCents)} of ${formatCents(g.initialCents)}${g.voided ? " · void" : ""}${
+            g.expiresOn ? ` · ${g.expired ? "expired" : "expires"} ${giftLongDate(g.expiresOn)}` : " · never expires"
+          }`}
+        >
+          Gift certificate
+        </PageTitle>
         <p>
           <Link to="/gift-certificates">All gift certificates</Link>
         </p>
@@ -100,11 +106,19 @@ export function GiftCertificate() {
           from={g.fromName}
           message={g.message}
           code={g.code}
+          expiresOn={g.expiresOn}
         />
         <PoweredBy />
       </article>
 
-      {!g.voided && (
+      {g.expired && !g.voided && (
+        <div className="no-print">
+          <Alert kind="info">
+            This certificate expired on {giftLongDate(g.expiresOn!)}. Its code no longer works, and the {formatCents(g.expiredCents)} left on it counts as kept (income) on that day.
+          </Alert>
+        </div>
+      )}
+      {!g.voided && !g.expired && (
         <div className="stack no-print">
           <div className="row">
             <button className="btn" onClick={() => window.print()}>

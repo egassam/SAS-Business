@@ -12,6 +12,8 @@ import {
   seasonalGiftDesign,
   PAYMENT_METHOD_LABELS,
   normalizeGiftCode,
+  giftExpiresOn,
+  giftLongDate,
   type GiftDesign,
   type GiftIdea,
   checkPayments,
@@ -30,7 +32,7 @@ import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
-import { clientPrices, credit as creditApi, feeName, fees, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
+import { clientPrices, credit as creditApi, feeName, fees, gifts as giftsApi, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 
 interface Line extends SaleLine {
@@ -278,8 +280,11 @@ export function Checkout() {
     const code = normalizeGiftCode(giftCode);
     if (!code) return setError("Check the code: it looks like GFT-XXXX-XXXX-XXXX.");
     try {
-      const r = await api<{ code: string; balanceCents: number; voided: boolean; recipientName: string }>(`/api/businesses/${business!.id}/gift-certificates/lookup?code=${encodeURIComponent(code)}`);
+      const r = await api<{ code: string; balanceCents: number; voided: boolean; expired: boolean; expiresOn: string | null; recipientName: string }>(
+        `/api/businesses/${business!.id}/gift-certificates/lookup?code=${encodeURIComponent(code)}`,
+      );
       if (r.voided) return setError("That gift certificate is void.");
+      if (r.expired) return setError(`That gift certificate expired on ${giftLongDate(r.expiresOn!)}.`);
       const already = giftUses.filter((g) => g.code === r.code).reduce((t, g) => t + g.amountCents, 0);
       setGiftCheck({ code: r.code, balanceCents: r.balanceCents - already, recipientName: r.recipientName });
     } catch (err) {
@@ -1041,6 +1046,11 @@ function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: 
   const [time, setTime] = useState("09:00");
   const [problem, setProblem] = useState<string | null>(null);
   const cents = parseDollars(amount);
+  // The date it would expire if sold today (printed on it when the business sets an expiration).
+  const [expiresOn, setExpiresOn] = useState<string | null>(null);
+  useEffect(() => {
+    if (business) giftsApi.expiry(business.id).then((r) => setExpiresOn(giftExpiresOn(r.today, r.expireYears))).catch(() => setExpiresOn(null));
+  }, [business]);
 
   function chooseDesign(design: GiftDesign) {
     setG({ ...g, design, headline: ownHeadline ? g.headline : giftDesignInfo(design).headline });
@@ -1183,6 +1193,7 @@ function GiftForm({ onAdd, onCancel, initialCents, services }: { onAdd: (cents: 
             from={g.fromName.trim()}
             message={g.message.trim()}
             code={null}
+            expiresOn={expiresOn}
           />
           <p className="hint" style={{ margin: 0 }}>
             The code is made when the sale is saved. Printed, it fills a letter page; emailed, it comes as a PDF to print or keep on a phone.

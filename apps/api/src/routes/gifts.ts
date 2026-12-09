@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MONEY_METHODS, can, formatCents, normalizeGiftCode, utcToZoned } from "@sas/core";
+import { GIFT_MIN_EXPIRE_YEARS, MONEY_METHODS, can, formatCents, giftExpired, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -8,11 +8,15 @@ import type { Db } from "../db.js";
 import { giftPdf, giftPdfName } from "../gift-pdf.js";
 import { giftCardData, sendGiftEmail } from "../gifts.js";
 
-/** What is still owed on every valid gift certificate right now (the liability). */
+/** The business's own date today (YYYY-MM-DD), in SQL, for a query that joins businesses as `b`. */
+export const BUSINESS_TODAY_SQL = "to_char(now() AT TIME ZONE b.timezone, 'YYYY-MM-DD')";
+
+/** What is still owed on every valid gift certificate right now (the liability): not void, not expired. */
 export async function outstandingGiftsCents(db: Db, businessId: string): Promise<number> {
   const r = await db.query<{ t: string }>(
     `SELECT COALESCE(SUM(g.initial_cents - COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)), 0) AS t
-       FROM gift_certificates g WHERE g.business_id = $1 AND g.voided_at IS NULL`,
+       FROM gift_certificates g JOIN businesses b ON b.id = g.business_id
+      WHERE g.business_id = $1 AND g.voided_at IS NULL AND (g.expires_on IS NULL OR g.expires_on >= ${BUSINESS_TODAY_SQL})`,
     [businessId],
   );
   return Number(r.rows[0]!.t);
@@ -32,7 +36,7 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const g = (
       await db.query(
         `SELECT g.*, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used,
-                s.receipt_number, s.total_cents AS sale_total,
+                s.receipt_number, s.total_cents AS sale_total, (SELECT ${BUSINESS_TODAY_SQL} FROM businesses b WHERE b.id = g.business_id) AS today,
                 (SELECT COALESCE(SUM(f.amount_cents), 0) FROM sale_refunds f WHERE f.sale_id = g.sale_id)::int AS sale_refunded,
                 (SELECT o.refunded_at IS NULL FROM online_gift_orders o WHERE o.gift_id = g.id) AS online_unrefunded
            FROM gift_certificates g LEFT JOIN sales s ON s.id = g.sale_id WHERE g.id = $1 AND g.business_id = $2`,
@@ -43,11 +47,17 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     return g;
   }
 
+  const isExpired = (g: Record<string, unknown>) => giftExpired(g.expires_on as string | null, g.today as string);
   const view = (g: Record<string, unknown> & { used: number }, showCode: boolean) => ({
     id: g.id as string,
     code: showCode ? crypto.decrypt(g.code_enc as string) : `…${crypto.decrypt(g.code_enc as string).slice(-4)}`,
     initialCents: g.initial_cents as number,
-    balanceCents: g.voided_at ? 0 : (g.initial_cents as number) - g.used,
+    balanceCents: g.voided_at || isExpired(g) ? 0 : (g.initial_cents as number) - g.used,
+    /** What was left on it the day it expired (kept by the business), or 0. */
+    expiredCents: !g.voided_at && isExpired(g) ? (g.initial_cents as number) - g.used : 0,
+    /** Its last day (YYYY-MM-DD), or null when it never expires. */
+    expiresOn: (g.expires_on as string | null) ?? null,
+    expired: isExpired(g),
     recipientName: crypto.decrypt(g.recipient_name_enc as string),
     recipientEmail: g.recipient_email_enc ? crypto.decrypt(g.recipient_email_enc as string) : "",
     fromName: crypto.decrypt(g.from_name_enc as string),
@@ -83,7 +93,11 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     }
     const g = await load(m.businessId, row.id);
     await recordAudit(db, { action: "gift.lookup", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip });
-    return { id: g.id, code, balanceCents: g.voided_at ? 0 : g.initial_cents - g.used, voided: g.voided_at !== null, recipientName: crypto.decrypt(g.recipient_name_enc) };
+    const expired = isExpired(g);
+    return {
+      id: g.id, code, balanceCents: g.voided_at || expired ? 0 : g.initial_cents - g.used, voided: g.voided_at !== null,
+      expiresOn: g.expires_on ?? null, expired, recipientName: crypto.decrypt(g.recipient_name_enc),
+    };
   });
 
   /** Every certificate and the total outstanding. */
@@ -91,13 +105,35 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const m = await member(req, req.params.id, "report");
     const rows = (
       await db.query(
-        `SELECT g.*, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used, s.receipt_number
-           FROM gift_certificates g LEFT JOIN sales s ON s.id = g.sale_id WHERE g.business_id = $1 ORDER BY g.created_at DESC`,
+        `SELECT g.*, COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0)::int AS used, s.receipt_number, ${BUSINESS_TODAY_SQL} AS today
+           FROM gift_certificates g JOIN businesses b ON b.id = g.business_id LEFT JOIN sales s ON s.id = g.sale_id WHERE g.business_id = $1 ORDER BY g.created_at DESC`,
         [m.businessId],
       )
     ).rows;
     await recordAudit(db, { action: "gift.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
-    return { outstandingCents: await outstandingGiftsCents(db, m.businessId), giftCertificates: rows.map((g) => view(g, false)) };
+    const years = (await db.query<{ y: number | null }>("SELECT gift_expire_years AS y FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.y;
+    return { outstandingCents: await outstandingGiftsCents(db, m.businessId), expireYears: years, giftCertificates: rows.map((g) => view(g, false)) };
+  });
+
+  /** The expiration rule for certificates sold now (for the selling screen's preview). */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
+    const m = await member(req, req.params.id, "sell");
+    const r = (await db.query<{ y: number | null; today: string }>(`SELECT gift_expire_years AS y, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [m.businessId])).rows[0]!;
+    return { expireYears: r.y, today: r.today };
+  });
+
+  /**
+   * Whether certificates sold from now on expire, and after how many years (owners and admins).
+   * Never fewer than 5 years (federal law and Kansas). Certificates already sold keep the date printed on them.
+   */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const b = z
+      .object({ years: z.number().int().min(GIFT_MIN_EXPIRE_YEARS, `Gift certificates may not expire sooner than ${GIFT_MIN_EXPIRE_YEARS} years after purchase.`).max(25).nullable() })
+      .parse(req.body);
+    await db.query("UPDATE businesses SET gift_expire_years = $2 WHERE id = $1", [m.businessId, b.years]);
+    await recordAudit(db, { action: "gift.expiry_setting", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { years: b.years } });
+    return { expireYears: b.years };
   });
 
   /** One certificate with its full code, for printing. */
@@ -140,6 +176,7 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const b = z.object({ method: z.enum(MONEY_METHODS), amountCents: z.number().int().min(0) }).parse(req.body);
     const g = await load(m.businessId, req.params.giftId);
     if (g.voided_at) throw new HttpError(409, "gift_void", "This gift certificate is already void.");
+    if (isExpired(g)) throw new HttpError(409, "gift_expired", `This gift certificate expired on ${giftLongDate(g.expires_on)}; what was left on it counts as kept.`);
     const left = g.initial_cents - g.used;
     if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${formatCents(left)} is left on it.`);
     // Money is given back once: on the receipt, or here, never both.

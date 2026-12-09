@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { GIFT_DESIGNS, formatCents, parseDollars, seasonalGiftDesign, ReachBy } from "@sas/core";
+import { GIFT_DESIGNS, formatCents, giftExpiresOn, giftExpiryRule, parseDollars, seasonalGiftDesign, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
@@ -308,6 +308,7 @@ export function GiftBuyPage() {
               code={null}
               phone={shop.phone || null}
               phoneVia={shop.phoneVia}
+              expiresOn={giftExpiresOn(shop.today, shop.expireYears)}
             />
             <p className="hint" style={{ margin: 0 }}>
               It changes as you fill in the form. The code is made when you pay; it's emailed as a PDF to print or keep on a phone.
@@ -321,6 +322,7 @@ export function GiftBuyPage() {
             <p className="hint">
               Paid securely through Stripe; your card number never reaches {shop.name}.
               {fee ? ` A ${fee} card fee is added for credit cards (not debit cards). You'll see the total before you pay.` : ""}
+              {shop.expireYears ? ` ${giftExpiryRule(shop.expireYears)}` : ""}
             </p>
             <div ref={cardRef} />
           </section>

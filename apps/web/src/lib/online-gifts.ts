@@ -22,6 +22,8 @@ export interface GiftShop {
   phone: string;
   phoneVia?: string;
   today: string;
+  /** Years after purchase a certificate expires, or null when it never does. */
+  expireYears: number | null;
   amountsCents: number[];
   minCents: number | null;
   maxCents: number | null;

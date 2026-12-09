@@ -1,8 +1,8 @@
-import { formatCents, giftLook, readableTextOn } from "@sas/core";
+import { formatCents, giftHowTo, giftLook, readableTextOn } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { mailErrorText, mailSettings, sendMail } from "./email.js";
-import { giftHowTo, giftPdf, giftPdfName, type GiftCardData } from "./gift-pdf.js";
+import { giftPdf, giftPdfName, type GiftCardData } from "./gift-pdf.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -27,6 +27,7 @@ export async function giftCardData(db: Db, crypto: FieldCrypto, g: Record<string
     cents: g.initial_cents as number,
     code: dec(g.code_enc),
     design: g.design as string,
+    expiresOn: (g.expires_on as string | null) ?? null,
     brandColor: b.brand_color,
     logo: b.logo && b.logo_mime ? { bytes: b.logo, mime: b.logo_mime } : null,
   };
@@ -38,7 +39,7 @@ export function giftEmail(g: Omit<GiftCardData, "logo" | "brandColor"> & { brand
   const onBand = readableTextOn(look.background);
   const amount = formatCents(g.cents);
   const subject = `${g.from} sent you a ${amount} gift certificate for ${g.business}`;
-  const how = giftHowTo(g.phone, g.phoneVia);
+  const how = giftHowTo(g.phone, g.phoneVia, g.expiresOn);
   const text = [
     `Hi ${g.recipient},`,
     "",

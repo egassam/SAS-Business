@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { GIFT_BAND_HEIGHT, GIFT_BAND_WIDTH, formatCents, giftLook, type GiftShape, reachBy } from "@sas/core";
+import { GIFT_BAND_HEIGHT, GIFT_BAND_WIDTH, formatCents, giftHowTo, giftLook, type GiftShape } from "@sas/core";
 import { pdfSafe } from "./invoice-pdf.js";
 
 export interface GiftCardData {
@@ -14,13 +14,12 @@ export interface GiftCardData {
   cents: number;
   code: string;
   design: string;
+  /** Its last day (YYYY-MM-DD), or null when it never expires. */
+  expiresOn: string | null;
   brandColor: string | null;
   logo?: { bytes: Buffer; mime: string } | null;
 }
 
-/** How the recipient uses it, the same words everywhere. */
-export const giftHowTo = (phone: string | null, via?: string | null) =>
-  `${phone ? `To book, ${reachBy(via, phone)} and mention your gift certificate. ` : ""}Show this code when you book or check out. This certificate does not expire.`;
 
 /** The designed certificate on a US Letter page, to print at home or keep on a phone. */
 export function giftPdf(v: GiftCardData): Promise<Buffer> {
@@ -55,7 +54,7 @@ export function giftPdf(v: GiftCardData): Promise<Buffer> {
     const logo = v.logo && (v.logo.mime === "image/png" || v.logo.mime === "image/jpeg") ? v.logo : null;
     const logoH = logo ? 44 : 0;
     const codeH = 34;
-    const howTo = t(giftHowTo(v.phone, v.phoneVia));
+    const howTo = t(giftHowTo(v.phone, v.phoneVia, v.expiresOn));
     const howH = doc.font("Helvetica").fontSize(9.5).heightOfString(howTo, { width: inner, align: "center" });
     const panelH = pad + logoH + lines.reduce((s, l) => s + height(l) + l.gap, 0) + 6 + codeH + 10 + howH + pad;
     const y0 = 40;

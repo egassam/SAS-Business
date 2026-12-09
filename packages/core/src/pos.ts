@@ -3,6 +3,8 @@
  * are never off by a penny. Tax is a rate in basis points (8.25% = 825).
  */
 
+import { reachBy } from "./phone-contact.js";
+
 export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
@@ -227,6 +229,44 @@ export function normalizeGiftCode(input: string): string | null {
   if (t.length !== 12 || [...t].some((c) => !GIFT_ALPHABET.includes(c))) return null;
   return `GFT-${t.slice(0, 4)}-${t.slice(4, 8)}-${t.slice(8, 12)}`;
 }
+
+/**
+ * The fewest years a gift certificate may last: federal law (the CARD Act) and Kansas
+ * (K.S.A. 50-6,108) both forbid an expiration date less than 5 years after it is sold.
+ * Some states forbid expiration dates altogether, so a business chooses whether to use one.
+ */
+export const GIFT_MIN_EXPIRE_YEARS = 5;
+
+/**
+ * The last day a certificate sold on `soldOn` (YYYY-MM-DD) can be used, `years` later; null when it never expires.
+ * One sold on February 29 lasts until March 1, so it is never short of the full years.
+ */
+export function giftExpiresOn(soldOn: string, years: number | null | undefined): string | null {
+  if (!years) return null;
+  const d = new Date(Date.UTC(+soldOn.slice(0, 4) + years, +soldOn.slice(5, 7) - 1, +soldOn.slice(8, 10)));
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whether a certificate can no longer be used on `today` (both YYYY-MM-DD; it is good through its last day). */
+export const giftExpired = (expiresOn: string | null | undefined, today: string): boolean => !!expiresOn && today > expiresOn;
+
+/** "December 9, 2031" from 2031-12-09. */
+export function giftLongDate(ymd: string): string {
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return `${months[+ymd.slice(5, 7) - 1]} ${+ymd.slice(8, 10)}, ${ymd.slice(0, 4)}`;
+}
+
+/** The expiration line printed on every certificate (required to be shown when there is one). */
+export const giftExpiryText = (expiresOn: string | null | undefined): string =>
+  expiresOn ? `Expires ${giftLongDate(expiresOn)}.` : "This certificate does not expire.";
+
+/** The same words for a certificate not sold yet (selling screens and the online buy page). */
+export const giftExpiryRule = (years: number | null | undefined): string =>
+  years ? `Gift certificates expire ${years} years after purchase.` : "Gift certificates do not expire.";
+
+/** How the recipient uses it, the same words on the certificate, its PDF and its email. */
+export const giftHowTo = (phone: string | null | undefined, via: string | null | undefined, expiresOn: string | null | undefined): string =>
+  `${phone ? `To book, ${reachBy(via, phone)} and mention your gift certificate. ` : ""}Show this code when you book or check out. ${giftExpiryText(expiresOn)}`;
 
 
 // ---- Account credit -----------------------------------------------------------------

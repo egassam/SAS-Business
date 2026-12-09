@@ -27,7 +27,10 @@ export interface PlanLine {
 }
 
 /** What a business pays each month for this many users and locations (at least one of each). */
-export function planPrice(users: number, locations: number, p = SUBSCRIPTION_PRICES): { lines: PlanLine[]; totalCents: number } {
+/** The prices' shape (numbers, so tests and previews can try other prices). */
+export type SubscriptionPrices = { [K in keyof typeof SUBSCRIPTION_PRICES]: (typeof SUBSCRIPTION_PRICES)[K] extends number ? number : (typeof SUBSCRIPTION_PRICES)[K] };
+
+export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): { lines: PlanLine[]; totalCents: number } {
   const u = Math.max(1, Math.floor(users));
   const l = Math.max(1, Math.floor(locations));
   const lines: PlanLine[] = [{ kind: "base", label: "No SAS Business (1 user, 1 location)", quantity: 1, unitCents: p.baseCents, cents: p.baseCents }];
@@ -61,7 +64,7 @@ export interface PlanAccess {
 const DAY = 86_400_000;
 
 /** Whether a business can add and change things now, and how long until that ends. */
-export function planAccess(s: PlanState, now: number, p = SUBSCRIPTION_PRICES): PlanAccess {
+export function planAccess(s: PlanState, now: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): PlanAccess {
   const left = (until: number): PlanAccess["daysLeft"] => Math.max(0, Math.ceil((until - now) / DAY));
   switch (s.status) {
     case "comped":

@@ -157,6 +157,11 @@ export interface GiftCertificate {
   deliveredAt: string | null;
   createdDate: string;
   voided: boolean;
+  /** Its last day (YYYY-MM-DD), or null when it never expires. */
+  expiresOn: string | null;
+  expired: boolean;
+  /** What was left on it when it expired (kept by the business). */
+  expiredCents: number;
   receiptNumber: number | null;
   saleId: string | null;
   /** What the void said was given back. */
@@ -169,8 +174,10 @@ export interface GiftCertificate {
 }
 
 export const gifts = {
-  list: (b: string) => api<{ outstandingCents: number; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
+  list: (b: string) => api<{ outstandingCents: number; expireYears: number | null; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
   get: (b: string, id: string) => api<GiftCertificate>(`/api/businesses/${b}/gift-certificates/${id}`),
+  expiry: (b: string) => api<{ expireYears: number | null; today: string }>(`/api/businesses/${b}/gift-expiry`),
+  setExpiry: (b: string, years: number | null) => api<{ expireYears: number | null }>(`/api/businesses/${b}/gift-expiry`, { method: "PUT", body: { years } }),
 };
 
 export const fees = {

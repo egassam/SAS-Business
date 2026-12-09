@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
+import { giftLongDate } from "@sas/core";
 import { sendDueGifts } from "../src/gifts.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
@@ -227,5 +228,54 @@ describe("gift certificates", () => {
     expect(long.statusCode).toBe(400);
     const badDesign = await t.req("POST", "/sales", { lines: [giftLine(5000, { deliver: "print", design: "neon" })], payments: [{ method: "cash", amountCents: 5000 }] });
     expect(badDesign.statusCode).toBe(400);
+  });
+
+  it("expires 5 years after purchase when the business chooses it (federal and Kansas minimum), never sooner", async () => {
+    const t = await setup();
+    const before = await sellGift(t, 4000);
+    expect(before.full).toMatchObject({ expiresOn: null, expired: false });
+    expect((await t.req("GET", "/gift-expiry")).json()).toMatchObject({ expireYears: null });
+
+    // Fewer than 5 years is refused; 5 is kept, and audited.
+    expect((await t.req("PUT", "/gift-expiry", { years: 3 })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/gift-expiry", { years: 5 })).json()).toEqual({ expireYears: 5 });
+    expect((await t.req("GET", "/gift-certificates")).json().expireYears).toBe(5);
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'gift.expiry_setting' AND business_id = $1", [t.businessId])).rowCount).toBe(1);
+
+    const g = await sellGift(t, 10000);
+    const d = today();
+    expect(g.full.expiresOn).toBe(`${+d.slice(0, 4) + 5}${d.slice(4)}`.replace(/-02-29$/, "-03-01"));
+    // One sold before the change keeps "does not expire", as printed on it.
+    expect((await t.req("GET", `/gift-certificates/${before.id}`)).json().expiresOn).toBeNull();
+    // The date is on the PDF and in the email.
+    expect((await t.req("GET", `/gift-certificates/${g.id}/pdf`)).statusCode).toBe(200);
+    const sent = inbox.length;
+    expect((await t.req("POST", `/gift-certificates/${g.id}/send`, { email: "avery@example.com" })).statusCode).toBe(200);
+    expect(inbox.length).toBe(sent + 1);
+    expect(inbox.at(-1)!.raw.replace(/=\r?\n/g, "")).toContain(`Expires ${giftLongDate(g.full.expiresOn)}.`);
+
+    // Use part of it, then let it pass its last day.
+    await t.req("POST", "/sales", { lines: [service(t.massage, 3000)], payments: [{ method: "gift", amountCents: 3000, giftCode: g.code }] });
+    const yesterday = new Date(Date.parse(`${d}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    await db.query("UPDATE gift_certificates SET expires_on = $2 WHERE id = $1", [g.id, yesterday]);
+
+    const look = (await t.req("GET", `/gift-certificates/lookup?code=${g.code}`)).json();
+    expect(look).toMatchObject({ expired: true, balanceCents: 0, expiresOn: yesterday });
+    const use = await t.req("POST", "/sales", { lines: [service(t.massage, 1000)], payments: [{ method: "gift", amountCents: 1000, giftCode: g.code }] });
+    expect(use.json().error).toBe("gift_expired");
+    expect((await t.req("POST", `/gift-certificates/${g.id}/void`, { method: "cash", amountCents: 0 })).statusCode).toBe(409);
+
+    const full = (await t.req("GET", `/gift-certificates/${g.id}`)).json();
+    expect(full).toMatchObject({ expired: true, balanceCents: 0, expiredCents: 7000 });
+    // No longer owed; what was left counts as kept income on its last day.
+    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(4000);
+    const pl = (await t.req("GET", `/reports/profit-loss?from=${yesterday}&to=${d}`)).json();
+    const kept = pl.tables.find((x: { caption: string }) => x.caption === "Income").rows.find((r: { cells: unknown[] }) => r.cells[0] === "Gift certificate balances kept (voided or expired)");
+    expect(kept.cells[1]).toBe(7000);
+
+    // Back to never: certificates sold now don't expire; the earlier ones keep their dates.
+    await t.req("PUT", "/gift-expiry", { years: null });
+    expect((await sellGift(t, 2000)).full.expiresOn).toBeNull();
+    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json().expiresOn).toBe(yesterday);
   });
 });
