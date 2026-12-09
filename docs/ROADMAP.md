@@ -23,7 +23,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Merging duplicate client records.
   - Gift certificates sold online, paid by card through Stripe, with an optional card fee for credit cards.
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
-- **Latest tests (2026-12-09, gift certificates by state; cash or accrual):** typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
+- **Latest tests (2026-12-09, owner chooses gift certificate expiration):** BROWSER4.
+- **Earlier tests (2026-12-09, gift certificates by state; cash or accrual):** typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificate expiration):** typecheck clean; site 15, core 311, API 338, browser 156 (154 in the full run; refund-fix passed on its own after a fix).
 - **Earlier tests (2026-12-07, AWS template):** typecheck clean; site 15, core 290, API 293, browser all passed (115 in the full run before a time limit, the rest on their own); template `cfn-lint` clean.
 - **Earlier tests (2026-12-07, online part 6: data key change; removing services):** typecheck clean; site 15, core 290, API 293, browser 120 (phone and desktop): 119 passed in the full run; the one that stalled (desktop: a client changes their visit from the email link, timed out waiting for the page) passed 6 of 6 when run on its own.
@@ -109,6 +110,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-09: The owner chooses gift certificate expiration (owner: "We should just let the business owner have a selection box for the expiration date. Let them have the liability instead of us")
+- Gift certificates → Expiration: a dropdown (owners and admins): your state's suggestion (the default), Never expire, or 5 to 10 years after purchase. 5 years is the shortest offered (federal law, 12 CFR 1005.20, everywhere). A choice that falls short of the state's rule (expiring in a never state, or under NY 9 / MA 7 / ND 6) shows a "Heads up" warning that it's the owner's decision and responsibility, and is saved as chosen.
+- Migration 073: `businesses.gift_expire_years` (NULL: state suggestion; 0: never; 5 to 25 years). `giftExpireYears` and `giftChoiceWarning` in `packages/core/src/gift-laws.ts`; `GET`/`PUT /gift-expiry` (audited); checkout, online sales and the buy page use the choice. Branding's State now only sets the suggestion.
+- Tests: core `gift-laws.test.ts`; API `gifts.test.ts` (choice, minimum, warning, back to the suggestion); browser `gifts.spec.ts` (dropdown, axe). Results: BROWSER4.
+
 ### 2026-12-09: Accrual follows the owner's practice (owner: "It doesn't fall under Kansas unclaimed property. I've been [keeping] them for 30 years in Kansas. They have always sat in a long term liability account until they are used or expire. Either of those they get counted as income")
 - Accrual basis: a gift certificate is owed (long-term liability) until it is used or expires; what is left counts as income the day after its last day ("Expired gift certificates (unused balance)" on Profit and loss). One that never expires stays owed until used. The end-of-next-year (IRC 451(c)) cutoff from earlier today is removed. Cash basis unchanged (income the day sold).
 - `giftIncomeDate(soldOn, basis, expiresOn)` in `packages/core/src/gift-laws.ts`; `giftIncome` in `routes/accounting.ts`.

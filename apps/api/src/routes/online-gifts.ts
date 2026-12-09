@@ -10,7 +10,7 @@ import {
   feePercentText,
   formatCents,
   giftExpiresOn,
-  giftLaw,
+  giftExpireYears,
   newGiftCode,
   utcToZoned,
   zonedToUtc,
@@ -245,7 +245,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     const b = (
       await db.query(
         `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, contact_phone, phone_contact, booking_enabled, stripe_publishable_key, stripe_secret_enc,
-                online_gift_amounts, online_gift_min_cents, online_gift_max_cents, online_gift_services, card_fee_bps, state
+                online_gift_amounts, online_gift_min_cents, online_gift_max_cents, online_gift_services, card_fee_bps, state, gift_expire_years
            FROM businesses WHERE booking_slug = $1 AND online_gifts_enabled AND stripe_secret_enc IS NOT NULL AND closed_at IS NULL`,
         [slug],
       )
@@ -270,7 +270,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       /** Years after purchase a certificate expires (shown before buying), or null when it never does. */
-      expireYears: giftLaw(b.state).years,
+      expireYears: giftExpireYears(b.state, b.gift_expire_years),
       amountsCents: b.online_gift_amounts,
       minCents: b.online_gift_min_cents,
       maxCents: b.online_gift_max_cents,
@@ -458,7 +458,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
       }
       if (intent.id !== o.payment_intent_id || intent.amount !== o.amount_cents + o.fee_cents) throw new Error("payment does not match the order");
       const d = JSON.parse(crypto.decrypt(o.details_enc)) as OrderDetails;
-      const b = (await c.query("SELECT timezone, state FROM businesses WHERE id = $1", [businessId])).rows[0];
+      const b = (await c.query("SELECT timezone, state, gift_expire_years FROM businesses WHERE id = $1", [businessId])).rows[0];
       // Online sales have no cashier: they are recorded under the owner.
       const owner = (await c.query("SELECT user_id FROM memberships WHERE business_id = $1 AND role = 'owner' ORDER BY created_at LIMIT 1", [businessId])).rows[0].user_id as string;
       const saleDate = utcToZoned(Date.now(), b.timezone).date;
@@ -489,7 +489,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'email',$11,$12,$13,$14,$15,$16) RETURNING id`,
           [businessId, crypto.lookup(code), crypto.encrypt(code), o.amount_cents, saleId, crypto.encrypt(d.recipientName), crypto.encrypt(d.recipientEmail),
             crypto.encrypt(d.fromName), d.message ? crypto.encrypt(d.message) : null, d.design, deliverAt, owner, saleDate, d.goodFor ? crypto.encrypt(d.goodFor) : null, crypto.encrypt(giftDesignInfo(d.design).headline),
-            giftExpiresOn(saleDate, giftLaw(b.state).years)],
+            giftExpiresOn(saleDate, giftExpireYears(b.state, b.gift_expire_years))],
         )
       ).rows[0]!.id;
       await c.query("UPDATE online_gift_orders SET status = 'paid', paid_at = now(), sale_id = $2, gift_id = $3 WHERE id = $1", [orderId, saleId, giftId]);

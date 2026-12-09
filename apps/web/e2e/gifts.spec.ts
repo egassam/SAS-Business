@@ -152,12 +152,19 @@ test("gift certificates follow the business's state, and reports count income ca
   await page.goto("/branding");
   const where = page.getByRole("region", { name: "Where your business is" });
   await where.getByLabel("State").selectOption("KS");
-  await expect(where.getByRole("status")).toContainText("In Kansas, gift certificates expire 5 years after purchase");
+  await expect(where.getByRole("status")).toContainText("Suggested for Kansas: gift certificates expire 5 years after purchase");
   await snap(page, info, "16-business-state");
   await expectAccessible(page, "business state");
 
   await page.goto("/gift-certificates");
-  await expect(page.getByRole("region", { name: "Expiration" })).toContainText("In Kansas, gift certificates expire 5 years after purchase");
+  const expiration = page.getByRole("region", { name: "Expiration" });
+  await expect(expiration).toContainText("Suggested for Kansas: gift certificates expire 5 years after purchase");
+  // The owner chooses; the state's rule is only the suggestion.
+  await expiration.getByLabel("Gift certificates sold from now on").selectOption("7");
+  await expect(expiration.getByRole("status")).toContainText("expire 7 years after purchase");
+  await expiration.getByLabel("Gift certificates sold from now on").selectOption("state");
+  await expect(expiration.getByRole("status")).toContainText("expire 5 years after purchase");
+  await expectAccessible(page, "gift certificate expiration");
 
   // Selling one shows the date it will expire, the same day 5 years from now.
   await page.goto("/checkout");
@@ -170,7 +177,7 @@ test("gift certificates follow the business's state, and reports count income ca
   // A state that forbids expiration.
   await page.goto("/branding");
   await page.getByRole("region", { name: "Where your business is" }).getByLabel("State").selectOption("CA");
-  await expect(page.getByRole("region", { name: "Where your business is" }).getByRole("status")).toContainText("In California, gift certificates never expire");
+  await expect(page.getByRole("region", { name: "Where your business is" }).getByRole("status")).toContainText("Suggested for California: gift certificates never expire");
 
   // Cash or accrual, under Accounting.
   await page.goto("/accounting");

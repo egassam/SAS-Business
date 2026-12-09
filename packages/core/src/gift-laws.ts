@@ -71,3 +71,30 @@ export type AccountingBasis = (typeof ACCOUNTING_BASES)[number];
 export function giftIncomeDate(soldOn: string, basis: AccountingBasis, expiresOn: string | null): string | null {
   return basis === "cash" ? soldOn : expiresOn;
 }
+
+// ---- The owner's choice -----------------------------------------------------------------
+
+/** What an owner can pick: 0 is never; the rest are years after purchase (federal law: at least 5). */
+export const GIFT_EXPIRE_CHOICES = [0, 5, 6, 7, 8, 9, 10] as const;
+
+/**
+ * The years a certificate sold now lasts (null: never expires). `choice` is the owner's pick:
+ * null follows the state's rule, 0 is never, otherwise that many years.
+ */
+export function giftExpireYears(state: string | null | undefined, choice: number | null | undefined): number | null {
+  if (choice === null || choice === undefined) return giftLaw(state).years;
+  return choice === 0 ? null : choice;
+}
+
+/**
+ * A warning when the owner's pick doesn't match the state's rule (expiring where the state forbids it,
+ * or sooner than its minimum). Null when it matches, or when it is longer than required or never.
+ */
+export function giftChoiceWarning(state: string | null | undefined, choice: number | null | undefined): string | null {
+  if (!state || choice === null || choice === undefined || choice === 0) return null;
+  const law = giftLaw(state);
+  const name = stateName(state) ?? state;
+  if (law.years === null) return `${name}'s rule in the app is that gift certificates never expire (${law.law}). Expiring them is your decision and your responsibility; check with your attorney.`;
+  if (choice < law.years) return `${name} requires at least ${law.years} years (${law.law}). A shorter time is your decision and your responsibility; check with your attorney.`;
+  return null;
+}

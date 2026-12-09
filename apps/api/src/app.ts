@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftLaw, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
@@ -665,7 +665,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const { state } = z.object({ state: z.enum(US_STATE_CODES as [string, ...string[]], "Choose a state.") }).parse(req.body);
     await db.query("UPDATE businesses SET state = $2 WHERE id = $1", [m.businessId, state]);
     await recordAudit(db, { action: "business.state_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { state } });
-    return { state, giftLaw: giftLaw(state) };
+    const y = (await db.query<{ y: number | null }>("SELECT gift_expire_years AS y FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.y;
+    return { state, giftLaw: giftLaw(state), giftWarning: giftChoiceWarning(state, y) };
   });
 
   /** How reports count income: cash (when money comes in) or accrual (when earned). */

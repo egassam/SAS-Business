@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { formatCents } from "@sas/core";
-import { giftRuleText } from "../components/BusinessRules";
+import { GiftExpirySetting } from "../components/BusinessRules";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
@@ -41,20 +41,7 @@ export function GiftCertificates() {
           <dd className="total">{formatCents(data.outstandingCents)}</dd>
         </dl>
       </section>
-      <section className="card stack" aria-labelledby="gift-expiry-title">
-        <h2 id="gift-expiry-title" style={{ margin: 0 }}>
-          Expiration
-        </h2>
-        <p style={{ margin: 0 }}>{giftRuleText(business.state)}</p>
-        <p className="hint" style={{ margin: 0 }}>
-          {business.permissions.includes("business:manage") ? (
-            <>
-              Your state is set under <Link to="/branding">Branding</Link>.{" "}
-            </>
-          ) : null}
-          Certificates already sold keep what is printed on them.
-        </p>
-      </section>
+      <GiftExpirySetting />
       {data.giftCertificates.length === 0 ? (
         <p className="muted">No gift certificates yet.</p>
       ) : (

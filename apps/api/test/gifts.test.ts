@@ -272,6 +272,27 @@ describe("gift certificates", () => {
     expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(8000);
   });
 
+  it("lets the owner choose: the state's suggestion, never, or 5 to 10 years; warns when it doesn't match the state", async () => {
+    const t = await setup();
+    await t.req("PUT", "/state", { state: "KS" });
+    expect((await t.req("GET", "/gift-expiry")).json()).toMatchObject({ choice: null, expireYears: 5, stateYears: 5, warning: null });
+    expect((await t.req("PUT", "/gift-expiry", { choice: 3 })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/gift-expiry", { choice: 7 })).json()).toMatchObject({ choice: 7, expireYears: 7, warning: null });
+    const d = today();
+    expect((await sellGift(t, 2000)).full.expiresOn).toBe(`${+d.slice(0, 4) + 7}${d.slice(4)}`.replace(/-02-29$/, "-03-01"));
+    expect((await t.req("PUT", "/gift-expiry", { choice: 0 })).json()).toMatchObject({ choice: 0, expireYears: null });
+    expect((await sellGift(t, 2000)).full.expiresOn).toBeNull();
+    // Expiring in a state whose rule is never: allowed, with a warning; the owner's choice wins.
+    await t.req("PUT", "/state", { state: "CA" });
+    const ca = (await t.req("PUT", "/gift-expiry", { choice: 5 })).json();
+    expect(ca).toMatchObject({ expireYears: 5, stateYears: null });
+    expect(ca.warning).toMatch(/your responsibility/);
+    expect((await sellGift(t, 2000)).full.expiresOn).not.toBeNull();
+    // Back to the state's suggestion.
+    expect((await t.req("PUT", "/gift-expiry", { choice: null })).json()).toMatchObject({ choice: null, expireYears: null });
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'gift.expiry_setting' AND business_id = $1", [t.businessId])).rowCount).toBe(4);
+  });
+
   it("counts gift certificate money once: when sold (cash basis), or when used or expired (accrual)", async () => {
     const t = await setup();
     const pl = async () => {

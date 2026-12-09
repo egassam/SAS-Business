@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MONEY_METHODS, can, formatCents, giftExpired, giftLaw, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
+import { MONEY_METHODS, can, formatCents, giftChoiceWarning, giftExpireYears, giftExpired, giftLaw, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -114,12 +114,35 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     return { outstandingCents: await outstandingGiftsCents(db, m.businessId), giftCertificates: rows.map((g) => view(g, false)) };
   });
 
-  /** The state's expiration rule for certificates sold now (for the selling screen's preview and the list). */
+  /**
+   * Expiration for certificates sold now: the owner's choice (null follows the state's rule, 0 never, else years),
+   * what it comes to, and the state's rule as the suggestion.
+   */
+  async function expiry(businessId: string) {
+    const r = (await db.query<{ state: string | null; y: number | null; today: string }>(
+      `SELECT state, gift_expire_years AS y, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`,
+      [businessId],
+    )).rows[0]!;
+    const law = giftLaw(r.state);
+    return {
+      state: r.state, choice: r.y, expireYears: giftExpireYears(r.state, r.y), stateYears: law.years, law: law.law,
+      warning: giftChoiceWarning(r.state, r.y), today: r.today,
+    };
+  }
   app.get<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
     const m = await member(req, req.params.id, "report");
-    const r = (await db.query<{ state: string | null; today: string }>(`SELECT state, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [m.businessId])).rows[0]!;
-    const law = giftLaw(r.state);
-    return { state: r.state, expireYears: law.years, law: law.law, today: r.today };
+    return expiry(m.businessId);
+  });
+
+  /** The owner picks how long certificates sold from now on last (owners and admins); already sold ones keep their dates. */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { choice } = z
+      .object({ choice: z.union([z.null(), z.literal(0), z.number().int().min(5, "Federal law requires at least 5 years.").max(25)]) })
+      .parse(req.body);
+    await db.query("UPDATE businesses SET gift_expire_years = $2 WHERE id = $1", [m.businessId, choice]);
+    await recordAudit(db, { action: "gift.expiry_setting", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { choice } });
+    return expiry(m.businessId);
   });
 
   /** One certificate with its full code, for printing. */

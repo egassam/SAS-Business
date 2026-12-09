@@ -173,10 +173,22 @@ export interface GiftCertificate {
   boughtOnline: boolean;
 }
 
+/** Expiration for certificates sold now: the owner's choice (null follows the state's suggestion, 0 never) and what it comes to. */
+export interface GiftExpiry {
+  state: string | null;
+  choice: number | null;
+  expireYears: number | null;
+  stateYears: number | null;
+  law: string;
+  warning: string | null;
+  today: string;
+}
+
 export const gifts = {
   list: (b: string) => api<{ outstandingCents: number; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
   get: (b: string, id: string) => api<GiftCertificate>(`/api/businesses/${b}/gift-certificates/${id}`),
-  expiry: (b: string) => api<{ state: string | null; expireYears: number | null; law: string; today: string }>(`/api/businesses/${b}/gift-expiry`),
+  expiry: (b: string) => api<GiftExpiry>(`/api/businesses/${b}/gift-expiry`),
+  setExpiry: (b: string, choice: number | null) => api<GiftExpiry>(`/api/businesses/${b}/gift-expiry`, { method: "PUT", body: { choice } }),
 };
 
 export const fees = {

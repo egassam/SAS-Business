@@ -186,6 +186,7 @@ main:focus { outline: none; }
 .field label, .legend { font-weight: 600; }
 .hint { color: var(--muted); font-size: 0.9rem; }
 .error-text { color: var(--danger); font-size: 0.95rem; font-weight: 600; }
+.warning-text { color: var(--text); border-inline-start: 4px solid var(--danger); padding-inline-start: 0.6rem; }
 input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {
   font: inherit; color: var(--text); background: var(--bg);
   min-height: var(--tap); padding: 0.5rem 0.75rem;

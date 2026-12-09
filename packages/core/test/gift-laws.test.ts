@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { US_STATES, giftIncomeDate, giftLaw } from "../src/gift-laws.js";
+import { US_STATES, giftChoiceWarning, giftExpireYears, giftIncomeDate, giftLaw } from "../src/gift-laws.js";
 
 describe("gift certificate expiration by state", () => {
   it("has every state and DC", () => {
@@ -26,5 +26,14 @@ describe("gift certificate expiration by state", () => {
     expect(giftIncomeDate("2026-12-09", "cash", "2031-12-09")).toBe("2026-12-09");
     expect(giftIncomeDate("2026-12-09", "accrual", "2031-12-09")).toBe("2031-12-09");
     expect(giftIncomeDate("2026-12-09", "accrual", null)).toBeNull();
+  });
+  it("follows the owner's choice; warns only when it falls short of the state's rule", () => {
+    expect(giftExpireYears("KS", null)).toBe(5);
+    expect(giftExpireYears("KS", 0)).toBeNull();
+    expect(giftExpireYears("CA", 7)).toBe(7);
+    expect(giftChoiceWarning("KS", 7)).toBeNull();
+    expect(giftChoiceWarning("NY", 5)).toMatch(/at least 9 years/);
+    expect(giftChoiceWarning("CA", 5)).toMatch(/never expire/);
+    expect(giftChoiceWarning("CA", 0)).toBeNull();
   });
 });
