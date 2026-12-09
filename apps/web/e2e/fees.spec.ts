@@ -70,6 +70,9 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
   await expect(owed).toBeVisible();
   await expect(owed.getByRole("link", { name: "Open their page" })).toHaveAttribute("href", `/clients/${clientId}`);
   await expectAccessible(page, "new appointment refused while a fee is owed");
+  // Staff can book anyway (for example a medical reason); the fee stays owed.
+  await owed.getByRole("button", { name: "Book anyway" }).click();
+  await expect(page).toHaveURL(/\/schedule\?date=/);
 
   // Charge it from the visit.
   dialog = await openVisit(page, YESTERDAY);

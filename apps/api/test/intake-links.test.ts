@@ -77,7 +77,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     expect((await t.req("GET", "/intake/settings")).json()).toMatchObject({ linkInEmails: true, linkAddress: null });
     let before = inbox.length;
     expect((await t.book(plusDays(utcToday(), 5), 600)).statusCode).toBe(201);
-    expect(inbox.length).toBe(before + 1);
+    expect(inbox.length).toBe(before + 2); // the confirmation, after the business's notice
     expect(linkIn(inbox.at(-1)!.raw)).toBeNull();
     expect(body(inbox.at(-1)!.raw)).toContain("Your appointment is booked");
 
@@ -90,7 +90,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     const visit = plusDays(utcToday(), 20);
     expect((await t.book(visit, 600, { name: "Alex Kim", email: "alex@example.com", phone: "(555) 010-2222" })).statusCode).toBe(201);
     const mail = inbox.at(-1)!;
-    expect(inbox.length).toBe(before + 1);
+    expect(inbox.length).toBe(before + 2); // the confirmation, after the business's notice
     const link = linkIn(mail.raw)!;
     expect(link.startsWith(`${WIFI}/intake#`)).toBe(true);
     expect(body(mail.raw)).toContain("Before your visit, please fill in your forms");

@@ -596,11 +596,18 @@ export async function registerScheduling(
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const body = appointmentBody.parse(req.body);
+    /** Staff book anyway (a medical or other forgivable reason); the charge stays owed. */
+    const { allowUnpaidFee } = z.object({ allowUnpaidFee: z.boolean().optional() }).parse(req.body);
     // The cancellation policy: an unpaid no-show or late-cancel charge is paid (or waived) before booking again.
-    if (body.clientId && (await owesFee(db, m.businessId, body.clientId))) {
+    const owes = body.clientId ? await owesFee(db, m.businessId, body.clientId) : false;
+    if (owes && !allowUnpaidFee) {
       throw new HttpError(409, "fee_owed", "This client has an unpaid no-show or late-cancel charge. Charge it or waive it on their page before booking another visit.");
     }
     const result = await createAppointment(m, body, req.ip);
+    // Who booked past an unpaid charge, and when (ids only).
+    if (owes) {
+      await recordAudit(db, { action: "appointment.fee_override", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: result.id, ip: req.ip, metadata: { clientId: body.clientId } });
+    }
     return reply.status(201).send(result);
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -77,6 +77,8 @@ export function NewAppointment() {
   const [error, setError] = useState<string | null>(null);
   /** The client owes a no-show or late-cancel charge: paid or waived on their page before booking. */
   const [feeOwed, setFeeOwed] = useState<{ message: string; clientId: string } | null>(null);
+  /** Staff chose to book anyway (for example a medical reason); the charge stays owed. */
+  const unpaidOk = useRef(false);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[]; skip: SkipPlan | null } | null>(null);
   // What the last try already agreed to (book outside hours, skip dates), so the next answer keeps it.
   const [allowedOutside, setAllowedOutside] = useState(false);
@@ -142,6 +144,7 @@ export function NewAppointment() {
     if (e?.type === "submit") {
       allowOutsideHours = false;
       skipDates = [];
+      unpaidOk.current = false;
     }
     setAllowedOutside(allowOutsideHours);
     setPendingSkips(skipDates);
@@ -174,6 +177,7 @@ export function NewAppointment() {
         body: {
           staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null,
           ...(skipDates.length ? { skipDates } : {}),
+          ...(unpaidOk.current ? { allowUnpaidFee: true } : {}),
         },
       });
       const skipped = r.skippedDates ?? [];
@@ -201,7 +205,23 @@ export function NewAppointment() {
         {error && <Alert kind="error">{error}</Alert>}
         {feeOwed && (
           <Alert kind="error">
-            {feeOwed.message} <Link to={`/clients/${feeOwed.clientId}`}>Open their page</Link>
+            <div className="stack">
+              <p style={{ margin: 0 }}>
+                {feeOwed.message} <Link to={`/clients/${feeOwed.clientId}`}>Open their page</Link>
+              </p>
+              <p style={{ margin: 0 }}>For a medical or other forgivable reason, you can book anyway. The charge stays owed until you charge or waive it.</p>
+              <button
+                className="btn btn-secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  unpaidOk.current = true;
+                  void submit(null, allowedOutside, pendingSkips);
+                }}
+              >
+                Book anyway
+              </button>
+            </div>
           </Alert>
         )}
         {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} skip={conflict.skip} busy={busy} onSkip={(dates) => submit(null, allowedOutside, dates)} />}

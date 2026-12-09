@@ -159,6 +159,12 @@ describe("no-show and late-cancel fees", () => {
     expect(refused.json()).toMatchObject({ error: "fee_owed" });
     // Other clients book as usual.
     expect((await t.req("POST", "/appointments", { ...next, clientId: t.otherClient })).statusCode).toBe(201);
+    // Staff can book anyway (a medical or other forgivable reason): the charge stays owed, and who did it is kept.
+    const anyway = await t.req("POST", "/appointments", { ...next, startMinute: 800, allowUnpaidFee: true });
+    expect(anyway.statusCode).toBe(201);
+    expect(await t.fees()).toHaveLength(1);
+    const override = await db.query("SELECT actor_user_id, metadata FROM audit_events WHERE action = 'appointment.fee_override' AND resource_id = $1", [anyway.json().id]);
+    expect(override.rows[0]).toMatchObject({ actor_user_id: t.ownerId, metadata: { clientId: t.clientId } });
     const [fee] = await t.fees();
     await t.req("POST", `/fees/${fee!.id}/waive`, {});
     expect((await t.req("POST", "/appointments", { ...next, startMinute: 700 })).statusCode).toBe(201);

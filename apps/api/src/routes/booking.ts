@@ -324,6 +324,19 @@ export function registerBooking(
     let changeByLink = false;
     const mail = await mailSettings(db, crypto, b.id);
     if (mail) {
+      // Tell the business (its own mailbox): the date, time and who it's with, no client name.
+      const notice = businessNoticeEmail({ kind: "booked", staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", date: body.date, minute: body.startMinute });
+      const noticeLog = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'business_notice',$2,$3,$4,'sending',1) RETURNING id", [
+          b.id, clientId, result.id, body.date,
+        ])
+      ).rows[0]!.id;
+      try {
+        await sendMail(mail, mail.fromAddress, notice.subject, notice.text, notice.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [noticeLog]);
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [noticeLog]);
+      }
       const log = (
         await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'confirmation',$2,$3,$4,'sending',1) RETURNING id", [
           b.id, clientId, result.id, body.date,

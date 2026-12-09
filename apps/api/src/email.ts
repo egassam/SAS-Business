@@ -156,15 +156,22 @@ export function appointmentEmail(
 }
 
 /**
- * The notice to the business when a client cancels or moves a visit from their link.
+ * The notice to the business when a client books online, or cancels or moves a visit from their link.
  * Sent to the business's own mailbox. No client name, service or health details:
  * only the date and time and who it was with; the schedule shows the rest.
  */
-export function businessNoticeEmail(v: { kind: "cancelled" | "moved"; staffName: string; date: string; minute: number; newDate?: string; newMinute?: number }) {
+export function businessNoticeEmail(v: { kind: "booked" | "cancelled" | "moved"; staffName: string; date: string; minute: number; newDate?: string; newMinute?: number }) {
   const old = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
-  const subject = v.kind === "cancelled" ? `A client cancelled a visit on ${longDate(v.date)}` : `A client moved a visit from ${longDate(v.date)}`;
+  const subject =
+    v.kind === "booked"
+      ? `New online booking for ${longDate(v.date)}`
+      : v.kind === "cancelled"
+        ? `A client cancelled a visit on ${longDate(v.date)}`
+        : `A client moved a visit from ${longDate(v.date)}`;
   const line =
-    v.kind === "cancelled"
+    v.kind === "booked"
+      ? `A client booked a visit with ${v.staffName} on ${old}, using your online booking page.`
+      : v.kind === "cancelled"
       ? `A client cancelled their visit with ${v.staffName} on ${old}, using the link in their email.`
       : `A client moved their visit with ${v.staffName} from ${old} to ${longDate(v.newDate!)} at ${formatMinute(v.newMinute!)}, using the link in their email.`;
   const text = `${line}\n\nOpen No SAS Business to see who it was. Your schedule is up to date.`;

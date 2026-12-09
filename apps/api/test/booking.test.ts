@@ -80,9 +80,14 @@ describe("online booking", () => {
     const res = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 615, ...person });
     expect(res.statusCode).toBe(201);
     expect(res.json().emailed).toBe(true);
-    expect(inbox.length).toBe(before + 1);
+    expect(inbox.length).toBe(before + 2);
     expect(inbox.at(-1)!.to).toBe("jamie@example.com");
     expect(inbox.at(-1)!.raw).toContain("Your appointment is booked");
+    // The business hears about it too: the date, time and who it's with, never the client's name.
+    const notice = inbox.at(-2)!;
+    expect(notice.to).toBe("owner@example.com");
+    expect(notice.raw).toContain("New online booking for");
+    expect(notice.raw).not.toContain("Jamie");
     // The time (and the 15-minute buffer around it) is gone now.
     const after = (await t.pub("GET", `/slots?serviceId=${t.svc}&date=${day()}`)).json().times;
     expect(after).toEqual([540]); // 9:00 to 10:00 still fits before the buffer at 10:00
@@ -118,7 +123,7 @@ describe("online booking", () => {
     // Agreeing books it; the confirmation email carries the policy, and the agreement is kept (ids only).
     const before = inbox.length;
     expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person })).statusCode).toBe(201);
-    expect(inbox.length).toBe(before + 1);
+    expect(inbox.length).toBe(before + 2);
     expect(inbox.at(-1)!.raw).toContain("Cancellation policy");
     const agreed = await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'booking.policy_agreed'", [t.businessId]);
     expect(agreed.rowCount).toBe(1);
