@@ -6,6 +6,7 @@ import { PageTitle } from "../components/PageTitle";
 import { accounting } from "../lib/accounting";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
+import { BasisSetting } from "../components/BusinessRules";
 import { todayIn } from "../lib/dates";
 
 /** Accounting home: this month at a glance, and one button for each report. */
@@ -64,6 +65,7 @@ export function Accounting() {
         </Link>
       </div>
 
+      <BasisSetting />
       <section className="stack" aria-labelledby="reports-title">
         <h2 id="reports-title">Reports</h2>
         <ul className="report-grid">

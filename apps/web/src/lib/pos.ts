@@ -174,10 +174,9 @@ export interface GiftCertificate {
 }
 
 export const gifts = {
-  list: (b: string) => api<{ outstandingCents: number; expireYears: number | null; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
+  list: (b: string) => api<{ outstandingCents: number; giftCertificates: GiftCertificate[] }>(`/api/businesses/${b}/gift-certificates`),
   get: (b: string, id: string) => api<GiftCertificate>(`/api/businesses/${b}/gift-certificates/${id}`),
-  expiry: (b: string) => api<{ expireYears: number | null; today: string }>(`/api/businesses/${b}/gift-expiry`),
-  setExpiry: (b: string, years: number | null) => api<{ expireYears: number | null }>(`/api/businesses/${b}/gift-expiry`, { method: "PUT", body: { years } }),
+  expiry: (b: string) => api<{ state: string | null; expireYears: number | null; law: string; today: string }>(`/api/businesses/${b}/gift-expiry`),
 };
 
 export const fees = {

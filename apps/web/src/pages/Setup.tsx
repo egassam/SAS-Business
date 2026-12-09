@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { US_STATES } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -16,6 +17,7 @@ export function Setup() {
   const navigate = useNavigate();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
+  const [state, setState] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [modules, setModules] = useState<ModuleId[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +39,7 @@ export function Setup() {
   async function finish() {
     setBusy(true);
     try {
-      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, state: state || null } });
       rememberBusiness(res.id);
       // Navigate first: refreshing swaps this wizard out for the full app.
       navigate(res.healthcare ? "/account/two-step?setup=1" : "/");
@@ -66,7 +68,23 @@ export function Setup() {
         {error && <Alert kind="error">{error}</Alert>}
 
         {step === 0 && (
-          <Field label="Business name" autoComplete="organization" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+          <>
+            <Field label="Business name" autoComplete="organization" autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+            <div className="field">
+              <label htmlFor="setup-state">State</label>
+              <span id="setup-state-hint" className="hint">
+                Where your business is. Gift certificates follow its rules. You can choose it later under Branding.
+              </span>
+              <select id="setup-state" aria-describedby="setup-state-hint" value={state} onChange={(e) => setState(e.target.value)}>
+                <option value="">Choose later</option>
+                {US_STATES.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
         )}
 
         {step === 1 && (

@@ -20,6 +20,7 @@ import {
   normalizeGiftCode,
   giftExpired,
   giftExpiresOn,
+  giftLaw,
   giftLongDate,
   GIFT_DESIGN_IDS,
   GIFT_GOOD_FOR_MAX,
@@ -425,9 +426,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           );
         }
       }
-      // Gift certificates sold: each is a balance owed to whoever holds it, until its last day if the business sets one.
+      // Gift certificates sold: each is a balance owed to whoever holds it, until its last day where the state allows one.
       const expireYears = giftLines.length
-        ? (await client.query<{ y: number | null }>("SELECT gift_expire_years AS y FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.y
+        ? giftLaw((await client.query<{ state: string | null }>("SELECT state FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.state).years
         : null;
       for (const l of giftLines) {
         const g = l.gift!;

@@ -230,12 +230,6 @@ export function normalizeGiftCode(input: string): string | null {
   return `GFT-${t.slice(0, 4)}-${t.slice(4, 8)}-${t.slice(8, 12)}`;
 }
 
-/**
- * The fewest years a gift certificate may last: federal law (the CARD Act) and Kansas
- * (K.S.A. 50-6,108) both forbid an expiration date less than 5 years after it is sold.
- * Some states forbid expiration dates altogether, so a business chooses whether to use one.
- */
-export const GIFT_MIN_EXPIRE_YEARS = 5;
 
 /**
  * The last day a certificate sold on `soldOn` (YYYY-MM-DD) can be used, `years` later; null when it never expires.

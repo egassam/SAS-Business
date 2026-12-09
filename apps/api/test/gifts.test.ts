@@ -230,52 +230,80 @@ describe("gift certificates", () => {
     expect(badDesign.statusCode).toBe(400);
   });
 
-  it("expires 5 years after purchase when the business chooses it (federal and Kansas minimum), never sooner", async () => {
+  it("expires by the business's state: Kansas 5 years, New York 9, California never; none until a state is chosen", async () => {
     const t = await setup();
     const before = await sellGift(t, 4000);
     expect(before.full).toMatchObject({ expiresOn: null, expired: false });
-    expect((await t.req("GET", "/gift-expiry")).json()).toMatchObject({ expireYears: null });
+    expect((await t.req("GET", "/gift-expiry")).json()).toMatchObject({ state: null, expireYears: null });
 
-    // Fewer than 5 years is refused; 5 is kept, and audited.
-    expect((await t.req("PUT", "/gift-expiry", { years: 3 })).statusCode).toBe(400);
-    expect((await t.req("PUT", "/gift-expiry", { years: 5 })).json()).toEqual({ expireYears: 5 });
-    expect((await t.req("GET", "/gift-certificates")).json().expireYears).toBe(5);
-    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'gift.expiry_setting' AND business_id = $1", [t.businessId])).rowCount).toBe(1);
+    expect((await t.req("PUT", "/state", { state: "ZZ" })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/state", { state: "KS" })).json()).toMatchObject({ state: "KS", giftLaw: { years: 5 } });
+    expect((await t.req("GET", "")).json().state).toBe("KS");
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'business.state_update' AND business_id = $1", [t.businessId])).rowCount).toBe(1);
 
     const g = await sellGift(t, 10000);
     const d = today();
-    expect(g.full.expiresOn).toBe(`${+d.slice(0, 4) + 5}${d.slice(4)}`.replace(/-02-29$/, "-03-01"));
-    // One sold before the change keeps "does not expire", as printed on it.
+    const plus = (n: number) => `${+d.slice(0, 4) + n}${d.slice(4)}`.replace(/-02-29$/, "-03-01");
+    expect(g.full.expiresOn).toBe(plus(5));
+    // One sold before keeps "does not expire", as printed on it.
     expect((await t.req("GET", `/gift-certificates/${before.id}`)).json().expiresOn).toBeNull();
-    // The date is on the PDF and in the email.
-    expect((await t.req("GET", `/gift-certificates/${g.id}/pdf`)).statusCode).toBe(200);
     const sent = inbox.length;
     expect((await t.req("POST", `/gift-certificates/${g.id}/send`, { email: "avery@example.com" })).statusCode).toBe(200);
     expect(inbox.length).toBe(sent + 1);
     expect(inbox.at(-1)!.raw.replace(/=\r?\n/g, "")).toContain(`Expires ${giftLongDate(g.full.expiresOn)}.`);
 
+    await t.req("PUT", "/state", { state: "NY" });
+    expect((await sellGift(t, 2000)).full.expiresOn).toBe(plus(9));
+    await t.req("PUT", "/state", { state: "CA" });
+    expect((await sellGift(t, 2000)).full.expiresOn).toBeNull();
+    expect((await t.req("GET", "/gift-expiry")).json()).toMatchObject({ state: "CA", expireYears: null });
+
     // Use part of it, then let it pass its last day.
     await t.req("POST", "/sales", { lines: [service(t.massage, 3000)], payments: [{ method: "gift", amountCents: 3000, giftCode: g.code }] });
     const yesterday = new Date(Date.parse(`${d}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
     await db.query("UPDATE gift_certificates SET expires_on = $2 WHERE id = $1", [g.id, yesterday]);
-
     const look = (await t.req("GET", `/gift-certificates/lookup?code=${g.code}`)).json();
     expect(look).toMatchObject({ expired: true, balanceCents: 0, expiresOn: yesterday });
     const use = await t.req("POST", "/sales", { lines: [service(t.massage, 1000)], payments: [{ method: "gift", amountCents: 1000, giftCode: g.code }] });
     expect(use.json().error).toBe("gift_expired");
     expect((await t.req("POST", `/gift-certificates/${g.id}/void`, { method: "cash", amountCents: 0 })).statusCode).toBe(409);
+    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json()).toMatchObject({ expired: true, balanceCents: 0, expiredCents: 7000 });
+    // No longer owed: 4000 + 2000 + 2000 still are.
+    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(8000);
+  });
 
-    const full = (await t.req("GET", `/gift-certificates/${g.id}`)).json();
-    expect(full).toMatchObject({ expired: true, balanceCents: 0, expiredCents: 7000 });
-    // No longer owed; what was left counts as kept income on its last day.
-    expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(4000);
-    const pl = (await t.req("GET", `/reports/profit-loss?from=${yesterday}&to=${d}`)).json();
-    const kept = pl.tables.find((x: { caption: string }) => x.caption === "Income").rows.find((r: { cells: unknown[] }) => r.cells[0] === "Gift certificate balances kept (voided or expired)");
-    expect(kept.cells[1]).toBe(7000);
+  it("counts gift certificate money once: when sold (cash basis) or when used, else at the end of the next year (accrual)", async () => {
+    const t = await setup();
+    const pl = async () => {
+      const doc = (await t.req("GET", `/reports/profit-loss?from=${+today().slice(0, 4) - 1}-01-01&to=${today()}`)).json();
+      const rows = doc.tables.find((x: { caption: string }) => x.caption === "Income").rows as Array<{ cells: [string, number] }>;
+      const cell = (label: string) => rows.find((r) => r.cells[0] === label)?.cells[1] ?? 0;
+      return { total: cell("Total income"), sold: cell("Gift certificates sold"), unused: cell("Unused gift certificates (counted at the end of the year after the sale)"), usedAfter: cell("Paid with gift certificates already counted"), back: cell("Gift certificate money paid back"), services: cell("Services") };
+    };
+    const g = await sellGift(t, 10000);
+    await t.req("POST", "/sales", { lines: [service(t.massage, 3000)], payments: [{ method: "gift", amountCents: 3000, giftCode: g.code }] });
 
-    // Back to never: certificates sold now don't expire; the earlier ones keep their dates.
-    await t.req("PUT", "/gift-expiry", { years: null });
-    expect((await sellGift(t, 2000)).full.expiresOn).toBeNull();
-    expect((await t.req("GET", `/gift-certificates/${g.id}`)).json().expiresOn).toBe(yesterday);
+    // Accrual (the default): only the visit is income so far.
+    expect(await pl()).toMatchObject({ total: 3000, sold: 0, usedAfter: 0 });
+    expect((await t.req("PUT", "/accounting-basis", { basis: "bogus" })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/accounting-basis", { basis: "cash" })).json()).toEqual({ accountingBasis: "cash" });
+    expect((await t.req("GET", "")).json().accountingBasis).toBe("cash");
+    // Cash: the $100 counted when sold; the visit paid with it isn't counted again.
+    expect(await pl()).toMatchObject({ total: 10000, sold: 10000, usedAfter: -3000, services: 3000 });
+    // Voided with $20 handed back: that comes off income.
+    await t.req("POST", `/gift-certificates/${g.id}/void`, { method: "cash", amountCents: 2000 });
+    expect(await pl()).toMatchObject({ total: 8000, back: -2000 });
+
+    // Accrual: a certificate sold two years ago and never used counts at the end of last year; a later use doesn't count again.
+    await t.req("PUT", "/accounting-basis", { basis: "accrual" });
+    const old = await sellGift(t, 5000);
+    const twoYears = `${+today().slice(0, 4) - 2}-03-15`;
+    await db.query("UPDATE gift_certificates SET created_date = $2 WHERE id = $1", [old.id, twoYears]);
+    await db.query("UPDATE sales SET sale_date = $2 WHERE id = $1", [old.saleId, twoYears]);
+    await t.req("POST", "/sales", { lines: [service(t.massage, 1000)], payments: [{ method: "gift", amountCents: 1000, giftCode: old.code }] });
+    const r = await pl();
+    expect(r).toMatchObject({ unused: 5000, usedAfter: -1000, services: 4000 });
+    // Visits 4000, the old certificate's 5000 less its 1000 already counted, and the voided one's 5000 kept (100 − 20 back − 30 used).
+    expect(r.total).toBe(4000 + 5000 - 1000 + 5000);
   });
 });

@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { SUBSCRIPTION_PRICES, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftLaw, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
@@ -521,6 +521,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         templateId: z.string(),
         modules: moduleList.optional(),
         timezone: z.string().max(64).refine(isTimeZone, "Unknown time zone.").optional(),
+        /** The state it is in (its rules, such as gift certificate expiration); can be chosen later. */
+        state: z.enum(US_STATE_CODES as [string, ...string[]]).nullable().optional(),
       })
       .parse(req.body);
     const template = getTemplate(body.templateId);
@@ -532,8 +534,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          "INSERT INTO businesses (name, template_id, healthcare, modules, timezone) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC"],
+          "INSERT INTO businesses (name, template_id, healthcare, modules, timezone, state) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null],
         )
       ).rows[0]!.id;
       // A massage practice's owner is a massage therapist; its built-in services are massage services.
@@ -564,7 +566,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -573,6 +575,9 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && b.require_mfa && !m.mfaEnabled,
       requireMfa: b.healthcare && b.require_mfa,
       timezone: b.timezone,
+      /** Two-letter state, or null until chosen. */
+      state: b.state as string | null,
+      accountingBasis: b.accounting_basis as "cash" | "accrual",
       /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
       plan: await planOf(db, b.id).then((p) => ({ status: p.status, ...p.access })),
       branding: {
@@ -652,6 +657,24 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     await db.query("UPDATE businesses SET display_name = $2, brand_color = $3 WHERE id = $1", [m.businessId, body.displayName, body.brandColor]);
     await recordAudit(db, { action: "business.branding_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req) });
     return { displayName: body.displayName, brandColor: body.brandColor, palette: brandPalette(body.brandColor ?? undefined) };
+  });
+
+  /** The state the business is in: its rules follow (gift certificate expiration). */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/state", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { state } = z.object({ state: z.enum(US_STATE_CODES as [string, ...string[]], "Choose a state.") }).parse(req.body);
+    await db.query("UPDATE businesses SET state = $2 WHERE id = $1", [m.businessId, state]);
+    await recordAudit(db, { action: "business.state_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { state } });
+    return { state, giftLaw: giftLaw(state) };
+  });
+
+  /** How reports count income: cash (when money comes in) or accrual (when earned). */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/accounting-basis", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { basis } = z.object({ basis: z.enum(ACCOUNTING_BASES) }).parse(req.body);
+    await db.query("UPDATE businesses SET accounting_basis = $2 WHERE id = $1", [m.businessId, basis]);
+    await recordAudit(db, { action: "business.accounting_basis_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { basis } });
+    return { accountingBasis: basis };
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/logo", { bodyLimit: 1_000_000 }, async (req) => {

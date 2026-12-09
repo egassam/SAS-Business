@@ -22,6 +22,8 @@ import {
   type ReportDoc,
   type ReportId,
   type ReportTable,
+  type AccountingBasis,
+  giftIncomeDate,
   type SaleFact,
   type SaleParts,
 } from "@sas/core";
@@ -194,6 +196,67 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     });
   }
 
+  /**
+   * Gift certificate money as income, by the business's accounting basis. Each certificate's money counts once:
+   * when it pays for something, or on its income date if it is still unused then (cash basis: the day it is sold;
+   * accrual: the end of the year after, the federal tax limit). Use after that day was already counted, and
+   * money handed back after it comes off income. A certificate voided before that day keeps what was not paid back.
+   */
+  async function giftIncome(businessId: string, from: string, to: string, refunds: Array<{ refund_date: string; amount_cents: number; sale: SaleRow }>) {
+    const b = (await db.query<{ basis: AccountingBasis; today: string }>(`SELECT accounting_basis AS basis, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [businessId])).rows[0]!;
+    const certs = (
+      await db.query(
+        "SELECT id, created_date, initial_cents, voided_date, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE business_id = $1",
+        [businessId],
+      )
+    ).rows;
+    const uses = (
+      await db.query<{ gift_id: string; d: string; c: number }>(
+        "SELECT r.gift_id, r.redeemed_date AS d, r.amount_cents AS c FROM gift_redemptions r JOIN gift_certificates g ON g.id = r.gift_id WHERE g.business_id = $1",
+        [businessId],
+      )
+    ).rows;
+    const usesOf = new Map<string, Array<{ d: string; c: number }>>();
+    for (const u of uses) usesOf.set(u.gift_id, [...(usesOf.get(u.gift_id) ?? []), u]);
+    const inPeriod = (d: string) => d >= from && d <= to;
+    // On the income date itself: cash counts the sale that day, so that day's use was already counted.
+    const after = (d: string, incomeOn: string) => (b.basis === "cash" ? d >= incomeOn : d > incomeOn);
+    const out = {
+      basis: b.basis,
+      /** Unused money counted as income on its income date. */
+      counted: [] as Array<{ d: string; c: number }>,
+      /** Used after it was counted (taken off income, since the visit's income was counted already). */
+      used: [] as Array<{ d: string; c: number }>,
+      /** Handed back after it was counted: a void's refund, or a refund of the sale that sold it. */
+      back: [] as Array<{ d: string; c: number }>,
+      /** Voided before its income date: what wasn't handed back counts as kept, the day it was voided. */
+      kept: [] as Array<{ d: string; c: number }>,
+    };
+    for (const g of certs) {
+      const incomeOn = giftIncomeDate(g.created_date, b.basis);
+      const list = usesOf.get(g.id) ?? [];
+      const voidedFirst = g.voided_date !== null && !after(g.voided_date, incomeOn);
+      if (voidedFirst) {
+        const kept = g.initial_cents - g.void_refund_cents - list.reduce((t, u) => t + u.c, 0);
+        if (!g.voided_by_order_refund && kept > 0 && inPeriod(g.voided_date)) out.kept.push({ d: g.voided_date, c: kept });
+        continue;
+      }
+      if (incomeOn <= b.today && inPeriod(incomeOn)) {
+        const unused = g.initial_cents - list.filter((u) => !after(u.d, incomeOn)).reduce((t, u) => t + u.c, 0);
+        if (unused) out.counted.push({ d: incomeOn, c: unused });
+      }
+      for (const u of list) if (after(u.d, incomeOn) && inPeriod(u.d)) out.used.push({ d: u.d, c: u.c });
+      if (g.voided_date && g.void_refund_cents > 0 && inPeriod(g.voided_date)) out.back.push({ d: g.voided_date, c: g.void_refund_cents });
+    }
+    // Refunds of sales that sold certificates: the certificates' share, once counted.
+    for (const r of refunds) {
+      if (!r.sale.parts.giftsCents || r.sale.totalCents <= 0) continue;
+      if (!after(r.refund_date, giftIncomeDate(r.sale.date, b.basis))) continue;
+      out.back.push({ d: r.refund_date, c: Math.floor((r.amount_cents * r.sale.parts.giftsCents) / r.sale.totalCents) });
+    }
+    return out;
+  }
+
   async function facts(businessId: string, from: string, to: string) {
     const sales = await salesWhere("s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3", [businessId, from, to]);
     const refundRows = (
@@ -212,18 +275,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const packageKept = (
       await db.query("SELECT closed_date AS d, kept_cents AS c FROM client_packages WHERE business_id = $1 AND closed_date BETWEEN $2 AND $3 AND kept_cents > 0", [businessId, from, to])
     ).rows as Array<{ d: string; c: number }>;
-    const giftKept = (
-      await db.query(
-        `SELECT g.voided_date AS d, (g.initial_cents - g.void_refund_cents - COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0))::int AS c
-           FROM gift_certificates g WHERE g.business_id = $1 AND g.voided_date BETWEEN $2 AND $3 AND NOT g.voided_by_order_refund
-         UNION ALL
-         -- An expired certificate's unused balance is kept on its last day, once that day has passed.
-         SELECT g.expires_on, (g.initial_cents - COALESCE((SELECT SUM(amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id), 0))::int
-           FROM gift_certificates g JOIN businesses b ON b.id = g.business_id
-          WHERE g.business_id = $1 AND g.voided_at IS NULL AND g.expires_on BETWEEN $2 AND $3 AND g.expires_on < ${BUSINESS_TODAY_SQL}`,
-        [businessId, from, to],
-      )
-    ).rows.filter((r) => r.c > 0) as Array<{ d: string; c: number }>;
+    const gifts = await giftIncome(businessId, from, to, refundRows.map((r) => ({ ...r, sale: refundSales.get(r.sale_id)! })));
+    const giftKept = gifts.kept;
     const expenses = await loadExpenses(businessId, from, to);
     // Invoices are income on their invoice date; voiding one takes it back on the day it is voided.
     // Balances carried over from QuickBooks (opening) were income in the old books, so they are left out.
@@ -241,7 +294,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const rewards = (
       await db.query("SELECT entry_date AS d, amount_cents AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'reward' AND entry_date BETWEEN $2 AND $3", [businessId, from, to])
     ).rows as Array<{ d: string; c: number }>;
-    return { sales, refunds, packageKept, giftKept, expenses, invoices, rewards };
+    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -258,10 +311,15 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const refunded = sum(refunds.map((r) => r.parts.incomeCents));
     const packageKept = sum(f.packageKept.filter((k) => keep(k.d)).map((k) => k.c));
     const giftKept = sum(f.giftKept.filter((k) => keep(k.d)).map((k) => k.c));
+    const giftCounted = sum(f.gifts.counted.filter((k) => keep(k.d)).map((k) => k.c));
+    const giftUsedCounted = sum(f.gifts.used.filter((k) => keep(k.d)).map((k) => k.c));
+    const giftBackCounted = sum(f.gifts.back.filter((k) => keep(k.d)).map((k) => k.c));
+    /** All gift certificate lines together (counted, kept, less use and money back after counting). */
+    const giftNet = giftCounted + giftKept - giftUsedCounted - giftBackCounted;
     const invoices = f.invoices.filter((v) => keep(v.d));
     const invoiced = sum(invoices.map((v) => v.sub));
     const rewards = sum(f.rewards.filter((r) => keep(r.d)).map((r) => r.c));
-    const income = services + products + fees + other - discounts - rewards - refunded + packageKept + giftKept + invoiced;
+    const income = services + products + fees + other - discounts - rewards - refunded + packageKept + giftNet + invoiced;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -272,7 +330,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     }
     const expenseTotal = sum(expenses.map((e) => e.amountCents));
     return {
-      services, products, fees, other, discounts, rewards, refunded, packageKept, giftKept, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -313,7 +371,12 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
-        ...(p.giftKept ? [{ cells: ["Gift certificate balances kept (voided or expired)", p.giftKept] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.giftCounted
+          ? [{ cells: [p.basis === "cash" ? "Gift certificates sold" : "Unused gift certificates (counted at the end of the year after the sale)", p.giftCounted] as ReportTable["rows"][number]["cells"] }]
+          : []),
+        ...(p.giftUsedCounted ? [{ cells: ["Paid with gift certificates already counted", -p.giftUsedCounted] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.giftBackCounted ? [{ cells: ["Gift certificate money paid back", -p.giftBackCounted] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.giftKept ? [{ cells: ["Gift certificate balances kept (voided)", p.giftKept] as ReportTable["rows"][number]["cells"] }] : []),
         { cells: ["Total income", p.income], style: "total" },
       ];
       const expenses: ReportTable["rows"] = [
@@ -344,8 +407,16 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ]),
       ];
       doc.notes = [
-        "Income is counted when it is earned: a visit paid with a package session or a gift certificate counts on the day of the visit.",
-        "Selling a package or gift certificate is money owed to the client until it is used, so it is not income yet.",
+        ...(p.basis === "cash"
+          ? [
+              "Cash basis: a gift certificate counts as income the day it is sold. A visit paid with one was counted then, so it is taken off here.",
+              "A visit paid with a package session counts on the day of the visit. Selling a package is money owed to the client until it is used.",
+            ]
+          : [
+              "Accrual basis: income is counted when it is earned. A visit paid with a package session or a gift certificate counts on the day of the visit.",
+              "Selling a package or gift certificate is money owed to the client until it is used. Gift certificate money still unused at the end of the year after its sale counts as income then (the federal tax limit for advance payments); a later use isn't counted again.",
+            ]),
+        "Change cash or accrual under Accounting, Settings. Ask your tax preparer which one you file with.",
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),
         ...(mileage.deductionCents ? ["The mileage deduction is not money spent, so it does not change the profit above. It lowers taxable profit; ask your tax preparer."] : []),
       ];
@@ -456,7 +527,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       const list = [...items.values()].sort((a, b) => b.gross - b.discount - (a.gross - a.discount));
       const p = pl(f);
       doc.summary = [
-        { label: "Income from sales", cents: p.income - p.packageKept - p.giftKept },
+        { label: "Income from sales", cents: p.income - p.packageKept - p.giftNet },
         { label: "Number of sales", cents: p.saleCount, count: true },
         { label: "Average sale", cents: p.saleCount ? Math.round((p.services + p.products + p.fees + p.other - p.discounts) / p.saleCount) : 0 },
       ];
@@ -634,7 +705,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
           "",
           [
             { cells: ["Packages", p.packagesSold + pkgEntered, pkgUsed, pkgBack, p.packageKept] },
-            { cells: ["Gift certificates", p.giftsSold, giftUsed, giftBack, p.giftKept] },
+            { cells: ["Gift certificates", p.giftsSold, giftUsed, giftBack, p.giftKept + p.giftCounted] },
             { cells: [creditFixed ? `Account credit (corrections ${creditFixed > 0 ? "+" : "-"}${formatCents(Math.abs(creditFixed))})` : "Account credit", creditIn, creditUsed, creditBack, 0] },
           ],
           ["Sold or entered", "Used (became income)", "Paid back", "Kept as income"],

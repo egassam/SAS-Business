@@ -114,7 +114,7 @@ export function GiftCertificate() {
       {g.expired && !g.voided && (
         <div className="no-print">
           <Alert kind="info">
-            This certificate expired on {giftLongDate(g.expiresOn!)}. Its code no longer works, and the {formatCents(g.expiredCents)} left on it counts as kept (income) on that day.
+            This certificate expired on {giftLongDate(g.expiresOn!)}. Its code no longer works. {formatCents(g.expiredCents)} was left on it.
           </Alert>
         </div>
       )}

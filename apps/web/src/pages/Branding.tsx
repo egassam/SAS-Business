@@ -6,6 +6,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
+import { StateSetting } from "../components/BusinessRules";
 
 const MAX_LOGO_BYTES = 500 * 1024;
 
@@ -93,6 +94,7 @@ export function Branding() {
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {!canManage && <Alert kind="info">Only the owner can change branding.</Alert>}
 
+      <StateSetting />
       <section className="card stack" aria-labelledby="logo-title">
         <h2 id="logo-title">Logo</h2>
         {business.branding.logoUrl ? (

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { GIFT_MIN_EXPIRE_YEARS, MONEY_METHODS, can, formatCents, giftExpired, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
+import { MONEY_METHODS, can, formatCents, giftExpired, giftLaw, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -111,29 +111,15 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
       )
     ).rows;
     await recordAudit(db, { action: "gift.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
-    const years = (await db.query<{ y: number | null }>("SELECT gift_expire_years AS y FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.y;
-    return { outstandingCents: await outstandingGiftsCents(db, m.businessId), expireYears: years, giftCertificates: rows.map((g) => view(g, false)) };
+    return { outstandingCents: await outstandingGiftsCents(db, m.businessId), giftCertificates: rows.map((g) => view(g, false)) };
   });
 
-  /** The expiration rule for certificates sold now (for the selling screen's preview). */
+  /** The state's expiration rule for certificates sold now (for the selling screen's preview and the list). */
   app.get<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
-    const m = await member(req, req.params.id, "sell");
-    const r = (await db.query<{ y: number | null; today: string }>(`SELECT gift_expire_years AS y, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [m.businessId])).rows[0]!;
-    return { expireYears: r.y, today: r.today };
-  });
-
-  /**
-   * Whether certificates sold from now on expire, and after how many years (owners and admins).
-   * Never fewer than 5 years (federal law and Kansas). Certificates already sold keep the date printed on them.
-   */
-  app.put<{ Params: { id: string } }>("/api/businesses/:id/gift-expiry", async (req) => {
-    const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const b = z
-      .object({ years: z.number().int().min(GIFT_MIN_EXPIRE_YEARS, `Gift certificates may not expire sooner than ${GIFT_MIN_EXPIRE_YEARS} years after purchase.`).max(25).nullable() })
-      .parse(req.body);
-    await db.query("UPDATE businesses SET gift_expire_years = $2 WHERE id = $1", [m.businessId, b.years]);
-    await recordAudit(db, { action: "gift.expiry_setting", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { years: b.years } });
-    return { expireYears: b.years };
+    const m = await member(req, req.params.id, "report");
+    const r = (await db.query<{ state: string | null; today: string }>(`SELECT state, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [m.businessId])).rows[0]!;
+    const law = giftLaw(r.state);
+    return { state: r.state, expireYears: law.years, law: law.law, today: r.today };
   });
 
   /** One certificate with its full code, for printing. */
@@ -176,7 +162,7 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const b = z.object({ method: z.enum(MONEY_METHODS), amountCents: z.number().int().min(0) }).parse(req.body);
     const g = await load(m.businessId, req.params.giftId);
     if (g.voided_at) throw new HttpError(409, "gift_void", "This gift certificate is already void.");
-    if (isExpired(g)) throw new HttpError(409, "gift_expired", `This gift certificate expired on ${giftLongDate(g.expires_on)}; what was left on it counts as kept.`);
+    if (isExpired(g)) throw new HttpError(409, "gift_expired", `This gift certificate expired on ${giftLongDate(g.expires_on)}, so it can't be voided.`);
     const left = g.initial_cents - g.used;
     if (b.amountCents > left) throw new HttpError(400, "invalid_input", `At most ${formatCents(left)} is left on it.`);
     // Money is given back once: on the receipt, or here, never both.
