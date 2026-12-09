@@ -78,7 +78,7 @@ export function GiftCertificate() {
       <div className="no-print">
         <PageTitle
           sub={`Balance ${formatCents(g.balanceCents)} of ${formatCents(g.initialCents)}${g.voided ? " · void" : ""}${
-            g.expiresOn ? ` · ${g.expired ? "expired" : "expires"} ${giftLongDate(g.expiresOn)}` : " · never expires"
+            g.expiresOn ? ` · ${g.expired ? "expired" : "expires"} ${giftLongDate(g.expiresOn)}` : ""
           }`}
         >
           Gift certificate
