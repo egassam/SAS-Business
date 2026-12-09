@@ -651,6 +651,18 @@ export async function registerScheduling(
     return { summary: describeSchedule(schedule), skippedDates: skipped };
   });
 
+  /** A visit's full price: the client's own price for the service, else the service's price (0 without a service). */
+  async function visitPrice(businessId: string, row: { service_id: string | null; client_id: string }): Promise<number> {
+    if (!row.service_id) return 0;
+    const r = await db.query<{ p: number | null }>(
+      `SELECT COALESCE(cp.price_cents, s.price_cents) AS p FROM services s
+         LEFT JOIN client_prices cp ON cp.client_id = $2 AND cp.item_kind = 'service' AND cp.item_id = s.id
+        WHERE s.id = $1 AND s.business_id = $3`,
+      [row.service_id, row.client_id, businessId],
+    );
+    return r.rows[0]?.p ?? 0;
+  }
+
   /** Cancels one visit of a series (or a one-time appointment). The rest of the series keeps going. */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
@@ -659,17 +671,7 @@ export async function registerScheduling(
     let lateFee = 0;
     if (late && chargeFee !== false) {
       const fees = (await db.query<{ c: number; full: boolean }>("SELECT late_cancel_fee_cents AS c, late_cancel_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
-      // The full price: the client's own price for the service, else the service's price.
-      lateFee = fees.full
-        ? ((
-            await db.query<{ p: number }>(
-              `SELECT COALESCE(cp.price_cents, s.price_cents) AS p FROM services s
-                 LEFT JOIN client_prices cp ON cp.client_id = $2 AND cp.item_kind = 'service' AND cp.item_id = s.id
-                WHERE s.id = $1 AND s.business_id = $3`,
-              [row.service_id, row.client_id, m.businessId],
-            )
-          ).rows[0]?.p ?? 0)
-        : fees.c;
+      lateFee = fees.full ? await visitPrice(m.businessId, row) : fees.c;
     }
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
@@ -702,7 +704,10 @@ export async function registerScheduling(
     if (noShow) {
       const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
       if (day > utcToZoned(Date.now(), tz).date) throw new HttpError(400, "invalid_input", "A visit can be marked as a no-show on its day or later.");
-      fee = chargeFee === false ? 0 : (await db.query<{ c: number }>("SELECT no_show_fee_cents AS c FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.c;
+      if (chargeFee !== false) {
+        const fees = (await db.query<{ c: number; full: boolean }>("SELECT no_show_fee_cents AS c, no_show_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+        fee = fees.full ? await visitPrice(m.businessId, row) : fees.c;
+      }
       await db.query(
         `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by, fee_cents, fee_status)
          VALUES ($1,$2,$3,$4,'no_show',$5,$6,CASE WHEN $6 > 0 THEN 'owed' ELSE 'none' END)

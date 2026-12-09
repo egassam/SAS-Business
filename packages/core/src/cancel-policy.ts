@@ -14,6 +14,8 @@ export interface CancelPolicyInput {
   /** A late cancellation costs the full price of the appointment (instead of lateFeeCents). */
   lateFullPrice?: boolean;
   noShowFeeCents: number;
+  /** A no-show costs the full price of the appointment (instead of noShowFeeCents). */
+  noShowFullPrice?: boolean;
   /** The owner's own words, added after the standard lines (optional). */
   note?: string | null;
 }
@@ -31,7 +33,8 @@ export function cancelPolicyLines(p: CancelPolicyInput): string[] {
   const lines = [`Please give more than ${late} notice to cancel or change your appointment.`];
   if (p.lateFullPrice) lines.push(`Cancelling with ${late} notice or less is charged the full price of your appointment, unless the time can be filled by another client.`);
   else if (p.lateFeeCents > 0) lines.push(`Cancelling with ${late} notice or less has a ${formatCents(p.lateFeeCents)} fee.`);
-  if (p.noShowFeeCents > 0) lines.push(`Missing your appointment without notice has a ${formatCents(p.noShowFeeCents)} fee.`);
+  if (p.noShowFullPrice) lines.push("Missing your appointment without notice is charged the full price of your appointment.");
+  else if (p.noShowFeeCents > 0) lines.push(`Missing your appointment without notice has a ${formatCents(p.noShowFeeCents)} fee.`);
   lines.push(`You can cancel or change online, with the link in your confirmation email, until ${hours(CLIENT_CHANGE_HOURS)} before your appointment. After that, you must contact us.`);
   const note = p.note?.trim();
   if (note) lines.push(note);

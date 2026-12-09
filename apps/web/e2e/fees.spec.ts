@@ -94,8 +94,11 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
 
   // A late cancellation can cost the full price of the visit instead of a set fee.
   await page.goto("/payments");
-  await page.getByRole("radio", { name: /The full price of the appointment/ }).check();
+  await page.getByRole("group", { name: "A late cancellation costs" }).getByRole("radio", { name: /The full price/ }).check();
   await expect(page.getByLabel("Late-cancel fee ($)")).toHaveCount(0);
+  await page.getByRole("group", { name: "A no-show costs" }).getByRole("radio", { name: /The full price/ }).check();
+  await expect(page.getByLabel("No-show fee ($)")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Cancellation policy" })).toContainText("Missing your appointment without notice is charged the full price of your appointment.");
   await expect(page.getByRole("region", { name: "Cancellation policy" })).toContainText("charged the full price of your appointment, unless the time can be filled by another client");
   await expectAccessible(page, "payment settings, full price for late cancellations");
   await page.getByRole("button", { name: "Save payment settings" }).click();

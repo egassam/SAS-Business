@@ -22,6 +22,7 @@ export function PaymentSettings() {
   const [lateHours, setLateHours] = useState("24");
   const [policyNote, setPolicyNote] = useState("");
   const [lateFull, setLateFull] = useState(false);
+  const [noShowFull, setNoShowFull] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [pName, setPName] = useState("");
   const [pPrice, setPPrice] = useState("");
@@ -64,6 +65,7 @@ export function PaymentSettings() {
       setLateHours(String(s.lateCancelHours));
       setPolicyNote(s.cancelPolicyNote ?? "");
       setLateFull(s.lateCancelFullPrice === true);
+      setNoShowFull(s.noShowFullPrice === true);
       setLoaded(true);
     });
     loadProducts();
@@ -88,7 +90,7 @@ export function PaymentSettings() {
     try {
       await api(`/api/businesses/${business!.id}/pos/settings`, {
         method: "PUT",
-        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours, lateCancelFullPrice: lateFull, cancelPolicyNote: policyNote },
+        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours, lateCancelFullPrice: lateFull, noShowFullPrice: noShowFull, cancelPolicyNote: policyNote },
       });
       setMessage({ kind: "success", text: "Payment settings saved." });
     } catch (err) {
@@ -186,8 +188,24 @@ export function PaymentSettings() {
         </fieldset>
         <fieldset disabled={!canManage} className="stack">
           <legend className="legend">Cancellation policy and fees</legend>
-          <p className="hint" style={{ margin: 0 }}>0 means no fee. When you mark a no-show or a late cancellation, you choose whether to charge it.</p>
-          <Field label="No-show fee ($)" inputMode="decimal" value={noShowFee} onChange={(e) => setNoShowFee(e.target.value)} style={{ maxWidth: "10rem" }} />
+          <p className="hint" style={{ margin: 0 }}>A set fee of 0 means no fee. When you mark a no-show or a late cancellation, you choose whether to charge it.</p>
+          <fieldset className="stack">
+            <legend className="legend">A no-show costs</legend>
+            <div className="choice-list">
+              <label className="choice">
+                <input type="radio" name="noshow-kind" checked={!noShowFull} onChange={() => setNoShowFull(false)} />
+                <span>A set fee</span>
+              </label>
+              <label className="choice">
+                <input type="radio" name="noshow-kind" checked={noShowFull} onChange={() => setNoShowFull(true)} />
+                <span>
+                  The full price of the appointment
+                  <span className="hint">The client's own price for the service, or its usual price.</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          {!noShowFull && <Field label="No-show fee ($)" inputMode="decimal" value={noShowFee} onChange={(e) => setNoShowFee(e.target.value)} style={{ maxWidth: "10rem" }} />}
           <fieldset className="stack">
             <legend className="legend">A late cancellation costs</legend>
             <div className="choice-list">
@@ -230,6 +248,7 @@ export function PaymentSettings() {
                 lateFeeCents: parseDollars(lateFee || "0") ?? 0,
                 lateFullPrice: lateFull,
                 noShowFeeCents: parseDollars(noShowFee || "0") ?? 0,
+                noShowFullPrice: noShowFull,
                 note: policyNote,
               })}
             />

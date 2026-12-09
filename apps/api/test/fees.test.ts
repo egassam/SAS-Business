@@ -31,7 +31,7 @@ async function setup() {
     await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,$3)", [businessId, uid, role]);
     return u.cookie;
   };
-  const settings = (fees: { noShowFeeCents?: number; lateCancelFeeCents?: number; lateCancelHours?: number; lateCancelFullPrice?: boolean }) =>
+  const settings = (fees: { noShowFeeCents?: number; lateCancelFeeCents?: number; lateCancelHours?: number; lateCancelFullPrice?: boolean; noShowFullPrice?: boolean }) =>
     req("PUT", "/pos/settings", { taxRateBps: 825, venmoUsername: "", cashtag: "", ...fees });
   const bookPast = async (daysAgo: number, cid = clientId) =>
     (await req("POST", "/appointments", { staffUserId: ownerId, clientId: cid, date: plusDays(today(), -daysAgo), startMinute: 600 + daysAgo, durationMinutes: 60, recurrence: null, allowOutsideHours: true })).json().id as string;
@@ -136,6 +136,17 @@ describe("no-show and late-cancel fees", () => {
     const third = (await t.req("POST", "/clients", { name: "Sam Lee" })).json().id as string;
     expect((await t.req("POST", `/appointments/${await book(third, 800)}/cancel`, { date: tomorrow, late: true, chargeFee: false })).json().feeCents).toBe(0);
     expect(await t.fees(third)).toEqual([]);
+  });
+
+  it("a no-show can cost the full price of the visit", async () => {
+    const t = await setup();
+    await t.settings({ noShowFeeCents: 4000, noShowFullPrice: true });
+    const svc = (await t.req("POST", "/services", { name: "90-minute massage", durationMinutes: 90, priceCents: 14000 })).json().id as string;
+    const yesterday = plusDays(today(), -1);
+    const appt = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: t.clientId, serviceId: svc, date: yesterday, startMinute: 600, durationMinutes: 90, recurrence: null, allowOutsideHours: true })).json().id;
+    const res = await t.req("POST", `/appointments/${appt}/no-show`, { date: yesterday, noShow: true });
+    expect(res.json().feeCents).toBe(14000);
+    expect(await t.fees()).toEqual([expect.objectContaining({ kind: "no_show", cents: 14000 })]);
   });
 
   it("a fee can be waived (recorded); then it cannot be paid; bookkeepers cannot waive", async () => {

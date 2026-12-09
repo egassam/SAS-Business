@@ -519,7 +519,10 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
     // Only when the visit changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, visit.appointmentId, visit.date, canWrite]);
+  const noShowFull = feeSettings?.noShowFullPrice === true;
   const noShowFee = feeSettings?.noShowFeeCents ?? 0;
+  // Whether marking a no-show offers a charge (a set fee, or the visit's full price).
+  const noShowCharges = noShowFull || noShowFee > 0;
   const lateFull = feeSettings?.lateCancelFullPrice === true;
   const lateFee = feeSettings?.lateCancelFeeCents ?? 0;
   const lateCharges = lateFull || lateFee > 0;
@@ -702,8 +705,8 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
             visit.date <= today && (
               <button
                 className="btn btn-secondary"
-                aria-pressed={noShowFee ? action === "noshow" : undefined}
-                onClick={() => (noShowFee ? setAction("noshow") : setNoShow(true))}
+                aria-pressed={noShowCharges ? action === "noshow" : undefined}
+                onClick={() => (noShowCharges ? setAction("noshow") : setNoShow(true))}
               >
                 Mark as no-show
               </button>
@@ -745,7 +748,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         >
           <label className="choice">
             <input type="checkbox" checked={chargeFee} onChange={(e) => setChargeFee(e.target.checked)} />
-            <span>Charge the {formatCents(noShowFee)} no-show fee</span>
+            <span>{noShowFull ? "Charge the full price of the visit" : `Charge the ${formatCents(noShowFee)} no-show fee`}</span>
           </label>
           <button className="btn" type="submit">
             Mark as no-show

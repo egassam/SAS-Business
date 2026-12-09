@@ -19,6 +19,9 @@ describe("cancellation policy", () => {
     expect(lines[1]).toBe("Cancelling with 24 hours' notice or less is charged the full price of your appointment, unless the time can be filled by another client.");
     expect(lines.join(" ")).not.toContain("$25.00");
     expect(lines.at(-1)).toContain("After that, you must contact us.");
+    const both = cancelPolicyLines({ lateHours: 24, lateFeeCents: 0, lateFullPrice: true, noShowFeeCents: 4000, noShowFullPrice: true });
+    expect(both[2]).toBe("Missing your appointment without notice is charged the full price of your appointment.");
+    expect(both.join(" ")).not.toContain("$40.00");
   });
   it("adds the owner's own words last, and ignores a blank note", () => {
     expect(cancelPolicyLines({ lateHours: 1, lateFeeCents: 0, noShowFeeCents: 0, note: "  Emergencies are always excused.  " }).at(-1)).toBe("Emergencies are always excused.");

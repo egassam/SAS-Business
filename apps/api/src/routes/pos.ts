@@ -73,7 +73,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "report");
     const b = (
       await db.query(
-        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, late_cancel_full_price, cancel_policy_note, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
+        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, late_cancel_full_price, no_show_full_price, cancel_policy_note, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -86,6 +86,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       lateCancelHours: b.late_cancel_hours,
       /** A late cancellation costs the full price of the appointment. */
       lateCancelFullPrice: b.late_cancel_full_price as boolean,
+      /** A no-show costs the full price of the appointment. */
+      noShowFullPrice: b.no_show_full_price as boolean,
       /** The owner's own words added to the cancellation policy. */
       cancelPolicyNote: b.cancel_policy_note ?? "",
       /** Card payments by QR code at checkout need Stripe connected. */
@@ -112,11 +114,13 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         lateCancelFeeCents: z.number().int().min(0).max(100000, "Keep fees under $1,000.").optional(),
         lateCancelHours: z.number().int().min(1).max(168).optional(),
         lateCancelFullPrice: z.boolean().optional(),
+        noShowFullPrice: z.boolean().optional(),
         /** The owner's own words for the cancellation policy ("" removes them); left out keeps them. */
         cancelPolicyNote: z.string().trim().max(CANCEL_POLICY_NOTE_MAX, `Keep the policy note under ${CANCEL_POLICY_NOTE_MAX} characters.`).optional(),
       })
       .parse(req.body);
     if (b.lateCancelFullPrice !== undefined) await db.query("UPDATE businesses SET late_cancel_full_price = $2 WHERE id = $1", [m.businessId, b.lateCancelFullPrice]);
+    if (b.noShowFullPrice !== undefined) await db.query("UPDATE businesses SET no_show_full_price = $2 WHERE id = $1", [m.businessId, b.noShowFullPrice]);
     if (b.cancelPolicyNote !== undefined) await db.query("UPDATE businesses SET cancel_policy_note = $2 WHERE id = $1", [m.businessId, b.cancelPolicyNote || null]);
     await db.query(
       `UPDATE businesses SET tax_rate_bps = $2, venmo_username = $3, cashtag = $4,
