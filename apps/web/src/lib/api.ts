@@ -60,6 +60,8 @@ export interface BusinessSummary {
 export interface Me {
   user: { id: string; name: string; email: string; mfaEnabled: boolean; hasPin: boolean; rememberedDevices?: number };
   businesses: BusinessSummary[];
+  /** The No SAS Business admin (the owner of the business that's never billed). */
+  platformAdmin?: boolean;
   sessionIdleMinutes: number;
 }
 
@@ -82,4 +84,6 @@ export interface BusinessDetail extends BusinessSummary {
   requireMfa: boolean;
   timezone: string;
   branding: Branding;
+  /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
+  plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
 }

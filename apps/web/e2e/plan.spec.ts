@@ -1,0 +1,86 @@
+import { expect, test, type Page } from "@playwright/test";
+import pg from "pg";
+import { expectAccessible, massagePractice } from "./helpers";
+
+/** Sets this test's business's plan directly in the throwaway test database. */
+async function setPlan(page: Page, sql: string) {
+  const me = await (await page.request.get("/api/auth/me")).json();
+  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+  await db.connect();
+  await db.query(`UPDATE businesses SET ${sql} WHERE id = $1`, [me.businesses[0].id]);
+  await db.end();
+}
+
+async function noHorizontalScroll(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+test("plan: free trial and price, the trial's last days, read-only after it, and the admin page", async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, "changes the test database");
+  test.setTimeout(120_000);
+  await massagePractice(page);
+  await setPlan(page, "plan_status = 'none', trial_ends_at = now() + interval '20 days'");
+  await page.goto("/more");
+
+  // More → Your plan: the trial, and the price for one person.
+  await page.getByRole("link", { name: /^Your plan/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your plan" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Where it stands" })).toContainText(/Free trial: (19|20) days left/);
+  const price = page.getByRole("region", { name: "Your price each month" });
+  await expect(price).toContainText("For 1 user and 1 location");
+  await expect(price).toContainText("$39.00");
+  // No SAS Business's own Stripe account isn't connected in tests.
+  await expect(price).toContainText("Subscribing opens soon.");
+  await expectAccessible(page, "your plan");
+  await noHorizontalScroll(page);
+
+  // Inviting someone shows what the plan will cost.
+  await page.goto("/team");
+  await page.getByRole("button", { name: "Chiropractor" }).click();
+  await expect(page.getByText("When they join, your No SAS Business plan becomes $54.00 a month (it's $39.00 with 1 person).")).toBeVisible();
+
+  // The trial's last week: a banner on every screen.
+  await setPlan(page, "trial_ends_at = now() + interval '3 days'");
+  await page.goto("/");
+  const banner = page.getByRole("region", { name: "Your plan" });
+  await expect(banner).toContainText(/Your free trial ends in [23] days/);
+  await expectAccessible(page, "trial ending banner");
+
+  // The trial is over: read-only, with everything still visible.
+  await setPlan(page, "trial_ends_at = now() - interval '1 day'");
+  await page.goto("/clients");
+  await expect(banner).toContainText("Read-only");
+  await page.getByRole("button", { name: "Add a client" }).click();
+  await page.getByLabel("Name").fill("Jamie Rivera");
+  await page.getByRole("button", { name: "Add client" }).click();
+  await expect(page.getByRole("alert")).toContainText("This business is read-only");
+  await expectAccessible(page, "read-only business");
+  await banner.getByRole("link", { name: "Subscribe" }).click();
+  await expect(page.getByRole("region", { name: "Where it stands" })).toContainText("Your free trial has ended");
+
+  // The No SAS Business admin (a never-billed business's owner) sees every business, and no plan to pay.
+  await setPlan(page, "plan_status = 'comped'");
+  await page.goto("/more");
+  await expect(page.getByRole("link", { name: /^Your plan/ })).toHaveCount(0);
+  await page.getByRole("link", { name: /^No SAS Business admin/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "No SAS Business admin" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Prices" })).toContainText("$39.00");
+  await expect(page.getByRole("region", { name: /Businesses \(\d+\)/ })).toContainText("Never billed");
+  await page.getByLabel("Publishable key").fill("pk_test_abc");
+  await page.getByLabel("Secret key").fill("sk_live_abc");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("alert")).toContainText("Use two test keys or two live keys");
+  await expectAccessible(page, "No SAS Business admin");
+  await noHorizontalScroll(page);
+});
+
+test("plan: someone who isn't the No SAS Business admin can't open the admin page", async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, "changes the test database");
+  await massagePractice(page);
+  await setPlan(page, "plan_status = 'none'");
+  await page.goto("/more");
+  await expect(page.getByRole("link", { name: /^No SAS Business admin/ })).toHaveCount(0);
+  await page.goto("/admin");
+  await expect(page.getByRole("alert")).toContainText("Only the No SAS Business admin can open this page.");
+});

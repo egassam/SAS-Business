@@ -5,6 +5,7 @@ import { PoweredBy } from "../components/SasLogo";
 import { useCurrentBusiness } from "../lib/business";
 import { earlyListEnabled } from "../lib/earlyList";
 import { mayUseEmergency } from "../lib/emergency";
+import { useSession } from "../lib/session";
 
 const ITEMS = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
@@ -43,6 +44,12 @@ const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and con
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
 const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hint: "Look over and approve the tax tables the business's payroll uses." };
 
+/** For owners and admins: the No SAS Business subscription. */
+const PLAN = { to: "/plan", label: "Your plan", hint: "Your No SAS Business subscription: free trial, price, card and invoices." };
+
+/** For the No SAS Business admin only. */
+const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Business's own Stripe account, prices, and every business's plan." };
+
 /** For the owner: download all the business's data. */
 const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
 
@@ -54,6 +61,7 @@ const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who j
 
 export function More() {
   const { business } = useCurrentBusiness();
+  const { me } = useSession();
   const [early, setEarly] = useState(false);
   useEffect(() => {
     earlyListEnabled().then(setEarly);
@@ -63,10 +71,11 @@ export function More() {
   const owner = perms.includes("business:manage");
   const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
   // Your data goes just before Account and security (the last item).
-  const withData = owner ? [...withEarly.slice(0, -1), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
+  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" ? [PLAN] : []), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
   // Emergency access goes just before Activity log.
   const activity = withData.findIndex((i) => i.to === "/activity");
-  const items = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;
+  const withEmergency = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;
+  const items = me?.platformAdmin ? [...withEmergency, ADMIN] : withEmergency;
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>

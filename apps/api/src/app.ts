@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { SUBSCRIPTION_PRICES, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
@@ -41,6 +41,8 @@ import { registerNotes } from "./routes/notes.js";
 import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
+import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
+import { isPlatformAdmin, planOf, syncPlan } from "./platform-billing.js";
 import { stripeApi, type StripeApi } from "./stripe.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
@@ -164,6 +166,9 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     // public pages, such as a client's form on the front-desk device, keep working.
     req.lockedSession = session.locked;
   });
+
+  // A business whose No SAS Business plan isn't paid is read-only (after its trial and grace days).
+  app.addHook("preHandler", async (req) => readOnlyGuard(db, req));
 
   app.addHook("onSend", async (_req, reply) => {
     // Responses may contain PHI: never let browsers or proxies cache them.
@@ -437,6 +442,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     return {
       user: { id: auth.userId, name: crypto.decrypt(u.name_enc), email: crypto.decrypt(u.email_enc), mfaEnabled: u.mfa_enabled, hasPin: u.has_pin, rememberedDevices: u.remembered },
       businesses,
+      /** The No SAS Business admin (the owner of the business that's never billed). */
+      platformAdmin: await isPlatformAdmin(db, auth.userId),
       sessionIdleMinutes: config.SESSION_IDLE_MINUTES,
     };
   });
@@ -532,6 +539,13 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       // A massage practice's owner is a massage therapist; its built-in services are massage services.
       const ownerSpecialty = TEMPLATE_SPECIALTY[template.id] ?? null;
       await client.query("INSERT INTO memberships (business_id, user_id, role, specialty) VALUES ($1,$2,'owner',$3)", [id, auth.userId, ownerSpecialty]);
+      // The free trial starts today. The very first business on a new server is its owner's own: never billed.
+      await client.query(
+        `UPDATE businesses SET trial_ends_at = now() + $2 * interval '1 day',
+                plan_status = CASE WHEN (SELECT COUNT(*) FROM businesses) = 1 THEN 'comped' ELSE 'none' END
+          WHERE id = $1`,
+        [id, SUBSCRIPTION_PRICES.trialDays],
+      );
       for (const svc of DEFAULT_SERVICES[template.id] ?? []) {
         await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty) VALUES ($1,$2,$3,$4,$5)", [id, svc.name, svc.duration, svc.priceCents, ownerSpecialty]);
       }
@@ -559,6 +573,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && b.require_mfa && !m.mfaEnabled,
       requireMfa: b.healthcare && b.require_mfa,
       timezone: b.timezone,
+      /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
+      plan: await planOf(db, b.id).then((p) => ({ status: p.status, ...p.access })),
       branding: {
         displayName: b.display_name ?? b.name,
         brandColor: b.brand_color,
@@ -680,6 +696,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE });
   await registerClientMerge(app, { db });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
+  await registerSubscriptions(app, { db, crypto, config, stripe });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });
   await registerNotes(app, { db, crypto });
@@ -706,7 +723,12 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerCampaigns(app, { db, crypto });
   await registerBusinessPage(app, { db });
   await registerPlanner(app, { db, crypto });
-  await registerTeam(app, { db, crypto });
+  await registerTeam(app, {
+    db,
+    crypto,
+    // The subscription follows the number of users (Stripe prorates it). A failure is caught up by the daily check.
+    onTeamChange: (businessId) => void syncPlan(db, crypto, stripe, businessId).catch((err) => app.log.error({ err: { name: (err as Error).name } }, "plan user count not updated")),
+  });
   await registerSharing(app, { db, crypto });
   registerPortal(app, { db, crypto, config, mailer: portalMailer });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });

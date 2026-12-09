@@ -26,6 +26,8 @@ export interface StripeApi {
   intent(secret: string, id: string): Promise<StripeIntent>;
   /** Refunds a payment (in full, or the amount given). Same idempotency key, same refund (never refunded twice). */
   refund(secret: string, p: { paymentIntentId: string; orderId: string; idempotencyKey: string; amountCents?: number }): Promise<{ id: string; status: string }>;
+  /** Any other call (No SAS Business's own subscriptions: prices, Checkout, subscriptions, the billing portal). */
+  request<T>(secret: string, method: "GET" | "POST", path: string, form?: Record<string, string>, idempotencyKey?: string): Promise<T>;
 }
 
 export class StripeError extends Error {
@@ -92,6 +94,9 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
     },
     async intent(secret, id) {
       return call<StripeIntent>(secret, "GET", `/v1/payment_intents/${encodeURIComponent(id)}`);
+    },
+    async request<T>(secret: string, method: "GET" | "POST", path: string, form?: Record<string, string>, idempotencyKey?: string) {
+      return call<T>(secret, method, path, form, idempotencyKey);
     },
     async refund(secret, p) {
       return call<{ id: string; status: string }>(secret, "POST", "/v1/refunds", { payment_intent: p.paymentIntentId, "metadata[order]": p.orderId, ...(p.amountCents ? { amount: String(p.amountCents) } : {}) }, p.idempotencyKey);

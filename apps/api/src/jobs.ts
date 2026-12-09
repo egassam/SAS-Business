@@ -15,6 +15,7 @@ import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import type { StripeApi } from "./stripe.js";
+import { syncAllPlans } from "./platform-billing.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -117,6 +118,9 @@ export function startJobs(opts: {
         if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
+        // No SAS Business subscriptions, read again from Stripe once a day each.
+        const sp = await syncAllPlans(db, crypto, stripe);
+        if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
       }
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");

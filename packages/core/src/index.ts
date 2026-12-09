@@ -30,3 +30,4 @@ export * from "./retention.js";
 export * from "./ads.js";
 export * from "./devices.js";
 export * from "./phone-contact.js";
+export * from "./subscription.js";

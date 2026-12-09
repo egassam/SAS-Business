@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { formatCents } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { PageTitle } from "../components/PageTitle";
+import { ApiError } from "../lib/api";
+import { useCurrentBusiness } from "../lib/business";
+import { longDate } from "../lib/dates";
+import { plan, type PlanInfo } from "../lib/plan";
+
+/** The business's No SAS Business subscription: trial, price, subscribing, and Stripe's billing page. */
+export function Plan() {
+  const { business, reload } = useCurrentBusiness();
+  const [params, setParams] = useSearchParams();
+  const [p, setP] = useState<PlanInfo | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const finished = useRef(false);
+
+  const load = useCallback(() => {
+    if (!business) return;
+    plan.get(business.id).then(setP).catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load your plan." }));
+  }, [business]);
+
+  // Back from Stripe: record the new subscription (once), or read the plan again after Stripe's billing page.
+  useEffect(() => {
+    if (!business || finished.current) return;
+    const session = params.get("session");
+    const back = params.get("back");
+    if (!session && !back) return load();
+    finished.current = true;
+    const step = session ? plan.finish(business.id, session) : plan.refresh(business.id);
+    step
+      .then(() => session && setMessage({ kind: "success", text: "You're subscribed. Thank you!" }))
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not check with Stripe." }))
+      .finally(() => {
+        setParams({}, { replace: true });
+        load();
+        reload();
+      });
+  }, [business, params, setParams, load, reload]);
+
+  async function go(to: "checkout" | "portal") {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const r = to === "checkout" ? await plan.checkout(business!.id) : await plan.portal(business!.id);
+      window.location.assign(r.url);
+    } catch (e) {
+      setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open Stripe." });
+      setBusy(false);
+    }
+  }
+
+  if (!business) return <p role="status">Loading…</p>;
+  const a = p?.access;
+  const status = !p
+    ? ""
+    : p.status === "comped"
+      ? "This business is never billed."
+      : p.status === "active"
+        ? p.periodEnd ? `Subscribed. Paid through ${longDate(p.periodEnd.slice(0, 10))}.` : "Subscribed."
+        : p.status === "past_due"
+          ? a?.readOnly ? "The last payment didn't go through, so the business is read-only. Update your card to keep going." : `The last payment didn't go through. Update your card within ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"}, or the business becomes read-only.`
+          : p.status === "canceled"
+            ? a?.readOnly ? "Your plan was canceled, so the business is read-only. Subscribe again any time." : `Your plan was canceled. It keeps working until ${p.periodEnd ? longDate(p.periodEnd.slice(0, 10)) : "the end of the month"}.`
+            : a?.readOnly
+              ? "Your free trial has ended, so the business is read-only. You can still see and download everything. Subscribe to keep adding and changing things."
+              : `Free trial: ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"} left (until ${longDate(p.trialEndsAt.slice(0, 10))}).`;
+  const canSubscribe = p && p.status !== "comped" && (!p.subscribed || p.status === "canceled");
+
+  return (
+    <div className="stack" style={{ maxWidth: "40rem" }}>
+      <PageTitle sub="Your No SAS Business subscription">Your plan</PageTitle>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {!p ? (
+        !message && <p role="status">Loading…</p>
+      ) : (
+        <>
+          <section className="card stack" aria-labelledby="plan-status">
+            <h2 id="plan-status">Where it stands</h2>
+            <p style={{ margin: 0 }}>{status}</p>
+          </section>
+
+          {p.status !== "comped" && (
+            <section className="card stack" aria-labelledby="plan-price">
+              <h2 id="plan-price">Your price each month</h2>
+              <p className="hint" style={{ margin: 0 }}>
+                For {p.users} {p.users === 1 ? "user" : "users"} and {p.locations} {p.locations === 1 ? "location" : "locations"}. It changes when people join or leave your team.
+              </p>
+              <dl className="totals">
+                {p.price.lines.map((l) => (
+                  <div key={l.kind} style={{ display: "contents" }}>
+                    <dt>{l.label}</dt>
+                    <dd>{formatCents(l.cents)}</dd>
+                  </div>
+                ))}
+                <dt className="total">Each month</dt>
+                <dd className="total">{formatCents(p.price.totalCents)}</dd>
+              </dl>
+              <p className="hint" style={{ margin: 0 }}>
+                {formatCents(p.prices.baseCents)} a month includes 1 user and 1 location; each more user is {formatCents(p.prices.extraUserCents)} and each more location {formatCents(p.prices.extraLocationCents)}.
+                {p.prices.placeholder ? " These prices aren't final yet." : ""}
+              </p>
+              {canSubscribe &&
+                (p.ready ? (
+                  <button className="btn" onClick={() => go("checkout")} disabled={busy}>
+                    {busy ? "Opening Stripe…" : p.status === "none" && !a?.readOnly ? "Subscribe (your free days stay free)" : "Subscribe"}
+                  </button>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>Subscribing opens soon.</p>
+                ))}
+              {p.subscribed && p.status !== "canceled" && (
+                <button className="btn btn-secondary" onClick={() => go("portal")} disabled={busy}>
+                  Manage billing: card, invoices, cancel
+                </button>
+              )}
+              <p className="hint" style={{ margin: 0 }}>Payments go through Stripe. Your clients' information is never sent to Stripe.</p>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

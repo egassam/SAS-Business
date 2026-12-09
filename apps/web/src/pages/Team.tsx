@@ -1,7 +1,7 @@
 import { TextArea } from "../components/TextArea";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { SPECIALTIES, getSpecialty } from "@sas/core";
+import { SPECIALTIES, formatCents, getSpecialty, planPrice } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -186,6 +186,15 @@ export function Team() {
                 </select>
               </div>
             )}
+            {data && business?.plan && business.plan.status !== "comped" && (() => {
+              const now = data.members.length + data.invites.length;
+              return (
+                <p className="hint" style={{ margin: 0 }}>
+                  When they join, your No SAS Business plan becomes {formatCents(planPrice(now + 1, 1).totalCents)} a month (it's {formatCents(planPrice(now, 1).totalCents)} with {now} {now === 1 ? "person" : "people"}
+                  {data.invites.length ? ", counting those already invited" : ""}).
+                </p>
+              );
+            })()}
             <div className="row">
               <button className="btn" type="submit" disabled={busy}>
                 Get an invitation link

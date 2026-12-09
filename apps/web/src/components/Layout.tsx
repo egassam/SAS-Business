@@ -4,6 +4,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
 import { IdleWarning } from "./IdleWarning";
+import { PlanBanner } from "./PlanBanner";
 import { PoweredBy, SasLogo } from "./SasLogo";
 
 const NAV = [
@@ -78,6 +79,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
         </nav>
       )}
       <main id="main" ref={main} tabIndex={-1}>
+        <PlanBanner />
         {children}
       </main>
       <IdleWarning />

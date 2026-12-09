@@ -2,7 +2,7 @@
 
 New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
-## Where we are now (updated 2026-12-07)
+## Where we are now (updated 2026-12-09)
 - **Stage:** test phase. The owner runs the local install (Docker, Windows laptop) in their massage therapy practice. **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
@@ -101,11 +101,20 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 1. **Insurance billing** (owner 2026-12-01): payers, client insurance policies, ICD-10 diagnoses, procedure codes entered by the practice (CPT is AMA-licensed: the full code set needs a license before it can be built in), units and modifiers, CMS-1500 printable claims, claim status, payments; then electronic 837P claims and ERA through a clearinghouse with a BAA.
 2. **Scheduling, continued**: group the online-booking time list (morning/afternoon); deposits; rooms; text-message reminders (needs a texting vendor with a BAA).
 3. **Intake forms, next steps**: a drawn signature option; custom questions; SOAP note templates for other specialties (chiropractic, PT, acupuncture).
-4. **Subscriptions**: plans by users and locations (Stripe Billing), trial, price preview before adding a user/location, invoices; locations model.
+4. **Subscriptions, next steps**: the real prices (placeholders now); a locations model (each business counts as 1 location until then); moving current subscribers to new prices; owner: create No SAS Business's own Stripe account, enter its keys on the admin page, and turn on Stripe's customer portal.
 5. **Ads** (when asked): paid social or Google ads. **Retention extras** (when asked): a points-style loyalty card, text-message versions of the automatic emails (needs a texting vendor with a BAA). Accounting next steps: bank/card import, quarterly estimated tax helper, accountant access (bookkeeper invitations), QuickBooks export. POS next steps: card processing (Square or Stripe; card data never on our servers), emailed receipts.
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-09: No SAS Business subscriptions (owner: "Yes"; chose read-only after the trial or a failed card, and an admin page for only their account)
+- Prices in one place, `packages/core/src/subscription.ts` (placeholders: $39/month with 1 user and 1 location, $15 per more user, $25 per more location, 30-day trial, 7 days' grace after a failed card). `planPrice` and `planAccess` are shared by the API and the app.
+- Migration 070: each business has a plan status (none = trial, active, past_due, canceled, comped), trial end, Stripe customer and subscription ids. The first business on the server (BCS Wellness) is comped: never billed, and its owners are the No SAS Business admin. `platform_settings` holds No SAS Business's own Stripe keys (the secret encrypted), apart from any business's.
+- Subscribing: Stripe Checkout (subscription mode) with prices found by lookup key and created when missing or changed; trial days left carry over. Back from Stripe, the subscription is read again; Manage billing opens Stripe's customer portal (card, invoices, cancel). Quantities follow the team: a person joining or leaving updates the subscription with proration. A daily job reads every subscription again. Only business ids and counts go to Stripe, never client information.
+- Read-only: after the trial, a canceled plan's last day, or 7 days after a failed payment, every change to the business is refused (402 read_only) except subscribing, downloading or closing the business, emergency access and removing team members. Everything can still be seen. Public booking and gift buying pages aren't blocked.
+- App: More → Your plan (status, monthly price lines, Subscribe, Manage billing); a banner in the trial's last week, after a failed payment and when read-only; the Team invite form shows the new monthly price; More → No SAS Business admin (Stripe keys, prices, every business's plan).
+- Owner to do: create No SAS Business's own Stripe account, enter its keys on the admin page, turn on the customer portal in Stripe's dashboard, and give the real prices. Current subscribers keep their price when prices change, until moved.
+- Tests: core `subscription.test.ts`; API `subscriptions.test.ts` (admin and keys, trial to checkout to quantities to portal to grace to read-only, read-only after the trial); browser `plan.spec.ts` (with axe, phone and desktop).
+
 ### 2026-12-08: Card fee sent to Stripe as a surcharge (owner: "Stripe surcharge")
 - Stripe's surcharge API (docs.stripe.com/payments/cards/surcharge, read 2026-12-08; public preview, `Stripe-Version: 2026-03-25.preview`): when an online gift order has a card fee, the charge carries `amount_details[surcharge][amount]` (the fee, inside the total) and `[enforce_validation]=enabled`. Orders without a fee keep the usual API version. If Stripe won't take the fee on a card, the buyer is told and nothing is charged.
 - Already in place: credit cards only, at most 3%, fee and total shown before paying (Kansas K.S.A. 16a-2-403 notice at the point of sale, per the owner), "Card fee" line on the receipt, the fee returned with Refund this order. Partial card refunds don't apply to online orders.

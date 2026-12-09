@@ -36,7 +36,10 @@ export async function addSpecialtyServices(c: Pick<PoolClient, "query">, busines
 }
 
 /** The team: invite people of any specialty with one click, see who is on it, change or remove them. */
-export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+export async function registerTeam(
+  app: FastifyInstance,
+  { db, crypto, onTeamChange }: { db: Db; crypto: FieldCrypto; /** Someone joined or left: the plan's user count changes. */ onTeamChange?: (businessId: string) => void },
+): Promise<void> {
   const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/team", async (req) => {
@@ -229,6 +232,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
     await db.query("DELETE FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId]);
     await db.query("DELETE FROM staff_hours WHERE business_id = $1 AND user_id = $2", [m.businessId, userId]);
     await recordAudit(db, { action: "team.member_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "user", resourceId: userId, ip: req.ip, metadata: { role: cur.role } });
+    onTeamChange?.(m.businessId);
     return { ok: true };
   });
 
@@ -334,6 +338,7 @@ export async function registerTeam(app: FastifyInstance, { db, crypto }: { db: D
       client.release();
     }
     await recordAudit(db, { action: "team.join", outcome: "success", actorUserId: auth.userId, businessId: r.business_id, resourceType: "team_invitation", resourceId: r.id, ip: req.ip, metadata: { role: r.role, specialty: r.specialty } });
+    onTeamChange?.(r.business_id);
     return { ok: true, businessId: r.business_id };
   });
 }
