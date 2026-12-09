@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BookAnyway } from "../components/BookAnyway";
@@ -75,6 +75,8 @@ export function NewAppointment() {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  /** The client owes a no-show or late-cancel charge: paid or waived on their page before booking. */
+  const [feeOwed, setFeeOwed] = useState<{ message: string; clientId: string } | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[]; skip: SkipPlan | null } | null>(null);
   // What the last try already agreed to (book outside hours, skip dates), so the next answer keeps it.
   const [allowedOutside, setAllowedOutside] = useState(false);
@@ -144,6 +146,7 @@ export function NewAppointment() {
     setAllowedOutside(allowOutsideHours);
     setPendingSkips(skipDates);
     setError(null);
+    setFeeOwed(null);
     setConflict(null);
     setAvailability(null);
     const next: Record<string, string> = {};
@@ -179,6 +182,8 @@ export function NewAppointment() {
     } catch (err) {
       if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off")) {
         setAvailability(err.message);
+      } else if (err instanceof ApiError && err.code === "fee_owed") {
+        setFeeOwed({ message: err.message, clientId });
       } else if (err instanceof ApiError && err.code === "conflict") {
         setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [], skip: (err.data.skip as SkipPlan | undefined) ?? null });
       } else setError(err instanceof ApiError ? err.message : "Could not save the appointment.");
@@ -194,6 +199,11 @@ export function NewAppointment() {
       <PageTitle>New appointment</PageTitle>
       <form className="stack" onSubmit={submit} noValidate>
         {error && <Alert kind="error">{error}</Alert>}
+        {feeOwed && (
+          <Alert kind="error">
+            {feeOwed.message} <Link to={`/clients/${feeOwed.clientId}`}>Open their page</Link>
+          </Alert>
+        )}
         {conflict && <ConflictAlert message={conflict.message} conflicts={conflict.conflicts} skip={conflict.skip} busy={busy} onSkip={(dates) => submit(null, allowedOutside, dates)} />}
         {availability && <BookAnyway message={availability} onConfirm={(e) => submit(e, true, pendingSkips)} />}
 

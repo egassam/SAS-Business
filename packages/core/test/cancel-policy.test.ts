@@ -13,6 +13,7 @@ describe("cancellation policy", () => {
     expect(lines[0]).toContain("48 hours' notice");
     expect(lines[1]).toBe("Cancelling with 48 hours' notice or less has a $25.00 fee.");
     expect(lines[2]).toBe("Missing your appointment without notice has a $50.00 fee.");
+    expect(lines[3]).toBe("An unpaid cancellation or no-show charge must be paid before you can book again.");
   });
   it("can charge the full price of the appointment for a late cancellation", () => {
     const lines = cancelPolicyLines({ lateHours: 24, lateFeeCents: 2500, lateFullPrice: true, noShowFeeCents: 0 });

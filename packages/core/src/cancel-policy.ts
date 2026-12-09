@@ -35,6 +35,9 @@ export function cancelPolicyLines(p: CancelPolicyInput): string[] {
   else if (p.lateFeeCents > 0) lines.push(`Cancelling with ${late} notice or less has a ${formatCents(p.lateFeeCents)} fee.`);
   if (p.noShowFullPrice) lines.push("Missing your appointment without notice is charged the full price of your appointment.");
   else if (p.noShowFeeCents > 0) lines.push(`Missing your appointment without notice has a ${formatCents(p.noShowFeeCents)} fee.`);
+  if (p.lateFullPrice || p.lateFeeCents > 0 || p.noShowFullPrice || p.noShowFeeCents > 0) {
+    lines.push("An unpaid cancellation or no-show charge must be paid before you can book again.");
+  }
   lines.push(`You can cancel or change online, with the link in your confirmation email, until ${hours(CLIENT_CHANGE_HOURS)} before your appointment. After that, you must contact us.`);
   const note = p.note?.trim();
   if (note) lines.push(note);

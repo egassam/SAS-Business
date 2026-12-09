@@ -60,6 +60,17 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
   await dialog.getByRole("button", { name: "Mark as no-show" }).last().click();
   await expect(page.getByRole("status").filter({ hasText: "Marked as a no-show. $40.00 fee owed." })).toBeVisible();
 
+  // While the fee is owed, the client can't be booked again.
+  await page.goto("/schedule/new");
+  await page.getByLabel("Client", { exact: true }).selectOption({ label: "Jamie Rivera" });
+  await page.getByLabel("Date").fill(plusDays(chicagoToday, 3));
+  await page.getByLabel("Start time").fill("14:00");
+  await page.getByRole("button", { name: "Book appointment" }).click();
+  const owed = page.getByRole("alert").filter({ hasText: "unpaid no-show or late-cancel charge" });
+  await expect(owed).toBeVisible();
+  await expect(owed.getByRole("link", { name: "Open their page" })).toHaveAttribute("href", `/clients/${clientId}`);
+  await expectAccessible(page, "new appointment refused while a fee is owed");
+
   // Charge it from the visit.
   dialog = await openVisit(page, YESTERDAY);
   await expect(dialog).toContainText("No-show fee owed: $40.00");

@@ -100,6 +100,7 @@ describe("online booking", () => {
       "Please give more than 48 hours' notice to cancel or change your appointment.",
       "Cancelling with 48 hours' notice or less has a $25.00 fee.",
       "Missing your appointment without notice has a $50.00 fee.",
+      "An unpaid cancellation or no-show charge must be paid before you can book again.",
       "You can cancel or change online, with the link in your confirmation email, until 24 hours before your appointment. After that, you must contact us.",
       "Emergencies are always excused.",
     ]);
@@ -122,6 +123,21 @@ describe("online booking", () => {
     const agreed = await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'booking.policy_agreed'", [t.businessId]);
     expect(agreed.rowCount).toBe(1);
     expect(JSON.stringify(agreed.rows[0].metadata)).not.toContain("Jamie");
+  });
+
+  it("refuses an online booking while the client owes a no-show or late-cancel charge, without saying who owes", async () => {
+    const t = await setup();
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com" })).json().id as string;
+    const appt = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: day(), startMinute: 540, durationMinutes: 60, recurrence: null })).json().id;
+    await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500 });
+    await t.req("POST", `/appointments/${appt}/cancel`, { date: day(), late: true });
+    const refused = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe("fee_owed");
+    expect(refused.json().message).toContain("If you have an unpaid cancellation or no-show charge");
+    expect(refused.json().message).not.toContain("$");
+    // Someone new books as usual.
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-9999" })).statusCode).toBe(201);
   });
 
   it("matches a returning client by email instead of adding them twice", async () => {

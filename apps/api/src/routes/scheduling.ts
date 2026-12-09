@@ -30,6 +30,7 @@ import type { Db } from "../db.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { canSeeClient, grantProvider, requireClient, visibleClientIds, visibleSql } from "../client-access.js";
 import { assignRoom } from "../rooms.js";
+import { owesFee } from "../owed-fees.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuid = z.uuid();
@@ -594,7 +595,12 @@ export async function registerScheduling(
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
-    const result = await createAppointment(m, appointmentBody.parse(req.body), req.ip);
+    const body = appointmentBody.parse(req.body);
+    // The cancellation policy: an unpaid no-show or late-cancel charge is paid (or waived) before booking again.
+    if (body.clientId && (await owesFee(db, m.businessId, body.clientId))) {
+      throw new HttpError(409, "fee_owed", "This client has an unpaid no-show or late-cancel charge. Charge it or waive it on their page before booking another visit.");
+    }
+    const result = await createAppointment(m, body, req.ip);
     return reply.status(201).send(result);
   });
 

@@ -22,6 +22,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { cancelPolicyFor } from "../cancel-policy.js";
+import { owesFee } from "../owed-fees.js";
 import { acceptsReplies, appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
 import { emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
@@ -278,6 +279,13 @@ export function registerBooking(
     ).rows.find(
       (c) => (c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email) || (c.phone_enc && digits.length >= 7 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").endsWith(digits.slice(-10))),
     );
+    // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
+    // The answer stays general, so it says nothing about whether this person is a client.
+    if (existing && (await owesFee(db, b.id, existing.id))) {
+      await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: req.ip, metadata: { reason: "fee_owed" } });
+      const reach = b.contact_phone ? ` Please ${reachBy(b.phone_contact, b.contact_phone)}.` : " Please contact us.";
+      throw new HttpError(409, "fee_owed", `This booking can't be made online. If you have an unpaid cancellation or no-show charge, it needs to be paid before booking again.${reach}`);
+    }
     let clientId: string;
     if (existing) {
       clientId = existing.id;

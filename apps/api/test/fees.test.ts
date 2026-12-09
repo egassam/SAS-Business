@@ -149,6 +149,21 @@ describe("no-show and late-cancel fees", () => {
     expect(await t.fees()).toEqual([expect.objectContaining({ kind: "no_show", cents: 14000 })]);
   });
 
+  it("a client who owes a charge can't be booked again until it is paid or waived", async () => {
+    const t = await setup();
+    await t.settings({ noShowFeeCents: 4000 });
+    await t.req("POST", `/appointments/${await t.bookPast(1)}/no-show`, { date: plusDays(today(), -1), noShow: true });
+    const next = { staffUserId: t.ownerId, clientId: t.clientId, date: plusDays(today(), 3), startMinute: 600, durationMinutes: 60, recurrence: null, allowOutsideHours: true };
+    const refused = await t.req("POST", "/appointments", next);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: "fee_owed" });
+    // Other clients book as usual.
+    expect((await t.req("POST", "/appointments", { ...next, clientId: t.otherClient })).statusCode).toBe(201);
+    const [fee] = await t.fees();
+    await t.req("POST", `/fees/${fee!.id}/waive`, {});
+    expect((await t.req("POST", "/appointments", { ...next, startMinute: 700 })).statusCode).toBe(201);
+  });
+
   it("a fee can be waived (recorded); then it cannot be paid; bookkeepers cannot waive", async () => {
     const t = await setup();
     await t.settings({ noShowFeeCents: 4000 });
