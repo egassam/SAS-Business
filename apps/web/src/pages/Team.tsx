@@ -194,8 +194,8 @@ export function Team() {
               return (
                 <p className="hint" style={{ margin: 0 }}>
                   {after === before
-                    ? `When they join, your No SAS Business plan stays ${formatCents(after)} a month (you have ${who}).`
-                    : `When they join, your No SAS Business plan becomes ${formatCents(after)} a month (it's ${formatCents(before)} with ${who}).`}
+                    ? `When they join, your No SAS Business plan price stays the same (you have ${who}).`
+                    : `When they join, your No SAS Business plan goes up ${formatCents(after - before)} a month (you have ${who}).`}
                 </p>
               );
             })()}

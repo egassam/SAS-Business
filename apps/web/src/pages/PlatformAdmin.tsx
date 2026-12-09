@@ -72,6 +72,8 @@ export function PlatformAdmin() {
             <dl className="totals">
               <dt>Each month (up to {v.prices.baseUsers} users, 1 location)</dt>
               <dd>{formatCents(v.prices.baseCents)}</dd>
+              <dt>First-year price, with a {v.prices.introMonths}-month commitment</dt>
+              <dd>{formatCents(v.prices.introBaseCents)}</dd>
               <dt>Users {v.prices.baseUsers + 1} to {v.prices.firstTierMaxUsers}, then each {v.prices.tierUsers} more</dt>
               <dd>{formatCents(v.prices.userTierCents)}</dd>
               <dt>Each more location</dt>
@@ -100,7 +102,8 @@ export function PlatformAdmin() {
                   </span>
                   <span className="hint">
                     {b.users} {b.users === 1 ? "user" : "users"}
-                    {b.status !== "comped" ? ` · ${formatCents(b.monthlyCents)} a month` : ""} · since {shortDate(b.createdAt.slice(0, 10))}
+                    {b.status !== "comped" ? ` · ${formatCents(b.monthlyCents)} a month` : ""}
+                    {b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(b.introEndsAt.slice(0, 10))})` : ""} · since {shortDate(b.createdAt.slice(0, 10))}
                   </span>
                 </li>
               ))}

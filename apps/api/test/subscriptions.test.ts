@@ -5,16 +5,16 @@ import type { FastifyInstance } from "fastify";
 import { SUBSCRIPTION_PRICES } from "@sas/core";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
-import { syncAllPlans } from "../src/platform-billing.js";
+import { sendIntroReminders, syncAllPlans } from "../src/platform-billing.js";
 import { stripeApi } from "../src/stripe.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 // A stand-in for No SAS Business's own Stripe account (fake keys only).
 interface Price { id: string; unit_amount: number; lookup_key: string | null; recurring: { interval: string }; active: boolean }
 interface Item { id: string; quantity: number; current_period_end: number; price: Price }
-interface Sub { id: string; status: string; customer: string; items: { data: Item[] }; metadata: Record<string, string> }
+interface Sub { id: string; status: string; customer: string; items: { data: Item[] }; metadata: Record<string, string>; start_date: number; trial_end: number | null; cancel_at: number | null; cancel_at_period_end: boolean }
 const prices: Price[] = [];
-const sessions = new Map<string, { id: string; url: string; client_reference_id: string; status: string; subscription: string | null; customer: string | null; form: URLSearchParams }>();
+const sessions = new Map<string, { id: string; url: string; client_reference_id: string; status: string; subscription: string | null; customer: string | null; metadata: Record<string, string>; form: URLSearchParams }>();
 const subs = new Map<string, Sub>();
 const calls: Array<{ method: string; path: string; form: URLSearchParams }> = [];
 let server: Server;
@@ -47,7 +47,7 @@ beforeAll(async () => {
         return send(200, p);
       }
       if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
-        const s = { id: `cs_test_${sessions.size + 1}`, url: `https://checkout.stripe.test/${sessions.size + 1}`, client_reference_id: form.get("client_reference_id")!, status: "open", subscription: null, customer: null, form };
+        const s = { id: `cs_test_${sessions.size + 1}`, url: `https://checkout.stripe.test/${sessions.size + 1}`, client_reference_id: form.get("client_reference_id")!, status: "open", subscription: null, customer: null, metadata: { business: form.get("metadata[business]")!, term: form.get("metadata[term]")! }, form };
         sessions.set(s.id, s);
         return send(200, s);
       }
@@ -57,6 +57,9 @@ beforeAll(async () => {
       if (sub && subs.has(sub)) {
         const s = subs.get(sub)!;
         if (req.method === "POST") {
+          if (form.has("cancel_at_period_end") && form.has("cancel_at")) return send(400, { error: { type: "invalid_request_error", message: "Pass one of cancel_at and cancel_at_period_end" } });
+          if (form.has("cancel_at_period_end")) s.cancel_at_period_end = form.get("cancel_at_period_end") === "true";
+          if (form.has("cancel_at")) Object.assign(s, { cancel_at: Number(form.get("cancel_at")), cancel_at_period_end: false });
           for (let i = 0; form.has(`items[${i}][id]`) || form.has(`items[${i}][price]`); i++) {
             const id = form.get(`items[${i}][id]`);
             if (id && form.get(`items[${i}][deleted]`) === "true") s.items.data = s.items.data.filter((x) => x.id !== id);
@@ -97,7 +100,11 @@ function completeCheckout(sessionId: string) {
   for (let i = 0; s.form.has(`line_items[${i}][price]`); i++) {
     items.push({ id: `si_${subId}_${i}`, quantity: Number(s.form.get(`line_items[${i}][quantity]`)), current_period_end: PERIOD_END, price: prices.find((p) => p.id === s.form.get(`line_items[${i}][price]`))! });
   }
-  subs.set(subId, { id: subId, status: s.form.has("subscription_data[trial_end]") ? "trialing" : "active", customer: `cus_${subs.size + 1}`, items: { data: items }, metadata: {} });
+  const trialEnd = s.form.get("subscription_data[trial_end]");
+  subs.set(subId, {
+    id: subId, status: trialEnd ? "trialing" : "active", customer: `cus_${subs.size + 1}`, items: { data: items }, metadata: {},
+    start_date: Math.floor(Date.now() / 1000), trial_end: trialEnd ? Number(trialEnd) : null, cancel_at: null, cancel_at_period_end: false,
+  });
   Object.assign(s, { status: "complete", subscription: subId, customer: `cus_${subs.size}` });
   return subId;
 }
@@ -119,12 +126,13 @@ describe("No SAS Business subscriptions", () => {
     // One monthly price for each part of the plan, at the amounts set in one place.
     expect(prices.filter((p) => p.lookup_key).map((p) => [p.lookup_key, p.unit_amount, p.recurring.interval])).toEqual([
       ["sas_base_monthly", SUBSCRIPTION_PRICES.baseCents, "month"],
+      ["sas_base_intro_monthly", SUBSCRIPTION_PRICES.introBaseCents, "month"],
       ["sas_user_tier_monthly", SUBSCRIPTION_PRICES.userTierCents, "month"],
       ["sas_extra_location_monthly", SUBSCRIPTION_PRICES.extraLocationCents, "month"],
     ]);
     // Connecting again makes no new prices.
     await owner.req("PUT", "/api/platform/stripe", { publishableKey: "pk_test_abc", secretKey: "sk_test_platform" });
-    expect(prices).toHaveLength(3);
+    expect(prices).toHaveLength(4);
 
     const view = (await owner.req("GET", "/api/platform/admin")).json();
     expect(view.stripe).toEqual({ connected: true, publishableKey: "pk_test_abc", live: false });
@@ -132,7 +140,7 @@ describe("No SAS Business subscriptions", () => {
     expect(view.businesses.find((b: { id: string }) => b.id === other.id)).toMatchObject({ status: "none", monthlyCents: SUBSCRIPTION_PRICES.baseCents, access: { readOnly: false, reason: "trial" } });
     expect(JSON.stringify(view)).not.toContain("sk_test_platform");
     // The never-billed business can't subscribe.
-    expect((await owner.req("POST", "/subscription/checkout")).json().message).toMatch(/never billed/);
+    expect((await owner.req("POST", "/subscription/checkout", { term: "monthly" })).json().message).toMatch(/never billed/);
   });
 
   it("a new business gets the free trial; subscribing keeps the days left; the user count follows the team", async () => {
@@ -142,7 +150,9 @@ describe("No SAS Business subscriptions", () => {
     expect(plan.price.totalCents).toBe(SUBSCRIPTION_PRICES.baseCents);
     expect((await t.req("GET", `/api/businesses/${t.id}`)).json().plan).toMatchObject({ status: "none", readOnly: false, reason: "trial" });
 
-    const co = await t.req("POST", "/subscription/checkout");
+    expect(plan.choices.intro.totalCents).toBe(SUBSCRIPTION_PRICES.introBaseCents);
+    expect(plan).toMatchObject({ term: null, introAvailable: true, introEndsAt: null });
+    const co = await t.req("POST", "/subscription/checkout", { term: "monthly" });
     expect(co.statusCode, co.body).toBe(200);
     expect(co.json().url).toMatch(/^https:\/\/checkout\.stripe\.test\//);
     const session = [...sessions.values()].at(-1)!;
@@ -164,7 +174,8 @@ describe("No SAS Business subscriptions", () => {
     const done = await t.req("POST", "/subscription/finish", { sessionId: session.id });
     expect(done.statusCode, done.body).toBe(200);
     expect((await t.req("GET", "/subscription")).json()).toMatchObject({ status: "active", subscribed: true, periodEnd: "2027-01-09T00:00:00.000Z", access: { readOnly: false, reason: null } });
-    expect((await t.req("POST", "/subscription/checkout")).json().message).toMatch(/already has a plan/);
+    expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).json().message).toMatch(/already has a plan/);
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ term: "monthly", introEndsAt: null });
 
     // Two more people join: Stripe's user count follows (an extra-users line of 2).
     const owner = (await db.query("SELECT user_id FROM memberships WHERE business_id = $1", [t.id])).rows[0].user_id;
@@ -215,10 +226,90 @@ describe("No SAS Business subscriptions", () => {
     expect((await t.req("PUT", `/services/${svc.json().id}`, { name: "Deep tissue", durationMinutes: 90, priceCents: 9000 })).statusCode).toBe(402);
     // Still allowed: looking, the plan itself, and downloading.
     expect((await t.req("GET", "/services")).statusCode).toBe(200);
-    expect((await t.req("POST", "/subscription/checkout")).statusCode).toBe(200);
+    expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).statusCode).toBe(200);
     expect((await t.req("POST", "/export", { password: "wrong password" })).statusCode).not.toBe(402);
     // Other businesses are unaffected.
     const fine = await business();
     expect((await fine.req("POST", "/services", { name: "Hot stones", durationMinutes: 60, priceCents: 9000 })).statusCode).toBe(201);
+  });
+  it("the first-year price: a 1-year commitment, a cancel waits for the year's end, then the regular price, with a reminder email first", async () => {
+    const t = await business();
+    // The commitment must be agreed to.
+    const refused = await t.req("POST", "/subscription/checkout", { term: "intro" });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ error: "agree_commitment", message: expect.stringMatching(/1-year commitment/) });
+    expect((await t.req("POST", "/subscription/checkout", {})).statusCode).toBe(400);
+    const co = await t.req("POST", "/subscription/checkout", { term: "intro", agreeCommitment: true });
+    expect(co.statusCode, co.body).toBe(200);
+    const session = [...sessions.values()].at(-1)!;
+    expect(session.form.get("metadata[term]")).toBe("intro");
+    const introPrice = prices.find((p) => p.id === session.form.get("line_items[0][price]"))!;
+    expect([introPrice.lookup_key, introPrice.unit_amount]).toEqual(["sas_base_intro_monthly", SUBSCRIPTION_PRICES.introBaseCents]);
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE action = 'subscription.checkout' AND business_id = $1 ORDER BY seq DESC LIMIT 1", [t.id])).rows[0];
+    expect(audit.metadata).toMatchObject({ term: "intro", agreedCommitment: true });
+
+    const subId = completeCheckout(session.id);
+    expect((await t.req("POST", "/subscription/finish", { sessionId: session.id })).statusCode).toBe(200);
+    // The year runs from the first paid day (the end of the free trial).
+    const trialEnd = subs.get(subId)!.trial_end! * 1000;
+    const yearEnd = new Date(trialEnd);
+    yearEnd.setUTCMonth(yearEnd.getUTCMonth() + 12);
+    let plan = (await t.req("GET", "/subscription")).json();
+    expect(plan).toMatchObject({ status: "active", term: "intro", introEndsAt: yearEnd.toISOString(), introAvailable: false, cancelAt: null });
+    expect(plan.price.totalCents).toBe(SUBSCRIPTION_PRICES.introBaseCents);
+
+    // Cancelling on Stripe's page (at the month's end) is moved to the end of the year.
+    subs.get(subId)!.cancel_at_period_end = true;
+    await t.req("POST", "/subscription/refresh");
+    expect(subs.get(subId)).toMatchObject({ cancel_at: Math.floor(yearEnd.getTime() / 1000), cancel_at_period_end: false });
+    plan = (await t.req("GET", "/subscription")).json();
+    expect(plan.cancelAt).toBe(yearEnd.toISOString());
+    // Undo the cancel for the rest of the test.
+    subs.get(subId)!.cancel_at = null;
+    await t.req("POST", "/subscription/refresh");
+
+    // 30 days before the year ends, the owner is emailed once (no client information).
+    const sent: Array<{ to: string; subject: string; text: string }> = [];
+    const { SMTPServer } = await import("smtp-server");
+    const smtp = new SMTPServer({
+      authOptional: true,
+      disabledCommands: ["STARTTLS"],
+      onData(stream, sess, cb) {
+        let raw = "";
+        stream.on("data", (c: Buffer) => (raw += c.toString()));
+        stream.on("end", () => {
+          sent.push({ to: sess.envelope.rcptTo.map((r) => r.address).join(","), subject: /Subject: (.*)/.exec(raw)?.[1] ?? "", text: raw });
+          cb();
+        });
+      },
+    });
+    await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+    const mail = { host: "127.0.0.1", port: (smtp.server.address() as AddressInfo).port, secure: false, user: "", pass: "", fromName: "No SAS Business", fromAddress: "billing@example.com" };
+    try {
+      expect(await sendIntroReminders(db, crypto, mail, yearEnd.getTime() - 40 * 86_400_000)).toEqual({ sent: 0, failed: 0 });
+      const r = await sendIntroReminders(db, crypto, mail, yearEnd.getTime() - 20 * 86_400_000);
+      expect(r.sent).toBeGreaterThanOrEqual(1);
+      const mine = sent.find((m) => m.text.includes("$59.00 a month for 1 user"))!;
+      expect(mine.subject).toMatch(/Your No SAS Business price changes on/);
+      expect(mine.text).toMatch(/\$49\.00 a month now/);
+      expect((await sendIntroReminders(db, crypto, mail, yearEnd.getTime() - 19 * 86_400_000)).sent).toBe(0);
+    } finally {
+      await new Promise<void>((r) => smtp.close(r));
+    }
+
+    // When the year is up the regular price takes over, without a prorated charge.
+    await db.query("UPDATE businesses SET plan_synced_at = NULL WHERE id = $1", [t.id]);
+    await syncAllPlans(db, crypto, stripeApi(base), yearEnd.getTime() - 2 * 86_400_000);
+    expect(subs.get(subId)!.items.data.map((x) => x.price.lookup_key)).toEqual(["sas_base_monthly"]);
+    expect(calls.filter((c) => c.path === `/v1/subscriptions/${subId}` && c.method === "POST").at(-1)!.form.get("proration_behavior")).toBe("none");
+    plan = (await t.req("GET", "/subscription")).json();
+    expect(plan).toMatchObject({ term: "monthly", introEndsAt: yearEnd.toISOString(), introAvailable: false });
+    expect(plan.price.totalCents).toBe(SUBSCRIPTION_PRICES.baseCents);
+
+    // The first-year price is offered once.
+    subs.get(subId)!.status = "canceled";
+    await t.req("POST", "/subscription/refresh");
+    expect((await t.req("POST", "/subscription/checkout", { term: "intro", agreeCommitment: true })).json()).toMatchObject({ error: "intro_used" });
+    expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).statusCode).toBe(200);
   });
 });

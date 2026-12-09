@@ -6,7 +6,7 @@ import { HttpError, requireAuth, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { BillingError, ensurePrices, finishCheckout, isPlatformAdmin, planCounts, planOf, portalUrl, startCheckout, syncPlan } from "../platform-billing.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, isPlatformAdmin, planCounts, planOf, portalUrl, startCheckout, syncPlan } from "../platform-billing.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
 /**
@@ -54,7 +54,12 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     return {
       ...plan,
       ...counts,
-      price: planPrice(counts.users, counts.locations),
+      price: currentPrice(plan, counts.users, counts.locations),
+      // The two ways to pay, for choosing when subscribing.
+      choices: {
+        intro: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro"),
+        monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly"),
+      },
       prices: SUBSCRIPTION_PRICES,
       ready,
     };
@@ -62,8 +67,14 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/subscription/checkout", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const url = await startCheckout(db, crypto, stripe, { businessId: m.businessId, returnBase: base(req) }).catch(fail);
-    await recordAudit(db, { action: "subscription.checkout", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
+    const body = z
+      .object({ term: z.enum(["intro", "monthly"], { error: "Choose how to pay." }), agreeCommitment: z.boolean().optional() })
+      .parse(req.body ?? {});
+    if (body.term === "intro" && body.agreeCommitment !== true) {
+      throw new HttpError(400, "agree_commitment", "Please agree to the 1-year commitment to get the first-year price.");
+    }
+    const url = await startCheckout(db, crypto, stripe, { businessId: m.businessId, returnBase: base(req), term: body.term }).catch(fail);
+    await recordAudit(db, { action: "subscription.checkout", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { term: body.term, agreedCommitment: body.term === "intro" } });
     return { url };
   });
 
@@ -109,7 +120,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     const businesses = [];
     for (const r of rows) {
       const plan = await planOf(db, r.id);
-      businesses.push({ id: r.id, name: r.name, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: planPrice(r.users, 1).totalCents, ...plan });
+      businesses.push({ id: r.id, name: r.name, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1).totalCents, ...plan });
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });
     const secret = s?.stripe_secret_enc ? crypto.decrypt(s.stripe_secret_enc) : "";

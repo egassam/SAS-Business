@@ -5,7 +5,7 @@ import { runAuditCheck } from "./audit-check.js";
 import { deleteDueBusinesses } from "./closing.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { sendDueReminders } from "./email.js";
+import { sendDueReminders, type MailSettings } from "./email.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendAutoEmails } from "./auto-emails.js";
@@ -15,7 +15,7 @@ import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import type { StripeApi } from "./stripe.js";
-import { syncAllPlans } from "./platform-billing.js";
+import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -63,6 +63,8 @@ export function startJobs(opts: {
   publicUrl?: string;
   /** Stripe, to finish gift certificate orders whose buyer left during the bank's check. */
   stripe?: StripeApi;
+  /** The install's own sender (for No SAS Business's own emails to owners), when it has one. */
+  systemMail?: MailSettings | null;
 }): () => void {
   const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
@@ -122,6 +124,8 @@ export function startJobs(opts: {
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
       }
+      const ir = await sendIntroReminders(db, crypto, opts.systemMail ?? null);
+      if (ir.sent || ir.failed) log.info({ sent: ir.sent, failed: ir.failed }, "first-year price reminders");
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");
     } finally {

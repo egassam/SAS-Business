@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { formatCents, planPriceText } from "@sas/core";
+import { formatCents, planPriceText, type PlanTerm } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
@@ -15,6 +15,8 @@ export function Plan() {
   const [p, setP] = useState<PlanInfo | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [term, setTerm] = useState<PlanTerm | null>(null);
+  const [agreed, setAgreed] = useState(false);
   const finished = useRef(false);
 
   const load = useCallback(() => {
@@ -44,7 +46,7 @@ export function Plan() {
     setMessage(null);
     setBusy(true);
     try {
-      const r = to === "checkout" ? await plan.checkout(business!.id) : await plan.portal(business!.id);
+      const r = to === "checkout" ? await plan.checkout(business!.id, chosen, agreed) : await plan.portal(business!.id);
       window.location.assign(r.url);
     } catch (e) {
       setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open Stripe." });
@@ -54,12 +56,19 @@ export function Plan() {
 
   if (!business) return <p role="status">Loading…</p>;
   const a = p?.access;
+  const day = (v: string) => longDate(v.slice(0, 10));
+  const onIntro = p?.term === "intro" && !!p.introEndsAt;
+  const chosen: PlanTerm = term ?? (p?.introAvailable ? "intro" : "monthly");
   const status = !p
     ? ""
     : p.status === "comped"
       ? "This business is never billed."
       : p.status === "active"
-        ? p.periodEnd ? `Subscribed. Paid through ${longDate(p.periodEnd.slice(0, 10))}.` : "Subscribed."
+        ? [
+            p.periodEnd ? `Subscribed. Paid through ${day(p.periodEnd)}.` : "Subscribed.",
+            onIntro ? `First-year price until ${day(p.introEndsAt!)}, then ${formatCents(p.choices.monthly.totalCents)} a month.` : "",
+            p.cancelAt ? `Your plan is set to end on ${day(p.cancelAt)}${onIntro ? ", when your 1-year commitment is up. It keeps working, and billing, until then" : ""}.` : "",
+          ].filter(Boolean).join(" ")
         : p.status === "past_due"
           ? a?.readOnly ? "The last payment didn't go through, so the business is read-only. Update your card to keep going." : `The last payment didn't go through. Update your card within ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"}, or the business becomes read-only.`
           : p.status === "canceled"
@@ -68,6 +77,7 @@ export function Plan() {
               ? "Your free trial has ended, so the business is read-only. You can still see and download everything. Subscribe to keep adding and changing things."
               : `Free trial: ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"} left (until ${longDate(p.trialEndsAt.slice(0, 10))}).`;
   const canSubscribe = p && p.status !== "comped" && (!p.subscribed || p.status === "canceled");
+  const shown = p ? (canSubscribe ? p.choices[chosen] : p.price) : null;
 
   return (
     <div className="stack" style={{ maxWidth: "40rem" }}>
@@ -88,23 +98,54 @@ export function Plan() {
               <p className="hint" style={{ margin: 0 }}>
                 For {p.users} {p.users === 1 ? "user" : "users"} and {p.locations} {p.locations === 1 ? "location" : "locations"}. It changes when people join or leave your team.
               </p>
+              {canSubscribe && (
+                <fieldset className="stack">
+                  <legend className="legend">How to pay</legend>
+                  <div className="choice-list">
+                    {p.introAvailable && (
+                      <label className="choice">
+                        <input type="radio" name="plan-term" checked={chosen === "intro"} onChange={() => setTerm("intro")} />
+                        <span>
+                          {formatCents(p.choices.intro.totalCents)} a month for the first year, with a 1-year commitment
+                          <span className="hint">Then {formatCents(p.choices.monthly.totalCents)} a month, cancel any time.</span>
+                        </span>
+                      </label>
+                    )}
+                    <label className="choice">
+                      <input type="radio" name="plan-term" checked={chosen === "monthly"} onChange={() => setTerm("monthly")} />
+                      <span>
+                        {formatCents(p.choices.monthly.totalCents)} a month, no commitment
+                        <span className="hint">Cancel any time.</span>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+              )}
               <dl className="totals">
-                {p.price.lines.map((l) => (
+                {shown!.lines.map((l) => (
                   <div key={l.kind} style={{ display: "contents" }}>
                     <dt>{l.label}</dt>
                     <dd>{formatCents(l.cents)}</dd>
                   </div>
                 ))}
                 <dt className="total">Each month</dt>
-                <dd className="total">{formatCents(p.price.totalCents)}</dd>
+                <dd className="total">{formatCents(shown!.totalCents)}</dd>
               </dl>
               <p className="hint" style={{ margin: 0 }}>
                 {planPriceText(p.prices)}
                 {p.prices.placeholder ? " These prices aren't final yet." : ""}
               </p>
+              {canSubscribe && p.ready && chosen === "intro" && (
+                <label className="choice">
+                  <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                  <span>
+                    I agree to a 1-year commitment: {formatCents(p.choices.intro.totalCents)} a month (more if my team grows) for 12 months. If I cancel sooner, my plan keeps running, and billing, until the 12 months are up.
+                  </span>
+                </label>
+              )}
               {canSubscribe &&
                 (p.ready ? (
-                  <button className="btn" onClick={() => go("checkout")} disabled={busy}>
+                  <button className="btn" onClick={() => go("checkout")} disabled={busy || (chosen === "intro" && !agreed)}>
                     {busy ? "Opening Stripe…" : p.status === "none" && !a?.readOnly ? "Subscribe (your free days stay free)" : "Subscribe"}
                   </button>
                 ) : (

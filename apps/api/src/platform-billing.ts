@@ -3,28 +3,40 @@
  * Stripe gets the business's id and counts only: no names, no client data. Prices come from
  * SUBSCRIPTION_PRICES and are made in Stripe from there.
  */
-import { SUBSCRIPTION_PRICES, planAccess, planPrice, planStatusFromStripe, type PlanAccess, type PlanLine, type PlanState, type PlanStatus } from "@sas/core";
+import { SUBSCRIPTION_PRICES, introEndsAt, planAccess, planPrice, planStatusFromStripe, type PlanAccess, type PlanLine, type PlanState, type PlanStatus, type PlanTerm } from "@sas/core";
+import { longDate, sendMail, mailSettings, type MailSettings } from "./email.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import type { StripeApi } from "./stripe.js";
 
 type Q = { query: Db["query"] };
 
-export const PRICE_KEYS: Record<PlanLine["kind"], string> = {
+/** Each Stripe price: the plan's parts, with the base plan at the regular and the first-year price. */
+type PriceName = PlanLine["kind"] | "base_intro";
+export const PRICE_KEYS: Record<PriceName, string> = {
   base: "sas_base_monthly",
+  base_intro: "sas_base_intro_monthly",
   user_tiers: "sas_user_tier_monthly",
   extra_locations: "sas_extra_location_monthly",
 };
-const PRICE_NAMES: Record<PlanLine["kind"], string> = {
+const PRICE_NAMES: Record<PriceName, string> = {
   base: "No SAS Business",
+  base_intro: "No SAS Business, first-year price",
   user_tiers: "No SAS Business, each user tier",
   extra_locations: "No SAS Business, each more location",
 };
-const UNIT: Record<PlanLine["kind"], number> = {
+const UNIT: Record<PriceName, number> = {
   base: SUBSCRIPTION_PRICES.baseCents,
+  base_intro: SUBSCRIPTION_PRICES.introBaseCents,
   user_tiers: SUBSCRIPTION_PRICES.userTierCents,
   extra_locations: SUBSCRIPTION_PRICES.extraLocationCents,
 };
+const BASE_KEYS = new Set([PRICE_KEYS.base, PRICE_KEYS.base_intro]);
+/** The Stripe price for a line of the plan. */
+const priceName = (l: PlanLine, term: PlanTerm): PriceName => (l.kind === "base" && term === "intro" ? "base_intro" : l.kind);
+const DAY = 86_400_000;
+/** The regular price takes over this long before the first year ends, so the 13th month's bill has it. */
+const SWITCH_EARLY_MS = 3 * DAY;
 
 /** No SAS Business's Stripe secret key, or null when it isn't connected yet. */
 export async function platformSecret(db: Q, crypto: FieldCrypto): Promise<string | null> {
@@ -50,17 +62,47 @@ export interface PlanView {
   periodEnd: string | null;
   access: PlanAccess;
   subscribed: boolean;
+  /** How the business pays now (null until it subscribes). */
+  term: PlanTerm | null;
+  /** When the first-year price and its commitment end (once it has had one). */
+  introEndsAt: string | null;
+  /** The first-year price can still be chosen (a business gets it once). */
+  introAvailable: boolean;
+  /** When Stripe will end the plan, after a cancel. */
+  cancelAt: string | null;
 }
 
+const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
+
 export async function planOf(db: Q, businessId: string, now = Date.now()): Promise<PlanView> {
-  const b = (await db.query("SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id FROM businesses WHERE id = $1", [businessId])).rows[0];
+  const b = (
+    await db.query(
+      "SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id, plan_term, plan_intro_ends_at, plan_cancel_at FROM businesses WHERE id = $1",
+      [businessId],
+    )
+  ).rows[0];
   const state: PlanState = {
     status: b.plan_status,
     trialEndsAt: new Date(b.trial_ends_at).toISOString(),
     pastDueSince: b.plan_past_due_since ? new Date(b.plan_past_due_since).toISOString() : null,
     periodEnd: b.plan_period_end ? new Date(b.plan_period_end).toISOString() : null,
   };
-  return { status: state.status, trialEndsAt: state.trialEndsAt, periodEnd: state.periodEnd ?? null, access: planAccess(state, now), subscribed: !!b.plan_subscription_id };
+  return {
+    status: state.status,
+    trialEndsAt: state.trialEndsAt,
+    periodEnd: state.periodEnd ?? null,
+    access: planAccess(state, now),
+    subscribed: !!b.plan_subscription_id,
+    term: b.plan_term ?? null,
+    introEndsAt: iso(b.plan_intro_ends_at),
+    introAvailable: !b.plan_intro_ends_at,
+    cancelAt: iso(b.plan_cancel_at),
+  };
+}
+
+/** The price this business pays now (the regular price until it subscribes). */
+export function currentPrice(plan: Pick<PlanView, "term">, users: number, locations: number) {
+  return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term === "intro" ? "intro" : "monthly");
 }
 
 interface StripePrice { id: string; unit_amount: number; lookup_key: string | null; recurring?: { interval: string } | null; active: boolean }
@@ -70,12 +112,12 @@ interface StripePrice { id: string; unit_amount: number; lookup_key: string | nu
  * changed in Stripe, so a new amount makes a new price that takes over the name (lookup key). Existing
  * subscriptions keep what they pay until they're moved (not done automatically).
  */
-export async function ensurePrices(stripe: StripeApi, secret: string): Promise<Record<PlanLine["kind"], string>> {
-  const kinds = Object.keys(PRICE_KEYS) as Array<PlanLine["kind"]>;
+export async function ensurePrices(stripe: StripeApi, secret: string): Promise<Record<PriceName, string>> {
+  const kinds = Object.keys(PRICE_KEYS) as PriceName[];
   const q = new URLSearchParams({ active: "true", limit: "10" });
   for (const k of kinds) q.append("lookup_keys[]", PRICE_KEYS[k]);
   const have = (await stripe.request<{ data: StripePrice[] }>(secret, "GET", `/v1/prices?${q.toString()}`)).data;
-  const out = {} as Record<PlanLine["kind"], string>;
+  const out = {} as Record<PriceName, string>;
   for (const k of kinds) {
     const p = have.find((x) => x.lookup_key === PRICE_KEYS[k]);
     if (p && p.unit_amount === UNIT[k] && p.recurring?.interval === "month") {
@@ -98,26 +140,31 @@ export async function ensurePrices(stripe: StripeApi, secret: string): Promise<R
 /** A Stripe Checkout page to subscribe, keeping what's left of the free trial. */
 export async function startCheckout(
   db: Q, crypto: FieldCrypto, stripe: StripeApi,
-  p: { businessId: string; returnBase: string; now?: number },
+  p: { businessId: string; returnBase: string; term: PlanTerm; now?: number },
 ): Promise<string> {
   const secret = await platformSecret(db, crypto);
   if (!secret) throw new BillingError("not_ready", "Subscriptions aren't set up yet. Please try again later.");
   const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_customer_id, trial_ends_at FROM businesses WHERE id = $1", [p.businessId])).rows[0];
   if (b.plan_status === "comped") throw new BillingError("comped", "This business is never billed.");
   if (b.plan_subscription_id && b.plan_status !== "canceled") throw new BillingError("subscribed", "This business already has a plan. Use Manage billing to change the card.");
+  if (p.term === "intro" && (await planOf(db, p.businessId)).introEndsAt) {
+    throw new BillingError("intro_used", `The first-year price is only for a business's first year. Choose ${fmt(SUBSCRIPTION_PRICES.baseCents)} a month instead.`);
+  }
   const prices = await ensurePrices(stripe, secret);
   const counts = await planCounts(db, p.businessId);
-  const plan = planPrice(counts.users, counts.locations);
+  const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term);
   const form: Record<string, string> = {
     mode: "subscription",
     client_reference_id: p.businessId,
     "metadata[business]": p.businessId,
+    "metadata[term]": p.term,
     "subscription_data[metadata][business]": p.businessId,
+    "subscription_data[metadata][term]": p.term,
     success_url: `${p.returnBase}/plan?session={CHECKOUT_SESSION_ID}`,
     cancel_url: `${p.returnBase}/plan`,
   };
   plan.lines.forEach((l, i) => {
-    form[`line_items[${i}][price]`] = prices[l.kind];
+    form[`line_items[${i}][price]`] = prices[priceName(l, p.term)];
     form[`line_items[${i}][quantity]`] = String(l.quantity);
   });
   // Days left on the free trial stay free (Stripe needs the trial to end at least two days out).
@@ -132,11 +179,16 @@ export async function startCheckout(
 export async function finishCheckout(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string, sessionId: string): Promise<boolean> {
   const secret = await platformSecret(db, crypto);
   if (!secret) return false;
-  const s = await stripe.request<{ client_reference_id: string | null; status: string; subscription: string | null; customer: string | null }>(
+  const s = await stripe.request<{ client_reference_id: string | null; status: string; subscription: string | null; customer: string | null; metadata?: Record<string, string> | null }>(
     secret, "GET", `/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
   );
   if (s.client_reference_id !== businessId || s.status !== "complete" || !s.subscription) return false;
-  await db.query("UPDATE businesses SET plan_subscription_id = $2, plan_customer_id = $3, plan_past_due_since = NULL WHERE id = $1", [businessId, s.subscription, s.customer]);
+  const term: PlanTerm = s.metadata?.term === "intro" ? "intro" : "monthly";
+  // The first year's end is set from the subscription's own start in syncPlan, below.
+  await db.query(
+    "UPDATE businesses SET plan_subscription_id = $2, plan_customer_id = $3, plan_past_due_since = NULL, plan_term = $4, plan_intro_reminded_at = NULL, plan_cancel_at = NULL WHERE id = $1",
+    [businessId, s.subscription, s.customer, term],
+  );
   await syncPlan(db, crypto, stripe, businessId);
   return true;
 }
@@ -144,30 +196,46 @@ export async function finishCheckout(db: Q, crypto: FieldCrypto, stripe: StripeA
 interface StripeSubscription {
   id: string;
   status: string;
+  start_date?: number | null;
+  trial_end?: number | null;
+  cancel_at?: number | null;
+  cancel_at_period_end?: boolean;
   items: { data: Array<{ id: string; quantity: number; current_period_end?: number; price: { id: string; lookup_key: string | null } }> };
 }
 
 /**
  * Reads the subscription from Stripe (status, paid-up date) and, while it's running, brings its
- * user and location counts up to date (Stripe prorates the change on the next bill).
+ * user and location counts up to date (Stripe prorates the change on the next bill). On the
+ * first-year price it also moves the plan to the regular price when the year ends, and keeps a
+ * cancel from ending the plan before the 1-year commitment is up.
  */
-export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
+export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string, now = Date.now()): Promise<void> {
   const secret = await platformSecret(db, crypto);
-  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_past_due_since FROM businesses WHERE id = $1", [businessId])).rows[0];
+  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_past_due_since, plan_term, plan_intro_ends_at FROM businesses WHERE id = $1", [businessId])).rows[0];
   if (!secret || !b?.plan_subscription_id || b.plan_status === "comped") return;
-  let sub = await stripe.request<StripeSubscription>(secret, "GET", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`);
+  const subPath = `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`;
+  let sub = await stripe.request<StripeSubscription>(secret, "GET", subPath);
   let status = planStatusFromStripe(sub.status);
+  let term: PlanTerm = b.plan_term === "intro" ? "intro" : "monthly";
+  // The first year runs from the first paid day: the end of the free trial, or the start.
+  let introEnd: string | null = b.plan_intro_ends_at ? new Date(b.plan_intro_ends_at).toISOString() : null;
+  if (term === "intro" && !introEnd) introEnd = introEndsAt(((sub.trial_end ?? sub.start_date) || Math.floor(now / 1000)) * 1000);
+  const introOver = term === "intro" && !!introEnd && now >= Date.parse(introEnd) - SWITCH_EARLY_MS;
   if (status === "active" || status === "past_due") {
+    if (introOver) term = "monthly";
     const counts = await planCounts(db, businessId);
-    const want = new Map(planPrice(counts.users, counts.locations).lines.map((l) => [PRICE_KEYS[l.kind], l.quantity]));
+    const want = new Map(planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term).lines.map((l) => [PRICE_KEYS[priceName(l, term)], l.quantity]));
+    const baseKey = PRICE_KEYS[term === "intro" ? "base_intro" : "base"];
+    // Moving to the regular price isn't prorated: the month already paid stays at the first-year price.
+    const switching = sub.items.data.some((it) => BASE_KEYS.has(it.price.lookup_key ?? "") && it.price.lookup_key !== baseKey);
     const form: Record<string, string> = {};
     let i = 0;
     for (const it of sub.items.data) {
       const key = it.price.lookup_key ?? "";
       const q = want.get(key);
       if (q === undefined) {
-        // Only extra users or locations go away (never the base plan).
-        if (key !== PRICE_KEYS.base) {
+        // Extra users or locations go away; the base plan only when it's being replaced by the other base price.
+        if (!BASE_KEYS.has(key) || switching) {
           form[`items[${i}][id]`] = it.id;
           form[`items[${i++}][deleted]`] = "true";
         }
@@ -179,26 +247,97 @@ export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, bu
     }
     if (want.size) {
       const prices = await ensurePrices(stripe, secret);
-      const byKey = new Map(Object.entries(PRICE_KEYS).map(([k, v]) => [v, prices[k as PlanLine["kind"]]]));
+      const byKey = new Map(Object.entries(PRICE_KEYS).map(([k, v]) => [v, prices[k as PriceName]]));
       for (const [key, q] of want) {
         form[`items[${i}][price]`] = byKey.get(key)!;
         form[`items[${i++}][quantity]`] = String(q);
       }
     }
     if (i > 0) {
-      form.proration_behavior = "create_prorations";
-      sub = await stripe.request<StripeSubscription>(secret, "POST", `/v1/subscriptions/${encodeURIComponent(sub.id)}`, form);
+      form.proration_behavior = switching ? "none" : "create_prorations";
+      sub = await stripe.request<StripeSubscription>(secret, "POST", subPath, form);
       status = planStatusFromStripe(sub.status);
+    }
+    // A cancel during the 1-year commitment: the plan keeps running, and billing, until the year is up.
+    if (term === "intro" && introEnd) {
+      const endSec = Math.floor(Date.parse(introEnd) / 1000);
+      const cancelSec = sub.cancel_at ?? (sub.cancel_at_period_end ? Math.max(0, ...sub.items.data.map((x) => x.current_period_end ?? 0)) : null);
+      if (cancelSec && cancelSec < endSec) {
+        if (sub.cancel_at_period_end) await stripe.request<StripeSubscription>(secret, "POST", subPath, { cancel_at_period_end: "false" });
+        sub = await stripe.request<StripeSubscription>(secret, "POST", subPath, { cancel_at: String(endSec), proration_behavior: "none" });
+      }
     }
   }
   const ends = sub.items.data.map((x) => x.current_period_end ?? 0).filter(Boolean);
   const periodEnd = ends.length ? new Date(Math.max(...ends) * 1000) : null;
+  const cancelSec = sub.cancel_at ?? (sub.cancel_at_period_end && periodEnd ? periodEnd.getTime() / 1000 : null);
   await db.query(
     `UPDATE businesses SET plan_status = $2, plan_period_end = $3, plan_synced_at = now(),
-            plan_past_due_since = CASE WHEN $2 = 'past_due' THEN COALESCE(plan_past_due_since, now()) ELSE NULL END
+            plan_past_due_since = CASE WHEN $2 = 'past_due' THEN COALESCE(plan_past_due_since, now()) ELSE NULL END,
+            plan_term = $4, plan_intro_ends_at = $5, plan_cancel_at = $6
       WHERE id = $1 AND plan_status <> 'comped'`,
-    [businessId, status === "none" ? "canceled" : status, periodEnd],
+    [businessId, status === "none" ? "canceled" : status, periodEnd, term, introEnd, cancelSec ? new Date(cancelSec * 1000) : null],
   );
+}
+
+const fmt = (c: number) => `$${(c / 100).toFixed(2)}`;
+
+/** The email to a business's owners before its first-year price ends. No client information. */
+export function introEndingEmail(v: { business: string; endsAt: string; nowCents: number; afterCents: number; users: number }) {
+  const date = longDate(v.endsAt.slice(0, 10));
+  const subject = `Your No SAS Business price changes on ${date}`;
+  const lines = [
+    `${v.business}'s first-year price for No SAS Business ends on ${date}, and so does its 1-year commitment.`,
+    `From then, the plan is ${fmt(v.afterCents)} a month for ${v.users} ${v.users === 1 ? "user" : "users"} (it's ${fmt(v.nowCents)} a month now). ${fmt(SUBSCRIPTION_PRICES.baseCents)} covers up to ${SUBSCRIPTION_PRICES.baseUsers} users and 1 location.`,
+    "There's nothing to do to keep going. After that date you can cancel any time, in No SAS Business, More, Your plan.",
+  ];
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${esc(l)}</p>`).join("") };
+}
+
+/**
+ * Emails each business's owners once, introReminderDays before its first-year price ends. Sent from
+ * the install's own sender when it has one, otherwise from the business's own mailbox.
+ */
+export async function sendIntroReminders(db: Db, crypto: FieldCrypto, system: MailSettings | null, now = Date.now()): Promise<{ sent: number; failed: number }> {
+  const rows = (
+    await db.query(
+      `SELECT id, name, display_name, plan_intro_ends_at FROM businesses
+        WHERE plan_term = 'intro' AND plan_status IN ('active','past_due') AND plan_intro_reminded_at IS NULL
+          AND plan_intro_ends_at > $1 AND plan_intro_ends_at <= $1::timestamptz + make_interval(days => $2)
+        LIMIT 50`,
+      [new Date(now), SUBSCRIPTION_PRICES.introReminderDays],
+    )
+  ).rows;
+  let sent = 0;
+  let failed = 0;
+  for (const b of rows) {
+    const mail = system ?? (await mailSettings(db, crypto, b.id));
+    if (!mail) continue; // tried again later, once the business has email set up
+    const counts = await planCounts(db, b.id);
+    const email = introEndingEmail({
+      business: b.display_name || b.name,
+      endsAt: new Date(b.plan_intro_ends_at).toISOString(),
+      nowCents: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro").totalCents,
+      afterCents: planPrice(counts.users, counts.locations).totalCents,
+      users: counts.users,
+    });
+    const owners = (await db.query("SELECT u.email_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role = 'owner'", [b.id])).rows;
+    let ok = 0;
+    for (const o of owners) {
+      try {
+        await sendMail(mail, crypto.decrypt(o.email_enc), email.subject, email.text, email.html);
+        ok++;
+      } catch {
+        failed++;
+      }
+    }
+    if (ok) {
+      sent += ok;
+      await db.query("UPDATE businesses SET plan_intro_reminded_at = now() WHERE id = $1", [b.id]);
+    }
+  }
+  return { sent, failed };
 }
 
 /** Stripe's own billing page: the card on file, past invoices and receipts, and canceling. */
@@ -211,7 +350,7 @@ export async function portalUrl(db: Q, crypto: FieldCrypto, stripe: StripeApi, b
 }
 
 /** Once a day: every subscription read again from Stripe (a failed card, a cancel, a new month). */
-export async function syncAllPlans(db: Db, crypto: FieldCrypto, stripe: StripeApi): Promise<{ synced: number; failed: number }> {
+export async function syncAllPlans(db: Db, crypto: FieldCrypto, stripe: StripeApi, now = Date.now()): Promise<{ synced: number; failed: number }> {
   const rows = (
     await db.query("SELECT id FROM businesses WHERE plan_subscription_id IS NOT NULL AND plan_status <> 'comped' AND (plan_synced_at IS NULL OR plan_synced_at < now() - interval '20 hours') LIMIT 200")
   ).rows;
@@ -219,7 +358,7 @@ export async function syncAllPlans(db: Db, crypto: FieldCrypto, stripe: StripeAp
   let failed = 0;
   for (const r of rows) {
     try {
-      await syncPlan(db, crypto, stripe, r.id);
+      await syncPlan(db, crypto, stripe, r.id, now);
       synced++;
     } catch {
       failed++;
