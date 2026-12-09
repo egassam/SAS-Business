@@ -21,6 +21,7 @@ Read `docs/ROADMAP.md` (current state and next step) and `docs/HIPAA.md` before 
 - One module at a time; finish it (API, UI, tests, docs) before the next.
 - Run `pnpm typecheck`, `pnpm test` and `pnpm test:a11y` before pushing. While building, run only the tests for what changed; the full suite once per batch, before pushing (owner, 2026-12-07).
 - **Standing permission (owner, 2026-12-09: "Make a forever permission to merge to foundation"):** once typecheck, tests and browser tests pass, merge finished work into `foundation` and push it, in every session, without asking. This counts as the owner's explicit permission to push to `foundation`.
+- **Ask before building (owner, 2026-12-09):** before writing code for a feature request, ask the owner a round of short questions (multiple choice where possible) to pin down the whole thing: what it covers, overrides, edge cases, who sees it. Build once, after the answers. While working, check for messages the owner types mid-task and act on them before going further. Plain questions can be answered right away. This takes precedence over the two-question limit of the MEDIUM help level below.
 - Update `docs/ROADMAP.md` at the end of each session: what was done, tests run, what is next.
 - Nothing is created on AWS without the owner's approval.
 
