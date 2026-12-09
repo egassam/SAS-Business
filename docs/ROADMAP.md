@@ -113,7 +113,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Accrual basis: a gift certificate is owed (long-term liability) until it is used or expires; what is left counts as income the day after its last day ("Expired gift certificates (unused balance)" on Profit and loss). One that never expires stays owed until used. The end-of-next-year (IRC 451(c)) cutoff from earlier today is removed. Cash basis unchanged (income the day sold).
 - `giftIncomeDate(soldOn, basis, expiresOn)` in `packages/core/src/gift-laws.ts`; `giftIncome` in `routes/accounting.ts`.
 - Unclaimed property: does not apply to gift certificates in Kansas (owner, 30 years' practice). No owner to-do there.
-- Tests: core `gift-laws.test.ts`; API `gifts.test.ts` (accrual: never-expiring stays owed, expired after partial use counts what was left). Results: BROWSER3.
+- Tests: core `gift-laws.test.ts`; API `gifts.test.ts` (accrual: never-expiring stays owed, expired after partial use counts what was left). Results: typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
 
 ### 2026-12-09: Gift certificates follow the state; cash or accrual (owner: "It should just be a standard built in for the state. Every gift certificate has to expire at some point depending on the state and be counted as revenue"; "yes build all three")
 - Owner was told: some states forbid expiration, so certificates there never expire; and when the money counts as income depends on cash or accrual, not on expiration (cash: the day sold; accrual: when used, or at the latest the end of the year after the sale, IRC 451(c) and Treas. Reg. 1.451-8).
