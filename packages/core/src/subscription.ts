@@ -1,42 +1,74 @@
 /**
  * No SAS Business subscriptions (owner, 2026-11-29: a monthly subscription priced by number of users
- * and locations). These prices are PLACEHOLDERS until the owner sets them: change them here, in one
- * place, and the app, the price preview and the Stripe prices (made from these) all follow.
+ * and locations; prices set 2026-12-09). Change them here, in one place, and the app, the price
+ * preview and the Stripe prices (made from these) all follow.
+ *
+ * Users come in tiers: the base plan covers up to 4; 5 to 10 is one tier more, then each 5 more
+ * users (11 to 15, 16 to 20, ...) is another tier. Each tier and each location after the first adds
+ * the same amount.
  */
 export const SUBSCRIPTION_PRICES = {
-  /** The base plan each month: one user and one location included. */
-  baseCents: 3900,
-  /** Each user after the first, each month. */
-  extraUserCents: 1500,
+  /** The base plan each month: up to baseUsers users and one location. */
+  baseCents: 4000,
+  /** Users the base plan includes. */
+  baseUsers: 4,
+  /** Each user tier above the base plan, each month. */
+  userTierCents: 2000,
+  /** The first tier runs from baseUsers + 1 to this many users. */
+  firstTierMaxUsers: 10,
+  /** Users in each tier after the first. */
+  tierUsers: 5,
   /** Each location after the first, each month. */
-  extraLocationCents: 2500,
+  extraLocationCents: 2000,
   /** Free days for a new business. */
   trialDays: 30,
   /** Days a failed card keeps everything working before the business becomes read-only. */
   graceDays: 7,
-  /** Shown everywhere a price is, until the owner sets real prices. */
-  placeholder: true,
+  /** True until the owner sets real prices (shown next to prices). */
+  placeholder: false,
 } as const;
 
 export interface PlanLine {
-  kind: "base" | "extra_users" | "extra_locations";
+  kind: "base" | "user_tiers" | "extra_locations";
   label: string;
   quantity: number;
   unitCents: number;
   cents: number;
 }
 
-/** What a business pays each month for this many users and locations (at least one of each). */
 /** The prices' shape (numbers, so tests and previews can try other prices). */
 export type SubscriptionPrices = { [K in keyof typeof SUBSCRIPTION_PRICES]: (typeof SUBSCRIPTION_PRICES)[K] extends number ? number : (typeof SUBSCRIPTION_PRICES)[K] };
 
-export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): { lines: PlanLine[]; totalCents: number } {
+/** How many user tiers above the base plan this many users needs (0 up to baseUsers). */
+export function userTiers(users: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): number {
   const u = Math.max(1, Math.floor(users));
+  if (u <= p.baseUsers) return 0;
+  if (u <= p.firstTierMaxUsers) return 1;
+  return 1 + Math.ceil((u - p.firstTierMaxUsers) / p.tierUsers);
+}
+
+/** The most users a plan with this many tiers covers. */
+export function tierMaxUsers(tiers: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): number {
+  return tiers <= 0 ? p.baseUsers : p.firstTierMaxUsers + (tiers - 1) * p.tierUsers;
+}
+
+/** What a business pays each month for this many users and locations (at least one of each). */
+export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): { lines: PlanLine[]; totalCents: number } {
   const l = Math.max(1, Math.floor(locations));
-  const lines: PlanLine[] = [{ kind: "base", label: "No SAS Business (1 user, 1 location)", quantity: 1, unitCents: p.baseCents, cents: p.baseCents }];
-  if (u > 1) lines.push({ kind: "extra_users", label: `${u - 1} more ${u - 1 === 1 ? "user" : "users"}`, quantity: u - 1, unitCents: p.extraUserCents, cents: (u - 1) * p.extraUserCents });
+  const lines: PlanLine[] = [{ kind: "base", label: `No SAS Business (up to ${p.baseUsers} users, 1 location)`, quantity: 1, unitCents: p.baseCents, cents: p.baseCents }];
+  const t = userTiers(users, p);
+  if (t > 0) {
+    const from = tierMaxUsers(t - 1, p) + 1;
+    lines.push({ kind: "user_tiers", label: `Users ${from} to ${tierMaxUsers(t, p)}`, quantity: t, unitCents: p.userTierCents, cents: t * p.userTierCents });
+  }
   if (l > 1) lines.push({ kind: "extra_locations", label: `${l - 1} more ${l - 1 === 1 ? "location" : "locations"}`, quantity: l - 1, unitCents: p.extraLocationCents, cents: (l - 1) * p.extraLocationCents });
-  return { lines, totalCents: lines.reduce((t, x) => t + x.cents, 0) };
+  return { lines, totalCents: lines.reduce((t2, x) => t2 + x.cents, 0) };
+}
+
+/** The prices in a sentence, for the Plan page and the admin page. */
+export function planPriceText(p: SubscriptionPrices = SUBSCRIPTION_PRICES): string {
+  const money = (c: number) => `$${(c / 100).toFixed(2)}`;
+  return `${money(p.baseCents)} a month for up to ${p.baseUsers} users and 1 location. ${p.baseUsers + 1} to ${p.firstTierMaxUsers} users add ${money(p.userTierCents)} a month, and each ${p.tierUsers} more users another ${money(p.userTierCents)}. Each more location is ${money(p.extraLocationCents)} a month.`;
 }
 
 /** Where a business's plan stands. "none": never subscribed (on its free trial, or past it). */

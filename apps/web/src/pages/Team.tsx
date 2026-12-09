@@ -188,10 +188,14 @@ export function Team() {
             )}
             {data && business?.plan && business.plan.status !== "comped" && (() => {
               const now = data.members.length + data.invites.length;
+              const before = planPrice(now, 1).totalCents;
+              const after = planPrice(now + 1, 1).totalCents;
+              const who = `${now} ${now === 1 ? "person" : "people"}${data.invites.length ? ", counting those already invited" : ""}`;
               return (
                 <p className="hint" style={{ margin: 0 }}>
-                  When they join, your No SAS Business plan becomes {formatCents(planPrice(now + 1, 1).totalCents)} a month (it's {formatCents(planPrice(now, 1).totalCents)} with {now} {now === 1 ? "person" : "people"}
-                  {data.invites.length ? ", counting those already invited" : ""}).
+                  {after === before
+                    ? `When they join, your No SAS Business plan stays ${formatCents(after)} a month (you have ${who}).`
+                    : `When they join, your No SAS Business plan becomes ${formatCents(after)} a month (it's ${formatCents(before)} with ${who}).`}
                 </p>
               );
             })()}

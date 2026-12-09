@@ -70,10 +70,10 @@ export function PlatformAdmin() {
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
             <dl className="totals">
-              <dt>Each month (1 user, 1 location)</dt>
+              <dt>Each month (up to {v.prices.baseUsers} users, 1 location)</dt>
               <dd>{formatCents(v.prices.baseCents)}</dd>
-              <dt>Each more user</dt>
-              <dd>{formatCents(v.prices.extraUserCents)}</dd>
+              <dt>Users {v.prices.baseUsers + 1} to {v.prices.firstTierMaxUsers}, then each {v.prices.tierUsers} more</dt>
+              <dd>{formatCents(v.prices.userTierCents)}</dd>
               <dt>Each more location</dt>
               <dd>{formatCents(v.prices.extraLocationCents)}</dd>
               <dt>Free trial</dt>

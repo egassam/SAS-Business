@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { formatCents } from "@sas/core";
+import { formatCents, planPriceText } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
@@ -99,7 +99,7 @@ export function Plan() {
                 <dd className="total">{formatCents(p.price.totalCents)}</dd>
               </dl>
               <p className="hint" style={{ margin: 0 }}>
-                {formatCents(p.prices.baseCents)} a month includes 1 user and 1 location; each more user is {formatCents(p.prices.extraUserCents)} and each more location {formatCents(p.prices.extraLocationCents)}.
+                {planPriceText(p.prices)}
                 {p.prices.placeholder ? " These prices aren't final yet." : ""}
               </p>
               {canSubscribe &&

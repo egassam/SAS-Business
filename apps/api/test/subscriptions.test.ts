@@ -119,7 +119,7 @@ describe("No SAS Business subscriptions", () => {
     // One monthly price for each part of the plan, at the amounts set in one place.
     expect(prices.filter((p) => p.lookup_key).map((p) => [p.lookup_key, p.unit_amount, p.recurring.interval])).toEqual([
       ["sas_base_monthly", SUBSCRIPTION_PRICES.baseCents, "month"],
-      ["sas_extra_user_monthly", SUBSCRIPTION_PRICES.extraUserCents, "month"],
+      ["sas_user_tier_monthly", SUBSCRIPTION_PRICES.userTierCents, "month"],
       ["sas_extra_location_monthly", SUBSCRIPTION_PRICES.extraLocationCents, "month"],
     ]);
     // Connecting again makes no new prices.
@@ -168,7 +168,8 @@ describe("No SAS Business subscriptions", () => {
 
     // Two more people join: Stripe's user count follows (an extra-users line of 2).
     const owner = (await db.query("SELECT user_id FROM memberships WHERE business_id = $1", [t.id])).rows[0].user_id;
-    for (let i = 0; i < 2; i++) {
+    // Five people: one user tier above the base plan's four.
+    for (let i = 0; i < 4; i++) {
       const u = await signUp(app);
       const uid = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: u.cookie } })).json().user.id;
       await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.id, uid]);
@@ -176,9 +177,9 @@ describe("No SAS Business subscriptions", () => {
     expect(owner).toBeTruthy();
     expect((await t.req("POST", "/subscription/refresh")).statusCode).toBe(200);
     const items = subs.get(subId)!.items.data.map((x) => [x.price.lookup_key, x.quantity]);
-    expect(items).toEqual([["sas_base_monthly", 1], ["sas_extra_user_monthly", 2]]);
+    expect(items).toEqual([["sas_base_monthly", 1], ["sas_user_tier_monthly", 1]]);
     expect(calls.filter((c) => c.path === `/v1/subscriptions/${subId}` && c.method === "POST").at(-1)!.form.get("proration_behavior")).toBe("create_prorations");
-    expect((await t.req("GET", "/subscription")).json().price.totalCents).toBe(SUBSCRIPTION_PRICES.baseCents + 2 * SUBSCRIPTION_PRICES.extraUserCents);
+    expect((await t.req("GET", "/subscription")).json().price.totalCents).toBe(SUBSCRIPTION_PRICES.baseCents + SUBSCRIPTION_PRICES.userTierCents);
     // Back to one: the extra-users line goes away.
     await db.query("DELETE FROM memberships WHERE business_id = $1 AND role = 'staff'", [t.id]);
     await t.req("POST", "/subscription/refresh");

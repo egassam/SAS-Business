@@ -1,4 +1,4 @@
-import type { PlanLine } from "@sas/core";
+import type { PlanLine, SubscriptionPrices } from "@sas/core";
 import { api } from "./api";
 
 export interface PlanInfo {
@@ -10,7 +10,7 @@ export interface PlanInfo {
   users: number;
   locations: number;
   price: { lines: PlanLine[]; totalCents: number };
-  prices: { baseCents: number; extraUserCents: number; extraLocationCents: number; trialDays: number; graceDays: number; placeholder: boolean };
+  prices: SubscriptionPrices;
   /** No SAS Business's Stripe account is connected, so subscribing works. */
   ready: boolean;
 }

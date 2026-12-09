@@ -1,7 +1,7 @@
 /**
  * No SAS Business subscriptions, through No SAS Business's own Stripe account (never a business's own).
  * Stripe gets the business's id and counts only: no names, no client data. Prices come from
- * SUBSCRIPTION_PRICES (placeholders until the owner sets them) and are made in Stripe from there.
+ * SUBSCRIPTION_PRICES and are made in Stripe from there.
  */
 import { SUBSCRIPTION_PRICES, planAccess, planPrice, planStatusFromStripe, type PlanAccess, type PlanLine, type PlanState, type PlanStatus } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
@@ -12,17 +12,17 @@ type Q = { query: Db["query"] };
 
 export const PRICE_KEYS: Record<PlanLine["kind"], string> = {
   base: "sas_base_monthly",
-  extra_users: "sas_extra_user_monthly",
+  user_tiers: "sas_user_tier_monthly",
   extra_locations: "sas_extra_location_monthly",
 };
 const PRICE_NAMES: Record<PlanLine["kind"], string> = {
   base: "No SAS Business",
-  extra_users: "No SAS Business, each more user",
+  user_tiers: "No SAS Business, each user tier",
   extra_locations: "No SAS Business, each more location",
 };
 const UNIT: Record<PlanLine["kind"], number> = {
   base: SUBSCRIPTION_PRICES.baseCents,
-  extra_users: SUBSCRIPTION_PRICES.extraUserCents,
+  user_tiers: SUBSCRIPTION_PRICES.userTierCents,
   extra_locations: SUBSCRIPTION_PRICES.extraLocationCents,
 };
 

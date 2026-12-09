@@ -29,7 +29,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await expect(page.getByRole("region", { name: "Where it stands" })).toContainText(/Free trial: (19|20) days left/);
   const price = page.getByRole("region", { name: "Your price each month" });
   await expect(price).toContainText("For 1 user and 1 location");
-  await expect(price).toContainText("$39.00");
+  await expect(price).toContainText("$40.00");
   // No SAS Business's own Stripe account isn't connected in tests.
   await expect(price).toContainText("Subscribing opens soon.");
   await expectAccessible(page, "your plan");
@@ -38,7 +38,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   // Inviting someone shows what the plan will cost.
   await page.goto("/team");
   await page.getByRole("button", { name: "Chiropractor" }).click();
-  await expect(page.getByText("When they join, your No SAS Business plan becomes $54.00 a month (it's $39.00 with 1 person).")).toBeVisible();
+  await expect(page.getByText("When they join, your No SAS Business plan stays $40.00 a month (you have 1 person).")).toBeVisible();
 
   // The trial's last week: a banner on every screen.
   await setPlan(page, "trial_ends_at = now() + interval '3 days'");
@@ -65,7 +65,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await expect(page.getByRole("link", { name: /^Your plan/ })).toHaveCount(0);
   await page.getByRole("link", { name: /^No SAS Business admin/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "No SAS Business admin" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Prices" })).toContainText("$39.00");
+  await expect(page.getByRole("region", { name: "Prices" })).toContainText("$40.00");
   await expect(page.getByRole("region", { name: /Businesses \(\d+\)/ })).toContainText("Never billed");
   await page.getByLabel("Publishable key").fill("pk_test_abc");
   await page.getByLabel("Secret key").fill("sk_live_abc");

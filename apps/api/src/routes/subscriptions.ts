@@ -55,7 +55,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
       ...plan,
       ...counts,
       price: planPrice(counts.users, counts.locations),
-      prices: { baseCents: SUBSCRIPTION_PRICES.baseCents, extraUserCents: SUBSCRIPTION_PRICES.extraUserCents, extraLocationCents: SUBSCRIPTION_PRICES.extraLocationCents, trialDays: SUBSCRIPTION_PRICES.trialDays, graceDays: SUBSCRIPTION_PRICES.graceDays, placeholder: SUBSCRIPTION_PRICES.placeholder },
+      prices: SUBSCRIPTION_PRICES,
       ready,
     };
   });
