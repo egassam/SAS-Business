@@ -125,7 +125,7 @@ describe("each provider sees only their own clients", () => {
     const slug = `privacy-${Date.now()}`;
     await p.A("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [svc] });
     const day = plusDays(utcToday(), 3);
-    const res = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { serviceId: svc, date: day, startMinute: 600, name: "Jamie Private", email: "jamie@example.com", phone: "555-010-0001" } });
+    const res = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { agreePolicy: true, serviceId: svc, date: day, startMinute: 600, name: "Jamie Private", email: "jamie@example.com", phone: "555-010-0001" } });
     expect(res.statusCode).toBe(201);
     const bClients = (await p.B("GET", "/clients")).json().clients;
     expect(bClients).toHaveLength(1);

@@ -87,6 +87,7 @@ test("ads: make an ad with checked words, get its link, count a booking from it,
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
+  await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await clientContext.close();

@@ -22,8 +22,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Front desk role with a signed confidentiality agreement.
   - Merging duplicate client records.
   - Gift certificates sold online, paid by card through Stripe, with an optional card fee for credit cards.
+  - Cancellation policy written once (from the fee settings plus the owner's words) and shown on the booking page (agreed to before booking), the change page, the business page, the website and appointment emails.
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
-- **Latest tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
+- **Latest tests (2026-12-09, cancellation policy):** typecheck clean; site 15, core 319, API 342, browser RESULT.
+- **Earlier tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificates by state; cash or accrual):** typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificate expiration):** typecheck clean; site 15, core 311, API 338, browser 156 (154 in the full run; refund-fix passed on its own after a fix).
 - **Earlier tests (2026-12-07, AWS template):** typecheck clean; site 15, core 290, API 293, browser all passed (115 in the full run before a time limit, the rest on their own); template `cfn-lint` clean.
@@ -110,6 +112,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-09: Cancellation policy everywhere (owner: "We need to make a cancellation policy that gets put everywhere. Website, scheduling, emails")
+- Written once, from Payments → Cancellation policy and fees (the existing late-cancel hours, late-cancel fee, no-show fee) plus an optional note in the owner's own words (up to 1,000 characters), with a live preview. `cancelPolicyLines` in `packages/core/src/cancel-policy.ts`; migration 074 `businesses.cancel_policy_note`; `cancelPolicyFor` in `apps/api/src/cancel-policy.ts`.
+- Shown on: the online booking page (the client must tick "I agree to the cancellation policy." to book; the server refuses without it and keeps an audit event `booking.policy_agreed`, ids only), the cancel-or-change page, the public business page, confirmation, reminder and moved emails (not the cancellation email), and bcswellnessmhk.com (home and contact pages; `policy.js` reads `GET /api/book/bcs-wellness/policy`, a public read-only answer open to other sites, and keeps the page's own 24-hour wording if the app can't be reached; the site's CSP allows connecting to app.nosasbusiness.com).
+- Also today (no code): the invoice email to a client wasn't arriving. SES showed it delivered (no bounces, nothing suppressed), so her mail filtered it. bcswellnessmhk.com had no mail records; Cloudflare Email Routing is now on (all mail to the domain forwards to the owner's Gmail), with SPF `include:_spf.mx.cloudflare.net include:amazonses.com`. A test invoice to the owner reached the inbox.
+- Tests: core `cancel-policy.test.ts`; API `booking.test.ts` (policy lines, website answer with CORS, refusal without agreement, email, audit), `email.test.ts`, `intake-links.test.ts` (reminder carries the policy), `pos.test.ts`; browser `booking`, `visit`, `ads`, `fees`, `business-page`, `bcs-site` (policy from the app, and the fallback). Results: typecheck clean; site 15, core 319, API 342, browser RESULT.
+
 ### 2026-12-09: The owner chooses gift certificate expiration (owner: "We should just let the business owner have a selection box for the expiration date. Let them have the liability instead of us")
 - Gift certificates → Expiration: a dropdown (owners and admins): your state's suggestion (the default), Never expire, or 5 to 10 years after purchase. 5 years is the shortest offered (federal law, 12 CFR 1005.20, everywhere). A choice that falls short of the state's rule (expiring in a never state, or under NY 9 / MA 7 / ND 6) shows a "Heads up" warning that it's the owner's decision and responsibility, and is saved as chosen.
 - Migration 073: `businesses.gift_expire_years` (NULL: state suggestion; 0: never; 5 to 25 years). `giftExpireYears` and `giftChoiceWarning` in `packages/core/src/gift-laws.ts`; `GET`/`PUT /gift-expiry` (audited); checkout, online sales and the buy page use the choice. Branding's State now only sets the suggestion.

@@ -71,7 +71,7 @@ describe("clients cancel or change a visit from their email link", () => {
   it("the booking confirmation has the link; the client moves the visit; the business is told without the client's name", async () => {
     const t = await setup();
     const d = plusDays(utcToday(), 5);
-    const booked = await app.inject({ method: "POST", url: `/api/book/${t.slug}`, headers: H, payload: { serviceId: t.svc, date: d, startMinute: 540, name: "Jamie Rivera", email: t.client, phone: "(555) 010-1234" } });
+    const booked = await app.inject({ method: "POST", url: `/api/book/${t.slug}`, headers: H, payload: { agreePolicy: true, serviceId: t.svc, date: d, startMinute: 540, name: "Jamie Rivera", email: t.client, phone: "(555) 010-1234" } });
     const confirmation = mailTo(t.client)!;
     expect(body(confirmation.raw)).toContain(`${PUBLIC}/visit#`);
     expect(body(confirmation.raw)).toContain("until 24 hours before");

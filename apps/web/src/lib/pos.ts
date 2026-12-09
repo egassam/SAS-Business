@@ -7,6 +7,7 @@ export interface PosSettings {
   noShowFeeCents: number;
   lateCancelFeeCents: number;
   lateCancelHours: number;
+  cancelPolicyNote?: string;
   stripeConnected?: boolean;
 }
 

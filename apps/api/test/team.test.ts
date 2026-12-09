@@ -200,7 +200,7 @@ describe("team: one-click specialties and invitations", () => {
     expect(m.every((x) => x >= 540 && x < 720)).toBe(true);
     expect(c.every((x) => x >= 780 && x < 960)).toBe(true);
     // Booking a chiropractic time goes to the chiropractor.
-    const booked = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { serviceId: adjust.id, date: day, startMinute: 780, name: "Alex Kim", email: "alex@example.com", phone: "(555) 010-2222" } });
+    const booked = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { agreePolicy: true, serviceId: adjust.id, date: day, startMinute: 780, name: "Alex Kim", email: "alex@example.com", phone: "(555) 010-2222" } });
     expect(booked.statusCode).toBe(201);
     const visit = (await t.req("GET", `/appointments?from=${day}&to=${day}`)).json().visits[0];
     expect(visit.staffUserId).toBe(chiro.id);

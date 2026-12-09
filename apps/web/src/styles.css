@@ -747,3 +747,8 @@ a.cal-event.is-busy.is-short { display: flex; }
 .install-steps { margin: 0; padding-left: 1.4rem; display: grid; gap: 0.4rem; }
 .install-qr { width: 12rem; max-width: 100%; height: auto; border-radius: 0.5rem; }
 .install-address { overflow-wrap: anywhere; }
+
+/* Cancellation policy (booking page, change page, business page). */
+.policy-box { gap: 0.4rem; }
+.policy-box p { margin: 0; }
+.policy-title { font-size: 1.1rem; margin: 0; }

@@ -31,7 +31,7 @@ async function setup() {
   await req("PUT", `/staff/${ownerId}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 720 })) });
   const slug = `ads-${++n}-${Date.now() % 100000}`;
   await req("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [svc] });
-  const book = (payload: object) => app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload });
+  const book = (payload: object) => app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { agreePolicy: true, ...payload } });
   const staff = await signUp(app);
   const staffId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: staff.cookie } })).json().user.id as string;
   await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [businessId, staffId]);

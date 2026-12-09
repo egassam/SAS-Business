@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  CANCEL_POLICY_NOTE_MAX,
   SPECIALTY_IDS,
   PAYMENT_METHODS,
   can,
@@ -72,7 +73,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "report");
     const b = (
       await db.query(
-        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
+        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, cancel_policy_note, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -83,6 +84,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       noShowFeeCents: b.no_show_fee_cents,
       lateCancelFeeCents: b.late_cancel_fee_cents,
       lateCancelHours: b.late_cancel_hours,
+      /** The owner's own words added to the cancellation policy. */
+      cancelPolicyNote: b.cancel_policy_note ?? "",
       /** Card payments by QR code at checkout need Stripe connected. */
       stripeConnected: b.stripe as boolean,
     };
@@ -106,8 +109,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         noShowFeeCents: z.number().int().min(0).max(100000, "Keep fees under $1,000.").optional(),
         lateCancelFeeCents: z.number().int().min(0).max(100000, "Keep fees under $1,000.").optional(),
         lateCancelHours: z.number().int().min(1).max(168).optional(),
+        /** The owner's own words for the cancellation policy ("" removes them); left out keeps them. */
+        cancelPolicyNote: z.string().trim().max(CANCEL_POLICY_NOTE_MAX, `Keep the policy note under ${CANCEL_POLICY_NOTE_MAX} characters.`).optional(),
       })
       .parse(req.body);
+    if (b.cancelPolicyNote !== undefined) await db.query("UPDATE businesses SET cancel_policy_note = $2 WHERE id = $1", [m.businessId, b.cancelPolicyNote || null]);
     await db.query(
       `UPDATE businesses SET tax_rate_bps = $2, venmo_username = $3, cashtag = $4,
          no_show_fee_cents = COALESCE($5, no_show_fee_cents), late_cancel_fee_cents = COALESCE($6, late_cancel_fee_cents), late_cancel_hours = COALESCE($7, late_cancel_hours)

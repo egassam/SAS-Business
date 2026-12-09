@@ -152,9 +152,9 @@ describe("rooms", () => {
     const slots = (await app.inject({ method: "GET", url: `/api/book/${slug}/slots?serviceId=${t.svc}&date=${day}` })).json().times as number[];
     expect(slots).toEqual([540, 660]);
     // Booking 10:00 anyway is refused as taken.
-    const res = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { serviceId: t.svc, date: day, startMinute: 600, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-2222" } });
+    const res = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { agreePolicy: true, serviceId: t.svc, date: day, startMinute: 600, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-2222" } });
     expect(res.statusCode).toBe(409);
-    const ok = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { serviceId: t.svc, date: day, startMinute: 660, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-2222" } });
+    const ok = await app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { agreePolicy: true, serviceId: t.svc, date: day, startMinute: 660, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-2222" } });
     expect(ok.statusCode).toBe(201);
     const v = (await t.req("GET", `/appointments?from=${day}&to=${day}`)).json().visits as Array<{ startMinute: number; roomName: string }>;
     expect(v.map((x) => [x.startMinute, x.roomName])).toEqual([

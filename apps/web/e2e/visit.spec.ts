@@ -64,6 +64,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
+  await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
 
@@ -73,6 +74,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   await expect(client.getByRole("heading", { level: 2, name: /at 10:15 AM$/ })).toBeVisible();
   await expect(client.getByText("60 minutes with Casey.")).toBeVisible();
   await expect(client.getByText(/Riley|60-minute/)).toHaveCount(0); // general wording only: no client name or service
+  await expect(client.getByRole("region", { name: "Cancellation policy" })).toContainText("Please give at least 24 hours' notice");
   await expectAccessible(client, "visit link");
   await client.getByRole("button", { name: "Change the time" }).click();
   await expect(client.getByRole("heading", { name: "Choose a new time" })).toBeFocused();

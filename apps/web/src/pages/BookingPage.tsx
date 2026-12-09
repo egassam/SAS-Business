@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import { formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { CancelPolicy } from "../components/CancelPolicy";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
@@ -20,6 +21,7 @@ interface PageInfo {
   staff: Array<{ id: string; name: string }>;
   portalPath?: string | null;
   giftPath?: string | null;
+  cancelPolicy?: string[];
 }
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -40,6 +42,7 @@ export function BookingPage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -93,7 +96,7 @@ export function BookingPage() {
     if (minute === null) return;
     setBusy(true);
     try {
-      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website, ad } });
+      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed } });
       setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
@@ -203,7 +206,12 @@ export function BookingPage() {
                 </label>
               </div>
               <p className="hint">Please do not include health details here. You can share those at your appointment.</p>
-              <button className="btn btn-block" type="submit" disabled={busy || !name || !email || !phone}>
+              <CancelPolicy lines={info.cancelPolicy} heading="h3" />
+              <label className="choice">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                <span>I agree to the cancellation policy.</span>
+              </label>
+              <button className="btn btn-block" type="submit" disabled={busy || !name || !email || !phone || !agreed}>
                 {busy ? "Booking…" : `Book ${service?.name ?? ""} at ${formatMinute(minute)}`}
               </button>
             </fieldset>

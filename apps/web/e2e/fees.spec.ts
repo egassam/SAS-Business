@@ -42,6 +42,12 @@ test("no-show and late-cancel fees: settings, marking, charging at checkout, wai
   await page.getByLabel("No-show fee ($)").fill("40");
   await page.getByLabel("Late-cancel fee ($)").fill("25");
   await page.getByLabel("Cancellations count as late within (hours)").fill("48");
+  await page.getByLabel("Anything else for your cancellation policy (optional)").fill("Emergencies are always excused.");
+  // The policy clients will see, written as the owner types.
+  const policy = page.getByRole("region", { name: "Cancellation policy" });
+  await expect(policy).toContainText("Cancelling with less than 48 hours' notice has a $25.00 fee.");
+  await expect(policy).toContainText("Missing your appointment without notice has a $40.00 fee.");
+  await expect(policy).toContainText("Emergencies are always excused.");
   await page.getByRole("button", { name: "Save payment settings" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Payment settings saved." })).toBeVisible();
   await expectAccessible(page, "payment settings with fees");

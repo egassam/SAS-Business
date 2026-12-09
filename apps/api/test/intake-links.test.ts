@@ -63,7 +63,7 @@ async function setup(target: FastifyInstance = app) {
   await req("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [svc] });
   await req("PUT", "/email/settings", { host: "127.0.0.1", port, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "owner@example.com", contactPhone: "(555) 010-0000", remindersEnabled: false, reminderHours: 24 });
   const book = async (date: string, startMinute: number, who = { name: "Jamie Rivera", email: "jamie@example.com", phone: "(555) 010-1234" }, headers: Record<string, string> = {}) => {
-    const res = await target.inject({ method: "POST", url: `/api/book/${slug}`, headers: { ...H, ...headers }, payload: { serviceId: svc, date, startMinute, ...who } });
+    const res = await target.inject({ method: "POST", url: `/api/book/${slug}`, headers: { ...H, ...headers }, payload: { agreePolicy: true, serviceId: svc, date, startMinute, ...who } });
     expect(res.statusCode, res.body).toBe(201);
     return res;
   };
@@ -131,6 +131,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     expect(r.sent).toBeGreaterThanOrEqual(1);
     const reminder = inbox.slice(before).find((m) => m.to === "jamie@example.com")!;
     expect(body(reminder.raw)).toContain("This is a reminder");
+    expect(body(reminder.raw)).toContain("Cancellation policy: Please give at least 24 hours' notice");
     const second = linkIn(reminder.raw)!;
     expect(second).not.toBe(first);
     const open = (token: string) => app.inject({ method: "POST", url: "/api/intake/open", headers: H, payload: { token } });

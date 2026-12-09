@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { CancelPolicy } from "../components/CancelPolicy";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { PortalReturn } from "../components/PortalReturn";
@@ -22,6 +23,7 @@ interface VisitInfo {
   canReschedule: boolean;
   today: string;
   daysAhead: number;
+  cancelPolicy?: string[];
 }
 
 type Done = { kind: "cancelled"; date: string; minute: number } | { kind: "moved"; date: string; minute: number };
@@ -193,6 +195,10 @@ export function VisitPage() {
               </div>
             )}
           </section>
+
+          <div className="card">
+            <CancelPolicy lines={info.cancelPolicy} />
+          </div>
 
           {error && <Alert kind="error">{error}</Alert>}
 

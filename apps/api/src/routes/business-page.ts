@@ -4,6 +4,7 @@ import { EMPTY_PAGE, PAGE_LIMITS, brandPalette, isSlug, openingHours, pageProble
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Db } from "../db.js";
+import { cancelPolicyFor } from "../cancel-policy.js";
 
 const text = (max: number) => z.string().trim().max(max).default("");
 const pageBody = z.object({
@@ -108,6 +109,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
       portalPath: b.portal_enabled && b.booking_slug ? `/portal/${b.booking_slug}` : null,
       /** Call, text only, or call or text (from Email and reminders). */
       phoneVia: b.phone_contact,
+      cancelPolicy: await cancelPolicyFor(db, b.id),
     };
   });
 

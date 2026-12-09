@@ -4,6 +4,7 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
 import { emailChangeLink } from "./visit-links.js";
+import { cancelPolicyFor } from "./cancel-policy.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
 
 /**
@@ -110,7 +111,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[] },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -145,8 +146,12 @@ export function appointmentEmail(
   // When the client still needs forms: a private link (works once). Wording stays general.
   const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
   const formsHtml = v.formsLink ? `<p>Before your visit, please fill in your forms (about 5 minutes): <a href="${esc(v.formsLink)}">Fill in my forms</a></p>` : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}<p>${esc(v.business)}</p>`;
+  // The business's cancellation policy, on every email about an upcoming visit.
+  const policy = kind !== "cancelled" && v.policy?.length ? v.policy.join(" ") : "";
+  const policyText = policy ? `\n\nCancellation policy: ${policy}` : "";
+  const policyHtml = policy ? `<p><strong>Cancellation policy:</strong> ${esc(policy)}</p>` : "";
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 
@@ -191,6 +196,7 @@ export async function sendDueReminders(
     // One business's unreadable settings never stop the others' reminders.
     const settings = await mailSettings(db, crypto, b.id).catch(() => null);
     if (!settings) continue;
+    const policy = await cancelPolicyFor(db, b.id);
     const today = toDay(utcToZoned(now, b.timezone).date);
     const appts = (
       await db.query<{
@@ -237,6 +243,7 @@ export async function sendDueReminders(
             phone: b.contact_phone,
             phoneVia: b.phone_contact,
             canReply: acceptsReplies(settings),
+            policy,
           });
           await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);

@@ -56,6 +56,26 @@ test("BCS Wellness: a home page with booking and gift certificates, and pages fo
   expect(await sideways(page)).toBeLessThanOrEqual(0);
 });
 
+test("BCS Wellness: the cancellation policy comes from the app's settings, with the page's own words if the app can't be reached", async ({ page }) => {
+  const POLICY = "https://app.nosasbusiness.com/api/book/bcs-wellness/policy";
+  // The app can't be reached: the policy written in the page stays.
+  await page.route(POLICY, (r) => r.abort());
+  await page.goto(`${SITE}/`);
+  await expect(page.getByRole("heading", { name: "Cancellation policy" })).toBeVisible();
+  await expect(page.getByText("Please give at least 24 hours' notice to cancel or change your appointment.")).toBeVisible();
+  // The app answers: the page shows the owner's current policy, as text (never as markup).
+  await page.unroute(POLICY);
+  await page.route(POLICY, (r) =>
+    r.fulfill({ json: { business: "BCS Wellness", lines: ["Please give at least 48 hours' notice to cancel or change your appointment.", "<b>Emergencies</b> are always excused."] }, headers: { "access-control-allow-origin": "*" } }),
+  );
+  await page.goto(`${SITE}/contact`);
+  const policy = page.getByRole("region", { name: "Cancellation policy" });
+  await expect(policy).toContainText("Please give at least 48 hours' notice");
+  await expect(policy).toContainText("<b>Emergencies</b> are always excused.");
+  await expect(policy).not.toContainText("24 hours");
+  await expectAccessible(page, "BCS Wellness contact with cancellation policy");
+});
+
 test("BCS Wellness: a missing page says so and leads home", async ({ page }) => {
   const res = await page.goto(`${SITE}/no-such-page`);
   expect(res?.status()).toBe(404);

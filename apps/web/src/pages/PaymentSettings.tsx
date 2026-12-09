@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { formatCents, parseDollars, parsePercentBps } from "@sas/core";
+import { CANCEL_POLICY_NOTE_MAX, cancelPolicyLines, formatCents, parseDollars, parsePercentBps } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { CancelPolicy } from "../components/CancelPolicy";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { packages as packagesApi, pos, type PackageType, type Product } from "../lib/pos";
@@ -18,6 +20,7 @@ export function PaymentSettings() {
   const [noShowFee, setNoShowFee] = useState("0");
   const [lateFee, setLateFee] = useState("0");
   const [lateHours, setLateHours] = useState("24");
+  const [policyNote, setPolicyNote] = useState("");
   const [products, setProducts] = useState<Product[]>([]);
   const [pName, setPName] = useState("");
   const [pPrice, setPPrice] = useState("");
@@ -58,6 +61,7 @@ export function PaymentSettings() {
       setNoShowFee((s.noShowFeeCents / 100).toFixed(2));
       setLateFee((s.lateCancelFeeCents / 100).toFixed(2));
       setLateHours(String(s.lateCancelHours));
+      setPolicyNote(s.cancelPolicyNote ?? "");
       setLoaded(true);
     });
     loadProducts();
@@ -82,7 +86,7 @@ export function PaymentSettings() {
     try {
       await api(`/api/businesses/${business!.id}/pos/settings`, {
         method: "PUT",
-        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours },
+        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours, cancelPolicyNote: policyNote },
       });
       setMessage({ kind: "success", text: "Payment settings saved." });
     } catch (err) {
@@ -179,7 +183,7 @@ export function PaymentSettings() {
           <p className="hint">Checkout also takes cash, checks, cards on another device, and other payments.</p>
         </fieldset>
         <fieldset disabled={!canManage} className="stack">
-          <legend className="legend">No-show and late-cancel fees</legend>
+          <legend className="legend">Cancellation policy and fees</legend>
           <p className="hint" style={{ margin: 0 }}>0 means no fee. When you mark a no-show or a late cancellation, you choose whether to charge it.</p>
           <Field label="No-show fee ($)" inputMode="decimal" value={noShowFee} onChange={(e) => setNoShowFee(e.target.value)} style={{ maxWidth: "10rem" }} />
           <Field label="Late-cancel fee ($)" inputMode="decimal" value={lateFee} onChange={(e) => setLateFee(e.target.value)} style={{ maxWidth: "10rem" }} />
@@ -191,6 +195,29 @@ export function PaymentSettings() {
             onChange={(e) => setLateHours(e.target.value)}
             style={{ maxWidth: "10rem" }}
           />
+          <TextArea
+            label="Anything else for your cancellation policy (optional)"
+            hint="Added after the lines below. For example: Emergencies and illness are always excused."
+            value={policyNote}
+            maxLength={CANCEL_POLICY_NOTE_MAX}
+            rows={3}
+            onChange={(e) => setPolicyNote(e.target.value)}
+          />
+          <div className="card">
+            <CancelPolicy
+              id="policy-preview"
+              heading="h3"
+              lines={cancelPolicyLines({
+                lateHours: Number(lateHours) >= 1 ? Math.min(168, Math.floor(Number(lateHours))) : 24,
+                lateFeeCents: parseDollars(lateFee || "0") ?? 0,
+                noShowFeeCents: parseDollars(noShowFee || "0") ?? 0,
+                note: policyNote,
+              })}
+            />
+          </div>
+          <p className="hint" style={{ margin: 0 }}>
+            Clients see this policy on your booking page (and agree to it to book), your business page, the cancel-or-change page, your website, and every confirmation and reminder email.
+          </p>
         </fieldset>
         {canManage && (
           <button className="btn" type="submit">

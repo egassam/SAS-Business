@@ -177,6 +177,16 @@ describe("message wording", () => {
     expect(m.html).not.toContain("<script");
   });
 
+  it("adds the cancellation policy to emails about an upcoming visit, not to a cancellation", () => {
+    const v = { clientName: "Jamie", business: "BCS Wellness", date: "2026-12-17", minute: 915, policy: ["Please give notice.", "A <b> fee."] };
+    for (const kind of ["reminder", "confirmation", "moved"] as const) {
+      const m = appointmentEmail(kind, v);
+      expect(m.text).toContain("Cancellation policy: Please give notice. A <b> fee.");
+      expect(m.html).toContain("A &lt;b&gt; fee.");
+    }
+    expect(appointmentEmail("cancelled", v).text).not.toContain("Cancellation policy");
+  });
+
   it("asks for a reply only when replies reach the business", () => {
     expect(acceptsReplies({ fromAddress: "no-reply@nosasbusiness.com" })).toBe(false);
     expect(acceptsReplies({ fromAddress: "NoReply@example.com" })).toBe(false);

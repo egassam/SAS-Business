@@ -21,6 +21,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
+import { cancelPolicyFor } from "../cancel-policy.js";
 import { acceptsReplies, appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
 import { emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
@@ -195,7 +196,19 @@ export function registerBooking(
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
       portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
       giftPath: b.gifts_online ? `/gift/${req.params.slug}` : null,
+      /** Shown before booking; the client agrees to it to book. */
+      cancelPolicy: await cancelPolicyFor(db, b.id),
     };
+  });
+
+  /**
+   * The cancellation policy alone, for the business's own website (another address), so it
+   * always matches the settings. Public information only; no cookies, read-only.
+   */
+  app.get<{ Params: { slug: string } }>("/api/book/:slug/policy", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const b = await bookingBusiness(req.params.slug);
+    reply.header("Access-Control-Allow-Origin", "*").header("Cache-Control", "public, max-age=300");
+    return { business: b.display_name || b.name, lines: await cancelPolicyFor(db, b.id) };
   });
 
   app.get<{ Params: { slug: string } }>("/api/book/:slug/logo", async (req, reply) => {
@@ -233,6 +246,8 @@ export function registerBooking(
         website: z.string().max(200).optional(),
         /** The code of the ad whose link brought them here (counted for that ad; never sent anywhere). */
         ad: z.string().max(40).optional(),
+        /** The client agreed to the cancellation policy shown on the page. */
+        agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }),
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
@@ -293,6 +308,8 @@ export function registerBooking(
       throw err;
     }
     await recordAdBooking(db, b.id, body.ad, result.id, !existing).catch(() => undefined);
+    // Kept as proof the client agreed to the cancellation policy (ids only).
+    await recordAudit(db, { action: "booking.policy_agreed", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "appointment", resourceId: result.id, ip: req.ip, metadata: { clientId } });
 
     // Confirmation email (best effort; the booking stands either way).
     let emailed = false;
@@ -307,7 +324,7 @@ export function registerBooking(
       // The forms link when the client still needs forms. Its address never comes from this public request.
       const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail) });
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id) });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
@@ -402,6 +419,7 @@ export function registerBooking(
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
           : appointmentEmail("moved", {
               ...base,
+              policy: await cancelPolicyFor(db, v.business.id),
               date: change.date,
               minute: change.minute,
               changeLink: await emailChangeLink(db, { businessId: v.business.id, appointmentId: change.appointmentId, visitDate: change.date, startMinute: change.minute, timezone: v.business.timezone, publicUrl }).catch(() => null),
@@ -433,6 +451,7 @@ export function registerBooking(
       canReschedule: v.staff.hours.length > 0,
       today: utcToZoned(Date.now(), b.timezone).date,
       daysAhead: b.booking_days_ahead,
+      cancelPolicy: await cancelPolicyFor(db, b.id),
     };
   });
 

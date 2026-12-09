@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { formatCents, mapLink, phoneHref } from "@sas/core";
 import { BrandTheme } from "../components/BrandTheme";
+import { CancelPolicy } from "../components/CancelPolicy";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 
@@ -25,6 +26,7 @@ interface PublicPage {
   hours: Array<{ day: string; text: string }> | null;
   bookingPath: string | null;
   portalPath?: string | null;
+  cancelPolicy?: string[];
 }
 
 /** Sets the page's title and description (what search engines and link previews show). */
@@ -171,6 +173,12 @@ export function PublicBusinessPage() {
           )}
         </section>
       )}
+
+      {p.cancelPolicy?.length ? (
+        <div className="card">
+          <CancelPolicy lines={p.cancelPolicy} />
+        </div>
+      ) : null}
 
       {(p.address || p.phone || p.email || links.length > 0) && (
         <section className="card stack" aria-labelledby="biz-contact">

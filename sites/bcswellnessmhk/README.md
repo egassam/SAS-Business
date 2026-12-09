@@ -26,6 +26,9 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
     email stay as other ways to book.
 12. **Phone:** texts only (owner, 2026-12-08: "I only accept text"): no call buttons or `tel:` links, and no
     phone number in the search details, so search results don't offer to call.
+13. **Cancellation policy:** on the home and contact pages (owner, 2026-12-09). `public/policy.js` fills it in
+    from the app (`https://app.nosasbusiness.com/api/book/bcs-wellness/policy`), so it always matches
+    Payments → Cancellation policy and fees in No SAS Business. The words in the HTML show if the app can't be reached.
 11. **Services:** sports contract massage removed (owner, 2026-12-08); only Massage (30, 60, 90 minutes).
 
 The logo (`public/logo.png`, `favicon.png`, `apple-touch-icon.png`) is the practice's own,

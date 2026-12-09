@@ -60,7 +60,7 @@ async function setup(enable = true) {
 }
 
 const day = () => plusDays(utcToday(), 7);
-const person = { name: "Jamie Rivera", email: "Jamie@Example.com", phone: "(555) 010-1234" };
+const person = { agreePolicy: true, name: "Jamie Rivera", email: "Jamie@Example.com", phone: "(555) 010-1234" };
 
 describe("online booking", () => {
   it("shows the business and only bookable services", async () => {
@@ -90,6 +90,38 @@ describe("online booking", () => {
     expect(clients).toEqual([expect.objectContaining({ name: "Jamie Rivera", email: "jamie@example.com" })]);
     const visits = (await t.req("GET", `/appointments?from=${day()}&to=${day()}`)).json().visits;
     expect(visits[0]).toMatchObject({ startMinute: 615, clientName: "Jamie Rivera", serviceName: "60-minute massage" });
+  });
+
+  it("shows the cancellation policy everywhere, and books only when the client agrees to it", async () => {
+    const t = await setup();
+    await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500, noShowFeeCents: 5000, lateCancelHours: 48, cancelPolicyNote: "Emergencies are always excused." });
+    const page = (await t.pub("GET", "")).json();
+    expect(page.cancelPolicy).toEqual([
+      "Please give at least 48 hours' notice to cancel or change your appointment.",
+      "Cancelling with less than 48 hours' notice has a $25.00 fee.",
+      "Missing your appointment without notice has a $50.00 fee.",
+      "You can cancel or change online, with the link in your confirmation email, until 24 hours before your appointment.",
+      "Emergencies are always excused.",
+    ]);
+    expect((await t.req("GET", "/pos/settings")).json().cancelPolicyNote).toBe("Emergencies are always excused.");
+    // The business's own website reads the same policy from another address.
+    const site = await t.pub("GET", "/policy");
+    expect(site.headers["access-control-allow-origin"]).toBe("*");
+    expect(site.json()).toEqual({ business: "Healing Hands", lines: page.cancelPolicy });
+    // Without agreeing, nothing is booked.
+    const { agreePolicy: _, ...noAgree } = person;
+    const refused = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...noAgree });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().message).toContain("cancellation policy");
+    expect((await t.req("GET", "/clients")).json().clients).toHaveLength(0);
+    // Agreeing books it; the confirmation email carries the policy, and the agreement is kept (ids only).
+    const before = inbox.length;
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person })).statusCode).toBe(201);
+    expect(inbox.length).toBe(before + 1);
+    expect(inbox.at(-1)!.raw).toContain("Cancellation policy");
+    const agreed = await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'booking.policy_agreed'", [t.businessId]);
+    expect(agreed.rowCount).toBe(1);
+    expect(JSON.stringify(agreed.rows[0].metadata)).not.toContain("Jamie");
   });
 
   it("matches a returning client by email instead of adding them twice", async () => {
