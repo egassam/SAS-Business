@@ -272,13 +272,13 @@ describe("gift certificates", () => {
     expect((await t.req("GET", "/gift-certificates")).json().outstandingCents).toBe(8000);
   });
 
-  it("counts gift certificate money once: when sold (cash basis) or when used, else at the end of the next year (accrual)", async () => {
+  it("counts gift certificate money once: when sold (cash basis), or when used or expired (accrual)", async () => {
     const t = await setup();
     const pl = async () => {
       const doc = (await t.req("GET", `/reports/profit-loss?from=${+today().slice(0, 4) - 1}-01-01&to=${today()}`)).json();
       const rows = doc.tables.find((x: { caption: string }) => x.caption === "Income").rows as Array<{ cells: [string, number] }>;
       const cell = (label: string) => rows.find((r) => r.cells[0] === label)?.cells[1] ?? 0;
-      return { total: cell("Total income"), sold: cell("Gift certificates sold"), unused: cell("Unused gift certificates (counted at the end of the year after the sale)"), usedAfter: cell("Paid with gift certificates already counted"), back: cell("Gift certificate money paid back"), services: cell("Services") };
+      return { total: cell("Total income"), sold: cell("Gift certificates sold"), unused: cell("Expired gift certificates (unused balance)"), usedAfter: cell("Paid with gift certificates already counted"), back: cell("Gift certificate money paid back"), services: cell("Services") };
     };
     const g = await sellGift(t, 10000);
     await t.req("POST", "/sales", { lines: [service(t.massage, 3000)], payments: [{ method: "gift", amountCents: 3000, giftCode: g.code }] });
@@ -294,16 +294,21 @@ describe("gift certificates", () => {
     await t.req("POST", `/gift-certificates/${g.id}/void`, { method: "cash", amountCents: 2000 });
     expect(await pl()).toMatchObject({ total: 8000, back: -2000 });
 
-    // Accrual: a certificate sold two years ago and never used counts at the end of last year; a later use doesn't count again.
+    // Accrual: owed until used or expired. One that never expires stays owed; one used in part then expired counts what was left.
     await t.req("PUT", "/accounting-basis", { basis: "accrual" });
+    const never = await sellGift(t, 4000);
+    expect(never.full.expiresOn).toBeNull();
+    await t.req("PUT", "/state", { state: "KS" });
     const old = await sellGift(t, 5000);
-    const twoYears = `${+today().slice(0, 4) - 2}-03-15`;
-    await db.query("UPDATE gift_certificates SET created_date = $2 WHERE id = $1", [old.id, twoYears]);
-    await db.query("UPDATE sales SET sale_date = $2 WHERE id = $1", [old.saleId, twoYears]);
-    await t.req("POST", "/sales", { lines: [service(t.massage, 1000)], payments: [{ method: "gift", amountCents: 1000, giftCode: old.code }] });
+    const used = (await t.req("POST", "/sales", { lines: [service(t.massage, 1000)], payments: [{ method: "gift", amountCents: 1000, giftCode: old.code }] })).json().id;
+    // Its use was two days ago and its last day yesterday.
+    const day = (n: number) => new Date(Date.parse(`${today()}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+    await db.query("UPDATE gift_certificates SET expires_on = $2 WHERE id = $1", [old.id, day(1)]);
+    await db.query("UPDATE gift_redemptions SET redeemed_date = $2 WHERE sale_id = $1", [used, day(2)]);
+    await db.query("UPDATE sales SET sale_date = $2 WHERE id = $1", [used, day(2)]);
     const r = await pl();
-    expect(r).toMatchObject({ unused: 5000, usedAfter: -1000, services: 4000 });
-    // Visits 4000, the old certificate's 5000 less its 1000 already counted, and the voided one's 5000 kept (100 − 20 back − 30 used).
-    expect(r.total).toBe(4000 + 5000 - 1000 + 5000);
+    expect(r).toMatchObject({ unused: 4000, usedAfter: 0, services: 4000 });
+    // Visits 4000, the expired one's 4000 left, and the voided one's 5000 kept (100 − 20 back − 30 used).
+    expect(r.total).toBe(4000 + 4000 + 5000);
   });
 });

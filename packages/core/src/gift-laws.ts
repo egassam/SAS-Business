@@ -63,11 +63,11 @@ export const ACCOUNTING_BASES = ["cash", "accrual"] as const;
 export type AccountingBasis = (typeof ACCOUNTING_BASES)[number];
 
 /**
- * The day a certificate's money counts as income if it hasn't been used by then (YYYY-MM-DD).
- * Cash basis: the day it is sold. Accrual basis: the last day of the year after the year it was sold,
- * the longest an advance payment may be put off for federal tax (IRC 451(c), Treas. Reg. 1.451-8).
- * Use before that day counts as income when used; use after it was already counted.
+ * The day a certificate's unused money counts as income (YYYY-MM-DD), or null while it stays owed.
+ * Cash basis: the day it is sold. Accrual basis: its last day, once it expires (owner, 2026-12-09: kept in a
+ * long-term liability until used or expired; either way it becomes income). One that never expires stays owed
+ * until it is used. Use before that day counts as income when used; use after it was already counted.
  */
-export function giftIncomeDate(soldOn: string, basis: AccountingBasis): string {
-  return basis === "cash" ? soldOn : `${+soldOn.slice(0, 4) + 1}-12-31`;
+export function giftIncomeDate(soldOn: string, basis: AccountingBasis, expiresOn: string | null): string | null {
+  return basis === "cash" ? soldOn : expiresOn;
 }

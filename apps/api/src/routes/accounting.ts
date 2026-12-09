@@ -199,14 +199,14 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
   /**
    * Gift certificate money as income, by the business's accounting basis. Each certificate's money counts once:
    * when it pays for something, or on its income date if it is still unused then (cash basis: the day it is sold;
-   * accrual: the end of the year after, the federal tax limit). Use after that day was already counted, and
+   * accrual: the day it expires; one that never expires stays owed). Use after that day was already counted, and
    * money handed back after it comes off income. A certificate voided before that day keeps what was not paid back.
    */
   async function giftIncome(businessId: string, from: string, to: string, refunds: Array<{ refund_date: string; amount_cents: number; sale: SaleRow }>) {
     const b = (await db.query<{ basis: AccountingBasis; today: string }>(`SELECT accounting_basis AS basis, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [businessId])).rows[0]!;
     const certs = (
       await db.query(
-        "SELECT id, created_date, initial_cents, voided_date, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE business_id = $1",
+        "SELECT id, created_date, expires_on, initial_cents, voided_date, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE business_id = $1",
         [businessId],
       )
     ).rows;
@@ -220,7 +220,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     for (const u of uses) usesOf.set(u.gift_id, [...(usesOf.get(u.gift_id) ?? []), u]);
     const inPeriod = (d: string) => d >= from && d <= to;
     // On the income date itself: cash counts the sale that day, so that day's use was already counted.
-    const after = (d: string, incomeOn: string) => (b.basis === "cash" ? d >= incomeOn : d > incomeOn);
+    // An expiring certificate can still be used on its last day, and counts as income once that day has passed.
+    const after = (d: string, incomeOn: string | null) => incomeOn !== null && (b.basis === "cash" ? d >= incomeOn : d > incomeOn);
+    const due = (incomeOn: string) => (b.basis === "cash" ? incomeOn <= b.today : incomeOn < b.today);
     const out = {
       basis: b.basis,
       /** Unused money counted as income on its income date. */
@@ -233,7 +235,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       kept: [] as Array<{ d: string; c: number }>,
     };
     for (const g of certs) {
-      const incomeOn = giftIncomeDate(g.created_date, b.basis);
+      const incomeOn = giftIncomeDate(g.created_date, b.basis, g.expires_on);
       const list = usesOf.get(g.id) ?? [];
       const voidedFirst = g.voided_date !== null && !after(g.voided_date, incomeOn);
       if (voidedFirst) {
@@ -241,17 +243,16 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         if (!g.voided_by_order_refund && kept > 0 && inPeriod(g.voided_date)) out.kept.push({ d: g.voided_date, c: kept });
         continue;
       }
-      if (incomeOn <= b.today && inPeriod(incomeOn)) {
+      if (incomeOn && due(incomeOn) && inPeriod(incomeOn)) {
         const unused = g.initial_cents - list.filter((u) => !after(u.d, incomeOn)).reduce((t, u) => t + u.c, 0);
         if (unused) out.counted.push({ d: incomeOn, c: unused });
       }
       for (const u of list) if (after(u.d, incomeOn) && inPeriod(u.d)) out.used.push({ d: u.d, c: u.c });
       if (g.voided_date && g.void_refund_cents > 0 && inPeriod(g.voided_date)) out.back.push({ d: g.voided_date, c: g.void_refund_cents });
     }
-    // Refunds of sales that sold certificates: the certificates' share, once counted.
+    // Refunds of sales that sold certificates: the certificates' share, once counted (cash basis: always).
     for (const r of refunds) {
-      if (!r.sale.parts.giftsCents || r.sale.totalCents <= 0) continue;
-      if (!after(r.refund_date, giftIncomeDate(r.sale.date, b.basis))) continue;
+      if (!r.sale.parts.giftsCents || r.sale.totalCents <= 0 || b.basis !== "cash") continue;
       out.back.push({ d: r.refund_date, c: Math.floor((r.amount_cents * r.sale.parts.giftsCents) / r.sale.totalCents) });
     }
     return out;
@@ -372,7 +373,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.giftCounted
-          ? [{ cells: [p.basis === "cash" ? "Gift certificates sold" : "Unused gift certificates (counted at the end of the year after the sale)", p.giftCounted] as ReportTable["rows"][number]["cells"] }]
+          ? [{ cells: [p.basis === "cash" ? "Gift certificates sold" : "Expired gift certificates (unused balance)", p.giftCounted] as ReportTable["rows"][number]["cells"] }]
           : []),
         ...(p.giftUsedCounted ? [{ cells: ["Paid with gift certificates already counted", -p.giftUsedCounted] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.giftBackCounted ? [{ cells: ["Gift certificate money paid back", -p.giftBackCounted] as ReportTable["rows"][number]["cells"] }] : []),
@@ -414,7 +415,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
             ]
           : [
               "Accrual basis: income is counted when it is earned. A visit paid with a package session or a gift certificate counts on the day of the visit.",
-              "Selling a package or gift certificate is money owed to the client until it is used. Gift certificate money still unused at the end of the year after its sale counts as income then (the federal tax limit for advance payments); a later use isn't counted again.",
+              "Selling a package or gift certificate is money owed to the client (a long-term liability) until it is used. What is left on a gift certificate when it expires counts as income then.",
             ]),
         "Change cash or accrual under Accounting, Settings. Ask your tax preparer which one you file with.",
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),

@@ -98,7 +98,7 @@ export function BasisSetting() {
             <span>
               <strong>Accrual basis</strong>
               <span className="hint">
-                Income when it is earned. A gift certificate counts when it is used, or at the end of the year after its sale if it's still unused (the federal tax limit).
+                Income when it is earned. A gift certificate is owed (a long-term liability) until it is used or expires; either way it then counts as income.
               </span>
             </span>
           </label>

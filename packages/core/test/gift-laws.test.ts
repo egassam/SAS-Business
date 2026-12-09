@@ -22,8 +22,9 @@ describe("gift certificate expiration by state", () => {
     expect(giftLaw(null).years).toBeNull();
     expect(giftLaw("ZZ").years).toBeNull();
   });
-  it("counts unused money as income the day it is sold (cash) or at the end of the next year (accrual)", () => {
-    expect(giftIncomeDate("2026-12-09", "cash")).toBe("2026-12-09");
-    expect(giftIncomeDate("2026-12-09", "accrual")).toBe("2027-12-31");
+  it("counts unused money as income the day it is sold (cash) or when it expires (accrual)", () => {
+    expect(giftIncomeDate("2026-12-09", "cash", "2031-12-09")).toBe("2026-12-09");
+    expect(giftIncomeDate("2026-12-09", "accrual", "2031-12-09")).toBe("2031-12-09");
+    expect(giftIncomeDate("2026-12-09", "accrual", null)).toBeNull();
   });
 });
