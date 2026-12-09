@@ -411,11 +411,11 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.basis === "cash"
           ? [
               "Cash basis: a gift certificate counts as income the day it is sold. A visit paid with one was counted then, so it is taken off here.",
-              "A visit paid with a package session counts on the day of the visit. Selling a package is money owed to the client until it is used.",
+              "A visit paid with a package session counts on the day of the visit. Selling a package is money owed to the client (a short-term liability) until its sessions are used.",
             ]
           : [
               "Accrual basis: income is counted when it is earned. A visit paid with a package session or a gift certificate counts on the day of the visit.",
-              "Selling a package or gift certificate is money owed to the client (a long-term liability) until it is used. What is left on a gift certificate when it expires counts as income then.",
+              "Selling a package is money owed to the client (a short-term liability) until its sessions are used. A gift certificate is owed (a long-term liability) until it is used; what is left on one when it expires counts as income then.",
             ]),
         "Change cash or accrual under Accounting, Settings. Ask your tax preparer which one you file with.",
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),

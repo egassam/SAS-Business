@@ -159,7 +159,7 @@ export function BasisSetting() {
             <span>
               <strong>Accrual basis</strong>
               <span className="hint">
-                Income when it is earned. A gift certificate is owed (a long-term liability) until it is used or expires; either way it then counts as income.
+                Income when it is earned. A package is owed (a short-term liability) until its sessions are used. A gift certificate is owed (a long-term liability) until it is used or expires; either way it then counts as income.
               </span>
             </span>
           </label>
