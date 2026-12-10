@@ -122,7 +122,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Website: "Please don't send health details by email. Doug will ask about them at your visit." in every footer, on the contact page and in the home page's Questions line.
 - Item names on sales and package names are now stored encrypted (migration 080; `src/encrypt-names.ts` encrypts the names already stored when the app starts, then removes the plain column). Receipts, packages, reports, the client portal and data downloads read the encrypted names.
 - Tests: typecheck clean; site 15, core 321, API 353, browser 162/162 passed.
-- Owner to check: More → Settings → Email server should be Amazon SES (email-smtp.us-east-2.amazonaws.com), which the AWS BAA covers.
+- Checked by the owner (2026-12-10): BCS Wellness sends through Amazon SES (More → Email and reminders), which the AWS BAA covers.
 
 ### 2026-12-10: Complete look-over (owner: "Let's get this app a complete look over and make sure everything is working properly"; scope: live app, tests and code, website; "Fix small things, list big ones")
 - Checked: full test run (typecheck; site 15, core 321, API 351, browser 162/162); the live app's public pages (booking, gift, terms, sign in) on phone 320px and desktop, light and dark, with axe: no problems, no sideways scroll; the live app runs the latest foundation; the website's 4 pages on phone and desktop: no axe problems, links work.
