@@ -29,6 +29,9 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 13. **Cancellation policy:** on the home and contact pages (owner, 2026-12-09). `public/policy.js` fills it in
     from the app (`https://app.nosasbusiness.com/api/book/bcs-wellness/policy`), so it always matches
     Payments → Cancellation policy and fees in No SAS Business. The words in the HTML show if the app can't be reached.
+14. **No Cloudflare changes to the pages** (owner, 2026-12-10: Web Analytics off): `_headers` sends
+    `Cache-Control: … no-transform`, so Cloudflare doesn't insert its analytics script (which the site's
+    security rules blocked anyway). Always Use HTTPS is on for the zone (http:// goes to https://).
 11. **Services:** sports contract massage removed (owner, 2026-12-08); only Massage (30, 60, 90 minutes).
 
 The logo (`public/logo.png`, `favicon.png`, `apple-touch-icon.png`) is the practice's own,
