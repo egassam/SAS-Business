@@ -117,6 +117,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Schedule by room or by person (owner: "When I and my wife book appointments at the same time, how does it show up?"; then "Both")
+- Was: overlapping visits sit side by side in one column per day; "Busy" cards left out the room.
+- Owner chose: both views on the Day view (All together, By room, By person); on a phone, narrow columns (with 3 or more, cards show time and name only); a "No room" column only when a visit that day has none; remembered per device.
+- Built: the switch (shown only when there are rooms or 2+ providers), a column per room or person, a person's day off shaded in their column, tapping an empty time in a person's column books with them. Busy cards show who and the room. The coach's guide knows it.
+- Tests: browser `schedule-columns.spec.ts` (two providers, two rooms, a no-room service; axe on phone and desktop, light and dark; no sideways scroll; remembered after reload; the other provider sees Busy with the room).
+
 ### 2026-12-10: AI coach that can really help (owner: "Check the AI in the software and make sure it is fully capable of helping people with as many problems as possible in the app")
 - Found: live ran the built-in coach (5 canned answers, some wrong); the AI prompt knew nothing about the app; each question was answered alone; only on Home. (Correction to what I said before: health businesses do see it, once that person has two-step sign-in on.)
 - Owner chose: real AI, fast model (Claude Haiku); a Help button on every screen that knows the screen; everyone on the team, front desk included; how to use the app, fixing problems and running the business.

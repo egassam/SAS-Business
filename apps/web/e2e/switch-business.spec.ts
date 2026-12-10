@@ -20,6 +20,8 @@ test("switch business: someone in two businesses taps the name at the top to swi
   await page.getByRole("radio", { name: /Other business/ }).check();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Finish setup" }).click();
+  // Wait for setup to finish saving before leaving the page.
+  await expect(page).not.toHaveURL(/\/setup/);
   await page.goto("/");
   const toggle = banner.getByRole("button", { name: /Riverside Studio.*switch business/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

@@ -73,6 +73,18 @@ function nowMinute(timeZone: string | undefined): number {
   return get("hour") * 60 + get("minute");
 }
 
+/** How the day view splits its columns (owner, 2026-12-10): everyone together, a column per room, or per person. */
+type Columns = "all" | "room" | "person";
+const columnsKey = (businessId: string) => `sas.schedule.columns.${businessId}`;
+function savedColumns(businessId: string | undefined): Columns {
+  try {
+    const v = businessId ? localStorage.getItem(columnsKey(businessId)) : null;
+    return v === "room" || v === "person" ? v : "all";
+  } catch {
+    return "all";
+  }
+}
+
 export function Schedule() {
   const { business } = useCurrentBusiness();
   const navigate = useNavigate();
@@ -124,6 +136,21 @@ export function Schedule() {
   useEffect(() => {
     if (business) scheduling.staff(business.id).then((r) => setStaff(r.staff)).catch(() => {});
   }, [business]);
+  const [roomList, setRoomList] = useState<Room[]>([]);
+  useEffect(() => {
+    if (business) roomsApi.list(business.id).then((r) => setRoomList(r.rooms)).catch(() => {});
+  }, [business]);
+  // The last column choice, remembered on this device for each business.
+  const [columns, setColumnsState] = useState<Columns>(() => savedColumns(business?.id));
+  useEffect(() => setColumnsState(savedColumns(business?.id)), [business?.id]);
+  function setColumns(c: Columns) {
+    setColumnsState(c);
+    try {
+      if (business) localStorage.setItem(columnsKey(business.id), c);
+    } catch {
+      // Private browsing: the choice lasts until the page is closed.
+    }
+  }
   useEffect(() => {
     const t = setInterval(() => setNow(nowMinute(business?.timezone)), 60_000);
     setNow(nowMinute(business?.timezone));
@@ -195,11 +222,39 @@ export function Schedule() {
   const offIn = (day: string) => timeOff.filter((t) => t.startDate <= day && day <= t.endDate);
   const offInView = timeOff.filter((t) => t.startDate <= to && from <= t.endDate);
 
-  function bookAt(e: React.MouseEvent<HTMLDivElement>, day: string) {
+  // Columns: one per day; or, on the day view, one per room or per person.
+  const canByRoom = roomList.length > 0;
+  const canByPerson = staff.length > 1;
+  const mode: Columns = view !== "day" ? "all" : columns === "room" && canByRoom ? "room" : columns === "person" && canByPerson ? "person" : "all";
+  const dayVisits = (visits ?? []).filter((v) => v.date === date);
+  type Col = { key: string; label?: string; day: string; list: Visit[]; off: boolean; staffId?: string };
+  let cols: Col[];
+  if (mode === "room") {
+    const known = (v: Visit) => !!v.roomId && roomList.some((r) => r.id === v.roomId);
+    cols = roomList
+      .filter((r) => r.active || dayVisits.some((v) => v.roomId === r.id))
+      .map((r) => ({ key: r.id, label: r.name, day: date, list: dayVisits.filter((v) => v.roomId === r.id), off: false }));
+    const none = dayVisits.filter((v) => !known(v));
+    if (none.length) cols.push({ key: "none", label: "No room", day: date, list: none, off: false });
+  } else if (mode === "person") {
+    const ids = [...staff.map((s) => s.id), ...dayVisits.map((v) => v.staffUserId).filter((id) => !staff.some((s) => s.id === id))];
+    cols = [...new Set(ids)].map((id) => ({
+      key: id,
+      label: staffName(id),
+      day: date,
+      list: dayVisits.filter((v) => v.staffUserId === id),
+      off: offIn(date).some((t) => t.userId === id),
+      staffId: id,
+    }));
+  } else {
+    cols = days.map((d) => ({ key: d, day: d, list: (visits ?? []).filter((v) => v.date === d), off: offIn(d).length > 0 }));
+  }
+
+  function bookAt(e: React.MouseEvent<HTMLDivElement>, day: string, staffId?: string) {
     if (!canWrite || e.target !== e.currentTarget) return;
     const box = e.currentTarget.getBoundingClientRect();
     const minute = firstHour * 60 + Math.floor((((e.clientY - box.top) / box.height) * hours.length * 60) / 15) * 15;
-    navigate(`/schedule/new?date=${day}&time=${minuteToTime(Math.max(0, Math.min(minute, 23 * 60 + 45)))}`);
+    navigate(`/schedule/new?date=${day}&time=${minuteToTime(Math.max(0, Math.min(minute, 23 * 60 + 45)))}${staffId ? `&staff=${staffId}` : ""}`);
   }
 
   const busyLabel = (v: Visit) => (
@@ -208,7 +263,12 @@ export function Schedule() {
         {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
       </span>{" "}
       <span className="visit-client">Busy</span>
-      {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)}</span>}
+      {(staff.length > 1 || v.roomName) && (
+        <span className="cal-event-meta">
+          {staff.length > 1 && <> · {staffName(v.staffUserId)}</>}
+          {v.roomName && <> · {v.roomName}</>}
+        </span>
+      )}
     </>
   );
 
@@ -262,6 +322,21 @@ export function Schedule() {
           ))}
         </div>
       </div>
+      {view === "day" && (canByRoom || canByPerson) && (
+        <div className="segmented cal-columns" role="group" aria-label="Columns">
+          {(
+            [
+              ["all", "All together"],
+              ...(canByRoom ? [["room", "By room"]] : []),
+              ...(canByPerson ? [["person", "By person"]] : []),
+            ] as Array<[Columns, string]>
+          ).map(([c, label]) => (
+            <button key={c} aria-pressed={mode === c} onClick={() => setColumns(c)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="row cal-actions">
         <div className="field" style={{ flex: "1 1 10rem" }}>
           <label htmlFor="goto">Go to date</label>
@@ -298,10 +373,19 @@ export function Schedule() {
         <>
           {shown.length === 0 && <p className="muted">{view === "day" ? "No appointments." : "No appointments this week."}</p>}
           {canWrite && <p className="hint cal-tip">Tap an empty time to book it.</p>}
-          <div className={`cal-grid cal-${view}`} style={{ ["--cols" as string]: days.length, ["--hour" as string]: `${HOUR_REM}rem` }}>
+          <div
+            className={`cal-grid cal-${view}${mode !== "all" ? " cal-grouped" : ""}${mode !== "all" && cols.length > 2 ? " cal-many" : ""}`}
+            style={{ ["--cols" as string]: cols.length, ["--hour" as string]: `${HOUR_REM}rem` }}
+          >
             <div className="cal-head" aria-hidden={view === "day" ? true : undefined}>
               <div className="cal-gutter" />
-              {days.map((d) => {
+              {mode !== "all" && cols.map((c) => (
+                <div key={c.key} className={`cal-colhead${c.off ? " is-off" : ""}`}>
+                  {c.label}
+                  {c.off && <span className="cal-colhead-note">Off</span>}
+                </div>
+              ))}
+              {mode === "all" && days.map((d) => {
                 const label = (
                   <>
                     <span className="cal-dow">{SHORT_DAYS[weekdayIndex(d)]}</span>
@@ -332,11 +416,17 @@ export function Schedule() {
                   </span>
                 ))}
               </div>
-              {days.map((d) => (
-                <div key={d} className={`cal-col${offIn(d).length ? " is-off" : ""}`} role="group" aria-label={longDate(d)} onClick={(e) => bookAt(e, d)}>
-                  {d === today && now >= firstHour * 60 && now <= lastHour * 60 && <div className="cal-now" style={{ top: rem(now - firstHour * 60) }} aria-hidden="true" />}
+              {cols.map((c) => (
+                <div
+                  key={c.key}
+                  className={`cal-col${c.off ? " is-off" : ""}`}
+                  role="group"
+                  aria-label={c.label ? `${c.label}${c.off ? " (off)" : ""}, ${longDate(c.day)}` : longDate(c.day)}
+                  onClick={(e) => bookAt(e, c.day, c.staffId)}
+                >
+                  {c.day === today && now >= firstHour * 60 && now <= lastHour * 60 && <div className="cal-now" style={{ top: rem(now - firstHour * 60) }} aria-hidden="true" />}
                   <ul className="cal-events">
-                    {layout(visits.filter((v) => v.date === d)).map(({ v, lane, lanes }) => (
+                    {layout(c.list).map(({ v, lane, lanes }) => (
                       <li
                         key={`${v.appointmentId}:${v.date}`}
                         style={{

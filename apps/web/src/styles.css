@@ -552,6 +552,11 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .cal-now { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 2; pointer-events: none; }
 .cal-now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .cal-week .cal-event { font-size: 0.75rem; padding: 0.1rem 0.25rem; }
+.cal-columns { align-self: flex-start; }
+.cal-colhead { min-width: 0; padding: 0.5rem 0.25rem; text-align: center; font-weight: 700; font-size: 0.85rem; overflow-wrap: anywhere; border-left: 1px solid var(--grid-line); }
+.cal-colhead:nth-child(2) { border-left: 0; }
+.cal-colhead.is-off { color: var(--muted); }
+.cal-colhead-note { display: block; font-size: 0.72rem; font-weight: 600; }
 
 .cal-month { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--bg); border: 1px solid var(--border); }
 .cal-month th { text-align: center; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; color: var(--muted); padding: 0.4rem 0; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -577,6 +582,9 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
   .cal-times span { font-size: 0.65rem; right: 0.2rem; }
   .cal-week .cal-event { font-size: 0.68rem; padding: 0.1rem 0.15rem; border-left-width: 3px; }
   .cal-week .cal-event .visit-time, .cal-week .cal-event .cal-event-meta { display: none; }
+  .cal-many .cal-event { font-size: 0.72rem; padding: 0.1rem 0.2rem; border-left-width: 3px; }
+  .cal-many .cal-event .cal-event-meta { display: none; }
+  .cal-many .cal-colhead { font-size: 0.75rem; }
   .cal-week .cal-event .visit-client { font-size: 0.68rem; white-space: normal; overflow-wrap: normal; word-break: normal; }
   .cal-nav .btn { padding-inline: 0.75rem; }
   .segmented button { padding: 0 0.7rem; }
