@@ -1,6 +1,23 @@
-import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
-import { builtInGiftIdeas, cleanGiftIdeas } from "@sas/core";
+import { BedrockRuntimeClient, ConverseCommand, type Message } from "@aws-sdk/client-bedrock-runtime";
+import { builtInGiftIdeas, cleanGiftIdeas, guideForPath, guideText } from "@sas/core";
 import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type CoachReply, type CoachRequest, type GiftIdeasReply, type GiftIdeasRequest } from "./provider.js";
+
+/** The coach's instructions: the rules, then the whole guide to the app (the same every time, so it can be cached). */
+export const COACH_SYSTEM = `${COACH_SYSTEM_PROMPT}\n\n# Guide to No SAS Business\n\n${guideText()}`;
+
+/** The conversation for Claude: earlier turns (oldest first), then this message. It must start with the person. */
+export function coachMessages(req: CoachRequest): Message[] {
+  const turns = [...(req.history ?? []), { from: "you" as const, text: req.message }];
+  const out: Message[] = [];
+  for (const t of turns) {
+    const role = t.from === "you" ? "user" : "assistant";
+    const last = out[out.length - 1];
+    if (last?.role === role) last.content!.push({ text: t.text });
+    else out.push({ role, content: [{ text: t.text }] });
+  }
+  while (out.length && out[0]!.role !== "user") out.shift();
+  return out;
+}
 
 /**
  * Claude through Amazon Bedrock. Use only after the AWS BAA is accepted for the
@@ -16,13 +33,18 @@ export class BedrockProvider implements AiProvider {
   }
 
   async coach(req: CoachRequest): Promise<CoachReply> {
-    const context = `Business: ${req.businessName} (${req.templateName}). Modules on: ${req.modules.join(", ") || "none"}.${req.screen ? ` Current screen: ${req.screen}.` : ""}`;
+    const here = req.screen ? guideForPath(req.screen) : undefined;
+    const context = [
+      `Business: ${req.businessName} (${req.templateName}). Modules on: ${req.modules.join(", ") || "none"}.`,
+      req.role ? `The person's role: ${req.role}.` : "",
+      req.screen ? `They are on the screen ${req.screen}${here ? ` (${here.title})` : ""}.` : "",
+    ].filter(Boolean).join(" ");
     const out = await this.client.send(
       new ConverseCommand({
         modelId: this.modelId,
-        system: [{ text: `${COACH_SYSTEM_PROMPT}\n\n${context}` }],
-        messages: [{ role: "user", content: [{ text: req.message }] }],
-        inferenceConfig: { maxTokens: 800 },
+        system: [{ text: COACH_SYSTEM }, { cachePoint: { type: "default" } }, { text: context }],
+        messages: coachMessages(req),
+        inferenceConfig: { maxTokens: 1000 },
       }),
     );
     const text = out.output?.message?.content?.map((c) => ("text" in c ? c.text : "")).join("") ?? "";

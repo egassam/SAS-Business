@@ -2,7 +2,6 @@ import { AgreementPrompt } from "../components/AgreementPrompt";
 import { BringBackCard } from "../components/BringBackCard";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
-import { CoachPanel } from "../components/CoachPanel";
 import { PageTitle } from "../components/PageTitle";
 import { useCurrentBusiness } from "../lib/business";
 import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
@@ -78,7 +77,6 @@ export function Dashboard() {
           </ul>
         )}
       </section>
-      {!business.mfaRequired && <CoachPanel businessId={business.id} screen="dashboard" />}
     </div>
   );
 }

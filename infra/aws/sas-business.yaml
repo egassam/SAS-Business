@@ -446,6 +446,25 @@ Resources:
                   - !Sub "${ArchiveBucket.Arn}/activity-log/*"
                   - !Sub "${BackupsBucket.Arn}/*"
 
+  # The AI coach (owner, 2026-12-10): Claude Haiku through Amazon Bedrock, a HIPAA-eligible service under the
+  # AWS BAA. The "us." profiles run the model in US Regions only (us-east-1, us-east-2, us-west-2); Haiku 5.5 is
+  # listed for the switch once Anthropic's use-case form is filled in (Bedrock console, Model catalog).
+  ServerBedrockPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref ServerRole
+      PolicyName: sas-bedrock
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+              - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-5-5"
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5"
+
   ServerInstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -602,7 +621,8 @@ Resources:
           DATA_KEY=$DATA_KEY
           DATA_KEY_PREVIOUS=$DATA_KEY_PREVIOUS
           AWS_REGION=$REGION
-          AI_PROVIDER=mock
+          AI_PROVIDER=bedrock
+          BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0
           RUN_JOBS=true
           DB_POOL_MAX=10
           AUDIT_ARCHIVE_AFTER_MONTHS=12

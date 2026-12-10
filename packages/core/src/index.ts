@@ -33,3 +33,4 @@ export * from "./devices.js";
 export * from "./phone-contact.js";
 export * from "./subscription.js";
 export * from "./cancel-policy.js";
+export * from "./app-guide.js";

@@ -4,6 +4,7 @@ import { currentBusinessSummary, useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
+import { HelpButton } from "./HelpButton";
 import { IdleWarning } from "./IdleWarning";
 import { PlanBanner } from "./PlanBanner";
 import { PoweredBy, SasLogo } from "./SasLogo";
@@ -59,6 +60,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
         )}
         {me && (
           <span className="row" style={{ gap: "0.5rem" }}>
+            {showNav && business && business.permissions.includes("ai:use") && !business.mfaRequired && <HelpButton key={business.id} businessId={business.id} />}
             {me.user.hasPin && (
               <button className="btn btn-secondary" onClick={() => void lock()}>
                 Lock

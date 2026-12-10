@@ -1,14 +1,28 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
 
-interface Message {
+export interface CoachMessage {
   from: "you" | "coach";
   text: string;
 }
 
-/** The AI coach. Messages are filtered for identifiers on the server before any AI sees them. */
-export function CoachPanel({ businessId, screen }: { businessId: string; screen: string }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+/**
+ * The AI coach. Messages are filtered for identifiers on the server before any AI sees them. The conversation
+ * lives on screen only (the Help window keeps it while you move between screens; it's never stored).
+ */
+export function CoachPanel({
+  businessId,
+  screen,
+  messages,
+  setMessages,
+  headingLevel = 2,
+}: {
+  businessId: string;
+  screen: string;
+  messages: CoachMessage[];
+  setMessages: (update: (m: CoachMessage[]) => CoachMessage[]) => void;
+  headingLevel?: 1 | 2;
+}) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,10 +37,11 @@ export function CoachPanel({ businessId, screen }: { businessId: string; screen:
     setBusy(true);
     setError(null);
     setNotice(null);
+    const history = messages.slice(-20);
     setMessages((m) => [...m, { from: "you", text }]);
     setDraft("");
     try {
-      const res = await api<{ reply: string; redactions: number }>(`/api/businesses/${businessId}/ai/coach`, { body: { message: text, screen } });
+      const res = await api<{ reply: string; redactions: number }>(`/api/businesses/${businessId}/ai/coach`, { body: { message: text, screen, history } });
       setMessages((m) => [...m, { from: "coach", text: res.reply }]);
       if (res.redactions > 0) {
         setNotice("Some personal details (like emails or phone numbers) were removed before the coach saw your message. Please leave personal and health details out.");
@@ -42,12 +57,18 @@ export function CoachPanel({ businessId, screen }: { businessId: string; screen:
   return (
     <section className="card stack" aria-labelledby="coach-title">
       <div>
-        <h2 id="coach-title">
-          <span aria-hidden="true">✨ </span>AI coach
-        </h2>
-        <p className="muted">Ask how to set things up, grow, or stay organized. Do not include patient, customer or health details.</p>
+        {headingLevel === 1 ? (
+          <h1 id="coach-title" style={{ margin: 0 }}>
+            <span aria-hidden="true">✨ </span>AI coach
+          </h1>
+        ) : (
+          <h2 id="coach-title">
+            <span aria-hidden="true">✨ </span>AI coach
+          </h2>
+        )}
+        <p className="muted">Ask how to do something in the app, what an error means, or how to grow your business. Do not include client or health details.</p>
       </div>
-      <div className="coach-log" role="log" aria-live="polite" aria-label="Conversation with the AI coach">
+      <div className="coach-log" role="log" tabIndex={0} aria-live="polite" aria-label="Conversation with the AI coach">
         {messages.map((m, i) => (
           <div key={i} className={`coach-msg ${m.from}`}>
             <span className="visually-hidden">{m.from === "you" ? "You said: " : "Coach said: "}</span>
@@ -73,12 +94,19 @@ export function CoachPanel({ businessId, screen }: { businessId: string; screen:
                 e.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder="For example: How do I set up appointment reminders?"
+            placeholder="For example: How do I sell a package? Or: Why can't clients see open times?"
           />
         </div>
-        <button className="btn" type="submit" disabled={busy || !draft.trim()}>
-          Ask the coach
-        </button>
+        <div className="row">
+          <button className="btn" type="submit" disabled={busy || !draft.trim()}>
+            Ask the coach
+          </button>
+          {messages.length > 0 && (
+            <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => setMessages(() => [])}>
+              Start over
+            </button>
+          )}
+        </div>
       </form>
     </section>
   );

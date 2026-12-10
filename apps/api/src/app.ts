@@ -93,6 +93,15 @@ const password = z.string().min(12, "Use at least 12 characters.").max(128);
 const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.every(isModuleId), "Unknown module");
 
 
+/** The screen for the coach: the address only, with ids and anything after ? or # taken out. */
+export function coachScreen(path: string): string {
+  return (path.split(/[?#]/)[0] ?? "")
+    .split("/")
+    .map((seg) => (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(seg) || /\d{3,}/.test(seg) ? ":id" : seg.replace(/[^a-z0-9-]/gi, "")))
+    .join("/")
+    .slice(0, 80) || "/";
+}
+
 export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   // Item and package names stored before they were encrypted (migration 080).
@@ -769,7 +778,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/ai/coach", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "ai:use", { allowWithoutMfa: true });
-    const body = z.object({ message: z.string().trim().min(1).max(2000), screen: z.string().max(60).optional() }).parse(req.body);
+    const body = z
+      .object({
+        message: z.string().trim().min(1).max(2000),
+        screen: z.string().max(120).optional(),
+        // The conversation so far (the app keeps it on screen only; nothing is stored).
+        history: z.array(z.object({ from: z.enum(["you", "coach"]), text: z.string().max(6000) })).max(20).default([]),
+      })
+      .parse(req.body);
     const used = await db.query<{ n: string }>(
       "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
       [m.businessId],
@@ -778,14 +794,17 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       throw new HttpError(429, "ai_limit_reached", "Your business reached today's coach limit. It resets at midnight UTC.");
     }
     const b = (await db.query("SELECT name, template_id, modules FROM businesses WHERE id = $1", [m.businessId])).rows[0];
-    // Safety net: strip identifiers before anything reaches the AI provider.
+    // Safety net: strip identifiers before anything reaches the AI provider (the earlier turns too).
     const { text, redactions } = redactPhi(body.message);
+    const history = body.history.map((t) => ({ from: t.from, text: redactPhi(t.text).text }));
     const reply = await ai.coach({
       message: text,
+      history,
       businessName: b.name,
       templateName: getTemplate(b.template_id)?.name ?? "Business",
       modules: b.modules,
-      screen: body.screen,
+      screen: body.screen ? coachScreen(body.screen) : undefined,
+      role: m.role,
     });
     await recordAudit(db, { action: "ai.coach", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions } });
     return { reply: reply.text, provider: reply.provider, redactions };

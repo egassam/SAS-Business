@@ -567,6 +567,9 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 
 .visit-dialog { width: min(32rem, calc(100vw - 2rem)); max-width: none; max-height: calc(100dvh - 2rem); overflow: auto; }
 .visit-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.help-dialog { width: min(36rem, calc(100vw - 1rem)); max-width: none; max-height: calc(100dvh - 1rem); overflow: auto; padding: 1rem; }
+.help-dialog .card { border: 0; padding: 0; box-shadow: none; background: transparent; }
+.help-dialog .coach-log { max-height: 40dvh; }
 
 @media (max-width: 699.98px) {
   .cal-title { order: -1; flex-basis: 100%; }

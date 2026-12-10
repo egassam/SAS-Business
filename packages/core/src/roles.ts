@@ -43,7 +43,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   bookkeeper: ["finance:read", "finance:write", "ai:use", "payroll:taxes"],
   // Front desk: books, reminds and checks out for every provider. After signing the
   // confidentiality agreement they see every client's name and contact, never notes or forms.
-  front_desk: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write"],
+  front_desk: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use"],
 };
 
 /** Roles that are not providers (never booked with, never a client's provider). */

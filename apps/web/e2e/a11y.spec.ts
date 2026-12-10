@@ -99,12 +99,25 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
     expect(nav!.y + nav!.height).toBeGreaterThan(viewport.height - 2);
   }
 
-  await page.getByLabel("Your question").fill("How do I set up reminders? Text me at 555-123-4567");
-  await page.getByRole("button", { name: "Ask the coach" }).click();
-  await expect(page.getByRole("log")).toContainText("Turn on reminders");
-  await expect(page.getByText(/personal details .* were removed/)).toBeVisible();
-  await expectAccessible(page, "dashboard with coach reply");
+  // Help is on every screen and opens the coach in a window; focus goes back to Help when it closes.
+  const help = page.getByRole("button", { name: "Help" });
+  await help.click();
+  const coach = page.getByRole("dialog", { name: "AI coach" });
+  await expect(coach).toBeVisible();
+  await coach.getByLabel("Your question").fill("How do I set up reminders? Text me at 555-123-4567");
+  await coach.getByRole("button", { name: "Ask the coach" }).click();
+  await expect(coach.getByRole("log")).toContainText(/turn on reminders/i);
+  await expect(coach.getByText(/personal details .* were removed/)).toBeVisible();
+  await expectAccessible(page, "help window with coach reply");
   await snap(page, info, "3-dashboard");
+  await coach.getByRole("button", { name: "Close" }).click();
+  await expect(coach).toBeHidden();
+  await expect(help).toBeFocused();
+  // The conversation stays while you move to another screen.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("button", { name: "Help" }).click();
+  await expect(page.getByRole("dialog", { name: "AI coach" }).getByRole("log")).toContainText(/turn on reminders/i);
+  await page.keyboard.press("Escape");
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await expectAccessible(page, "more");

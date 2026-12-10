@@ -268,7 +268,8 @@ DATABASE_URL=postgres://sas:${DB_PASSWORD}@${DB_HOST}:5432/sas_business?sslmode=
 DATA_KEY=$(secret sas/data-key)
 DATA_KEY_PREVIOUS=$(secret sas/data-key-previous 2>/dev/null || true)
 AWS_REGION=${REGION}
-AI_PROVIDER=mock
+AI_PROVIDER=bedrock
+BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0
 RUN_JOBS=true
 DB_POOL_MAX=10
 AUDIT_ARCHIVE_AFTER_MONTHS=12
@@ -302,7 +303,7 @@ Notes:
   `https://` `PUBLIC_URL`, the computer-install update check, no activity log archiving); the error says which.
 - `PUBLIC_URL` is the address clients open: links in emails (intake forms, changing a visit) use it.
 - `COOKIE_SECURE` is not set: production turns secure cookies on by itself.
-- `AI_PROVIDER=mock` keeps the coach on built-in guidance. Bedrock comes later (step 17), after enabling the model in the console.
+- `AI_PROVIDER=bedrock` runs the coach on Claude Haiku through Bedrock (see "Turning on the AI coach" in step 17). Until the model is turned on for the account, the coach answers from its built-in guide; `AI_PROVIDER=mock` keeps it there.
 - Email reminders use each business's own mailbox, sent over ports 587/465, which AWS allows. (AWS blocks port 25 by default; it isn't needed.)
 
 ## 11. Backups
@@ -412,6 +413,27 @@ which the AWS BAA covers. Region us-east-2.
 
 After the first months, a 1-year Savings Plan (EC2) and reserved instance (RDS) cut the server and database lines by about 30–40%.
 
+## 16b. Turning on the AI coach (owner, 2026-12-10)
+The coach (Help button on every screen) uses Claude Haiku on Amazon Bedrock, which the AWS BAA covers. Messages have
+emails, phone numbers and other identifiers removed before they're sent, and nothing is stored. Already done: the
+server role has the policy `sas-bedrock` (only `bedrock:InvokeModel` on Claude Haiku). The "us." model profile runs in
+US Regions only. Two steps for the owner:
+1. **Anthropic's use-case form (once per AWS account).** AWS console, Region **US East (Ohio)**, **Amazon Bedrock →
+   Model catalog → Claude Haiku 4.5**. Open it in the playground or choose **Submit use case details**, and fill in the
+   form (company: No SAS Business; use: an in-app help assistant for small-business software; no health data sent).
+   It can take about 15 minutes to start working.
+2. **Switch the server to it.** EC2 → the `sas-business` server → **Connect → Session Manager → Connect**, then:
+   ```
+   sudo sed -i 's|^AI_PROVIDER=mock$|AI_PROVIDER=bedrock\nBEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0|' /opt/sas-config/start.sh
+   sudo /opt/sas-config/start.sh
+   ```
+   The app restarts in about a minute. Check: open Help, ask a question. A built-in answer starts with a section
+   title, like "Email and reminders"; Claude's answers read like a person's.
+
+If Claude can't answer (form not done, an AWS problem), the coach falls back to the built-in guide and logs only
+"AI coach fell back to the built-in guide: <error name>" (`journalctl`/CloudWatch `/sas/app`). To use Claude Haiku 5.5
+later, put `us.anthropic.claude-haiku-5-5` in place of the model id in the same file (the policy already allows it).
+
 ## 17. Growing later (each step on its own, when needed)
 
 | When | Change | About + per month |
@@ -419,7 +441,7 @@ After the first months, a 1-year Savings Plan (EC2) and reserved instance (RDS) 
 | Customers depend on it daily | RDS **Multi-AZ** (modify `sas-db`, a few minutes of downtime) | +$15 |
 | Need no downtime on updates or a server failure | **ALB** + 2 servers or **ECS Fargate** tasks across 2 zones; app copies `RUN_JOBS=false` + one worker (`src/worker.ts`); `RUN_MIGRATIONS` once per release; certificate from ACM instead of Caddy | +$30–60 |
 | Many app copies | **RDS Proxy** (`DATABASE_URL` → proxy, `DIRECT_DATABASE_URL` → database for migrations) | +$20–45 |
-| AI coach | **Bedrock**: enable the Claude model in the console, `AI_PROVIDER=bedrock`, `BEDROCK_MODEL_ID`, allow `bedrock:InvokeModel` in `sas-server` | pay per use |
+| AI coach | Done in step 16b (policy `sas-bedrock`; owner: use-case form and the server switch) | pay per use, about $5 per 1,000 questions |
 | Hundreds to thousands of businesses | Bigger RDS (or Aurora PostgreSQL), read copy for reports, CloudFront, SES for email | see the 10k-business estimate in the session log |
 
 See `docs/ARCHITECTURE.md` → "Running many copies (scaling)" for the app settings each step uses.

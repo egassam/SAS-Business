@@ -117,6 +117,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: AI coach that can really help (owner: "Check the AI in the software and make sure it is fully capable of helping people with as many problems as possible in the app")
+- Found: live ran the built-in coach (5 canned answers, some wrong); the AI prompt knew nothing about the app; each question was answered alone; only on Home. (Correction to what I said before: health businesses do see it, once that person has two-step sign-in on.)
+- Owner chose: real AI, fast model (Claude Haiku); a Help button on every screen that knows the screen; everyone on the team, front desk included; how to use the app, fixing problems and running the business.
+- Built: `packages/core/src/app-guide.ts`, a 23-section guide to every screen, checked against the app; the AI gets all of it, plus the business, the person's role and the screen. The built-in coach answers from the same guide. Help button in the top bar opens the coach in a window; the conversation stays while you move between screens (on screen only, never stored; Start over clears it); earlier turns are redacted on the server too. Front desk got `ai:use`. If Bedrock fails, the coach falls back to the guide.
+- AWS: policy `sas-bedrock` added to the server role (Claude Haiku 4.5 and 5.5 only) and to the template; template sets `AI_PROVIDER=bedrock`. Bedrock says Anthropic's use-case form isn't filled in for the account yet, so Claude can't answer until the owner does that and switches the server (AWS_SETUP step 16b).
+- Tests: core 325 (guide), API (coach history, screen, front desk, fallback), browser (Help window: axe on phone and desktop, light and dark; focus returns to Help; the conversation stays across screens).
+- Next: owner fills in the form and runs the two commands; then I check real answers for accuracy.
+
 ### 2026-12-10: Venmo QR code easier to scan (owner: "The QR code for Venmo payments doesn't work"; the phone camera wouldn't read it; personal Venmo)
 - The code and link were right (Venmo's documented format, venmo.com/<username>?txn=pay&amount=…), and a QR reader decoded the on-screen code on phone and desktop, light and dark. Made it easier for cameras: the standard 4-square white border (it was about 3) and a bigger code (17rem, was 14rem), for Venmo, Cash App, card and booking-page codes. Checkout now says to use the phone's Camera app.
 - Tests: typecheck clean; API 353, browser 162/162 passed.

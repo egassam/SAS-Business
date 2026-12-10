@@ -1,0 +1,212 @@
+/**
+ * The coach's guide to No SAS Business: where each thing is and how to do it, and what to try when
+ * something goes wrong (owner, 2026-12-10: "make sure it is fully capable of helping people with as many
+ * problems as possible in the app"). The AI coach gets all of it; the built-in coach (no AI connected)
+ * answers from the best-matching sections. Keep it in step with the screens when they change.
+ *
+ * Menus: the bottom bar (phone) or side menu (computer) has Home, Schedule, Clients, Sales and More.
+ * Most settings are under More. Which items someone sees depends on their role.
+ */
+export interface GuideSection {
+  id: string;
+  title: string;
+  /** Screen addresses this section is about, so the coach knows where the person is. */
+  paths: string[];
+  /** Words people use when asking about it. */
+  keywords: string[];
+  text: string;
+}
+
+export const APP_GUIDE: GuideSection[] = [
+  {
+    id: "getting-around",
+    title: "Getting around",
+    paths: ["/", "/more"],
+    keywords: ["menu", "find", "where", "home", "navigate", "more", "settings", "screen", "lost"],
+    text: `The menu (bottom bar on a phone, side menu on a computer) has Home, Schedule, Clients, Sales and More. Home shows today and shortcuts. More lists everything else: Team, Accounting and reports, Customer retention, Marketing, Invoices, Services, Payments packages and products, Gift certificates, Online booking, Intake forms, Email and reminders, Rooms, Working hours and time off, Import, Modules, Branding, Activity log, Install on your phone, Your plan, Your data and Account and security. If something is missing, your role may not include it (ask the owner), or its module is off (More, Modules). Someone in two or more businesses taps the business name at the top to switch.`,
+  },
+  {
+    id: "schedule",
+    title: "Schedule and appointments",
+    paths: ["/schedule", "/schedule/new"],
+    keywords: ["schedule", "appointment", "book", "calendar", "visit", "repeat", "recurring", "reschedule", "move", "cancel", "no-show", "double", "week", "day view"],
+    text: `Schedule shows the day, week or month; swipe or use the date bar to move between days. To book: Schedule, New appointment, choose who it's with, the client (or add a new client with name, phone and email), the service, date and start time, then Repeat if it happens again (weekly or other, ending after a number of visits, on a date, or never). The app refuses double bookings and times outside working hours; for a repeating visit it can skip just the clashing dates. Tap a visit to move it (new date and time), cancel it (late or not), mark a no-show, or Check out. A late cancel or no-show can add the fee set under More, Payments packages and products, Cancellation policy and fees. Other providers' visits show as "Busy".`,
+  },
+  {
+    id: "hours",
+    title: "Working hours, time off and rooms",
+    paths: ["/availability", "/rooms"],
+    keywords: ["hours", "working hours", "time off", "vacation", "holiday", "closed", "room", "rooms", "available", "availability", "open times"],
+    text: `More, Working hours and time off: set each person's weekly hours, and add time off with a first and last day (and a note). Online booking only offers times inside working hours and outside time off. More, Rooms: add your treatment rooms and choose which services use a room; two visits never share a room at once. If online booking shows no times, check working hours, time off, rooms, and Online booking's minimum notice and days ahead.`,
+  },
+  {
+    id: "clients",
+    title: "Clients",
+    paths: ["/clients", "/clients/:clientId"],
+    keywords: ["client", "clients", "customer", "patient", "add client", "contact", "phone", "email", "merge", "duplicate", "search", "share", "sharing"],
+    text: `Clients: search by name, or Add a client (name, phone and email optional). A client's page shows visits, packages, fees owed, invoices, intake forms, SOAP notes and contact choices. Each provider sees their own clients and those shared with them; a client can be shared with other providers with the client's OK. Two records for one person: on the client's page, Merge another record into this one. Covering for a colleague when care can't wait uses More, Emergency access (it asks for a reason and your password, lasts up to 4 hours, and owners are told).`,
+  },
+  {
+    id: "notes-forms",
+    title: "SOAP notes and intake forms",
+    paths: ["/notes/:noteId", "/intake-settings", "/intake-forms/:formId"],
+    keywords: ["soap", "note", "notes", "chart", "sign", "addendum", "intake", "form", "forms", "health history", "consent", "waiver"],
+    text: `SOAP notes are on the client's page: write, then sign. A signed note can't be changed; add an addendum instead. Intake forms (health history and consent): set your consent wording and how long links work under More, Intake forms. On the client's page, send a forms link by email, copy the link to text it, or fill it in on this device. Confirmation emails can include the forms link automatically when forms are due.`,
+  },
+  {
+    id: "online-booking",
+    title: "Online booking and the client portal",
+    paths: ["/online-booking", "/book/:slug", "/portal/:slug"],
+    keywords: ["online booking", "booking page", "book online", "link", "qr", "portal", "self booking", "minimum notice", "days ahead", "buffer"],
+    text: `More, Online booking: turn it on, choose the booking page name (your link is /book/<name>), which services can be booked, how many days ahead, minimum notice in hours and minutes between appointments; it shows a QR code for the page. Clients agree to your cancellation policy before booking, get a confirmation email with a link to change or cancel until 24 hours before, and the business is emailed too. A client who owes a no-show or late-cancel charge can't book online; they're told by email. The client portal (/portal/<name>, turned on there too) lets clients see visits, forms and receipts with a code emailed to them.`,
+  },
+  {
+    id: "email",
+    title: "Email and reminders",
+    paths: ["/email"],
+    keywords: ["email", "reminder", "reminders", "smtp", "gmail", "ses", "not sending", "didn't get", "spam", "test email", "confirmation"],
+    text: `More, Email and reminders: 1. pick your email (Gmail, Yahoo, iCloud, Outlook, Amazon SES or Other) and enter the address and its app password or SMTP details; 2. send a test email; 3. turn on reminders and choose how many hours before. Recent emails at the bottom shows what was sent or failed. If emails don't arrive: send the test, check spam, check the app password (Gmail needs an App password, not your normal password, with 2-Step Verification on), and look at Recent emails for the error. For health care, use a provider that signs a HIPAA agreement (Amazon SES under the AWS agreement; not free Gmail).`,
+  },
+  {
+    id: "checkout",
+    title: "Checkout and sales",
+    paths: ["/checkout", "/quick-sale", "/sales", "/sales/:saleId"],
+    keywords: ["checkout", "check out", "sale", "sell", "pay", "payment", "receipt", "tip", "discount", "cash", "card", "split", "quick sale", "refund", "void", "change"],
+    text: `Check out from the visit on the Schedule (Check out), or New sale / Quick sale from Home or Sales. Add items (services, products, packages, gift certificates, custom items), a discount and tip, then one or more payments (cash with change, check, Venmo, Cash App, card on another machine, card by Stripe, a package session, a gift certificate or account credit) and Complete sale. Sales lists every sale by date; open one for the receipt, to refund it (all or part, how it was paid back), or to undo a refund written down by mistake. Quick sale is a tap-to-add screen for products and packages.`,
+  },
+  {
+    id: "venmo-qr",
+    title: "Venmo and Cash App",
+    paths: ["/payments"],
+    keywords: ["venmo", "cash app", "cashtag", "qr", "qr code", "scan", "won't scan"],
+    text: `Add your Venmo username and Cash App $cashtag under More, Payments packages and products, Getting paid. At checkout, choosing Venmo or Cash App shows a QR code with the amount filled in. The client scans it with the phone's regular Camera app (not the scanner inside Venmo, which only reads Venmo's own codes), taps the link, and pays. Or send them the link shown under the code. Choose Complete sale once you see the payment arrive. If the camera won't read it: hold the phone 6 to 12 inches away, cut glare, or tap the link.`,
+  },
+  {
+    id: "cards",
+    title: "Card payments (Stripe)",
+    paths: ["/online-gifts", "/card/:token", "/pay/:token"],
+    keywords: ["stripe", "card", "credit card", "debit", "tap to pay", "card fee", "publishable", "secret key", "declined"],
+    text: `Card payments go through your own Stripe account: add its publishable and secret keys under More, Sell gift certificates online, 1. Stripe. Then cards work for gift certificates bought online, invoice pay links, and card payments at checkout (a QR code or link the client opens on their phone). Card numbers are typed only into Stripe's form, never into the app. If a card is declined, the client tries another card or pays another way. Refunds of Stripe payments go back through Stripe from the receipt.`,
+  },
+  {
+    id: "packages",
+    title: "Packages",
+    paths: ["/packages", "/payments"],
+    keywords: ["package", "packages", "prepaid", "sessions", "bundle", "punch card", "sessions left", "liability"],
+    text: `Set up packages (name, number of sessions, price, which services) under More, Payments packages and products, Packages. Sell one at checkout; using a session is a payment choice at a later checkout. A package bought before the app can be added on the client's page with its sessions left and value. Unused sessions can be refunded from the client's page, which closes the package. The Packages report shows sessions left and the prepaid balance you owe (a short-term liability until used).`,
+  },
+  {
+    id: "gifts",
+    title: "Gift certificates",
+    paths: ["/gift-certificates", "/gift-certificates/:giftId", "/online-gifts", "/gift/:slug"],
+    keywords: ["gift", "gift certificate", "gift card", "voucher", "balance", "redeem", "expire", "expiration", "sell online"],
+    text: `Sell a gift certificate at checkout: amount, design, from and for, a message, and how to give it (print, email now or on a date). The gift helper suggests designs and words. Gift certificates lists them all; look one up by code, see its balance, print or email it again, or void it. Clients use one as a payment at checkout. Expiration follows your state's law (set your state under More, Branding; the choice for new certificates is on the Gift certificates screen). To sell online by card, More, Sell gift certificates online: connect Stripe, choose set amounts or a range, and share your page /gift/<name>.`,
+  },
+  {
+    id: "fees-policy",
+    title: "Cancellation policy, no-show and late-cancel fees",
+    paths: ["/payments"],
+    keywords: ["cancellation policy", "no-show", "no show", "late cancel", "fee", "fees", "policy", "24 hours", "owed"],
+    text: `More, Payments packages and products, Cancellation policy and fees: the no-show and late-cancel fees (or full price), how many hours before counts as late, and anything else for the policy. The policy shows on online booking, in confirmation and reminder emails, and on your website if it uses it. A fee owed shows on the client's page and the visit, with a button to charge it at checkout. Until it's paid, the client can't book online.`,
+  },
+  {
+    id: "services",
+    title: "Services and prices",
+    paths: ["/services"],
+    keywords: ["service", "services", "price", "prices", "length", "duration", "minutes", "menu", "add service"],
+    text: `More, Services: add a service with its name, length in minutes and price, pick from suggested services for your business type, or turn one off. Online booking settings choose which services clients can book. A client can have their own price for a service, set on the client's page.`,
+  },
+  {
+    id: "invoices",
+    title: "Invoices",
+    paths: ["/invoices", "/invoices/new", "/invoices/:invoiceId", "/invoices/unpaid"],
+    keywords: ["invoice", "invoices", "bill", "billing", "owe", "overdue", "unpaid", "repeat invoice", "pay link", "record payment", "aging"],
+    text: `Invoices, New invoice: bill to a client or organization, dates, lines for what you're charging, and a message. Send it by email (needs Email and reminders set up), print it, or copy the pay link to text it. On an invoice: Record a payment (check, transfer, Zelle, Venmo, Cash App, cash, card) for part or all, copy it for next time, or make it repeat (weekly, every 2 weeks, monthly, as drafts or emailed). Overdue reminders can go out automatically. Unpaid by age shows who still owes you. Invoice settings hold your business details, how to pay, and the next number.`,
+  },
+  {
+    id: "accounting",
+    title: "Accounting, expenses and reports",
+    paths: ["/accounting", "/accounting/expenses", "/accounting/mileage", "/accounting/reports/:reportId"],
+    keywords: ["accounting", "report", "reports", "profit", "loss", "expense", "expenses", "receipt photo", "mileage", "tax", "sales tax", "tips", "bookkeeping", "cash basis", "accrual", "export", "quickbooks"],
+    text: `Accounting has the reports: Profit and loss, Month by month, Money in and out, Sales by service and product, Expenses by category, Sales tax, Tips, What you owe clients, Top clients and Mileage log. Each opens in one tap with a period to choose, and can be downloaded. Add expense (amount, date, category, paid to, a receipt photo) and repeating expenses are under Accounting, Expenses; Log a trip is under Mileage. Cash or accrual (how reports count income) is chosen on the Accounting screen by an owner or admin; use the method you file taxes with. For tax decisions, ask an accountant.`,
+  },
+  {
+    id: "retention-marketing",
+    title: "Customer retention and marketing",
+    paths: ["/retention", "/bring-back", "/marketing", "/marketing/designs", "/marketing/campaigns", "/marketing/automatic", "/marketing/rewards", "/marketing/page", "/marketing/planner", "/marketing/ads"],
+    keywords: ["retention", "bring back", "come back", "rebook", "marketing", "post", "social", "flyer", "business card", "campaign", "newsletter", "birthday", "rewards", "loyalty", "referral", "review", "ads", "planner", "design"],
+    text: `Bring clients back lists who's past their usual time and hasn't booked, with one tap to book, call or text. Customer retention has the numbers, automatic emails (we miss you, first-visit thank-you, birthday) and loyalty and referral rewards. Marketing has the design studio (social posts, stories, covers, flyers, business cards with your logo and colors), email campaigns, a public business page, a post planner and ads with a code to see which bookings each ad brought. Emails go from your business email, so set up Email and reminders first.`,
+  },
+  {
+    id: "team",
+    title: "Team and roles",
+    paths: ["/team", "/agreement"],
+    keywords: ["team", "staff", "employee", "invite", "add someone", "role", "roles", "permission", "front desk", "bookkeeper", "manager", "admin", "remove"],
+    text: `Team, Add someone: their email, name and what they do; they get an invitation and join with their own account (and sign the confidentiality agreement). Roles: Owner and Admin see everything; Manager runs daily work and reports; Staff (providers) see their own clients, schedule and checkout; Front desk books and checks out; Bookkeeper sees money only, never health details. Give each person the lowest role that fits. An unfinished sign-up can be removed so they can start again from the same link.`,
+  },
+  {
+    id: "account-security",
+    title: "Signing in, two-step codes and security",
+    paths: ["/account", "/account/two-step"],
+    keywords: ["sign in", "login", "log in", "password", "forgot", "code", "two-step", "verification", "locked", "pin", "device", "remember", "security"],
+    text: `Health-care businesses require two-step sign-in: after your password, a 6-digit code is emailed to you (it works once, for 10 minutes). Tick remember this device to skip codes there for 30 days. No code? Check spam, wait a minute and ask for a new one, and make sure it's the email on your account. Account and security has your profile, password, signed-in devices (sign out the others) and two-step sign-in. After a few wrong passwords the account locks for a while. The app locks after 15 minutes idle; your PIN or password opens it again.`,
+  },
+  {
+    id: "business-setup",
+    title: "Branding, modules, import and install",
+    paths: ["/branding", "/modules", "/import", "/install"],
+    keywords: ["logo", "brand", "branding", "color", "name", "state", "modules", "turn on", "turn off", "import", "quickbooks", "google calendar", "install", "home screen", "app"],
+    text: `More, Branding: logo, the name shown in the app, color and your state (used for gift certificate rules). More, Modules turns tools on or off. More, Import brings in clients and balances from QuickBooks and appointments from Google Calendar (choose which columns hold what, then check the results). More, Install on your phone puts the app on your home screen.`,
+  },
+  {
+    id: "plan-data",
+    title: "Your plan, your data and closing",
+    paths: ["/plan", "/your-data"],
+    keywords: ["plan", "subscription", "price", "billing", "trial", "cancel subscription", "first-year", "download", "export data", "your data", "close business", "delete"],
+    text: `More, Your plan (owners): free 30-day trial, then $49 a month for the first year with a 1-year commitment or $59 a month with no commitment, plus $20 for each user tier past 4 users and each extra location. Pay or change your card and see invoices there. More, Your data downloads everything in one file. Closing the business is under Your data: it isn't allowed during the 1-year commitment; otherwise the plan ends at the end of the paid month and the business can be reopened for 30 days. Questions about the plan: info@bcswellnessmhk.com.`,
+  },
+  {
+    id: "activity",
+    title: "Activity log and privacy",
+    paths: ["/activity", "/emergency-access"],
+    keywords: ["activity", "log", "audit", "who did", "privacy", "hipaa", "breach", "emergency access", "health information"],
+    text: `More, Activity log shows who did what and when; it's checked daily and alerts owners if anything looks tampered with. Emergency access uses are listed there for review. Health details are encrypted, never put in emails, texts or AI messages, and each person sees only what their role needs.`,
+  },
+  {
+    id: "troubleshooting",
+    title: "When something doesn't work",
+    paths: [],
+    keywords: ["error", "doesn't work", "not working", "broken", "problem", "stuck", "wrong", "blank", "won't load", "slow", "bug", "something went wrong", "error code", "old version", "update"],
+    text: `First: reload the page (on a phone, close and reopen the app). An old copy can stay on a phone after an update; reloading gets the new one. "Something went wrong (error code ...)" means the server hit a problem: try again, and if it repeats, send the error code to info@bcswellnessmhk.com. "Your role can't..." means ask the owner for access. Buttons that stay greyed out need something filled in or ticked first (the screen says what). Emails not arriving: see Email and reminders. No open times online: see Working hours and Online booking. A payment that won't go through: try another method, or for cards check Stripe is connected.`,
+  },
+];
+
+/** The guide section whose screen this is, for the coach's context. */
+export function guideForPath(path: string): GuideSection | undefined {
+  const clean = path.split("?")[0]!.replace(/\/+$/, "") || "/";
+  const matches = (p: string) => new RegExp(`^${p.replace(/:[a-zA-Z]+/g, "[^/]+").replace(/\//g, "\\/")}$`).test(clean);
+  return APP_GUIDE.find((s) => s.paths.some(matches));
+}
+
+/** The guide as text for the AI coach's instructions. */
+export function guideText(): string {
+  return APP_GUIDE.map((s) => `## ${s.title}\n${s.text}`).join("\n\n");
+}
+
+/** The best-matching sections for a question (built-in coach): by keywords, then the screen. */
+export function searchGuide(question: string, path?: string, limit = 2): GuideSection[] {
+  const q = ` ${question.toLowerCase().replace(/[^a-z0-9$' -]+/g, " ")} `;
+  const scored = APP_GUIDE.map((s) => {
+    let score = 0;
+    for (const k of s.keywords) if (q.includes(k.length <= 3 ? ` ${k} ` : k)) score += k.includes(" ") ? 3 : 2;
+    if (q.includes(s.title.toLowerCase())) score += 3;
+    return { s, score };
+  })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((x) => x.s);
+  if (scored.length) return scored;
+  const here = path ? guideForPath(path) : undefined;
+  return here ? [here] : [];
+}

@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { APP_GUIDE, guideForPath, guideText, searchGuide } from "../src/index.js";
+
+describe("app guide for the coach", () => {
+  it("has unique sections with text", () => {
+    const ids = APP_GUIDE.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const s of APP_GUIDE) expect(s.text.length).toBeGreaterThan(40);
+  });
+  it("finds the section for a screen", () => {
+    expect(guideForPath("/schedule")?.id).toBe("schedule");
+    expect(guideForPath("/clients/:id")?.id).toBe("clients");
+  });
+  it("answers by keyword, then falls back to the screen", () => {
+    expect(searchGuide("How do I set up reminders?", "/")[0]?.id).toBe("email");
+    expect(searchGuide("qwertyuiop", "/schedule")[0]?.id).toBe("schedule");
+  });
+  it("puts every section into the text the AI gets", () => {
+    const text = guideText();
+    for (const s of APP_GUIDE) expect(text).toContain(s.title);
+  });
+});

@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { canonical, recordAudit, verifyAuditChain } from "../src/audit.js";
 import { sha256 } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
+import { coachScreen } from "../src/app.js";
 import { H, RecordingAi, lastCode, sentCodes, setupApp, signUp, turnOnTwoStep, uniqueEmail } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -275,6 +276,51 @@ describe("AI coach", () => {
     expect(res.json().redactions).toBe(2);
     expect(ai.last?.message).not.toContain("jane@example.com");
     expect(ai.last?.message).not.toContain("555-123-4567");
+  });
+  it("keeps the conversation, strips identifiers from it, and knows the screen and role", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/businesses/${id}/ai/coach`,
+      headers: { ...H, cookie },
+      payload: {
+        message: "And where is that?",
+        screen: `/clients/${randomUUID()}?tab=notes`,
+        history: [
+          { from: "you", text: "How do I send a reminder to amy@example.com?" },
+          { from: "coach", text: "Turn on reminders." },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(ai.last?.history).toHaveLength(2);
+    expect(JSON.stringify(ai.last?.history)).not.toContain("amy@example.com");
+    expect(ai.last?.screen).toBe("/clients/:id");
+    expect(ai.last?.role).toBe("owner");
+  });
+  it("refuses a history that is too long", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    const history = Array.from({ length: 21 }, () => ({ from: "you", text: "hi" }));
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/coach`, headers: { ...H, cookie }, payload: { message: "hi", history } });
+    expect(res.statusCode).toBe(400);
+  });
+  it("lets front desk ask the coach", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    const desk = await signUp(app);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: desk.cookie } });
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1, $2, 'front_desk')", [id, me.json().user.id]);
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/coach`, headers: { ...H, cookie: desk.cookie }, payload: { message: "How do I check someone out?" } });
+    expect(res.statusCode).toBe(200);
+    expect(ai.last?.role).toBe("front_desk");
+  });
+  it("turns a screen address into a pattern with no ids", () => {
+    expect(coachScreen("/clients/3f2c1a9e-1111-4222-8333-444455556666")).toBe("/clients/:id");
+    expect(coachScreen("/invoices/12345#pay")).toBe("/invoices/:id");
+    expect(coachScreen("")).toBe("/");
+    expect(coachScreen("/a?email=x@y.com")).toBe("/a");
   });
 });
 

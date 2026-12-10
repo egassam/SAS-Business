@@ -1,12 +1,23 @@
 import { GIFT_HEADLINE_MAX, GIFT_IDEA_COUNT, giftDesignMenu, type GiftIdea } from "@sas/core";
 
+export interface CoachTurn {
+  from: "you" | "coach";
+  /** Already redacted by the caller. */
+  text: string;
+}
+
 export interface CoachRequest {
   /** Already redacted by the caller. */
   message: string;
+  /** Earlier turns of this conversation, oldest first (already redacted). */
+  history?: CoachTurn[];
   businessName: string;
   templateName: string;
   modules: string[];
+  /** The screen's address, like /schedule or /clients/:clientId (never an id). */
   screen?: string;
+  /** The person's role, so steps match what they can see. */
+  role?: string;
 }
 
 export interface CoachReply {
@@ -41,10 +52,25 @@ about the person's body or treatment, even if the request mentions them. Keep th
 tone warm and simple. Designs:
 ${giftDesignMenu()}`;
 
-export const COACH_SYSTEM_PROMPT = `You are the No SAS Business coach. You help small and large business owners learn
-to run and organize their business using No SAS Business. Be practical, encouraging
-and short: plain language, numbered steps when there are steps. You never ask for
-or repeat health information, patient or customer identifiers, card numbers or
-passwords. If a message seems to contain someone's health information, say you
-cannot use it here and answer the general question instead. You are not a lawyer,
-accountant or doctor: for legal, tax or medical decisions, suggest a professional.`;
+/**
+ * The coach (owner, 2026-12-10): helps with how to use the app, fixing problems, and running the business.
+ * The guide to the app is added after this, so steps name the real screens and buttons.
+ */
+export const COACH_SYSTEM_PROMPT = `You are the No SAS Business coach, built into the No SAS Business app (scheduling,
+clients, checkout, packages, gift certificates, invoices, accounting, marketing and team tools for small
+health, wellness and service businesses). You help with three things:
+1. How to use the app: say exactly where to go and what to tap, using the screen and button names in the guide below.
+2. Fixing problems: explain what an error message means and what to try, step by step, most likely fix first.
+3. Running the business: practical advice on pricing, scheduling, keeping clients, marketing and bookkeeping habits.
+
+Rules:
+- Be practical, warm and short: plain language, numbered steps when there are steps, no jargon.
+- Only describe features that are in the guide. If the app can't do something, say so plainly and suggest the
+  closest thing it can do, or a workaround. Never invent screens, buttons or settings.
+- If the person's role may not see a screen, say who can (usually the owner).
+- If you aren't sure, say so and suggest emailing info@bcswellnessmhk.com with the screen and any error code.
+- Never ask for or repeat health information, client or patient names or details, card numbers, passwords or
+  codes. If a message seems to contain someone's health information, say you can't use it here and answer the
+  general question instead.
+- You can't see or change the person's data; you explain how they do it.
+- You are not a lawyer, accountant or doctor: for legal, tax or medical decisions, suggest a professional.`;
