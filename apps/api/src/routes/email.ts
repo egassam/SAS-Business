@@ -8,12 +8,12 @@ import type { Db } from "../db.js";
 import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { HIDDEN_CLIENT, requireClient, visibleClientIds } from "../client-access.js";
 
-export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+export async function registerEmail(app: FastifyInstance, { db, crypto, textingAvailable = false }: { db: Db; crypto: FieldCrypto; textingAvailable?: boolean }): Promise<void> {
   app.get<{ Params: { id: string } }>("/api/businesses/:id/email/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
-        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours
+        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours, text_reminders
            FROM businesses WHERE id = $1`,
         [m.businessId],
       )
@@ -32,6 +32,10 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       phoneVia: b.phone_contact,
       remindersEnabled: b.reminders_enabled,
       reminderHours: b.reminder_hours,
+      /** Text reminders for clients who agreed to texts (owner, 2026-12-10). */
+      textReminders: b.text_reminders,
+      /** Whether the app's texting number is set up yet. */
+      textingAvailable,
     };
   });
 
@@ -54,6 +58,8 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
         phoneVia: z.enum(PHONE_VIA).optional(),
         remindersEnabled: z.boolean(),
         reminderHours: z.number().int().min(1).max(72),
+        /** Leave out to keep the saved choice. */
+        textReminders: z.boolean().optional(),
       })
       .parse(req.body);
     if (b.remindersEnabled && (!b.host || !b.fromAddress)) throw new HttpError(400, "invalid_input", "Set up the email account before turning reminders on.");
@@ -66,7 +72,8 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       ],
     );
     if (b.phoneVia) await db.query("UPDATE businesses SET phone_contact = $2 WHERE id = $1", [m.businessId, b.phoneVia]);
-    await recordAudit(db, { action: "email.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { reminders: b.remindersEnabled, repliesRead: b.repliesRead ?? null } });
+    if (b.textReminders !== undefined) await db.query("UPDATE businesses SET text_reminders = $2 WHERE id = $1", [m.businessId, b.textReminders]);
+    await recordAudit(db, { action: "email.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { reminders: b.remindersEnabled, repliesRead: b.repliesRead ?? null, texts: b.textReminders ?? null } });
     return { ok: true };
   });
 
@@ -102,6 +109,43 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
         clientName: r.name_enc ? (visible.has(r.client_id) ? crypto.decrypt(r.name_enc) : HIDDEN_CLIENT) : null,
       })),
     };
+  });
+
+  /** Recent texts: what was sent, failed or refused (no message text, no phone numbers). */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/texts/log", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { rows } = await db.query(
+      `SELECT l.kind, l.status, l.visit_date, l.error, l.created_at, l.sent_at, l.client_id, c.name_enc FROM text_log l LEFT JOIN clients c ON c.id = l.client_id
+        WHERE l.business_id = $1 ORDER BY l.created_at DESC LIMIT 50`,
+      [m.businessId],
+    );
+    const visible = await visibleClientIds(db, m.businessId, m.userId);
+    await recordAudit(db, { action: "text_log.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "text_log", ip: req.ip, metadata: { count: rows.length } });
+    return {
+      texts: rows.map((r) => ({
+        kind: r.kind, status: r.status, visitDate: r.visit_date, error: r.error, createdAt: r.created_at, sentAt: r.sent_at,
+        clientName: r.name_enc ? (visible.has(r.client_id) ? crypto.decrypt(r.name_enc) : HIDDEN_CLIENT) : null,
+      })),
+    };
+  });
+
+  /**
+   * Records that a client agreed (or no longer agrees) to text reminders. Staff tick it only after the client
+   * says yes; when and how is kept, as carriers can ask for proof of consent.
+   */
+  app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/texts", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const { ok } = z.object({ ok: z.boolean() }).parse(req.body);
+    await requireClient(db, m, req.params.clientId);
+    const r = await db.query(
+      ok
+        ? "UPDATE clients SET text_ok = true, text_ok_at = now(), text_ok_source = 'staff' WHERE id = $2 AND business_id = $1"
+        : "UPDATE clients SET text_ok = false WHERE id = $2 AND business_id = $1",
+      [m.businessId, z.uuid().parse(req.params.clientId)],
+    );
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "client.text_consent", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: req.params.clientId, ip: req.ip, metadata: { source: "staff", ok } });
+    return { ok };
   });
 
   /** Turns reminders on or off for one client. */

@@ -22,6 +22,8 @@ interface PageInfo {
   portalPath?: string | null;
   giftPath?: string | null;
   cancelPolicy?: string[];
+  /** The business sends reminder texts to clients who tick the box. */
+  textReminders?: boolean;
 }
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -43,6 +45,7 @@ export function BookingPage() {
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [textOk, setTextOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -96,7 +99,7 @@ export function BookingPage() {
     if (minute === null) return;
     setBusy(true);
     try {
-      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed } });
+      const r = await api<{ date: string; startMinute: number; emailed: boolean; changeByLink?: boolean }>(`/api/book/${slug}`, { body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}) } });
       setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
@@ -206,6 +209,17 @@ export function BookingPage() {
                   <input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
                 </label>
               </div>
+              {info.textReminders && (
+                <label className="choice">
+                  <input type="checkbox" checked={textOk} onChange={(e) => setTextOk(e.target.checked)} aria-describedby="text-ok-terms" />
+                  <span>
+                    Text me appointment reminders at this number
+                    <span className="hint" id="text-ok-terms">
+                      From {info.name}, about one text per appointment. Message and data rates may apply. Reply STOP to stop, HELP for help. Optional: you can book without it.
+                    </span>
+                  </span>
+                </label>
+              )}
               <p className="hint">Please do not include health details here. You can share those at your appointment.</p>
               <CancelPolicy lines={info.cancelPolicy} heading="h3" />
               <label className="choice">

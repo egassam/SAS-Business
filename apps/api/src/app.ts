@@ -734,14 +734,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : `${req.protocol}://${req.host}`;
     await rememberPublicBase(db, m[1]!, origin).catch(() => {});
   });
-  await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE });
+  await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE, textingAvailable: config.SMS_PROVIDER !== "off" });
   await registerClientMerge(app, { db });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerSubscriptions(app, { db, crypto, config, stripe });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });
   await registerNotes(app, { db, crypto });
-  await registerEmail(app, { db, crypto });
+  await registerEmail(app, { db, crypto, textingAvailable: config.SMS_PROVIDER !== "off" });
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });
   await registerAccountingExtras(app, { db, crypto });

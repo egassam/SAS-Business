@@ -48,6 +48,15 @@ const schema = z.object({
   AUDIT_ARCHIVE_DIR: z.string().optional(),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
+  /**
+   * Text reminders (owner, 2026-12-10): "aws" sends through AWS End User Messaging (covered by the AWS BAA) from
+   * one shared toll-free number; "mock" keeps them in memory (development and tests); "off" (default) sends none.
+   */
+  SMS_PROVIDER: z.enum(["off", "mock", "aws"]).default("off"),
+  /** The registered toll-free number's id or ARN (phone-...) in AWS End User Messaging. */
+  SMS_ORIGINATION_ID: z.string().optional(),
+  /** Optional configuration set for delivery events. */
+  SMS_CONFIGURATION_SET: z.string().optional(),
   AWS_REGION: z.string().default("us-east-1"),
   /** All requests allowed per IP address per minute. */
   RATE_LIMIT_PER_MINUTE: z.coerce.number().default(300),

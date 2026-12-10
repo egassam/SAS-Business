@@ -224,7 +224,7 @@ export const DEFAULT_SERVICES: Record<string, Array<{ name: string; duration: nu
 
 export async function registerScheduling(
   app: FastifyInstance,
-  { db, crypto, publicUrl, bookingLimit }: { db: Db; crypto: FieldCrypto; publicUrl?: string; bookingLimit?: number },
+  { db, crypto, publicUrl, bookingLimit, textingAvailable = false }: { db: Db; crypto: FieldCrypto; publicUrl?: string; bookingLimit?: number; textingAvailable?: boolean },
 ): Promise<void> {
   const dec = (v: string | null) => (v ? crypto.decrypt(v) : null);
 
@@ -327,6 +327,12 @@ export async function registerScheduling(
     const clientId = uuid.parse(req.params.clientId);
     await requireClient(db, m, clientId);
     const b = clientBody.parse(req.body);
+    // Agreeing to texts was for the old number: a new number needs the client's OK again.
+    const before = (await db.query<{ phone_enc: string | null }>("SELECT phone_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId, m.businessId])).rows[0];
+    const digits = (v: string | null | undefined) => (v ?? "").replace(/\D/g, "").slice(-10);
+    if (before && digits(before.phone_enc ? crypto.decrypt(before.phone_enc) : "") !== digits(b.phone)) {
+      await db.query("UPDATE clients SET text_ok = false WHERE id = $1", [clientId]);
+    }
     const r = await db.query(
       "UPDATE clients SET name_enc = $3, phone_enc = $4, email_enc = $5 WHERE id = $2 AND business_id = $1 AND archived_at IS NULL",
       [m.businessId, clientId, crypto.encrypt(b.name), b.phone ? crypto.encrypt(b.phone) : null, b.email ? crypto.encrypt(b.email) : null],
@@ -876,5 +882,5 @@ export async function registerScheduling(
   });
 
   // ---- Online booking ----------------------------------------------------------------
-  registerBooking(app, { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit });
+  registerBooking(app, { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit, textingAvailable });
 }

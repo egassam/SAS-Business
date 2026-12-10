@@ -340,6 +340,12 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       .object({ clientId: z.uuid(), phone: z.string().trim().max(40), emailReminders: z.boolean(), marketingEmails: z.boolean() })
       .parse(req.body);
     if (!s.clients.some((c) => c.id === body.clientId)) throw new HttpError(404, "not_found");
+    // Agreeing to texts was for the old number: a new number needs the client's OK again.
+    const before = (await db.query<{ phone_enc: string | null }>("SELECT phone_enc FROM clients WHERE id = $1 AND business_id = $2", [body.clientId, b.id])).rows[0];
+    const digits = (v: string | null | undefined) => (v ?? "").replace(/\D/g, "").slice(-10);
+    if (before && digits(before.phone_enc ? crypto.decrypt(before.phone_enc) : "") !== digits(body.phone)) {
+      await db.query("UPDATE clients SET text_ok = false WHERE id = $1", [body.clientId]);
+    }
     await db.query("UPDATE clients SET phone_enc = $3, email_reminders = $4, marketing_emails = $5 WHERE id = $2 AND business_id = $1", [
       b.id, body.clientId, body.phone ? crypto.encrypt(body.phone) : null, body.emailReminders, body.marketingEmails,
     ]);

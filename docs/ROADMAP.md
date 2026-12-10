@@ -117,6 +117,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Text message reminders (owner: "Let's add text message reminders")
+- Owner chose: one shared toll-free number (each text starts with the business name); appointment reminders only; clients agree by a tick box (online booking, client page); included in the plan.
+- Built: `SMS_PROVIDER` (off/mock/aws) and `src/sms.ts` (AWS End User Messaging; STOP replies turn the client's texts off); the reminder pass sends email and text together and shares one change link (a text retried after the email went out gives the phone number instead, so the emailed link keeps working); migration 081 (`text_reminders`, `text_ok` with when/how, `text_log` with no numbers or text); settings switch and Recent texts on Email and reminders; tick boxes on the client page and the booking page (carrier wording: rates, STOP, HELP); a new phone number needs a new OK. Coach guide updated.
+- Tests: core (phone numbers, text wording), API `text-reminders.test.ts` (only agreed clients, once per visit, bad numbers not retried, STOP, number change, booking consent), browser `texts.spec.ts` (axe phone and desktop, light and dark).
+- AWS (owner's OK needed): request and register the toll-free number (about two weeks), apply `sas-texts`, then switch the server (AWS_SETUP step 16c). Next: confirmations/changes by text and "Reply C to confirm" if wanted.
+
 ### 2026-12-10: Schedule by room or by person (owner: "When I and my wife book appointments at the same time, how does it show up?"; then "Both")
 - Was: overlapping visits sit side by side in one column per day; "Busy" cards left out the room.
 - Owner chose: both views on the Day view (All together, By room, By person); on a phone, narrow columns (with 3 or more, cards show time and name only); a "No room" column only when a visit that day has none; remembered per device.

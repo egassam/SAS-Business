@@ -434,6 +434,25 @@ If Claude can't answer (form not done, an AWS problem), the coach falls back to 
 "AI coach fell back to the built-in guide: <error name>" (`journalctl`/CloudWatch `/sas/app`). To use Claude Haiku 5.5
 later, put `us.anthropic.claude-haiku-5-5` in place of the model id in the same file (the policy already allows it).
 
+## 16c. Text reminders (owner, 2026-12-10)
+Reminder texts go out through **AWS End User Messaging SMS** (covered by the AWS BAA) from one shared **toll-free
+number** for the whole app; each text starts with the business's name. Cost: about $2 a month for the number plus
+about 1 cent a text (US carriers add a small fee). Steps (each needs the owner's OK; nothing is created before):
+1. **Request the number and register it** (End User Messaging SMS console, US East (Ohio): Phone numbers → Request
+   originator → United States, Toll-free, SMS, Transactional). The toll-free registration asks for the company's
+   details, how clients agree to texts (the "Text me appointment reminders" tick box on the booking page and the
+   client page; a screenshot of the booking page tick box), and a sample text:
+   `BCS Wellness: Reminder of your appointment Fri, Dec 11 at 10:00 AM. To change it, call (785) 555-0100. Reply STOP to opt out.`
+   Approval usually takes a couple of weeks. Keep HELP and STOP keyword answers on (AWS's defaults).
+2. **Permission:** the role policy `sas-texts` (in the template) lets the server send texts only.
+3. **Switch the server on**, once the number is approved, in Session Manager (put in the number's id, `phone-...`):
+   ```
+   sudo sed -i 's|^SMS_PROVIDER=off$|SMS_PROVIDER=aws\nSMS_ORIGINATION_ID=phone-XXXXXXXX|' /opt/sas-config/start.sh
+   sudo /opt/sas-config/start.sh
+   ```
+   (On a server set up before 2026-12-10, `SMS_PROVIDER=off` isn't in the file yet: add the two lines after
+   `BEDROCK_MODEL_ID=...` instead.) Until then, owners can turn texts on and clients can agree; texts start when it's on.
+
 ## 17. Growing later (each step on its own, when needed)
 
 | When | Change | About + per month |

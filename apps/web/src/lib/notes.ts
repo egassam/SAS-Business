@@ -23,6 +23,8 @@ export interface ClientDetail {
   phone: string;
   email: string;
   emailReminders: boolean;
+  /** The client agreed to text reminders. */
+  textOk: boolean;
   marketingEmails: boolean;
   /** "MM-DD", or "" when not added. */
   birthday: string;

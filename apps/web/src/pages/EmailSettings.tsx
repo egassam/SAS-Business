@@ -74,6 +74,10 @@ interface Settings {
   phoneVia: PhoneVia;
   remindersEnabled: boolean;
   reminderHours: number;
+  /** Text reminders to clients who agreed (owner, 2026-12-10). */
+  textReminders: boolean;
+  /** Whether the app's texting number is ready. */
+  textingAvailable: boolean;
 }
 
 interface LogRow {
@@ -94,6 +98,7 @@ export function EmailSettings() {
   const [password, setPassword] = useState("");
   const [testTo, setTestTo] = useState("");
   const [log, setLog] = useState<LogRow[]>([]);
+  const [texts, setTexts] = useState<LogRow[]>([]);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -112,6 +117,9 @@ export function EmailSettings() {
     api<{ emails: LogRow[] }>(`/api/businesses/${businessId}/email/log`)
       .then((r) => current && setLog(r.emails))
       .catch(() => current && setLog([]));
+    api<{ texts: LogRow[] }>(`/api/businesses/${businessId}/texts/log`)
+      .then((r) => current && setTexts(r.texts))
+      .catch(() => current && setTexts([]));
     return () => {
       current = false;
     };
@@ -153,6 +161,7 @@ export function EmailSettings() {
           phoneVia: s!.phoneVia,
           remindersEnabled: enable ?? s!.remindersEnabled,
           reminderHours: s!.reminderHours,
+          textReminders: s!.textReminders,
         },
       });
       setPassword("");
@@ -288,6 +297,21 @@ export function EmailSettings() {
             ))}
           </select>
         </div>
+        <label className="choice">
+          <input type="checkbox" checked={s.textReminders} onChange={(e) => setS({ ...s, textReminders: e.target.checked })} aria-describedby="texts-hint" />
+          <span>
+            <strong>Send reminder texts</strong>
+            <span className="hint" id="texts-hint">
+              To clients who agreed to texts: they tick "Text me reminders" when booking online, or you tick it on their client page after they say yes. Texts come from
+              No SAS Business's number and start with your business name. Included in your plan.
+            </span>
+          </span>
+        </label>
+        {s.textReminders && !s.textingAvailable && (
+          <p className="hint" role="status">
+            Texting is still being set up for the app (the phone carriers are approving its number). Your choice is saved, and texts start once it's ready.
+          </p>
+        )}
         <Alert kind="info">
           Reminders say only your business name, the date and time, and your phone number: never the service or anything about health. While No SAS Business runs on your
           computer, reminders are sent only while it is on and Docker Desktop is running.
@@ -296,6 +320,37 @@ export function EmailSettings() {
           Save reminder settings
         </button>
       </form>
+
+      {(s.textReminders || texts.length > 0) && (
+        <section className="stack" aria-labelledby="texts-title">
+          <h2 id="texts-title">Recent texts</h2>
+          {texts.length === 0 ? (
+            <p className="muted">No texts sent yet.</p>
+          ) : (
+            <ul className="visit-list">
+              {texts.map((r, i) => (
+                <li key={i} className="card">
+                  <strong>
+                    Reminder text
+                    {r.clientName && ` to ${r.clientName}`}
+                    {r.visitDate && ` for ${shortDate(r.visitDate)}`}
+                  </strong>
+                  <span className={r.status === "failed" ? "error-text" : "hint"} style={{ display: "block" }}>
+                    {r.status === "sent"
+                      ? "Sent"
+                      : r.status === "opted_out"
+                        ? "Not sent: they replied STOP, so texts are off for them"
+                        : r.status === "failed"
+                          ? `Not sent: ${r.error ?? "unknown problem"}`
+                          : "Sending"}{" "}
+                    · {new Date(r.createdAt).toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section className="stack" aria-labelledby="log-title">
         <h2 id="log-title">Recent emails</h2>

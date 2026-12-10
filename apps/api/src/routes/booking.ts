@@ -53,9 +53,11 @@ export function registerBooking(
     inTransaction: typeof S.inTransaction;
     publicUrl?: string;
     bookingLimit?: number;
+    /** Text reminders are set up for the app (SMS_PROVIDER). */
+    textingAvailable?: boolean;
   },
 ): void {
-  const { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5 } = deps;
+  const { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5, textingAvailable = false } = deps;
 
   // ---- Owner settings ------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
@@ -111,11 +113,16 @@ export function registerBooking(
     return { svg: await QRCode.toString(url, { type: "svg", margin: 4 }) };
   });
 
+  async function recordTextConsent(businessId: string, clientId: string, ip: string) {
+    await db.query("UPDATE clients SET text_ok = true, text_ok_at = now(), text_ok_source = 'booking' WHERE id = $1", [clientId]);
+    await recordAudit(db, { action: "client.text_consent", outcome: "success", actorUserId: null, businessId, resourceType: "client", resourceId: clientId, ip, metadata: { source: "booking", ok: true } });
+  }
+
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, text_reminders,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
@@ -197,6 +204,8 @@ export function registerBooking(
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
       portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
       giftPath: b.gifts_online ? `/gift/${req.params.slug}` : null,
+      /** The page offers "Text me reminders" (the client agrees by ticking it). */
+      textReminders: textingAvailable && b.text_reminders,
       /** Shown before booking; the client agrees to it to book. */
       cancelPolicy: await cancelPolicyFor(db, b.id),
     };
@@ -249,6 +258,8 @@ export function registerBooking(
         ad: z.string().max(40).optional(),
         /** The client agreed to the cancellation policy shown on the page. */
         agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }),
+        /** The client ticked "Text me appointment reminders" (consent, kept with when and how). */
+        textOk: z.boolean().optional(),
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
@@ -309,12 +320,16 @@ export function registerBooking(
     let clientId: string;
     if (existing) {
       clientId = existing.id;
+      // Consent counts for the number on file only when it's the number they typed, on a record matched by email.
+      const onFilePhone = existing.phone_enc ? crypto.decrypt(existing.phone_enc).replace(/\D/g, "").slice(-10) : "";
+      if (body.textOk && textingAvailable && b.text_reminders && byEmail && digits.length >= 10 && onFilePhone === digits.slice(-10)) await recordTextConsent(b.id, clientId, req.ip);
     } else {
       clientId = (
         await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
           b.id, crypto.encrypt(body.name), crypto.encrypt(body.phone), crypto.encrypt(email),
         ])
       ).rows[0]!.id;
+      if (body.textOk && textingAvailable && b.text_reminders) await recordTextConsent(b.id, clientId, req.ip);
       await grantProvider(db, b.id, clientId, chosen, "booking", null);
       await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { source: "online" } });
     }

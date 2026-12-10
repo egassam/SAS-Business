@@ -4,6 +4,7 @@ import { cryptoFromConfig } from "./crypto.js";
 import { createDb, migrate } from "./db.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { startJobs } from "./jobs.js";
+import { createSmsSender } from "./sms.js";
 import { systemMailSettings } from "./code-mail.js";
 import { stripeApi } from "./stripe.js";
 
@@ -32,6 +33,7 @@ const stopJobs =
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,
         stripe: stripeApi(config.STRIPE_API_BASE),
+        sms: createSmsSender(config),
         systemMail: systemMailSettings(config),
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
       })

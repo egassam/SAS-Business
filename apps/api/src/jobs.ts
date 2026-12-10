@@ -6,6 +6,7 @@ import { deleteDueBusinesses } from "./closing.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders, type MailSettings } from "./email.js";
+import type { SmsSender } from "./sms.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendAutoEmails } from "./auto-emails.js";
@@ -65,8 +66,10 @@ export function startJobs(opts: {
   stripe?: StripeApi;
   /** The install's own sender (for No SAS Business's own emails to owners), when it has one. */
   systemMail?: MailSettings | null;
+  /** Text reminders, when texting is set up (SMS_PROVIDER). */
+  sms?: SmsSender | null;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -103,8 +106,9 @@ export function startJobs(opts: {
           }
         }
       }
-      const r = await sendDueReminders(db, crypto, Date.now(), { publicUrl });
+      const r = await sendDueReminders(db, crypto, Date.now(), { publicUrl, sms });
       if (r.sent || r.failed) log.info({ sent: r.sent, failed: r.failed }, "appointment reminders");
+      if (r.texts && (r.texts.sent || r.texts.failed)) log.info({ sent: r.texts.sent, failed: r.texts.failed }, "text reminders");
       const c = await sendCampaignBatch(db, crypto);
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
       const a = await sendAutoEmails(db, crypto);

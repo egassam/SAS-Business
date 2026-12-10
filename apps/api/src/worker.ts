@@ -6,6 +6,7 @@ import { cryptoFromConfig } from "./crypto.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { createDb } from "./db.js";
 import { startJobs } from "./jobs.js";
+import { createSmsSender } from "./sms.js";
 import { stripeApi } from "./stripe.js";
 
 const config = loadConfig();
@@ -22,6 +23,7 @@ const stop = startJobs({
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
   publicUrl: config.PUBLIC_URL,
   stripe: stripeApi(config.STRIPE_API_BASE),
+  sms: createSmsSender(config),
   ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
 });
 log.info({}, "background worker started");

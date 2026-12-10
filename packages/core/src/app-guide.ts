@@ -64,8 +64,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "email",
     title: "Email and reminders",
     paths: ["/email"],
-    keywords: ["email", "reminder", "reminders", "smtp", "gmail", "ses", "not sending", "didn't get", "spam", "test email", "confirmation"],
-    text: `More, Email and reminders: 1. pick your email (Gmail, Yahoo, iCloud, Outlook, Amazon SES or Other) and enter the address and its app password or SMTP details; 2. send a test email; 3. turn on reminders and choose how many hours before. Recent emails at the bottom shows what was sent or failed. If emails don't arrive: send the test, check spam, check the app password (Gmail needs an App password, not your normal password, with 2-Step Verification on), and look at Recent emails for the error. For health care, use a provider that signs a HIPAA agreement (Amazon SES under the AWS agreement; not free Gmail).`,
+    keywords: ["email", "reminder", "reminders", "smtp", "gmail", "ses", "not sending", "didn't get", "spam", "test email", "confirmation", "text", "texts", "text message", "sms", "stop"],
+    text: `More, Email and reminders: 1. pick your email (Gmail, Yahoo, iCloud, Outlook, Amazon SES or Other) and enter the address and its app password or SMTP details; 2. send a test email; 3. turn on reminders and choose how many hours before. Recent emails at the bottom shows what was sent or failed. If emails don't arrive: send the test, check spam, check the app password (Gmail needs an App password, not your normal password, with 2-Step Verification on), and look at Recent emails for the error. For health care, use a provider that signs a HIPAA agreement (Amazon SES under the AWS agreement; not free Gmail). Reminder texts: tick Send reminder texts in the same place (no email account needed). Texts go only to clients who agreed: they tick Text me reminders when booking online, or staff tick Text appointment reminders on the client's page after the client says yes. Texts come from No SAS Business's shared number, start with your business name, and give only the date and time and how to change it. A client who replies STOP gets no more texts (their tick box turns off); a new phone number needs their OK again. Recent texts shows what was sent or why not. Texting is included in the plan.`,
   },
   {
     id: "checkout",
@@ -176,8 +176,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "not-yet",
     title: "What the app doesn't do yet",
     paths: [],
-    keywords: ["text message", "texts", "sms", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "bank import", "quickbooks export", "signature"],
-    text: `Not available yet: text message (SMS) reminders or texts (they need a texting company that signs a HIPAA agreement; use email reminders, or copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); importing bank or card transactions; exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
+    keywords: ["text confirmation", "two-way", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "bank import", "quickbooks export", "signature"],
+    text: `Not available yet: texts other than appointment reminders (booking confirmations, changes, two-way texting; copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); importing bank or card transactions; exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
   },
   {
     id: "troubleshooting",

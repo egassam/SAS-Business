@@ -108,6 +108,30 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      {client.phone && business.permissions.includes("phi:write") && (
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={client.textOk}
+            aria-describedby="text-ok-hint"
+            onChange={async (e) => {
+              const ok = e.target.checked;
+              setClient({ ...client, textOk: ok });
+              try {
+                await api(`/api/businesses/${business.id}/clients/${client.id}/texts`, { method: "PUT", body: { ok } });
+              } catch {
+                setClient({ ...client, textOk: !ok });
+              }
+            }}
+          />
+          <span>
+            <strong>Text appointment reminders</strong>
+            <span className="hint" id="text-ok-hint">
+              Tick only after {client.name.split(" ")[0]} says yes to texts at {client.phone}. Sent when reminder texts are on (More, Email and reminders). If they reply STOP, this turns off.
+            </span>
+          </span>
+        </label>
+      )}
       {client.email && business.permissions.includes("phi:write") && (
         <label className="choice">
           <input

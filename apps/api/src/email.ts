@@ -1,11 +1,13 @@
 import nodemailer from "nodemailer";
-import { fromDay, occurrenceDays, redactPhi, toDay, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
+import { fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
 import { emailChangeLink } from "./visit-links.js";
 import { cancelPolicyFor } from "./cancel-policy.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
+import { recordAudit } from "./audit.js";
+import { OptedOutError, textErrorText, type SmsSender } from "./sms.js";
 
 /**
  * Sends email through the business's own mailbox (SMTP). Messages carry only
@@ -198,39 +200,47 @@ export function businessNoticeEmail(v: { kind: "booked" | "cancelled" | "moved";
 }
 
 /**
- * Sends reminders that are due. A visit is due when it starts within the
- * business's reminder window (for example 24 hours) and has not been reminded.
- * Works for repeating series too, because visits are expanded from their rules.
+ * Sends reminders that are due, by email and (owner, 2026-12-10) by text. A visit is due when it starts within the
+ * business's reminder window (for example 24 hours) and has not been reminded on that channel. Works for repeating
+ * series too, because visits are expanded from their rules. Email and text share one change-or-cancel link (making
+ * a second link would switch the first one off).
  */
 export async function sendDueReminders(
   db: Db,
   crypto: FieldCrypto,
   now = Date.now(),
-  /** businessId: only this business (tests share one database). */
-  opts: { publicUrl?: string; businessId?: string } = {},
-): Promise<{ sent: number; failed: number }> {
+  /** businessId: only this business (tests share one database). sms: the text sender, when texting is set up. */
+  opts: { publicUrl?: string; businessId?: string; sms?: SmsSender | null } = {},
+): Promise<{ sent: number; failed: number; texts?: { sent: number; failed: number } }> {
   let sent = 0;
   let failed = 0;
+  const texts = { sent: 0, failed: 0 };
+  const sms = opts.sms ?? null;
   const businesses = (
-    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string }>(
-      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone, phone_contact FROM businesses WHERE closed_at IS NULL AND reminders_enabled AND smtp_host IS NOT NULL${opts.businessId ? " AND id = $1" : ""}`,
+    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string; email_on: boolean; text_on: boolean }>(
+      `SELECT id, timezone, reminder_hours, name, display_name, contact_phone, phone_contact,
+              (reminders_enabled AND smtp_host IS NOT NULL) AS email_on, text_reminders AS text_on
+         FROM businesses
+        WHERE closed_at IS NULL AND ((reminders_enabled AND smtp_host IS NOT NULL)${sms ? " OR text_reminders" : ""})${opts.businessId ? " AND id = $1" : ""}`,
       opts.businessId ? [opts.businessId] : [],
     )
   ).rows;
   for (const b of businesses) {
     // One business's unreadable settings never stop the others' reminders.
-    const settings = await mailSettings(db, crypto, b.id).catch(() => null);
-    if (!settings) continue;
-    const policy = await cancelPolicyFor(db, b.id);
+    const settings = b.email_on ? await mailSettings(db, crypto, b.id).catch(() => null) : null;
+    const textOn = !!sms && b.text_on;
+    if (!settings && !textOn) continue;
+    const policy = settings ? await cancelPolicyFor(db, b.id) : [];
     const today = toDay(utcToZoned(now, b.timezone).date);
     const appts = (
       await db.query<{
         id: string; client_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[];
-        name_enc: string; email_enc: string | null; email_reminders: boolean;
+        name_enc: string; email_enc: string | null; email_reminders: boolean; phone_enc: string | null; text_ok: boolean;
       }>(
-        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders
+        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders, c.phone_enc, c.text_ok
            FROM appointments a JOIN clients c ON c.id = a.client_id
-          WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND c.email_enc IS NOT NULL AND c.email_reminders AND a.start_date <= $2
+          WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2
+            AND ((c.email_enc IS NOT NULL AND c.email_reminders) OR (c.text_ok AND c.phone_enc IS NOT NULL))
             AND ${mayOccurOnOrAfter("a", 3)}`,
         [b.id, fromDay(today + 4), fromDay(today - 1)],
       )
@@ -242,43 +252,94 @@ export async function sendDueReminders(
         const [y, m, d] = date.split("-").map(Number) as [number, number, number];
         const startsAt = zonedToUtc(y, m, d, Math.floor(a.start_minute / 60), a.start_minute % 60, 0, b.timezone);
         if (startsAt <= now || startsAt - now > b.reminder_hours * 3_600_000) continue;
-        // Claim the reminder first, so two runs can never send it twice.
-        const claim = await db.query<{ id: string; attempts: number }>(
-          `INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts)
-           VALUES ($1, 'reminder', $2, $3, $4, 'sending', 1)
-           ON CONFLICT (appointment_id, visit_date) WHERE kind = 'reminder'
-           DO UPDATE SET status = 'sending', attempts = email_log.attempts + 1
-             WHERE email_log.status = 'failed' AND email_log.attempts < 3
-           RETURNING id, attempts`,
-          [b.id, a.client_id, a.id, date],
-        );
-        const row = claim.rows[0];
-        if (!row) continue; // already sent, being sent, or given up
-        // The forms link, if the client still needs forms (the reminder goes out either way).
-        const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
-        const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: a.id, visitDate: date, startMinute: a.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null);
-        try {
-          const message = appointmentEmail("reminder", {
-            formsLink,
-            changeLink,
-            clientName: crypto.decrypt(a.name_enc),
-            business: b.display_name || b.name,
-            date,
-            minute: a.start_minute,
-            phone: b.contact_phone,
-            phoneVia: b.phone_contact,
-            canReply: acceptsReplies(settings),
-            policy,
-          });
-          await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
-          await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [row.id]);
-          sent++;
-        } catch (err) {
-          await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [row.id, mailErrorText(err).slice(0, 300)]);
-          failed++;
+        // Claim each reminder first, so two runs can never send it twice.
+        const emailRow =
+          settings && a.email_enc && a.email_reminders
+            ? (
+                await db.query<{ id: string }>(
+                  `INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts)
+                   VALUES ($1, 'reminder', $2, $3, $4, 'sending', 1)
+                   ON CONFLICT (appointment_id, visit_date) WHERE kind = 'reminder'
+                   DO UPDATE SET status = 'sending', attempts = email_log.attempts + 1
+                     WHERE email_log.status = 'failed' AND email_log.attempts < 3
+                   RETURNING id`,
+                  [b.id, a.client_id, a.id, date],
+                )
+              ).rows[0]
+            : undefined;
+        const textRow =
+          textOn && a.text_ok && a.phone_enc
+            ? (
+                await db.query<{ id: string }>(
+                  `INSERT INTO text_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts)
+                   VALUES ($1, 'reminder', $2, $3, $4, 'sending', 1)
+                   ON CONFLICT (appointment_id, visit_date) WHERE kind = 'reminder'
+                   DO UPDATE SET status = 'sending', attempts = text_log.attempts + 1
+                     WHERE text_log.status = 'failed' AND text_log.attempts < 3
+                   RETURNING id`,
+                  [b.id, a.client_id, a.id, date],
+                )
+              ).rows[0]
+            : undefined;
+        if (!emailRow && !textRow) continue; // already sent, being sent, or given up
+        // A text sent on its own after the email reminder went out gives the phone number, not a new link
+        // (a new link would switch off the one in the email).
+        const emailAlreadySent =
+          !emailRow &&
+          (await db.query("SELECT 1 FROM email_log WHERE kind = 'reminder' AND appointment_id = $1 AND visit_date = $2 AND status = 'sent'", [a.id, date])).rowCount! > 0;
+        const changeLink = emailAlreadySent
+          ? null
+          : await emailChangeLink(db, { businessId: b.id, appointmentId: a.id, visitDate: date, startMinute: a.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null);
+        if (emailRow && settings) {
+          // The forms link, if the client still needs forms (the reminder goes out either way).
+          const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
+          try {
+            const message = appointmentEmail("reminder", {
+              formsLink,
+              changeLink,
+              clientName: crypto.decrypt(a.name_enc),
+              business: b.display_name || b.name,
+              date,
+              minute: a.start_minute,
+              phone: b.contact_phone,
+              phoneVia: b.phone_contact,
+              canReply: acceptsReplies(settings),
+              policy,
+            });
+            await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
+            await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [emailRow.id]);
+            sent++;
+          } catch (err) {
+            await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [emailRow.id, mailErrorText(err).slice(0, 300)]);
+            failed++;
+          }
+        }
+        if (textRow && sms) {
+          const to = usPhoneE164(crypto.decrypt(a.phone_enc!));
+          if (!to) {
+            // Not retried: the number needs fixing on the client's page.
+            await db.query("UPDATE text_log SET status = 'failed', attempts = 3, error = $2 WHERE id = $1", [textRow.id, "The phone number isn't a 10-digit US number."]);
+            texts.failed++;
+            continue;
+          }
+          try {
+            await sms.send(to, reminderText({ business: b.display_name || b.name, date, minute: a.start_minute, changeLink, phone: b.contact_phone, phoneVia: b.phone_contact }));
+            await db.query("UPDATE text_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [textRow.id]);
+            texts.sent++;
+          } catch (err) {
+            if (err instanceof OptedOutError) {
+              // They replied STOP: no more texts until they agree again.
+              await db.query("UPDATE text_log SET status = 'opted_out', error = $2 WHERE id = $1", [textRow.id, "The client replied STOP to texts."]);
+              await db.query("UPDATE clients SET text_ok = false WHERE id = $1", [a.client_id]);
+              await recordAudit(db, { action: "client.text_opt_out", outcome: "success", businessId: b.id, resourceType: "client", resourceId: a.client_id });
+            } else {
+              await db.query("UPDATE text_log SET status = 'failed', error = $2 WHERE id = $1", [textRow.id, textErrorText(err)]);
+            }
+            texts.failed++;
+          }
         }
       }
     }
   }
-  return { sent, failed };
+  return sms ? { sent, failed, texts } : { sent, failed };
 }

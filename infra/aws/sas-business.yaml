@@ -465,6 +465,23 @@ Resources:
               - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
               - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5"
 
+  # Text reminders (owner, 2026-12-10): AWS End User Messaging SMS (covered by the AWS BAA), from one shared toll-free
+  # number registered for the app. Sending only; texts hold no health details.
+  ServerTextsPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref ServerRole
+      PolicyName: sas-texts
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sms-voice:SendTextMessage
+            Resource:
+              - !Sub "arn:${AWS::Partition}:sms-voice:${AWS::Region}:${AWS::AccountId}:phone-number/*"
+              - !Sub "arn:${AWS::Partition}:sms-voice:${AWS::Region}:${AWS::AccountId}:opt-out-list/*"
+              - !Sub "arn:${AWS::Partition}:sms-voice:${AWS::Region}:${AWS::AccountId}:configuration-set/*"
+
   ServerInstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -623,6 +640,7 @@ Resources:
           AWS_REGION=$REGION
           AI_PROVIDER=bedrock
           BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0
+          SMS_PROVIDER=off
           RUN_JOBS=true
           DB_POOL_MAX=10
           AUDIT_ARCHIVE_AFTER_MONTHS=12

@@ -1,0 +1,73 @@
+import { expect, test, type Page } from "@playwright/test";
+import { expectAccessible, massagePractice, uid } from "./helpers";
+
+const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+function call(page: Page, method: string, url: string, body?: object) {
+  return page.evaluate(
+    async ({ method, url, body }) => {
+      const r = await fetch(url, { method, headers: { "content-type": "application/json", "x-sas-request": "1" }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, json: await r.json().catch(() => ({})) };
+    },
+    { method, url, body },
+  );
+}
+
+test("text reminders: the owner turns them on, ticks a client's OK, and clients can agree when booking", async ({ page, browser }, info) => {
+  test.setTimeout(120_000);
+  await massagePractice(page);
+  const me = (await call(page, "GET", "/api/auth/me")).json;
+  const b = `/api/businesses/${me.businesses[0].id}`;
+
+  // Email and reminders: turn on reminder texts (no email account needed for texts).
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /^Email and reminders/ }).click();
+  const texts = page.getByRole("checkbox", { name: /Send reminder texts/ });
+  await expect(texts).not.toBeChecked();
+  await texts.check();
+  await page.getByRole("button", { name: "Save reminder settings" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Email settings saved." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent texts" })).toBeVisible();
+  await expectAccessible(page, "email and reminders with texts on");
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /Send reminder texts/ })).toBeChecked();
+
+  // A client's page: tick it after they say yes.
+  const clientId = (await call(page, "POST", `${b}/clients`, { name: "Jamie Rivera", phone: "(785) 555-0142" })).json.id as string;
+  await page.goto(`/clients/${clientId}`);
+  const ok = page.getByRole("checkbox", { name: /Text appointment reminders/ });
+  await expect(ok).toHaveAccessibleDescription(/Tick only after Jamie says yes to texts at \(785\) 555-0142/);
+  await ok.check();
+  await expectAccessible(page, "client page with text OK");
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /Text appointment reminders/ })).toBeChecked();
+
+  // Online booking offers the tick box.
+  await call(page, "PUT", `${b}/staff/${me.user.id}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 1020 })) });
+  const slug = `texts-${info.project.name}-${uid()}`;
+  expect((await call(page, "PUT", `${b}/booking/settings`, { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0 })).status).toBe(200);
+  const ctx = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });
+  const client = await ctx.newPage();
+  await client.goto(`/book/${slug}`);
+  await client.getByRole("radio", { name: /60-minute massage/ }).check();
+  const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+  await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
+  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByLabel("Your name").fill("Riley Booker");
+  await client.getByLabel("Email").fill(`riley${uid()}@example.com`);
+  await client.getByLabel("Phone").fill("(785) 555-0177");
+  const tick = client.getByRole("checkbox", { name: /Text me appointment reminders/ });
+  await expect(tick).not.toBeChecked();
+  await expect(tick).toHaveAccessibleDescription(/Reply STOP to stop/);
+  await expectAccessible(client, "booking page with text tick box");
+  await tick.check();
+  await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
+  await client.getByRole("button", { name: /^Book 60-minute massage/ }).click();
+  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
+  await ctx.close();
+
+  // The new client's page shows their OK.
+  const list = (await call(page, "GET", `${b}/clients`)).json.clients as Array<{ id: string; name: string }>;
+  await page.goto(`/clients/${list.find((c) => c.name === "Riley Booker")!.id}`);
+  await expect(page.getByRole("checkbox", { name: /Text appointment reminders/ })).toBeChecked();
+});
