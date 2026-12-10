@@ -27,7 +27,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
-- **Latest tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser 172 of 172 passed.
+- **Latest tests (2026-12-10, calendar sync):** typecheck clean; site 15, core 345, API 373, browser 174 of 174 passed.
+- **Earlier tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser 172 of 172 passed.
 - **Earlier tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
 - **Earlier tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
 - **Earlier tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
@@ -124,7 +125,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Built: core `calendar-sync.ts` (feed file in UTC, titles, busy times from a calendar file: repeating events expanded, free and all-day events left out, allowed calendar hosts); migration 083 (`calendar_feeds` with only the token's hash, `calendar_links` with the address encrypted, `calendar_busy` with titles encrypted); API `routes/calendar-sync.ts` (addresses, the feed at `/api/cal/<token>.ics`, rate-limited, audited `calendar_feed.read` with counts; adding, checking and removing calendars), `calendar-refresh.ts` (every 15 minutes in the background jobs; only Google, iCloud and Outlook hosts over HTTPS, redirects checked, 15-second and 5 MB limits; a broken address keeps the last busy times and says so); busy times in online booking's open times, in the staff warning (`busy_personal`, same "book anyway" as working hours) and on the schedule (gray, "own calendar"); More, Calendar sync page.
 - On the home (laptop) install without an online address, the feed address is the one the person is using (works for phones that reach the laptop, e.g. over Tailscale; Google can't reach it). Online, it's app.nosasbusiness.com.
 - Not built: changing appointments from Google (true two-way editing) and instant updates; both need Google's and Microsoft's app review.
-- Tests: TESTS_LINE.
+- Tests: typecheck clean; site 15, core 345, API 373, browser 174 of 174 passed.
 - Next: toll-free registration follow-ups once AWS approves it.
 
 ### 2026-12-10: One-button import (owner: "make importing business information as slick as grease. One button for bringing an information they want. They just need to provide the file")
