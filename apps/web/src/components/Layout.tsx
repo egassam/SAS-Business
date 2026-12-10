@@ -3,6 +3,7 @@ import { NavLink, useLocation } from "react-router";
 import { useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
+import { BusinessSwitcher } from "./BusinessSwitcher";
 import { IdleWarning } from "./IdleWarning";
 import { PlanBanner } from "./PlanBanner";
 import { PoweredBy, SasLogo } from "./SasLogo";
@@ -19,6 +20,14 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
   const { me, signOut, lock } = useSession();
   const { business } = useCurrentBusiness();
   const brand = me ? business?.branding : undefined;
+  const name = brand ? (
+    <span className="business-brand">
+      {brand.logoUrl && <img src={brand.logoUrl} alt="" className="business-logo" />}
+      <span>{brand.displayName}</span>
+    </span>
+  ) : (
+    <SasLogo />
+  );
   const main = useRef<HTMLElement>(null);
   const location = useLocation();
   const first = useRef(true);
@@ -38,16 +47,15 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       <BrandTheme palette={brand?.brandColor ? brand.palette : null} />
       <a className="skip-link" href="#main">Skip to main content</a>
       <header className="topbar">
-        <NavLink to="/" className="brand">
-          {brand ? (
-            <span className="business-brand">
-              {brand.logoUrl && <img src={brand.logoUrl} alt="" className="business-logo" />}
-              <span>{brand.displayName}</span>
-            </span>
-          ) : (
-            <SasLogo />
-          )}
-        </NavLink>
+        {me && brand && me.businesses.length > 1 ? (
+          <BusinessSwitcher businesses={me.businesses} currentId={business?.id ?? null}>
+            {name}
+          </BusinessSwitcher>
+        ) : (
+          <NavLink to="/" className="brand">
+            {name}
+          </NavLink>
+        )}
         {me && (
           <span className="row" style={{ gap: "0.5rem" }}>
             {me.user.hasPin && (

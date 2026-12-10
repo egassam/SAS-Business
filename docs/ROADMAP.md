@@ -112,6 +112,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Switching business (owner: "How do I switch to training?"; chose "Tap the business name")
+- Someone in two or more businesses taps the business name at the top: a list of their businesses opens ("Open now" marks the current one); choosing one reloads the app in that business, so nothing from the other stays on screen. One business: the name is still a plain link home. Escape or tapping elsewhere closes the list. `components/BusinessSwitcher.tsx`.
+- The "Training" business on the admin page isn't the owner's (they never created it): someone signed up with another email on 2026-12-02.
+- Tests: new e2e switch-business (phone and desktop, light and dark, axe, no sideways scroll). Typecheck clean; site 15, core 321, API 347, browser 160 passed.
+
 ### 2026-12-10: Admin page wording (owner: "This is worded very poorly")
 - Prices: the two base prices (first year with commitment, then or with no commitment), then what's added to either (user groups, extra locations), then trial and failed-card days.
 - Businesses: name, status and details on separate lines (they ran together), "will pay" for trials, "pays" for subscribers, "joined" date.
