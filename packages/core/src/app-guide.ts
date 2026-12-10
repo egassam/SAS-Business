@@ -200,6 +200,8 @@ export function searchGuide(question: string, path?: string, limit = 2): GuideSe
     let score = 0;
     for (const k of s.keywords) if (q.includes(k.length <= 3 ? ` ${k} ` : k)) score += k.includes(" ") ? 3 : 2;
     if (q.includes(s.title.toLowerCase())) score += 3;
+    // The thing asked about outweighs the action ("sell a package" is about packages, not checkout).
+    for (const w of s.title.toLowerCase().split(/[^a-z]+/)) if (w.length > 3 && q.includes(` ${w.replace(/s$/, "")}`)) score += 2;
     return { s, score };
   })
     .filter((x) => x.score > 0)

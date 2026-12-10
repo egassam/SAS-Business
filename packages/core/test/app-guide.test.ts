@@ -14,6 +14,9 @@ describe("app guide for the coach", () => {
   it("answers by keyword, then falls back to the screen", () => {
     expect(searchGuide("How do I set up reminders?", "/")[0]?.id).toBe("email");
     expect(searchGuide("qwertyuiop", "/schedule")[0]?.id).toBe("schedule");
+    expect(searchGuide("How do I sell a package?", "/schedule")[0]?.id).toBe("packages");
+    expect(searchGuide("How do I sell a gift certificate?", "/")[0]?.id).toBe("gifts");
+    expect(searchGuide("How do I refund a sale?", "/")[0]?.id).toBe("checkout");
   });
   it("puts every section into the text the AI gets", () => {
     const text = guideText();
