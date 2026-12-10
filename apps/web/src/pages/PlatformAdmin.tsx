@@ -69,23 +69,31 @@ export function PlatformAdmin() {
 
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
+            <p className="hint" style={{ margin: 0 }}>Each month, for up to {v.prices.baseUsers} users and 1 location:</p>
             <dl className="totals">
-              <dt>Each month (up to {v.prices.baseUsers} users, 1 location)</dt>
-              <dd>{formatCents(v.prices.baseCents)}</dd>
-              <dt>First-year price, with a {v.prices.introMonths}-month commitment</dt>
+              <dt>First year, with a {v.prices.introMonths}-month commitment</dt>
               <dd>{formatCents(v.prices.introBaseCents)}</dd>
-              <dt>Users {v.prices.baseUsers + 1} to {v.prices.firstTierMaxUsers}, then each {v.prices.tierUsers} more</dt>
-              <dd>{formatCents(v.prices.userTierCents)}</dd>
-              <dt>Each more location</dt>
-              <dd>{formatCents(v.prices.extraLocationCents)}</dd>
+              <dt>After the first year, or with no commitment</dt>
+              <dd>{formatCents(v.prices.baseCents)}</dd>
+            </dl>
+            <p className="hint" style={{ margin: 0 }}>Added to either price, each month:</p>
+            <dl className="totals">
+              <dt>{v.prices.baseUsers + 1} to {v.prices.firstTierMaxUsers} users</dt>
+              <dd>+{formatCents(v.prices.userTierCents)}</dd>
+              <dt>Each {v.prices.tierUsers} more users after that</dt>
+              <dd>+{formatCents(v.prices.userTierCents)}</dd>
+              <dt>Each extra location</dt>
+              <dd>+{formatCents(v.prices.extraLocationCents)}</dd>
+            </dl>
+            <dl className="totals">
               <dt>Free trial</dt>
               <dd>{v.prices.trialDays} days</dd>
-              <dt>Grace after a failed card</dt>
+              <dt>Time to fix a failed card before read-only</dt>
               <dd>{v.prices.graceDays} days</dd>
             </dl>
             <p className="hint" style={{ margin: 0 }}>
               {v.prices.placeholder ? "Placeholders: tell Claude your real prices and they're changed in one place. " : ""}
-              New prices apply to new subscriptions; current subscribers keep theirs until moved.
+              A price change applies to new subscriptions. Businesses already subscribed keep their price until they're moved.
             </p>
           </section>
 
@@ -93,18 +101,24 @@ export function PlatformAdmin() {
             <h2 id="platform-businesses">Businesses ({v.businesses.length})</h2>
             <ul className="visit-list">
               {v.businesses.map((b) => (
-                <li key={b.id} className="card stack" style={{ gap: "0.25rem" }}>
-                  <strong>{b.name}</strong>
-                  <span>
+                <li key={b.id} className="card">
+                  <p style={{ margin: 0 }}>
+                    <strong>{b.name}</strong>
+                  </p>
+                  <p style={{ margin: "0.25rem 0 0" }}>
                     {STATUS[b.status]}
-                    {b.status === "none" && (b.access.readOnly ? " · ended, read-only" : ` · ${b.access.daysLeft} days left`)}
-                    {b.access.readOnly && b.status !== "none" ? " · read-only" : ""}
-                  </span>
-                  <span className="hint">
+                    {b.status === "none" && (b.access.readOnly ? ": ended, so it's read-only" : `: ${b.access.daysLeft} ${b.access.daysLeft === 1 ? "day" : "days"} left`)}
+                    {b.access.readOnly && b.status !== "none" ? ", so it's read-only" : ""}
+                  </p>
+                  <p className="hint" style={{ margin: "0.25rem 0 0" }}>
                     {b.users} {b.users === 1 ? "user" : "users"}
-                    {b.status !== "comped" ? ` · ${formatCents(b.monthlyCents)} a month` : ""}
-                    {b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(b.introEndsAt.slice(0, 10))})` : ""} · since {shortDate(b.createdAt.slice(0, 10))}
-                  </span>
+                    {b.status === "comped"
+                      ? ""
+                      : b.status === "none"
+                        ? ` · will pay ${formatCents(b.monthlyCents)} a month, or less on the first-year price`
+                        : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(b.introEndsAt.slice(0, 10))})` : ""}`}
+                    {` · joined ${shortDate(b.createdAt.slice(0, 10))}`}
+                  </p>
                 </li>
               ))}
             </ul>

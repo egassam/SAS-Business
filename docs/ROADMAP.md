@@ -112,6 +112,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Admin page wording (owner: "This is worded very poorly")
+- Prices: the two base prices (first year with commitment, then or with no commitment), then what's added to either (user groups, extra locations), then trial and failed-card days.
+- Businesses: name, status and details on separate lines (they ran together), "will pay" for trials, "pays" for subscribers, "joined" date.
+- The owner's "$NaN.NaN" was a saved old copy of the app on the phone; the live app was already up to date.
+- Owner connected No SAS Business's Stripe sandbox (test keys) and set up the customer portal. Next: a test subscription, and trying a cancel during the first year against Stripe.
+- Tests: typecheck clean; site 15, core 321, API 347, browser 158 passed.
+
 ### 2026-12-09: First-year price and $59 regular price (owner: "Let's do an introductory price of $49 for the first year and then it moves to $59")
 - Owner's answers: $59 a month regular (1-4 users), tiers stay +$20 (5-10 $79, 11-15 $99, ...), locations $20; every new business may choose $49 a month for its first 12 paid months with a 1-year commitment (billed monthly; the free 30 days don't count), or $59 month to month with no commitment. Only the base is discounted. Cancelling during the commitment keeps the plan running and billing until the 12 months are up. The first-year price is offered once per business. Owners are emailed 30 days before it ends.
 - Core: `SUBSCRIPTION_PRICES` baseCents 5900, introBaseCents 4900, introMonths 12, introReminderDays 30; `PlanTerm` ("intro" | "monthly"), `planPrice(..., term)`, `introEndsAt()`.
