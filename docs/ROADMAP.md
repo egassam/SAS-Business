@@ -26,7 +26,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
-- **Latest tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser BROWSER_RESULT.
+- **Latest tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser 172 of 172 passed.
 - **Earlier tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
 - **Earlier tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
 - **Earlier tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
@@ -124,7 +124,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Built: `packages/core/src/smart-import.ts` (recognizes each file and its columns; readers for every kind; `canImport`); API `routes/imports.ts` (services, products, packages, gift certificates, expenses), `/clients/import` now fills blanks only and can import for another provider, `/appointments/import-named` (appointments by client and staff name: the client becomes that provider's client); the Import page rewritten around one button; setup's last step can lead to Import (after two-step sign-in for healthcare).
 - Gift certificates brought over are marked `opening`: on a cash basis their money isn't counted as income again. Gift codes are now unique **within a business** (migration 082), since other programs' codes (GC-1001) repeat between businesses; every lookup already names the business.
 - The other programs' column names come from their documentation, not their real files: the first real file from each may need Check and fix.
-- Tests: typecheck clean; site 15, core 341, API 370, browser BROWSER_RESULT.
+- Tests: typecheck clean; site 15, core 341, API 370, browser 172 of 172 passed.
 - Next: toll-free registration follow-ups once AWS approves it (see the entry below).
 
 ### 2026-12-10: Toll-free number requested; privacy policy and texting terms (owner: "Yes, go ahead and request the number"; "Yes, build the privacy and texting terms pages")
