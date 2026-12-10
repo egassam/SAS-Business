@@ -117,6 +117,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Venmo QR code easier to scan (owner: "The QR code for Venmo payments doesn't work"; the phone camera wouldn't read it; personal Venmo)
+- The code and link were right (Venmo's documented format, venmo.com/<username>?txn=pay&amount=…), and a QR reader decoded the on-screen code on phone and desktop, light and dark. Made it easier for cameras: the standard 4-square white border (it was about 3) and a bigger code (17rem, was 14rem), for Venmo, Cash App, card and booking-page codes. Checkout now says to use the phone's Camera app.
+- Tests: typecheck clean; API 353, browser 162/162 passed.
+- If it still won't scan: find out which camera app and what screen (laptop, tablet, zoom level); try the link under the code.
+
 ### 2026-12-10: Following HIPAA as a practice (owner: "I like following HIPPA as a practice"; chose all three fixes)
 - Online booking with an unpaid cancellation or no-show charge: the page shows the same "Thanks! Check your email to confirm." screen as any booking (it now reads "You asked for …"), and the client is emailed only at the address on file (no amount, no name); Email history shows "Online booking not made (unpaid fee)". Migration 079.
 - Website: "Please don't send health details by email. Doug will ask about them at your visit." in every footer, on the contact page and in the home page's Questions line.

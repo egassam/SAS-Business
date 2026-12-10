@@ -917,7 +917,7 @@ function PayQr({ businessId, method, cents }: { businessId: string; method: "ven
   return (
     <div className="stack">
       <p>
-        The client scans this with their phone camera to pay {formatCents(cents)} by {name}. Choose Complete sale once you see the payment arrive.
+        The client points their phone's Camera app at this code to pay {formatCents(cents)} by {name}. Choose Complete sale once you see the payment arrive.
       </p>
       <div className="qr" role="img" aria-label={`QR code to pay ${formatCents(cents)} by ${name}`} dangerouslySetInnerHTML={{ __html: qr.svg }} />
       <p className="hint">

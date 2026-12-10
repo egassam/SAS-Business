@@ -108,7 +108,7 @@ export function registerBooking(
   app.get<{ Params: { id: string }; Querystring: { url?: string } }>("/api/businesses/:id/booking/qr", async (req) => {
     await requireMembership(db, req, req.params.id, "business:manage");
     const url = z.url().max(300).parse(req.query.url);
-    return { svg: await QRCode.toString(url, { type: "svg", margin: 1 }) };
+    return { svg: await QRCode.toString(url, { type: "svg", margin: 4 }) };
   });
 
   // ---- Public booking page ----------------------------------------------------------

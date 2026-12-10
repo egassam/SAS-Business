@@ -218,7 +218,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .steps li { font-size: 0.9rem; color: var(--muted); }
 .steps li[aria-current="step"] { color: var(--text); font-weight: 700; }
 
-.qr { background: #fff; padding: 0.75rem; border-radius: var(--radius); width: min(14rem, 100%); }
+.qr { background: #fff; padding: 0.25rem; border-radius: var(--radius); width: min(17rem, 100%); }
+/* margin 4 in the code itself: the blank border QR readers need (owner, 2026-12-10: a camera would not read the Venmo code). */
 .qr svg { display: block; width: 100%; height: auto; }
 code.secret { font-size: 1.05rem; letter-spacing: 0.1em; word-break: break-all; background: var(--surface-2); padding: 0.25rem 0.5rem; border-radius: 0.4rem; }
 

@@ -141,7 +141,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const handle = q.method === "venmo" ? b.venmo_username : b.cashtag;
     if (!handle) throw new HttpError(404, "not_set_up", `Add your ${q.method === "venmo" ? "Venmo username" : "Cash App $cashtag"} under More, Payments and products.`);
     const url = q.method === "venmo" ? venmoPayLink(handle, q.cents) : cashAppPayLink(handle, q.cents);
-    return { url, svg: await QRCode.toString(url, { type: "svg", margin: 1 }) };
+    return { url, svg: await QRCode.toString(url, { type: "svg", margin: 4 }) };
   });
 
   // ---- Products and service prices --------------------------------------------------

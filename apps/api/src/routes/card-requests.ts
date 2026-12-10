@@ -69,7 +69,7 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
     if (withQr && (r.status === "open" || r.status === "paying")) {
       const url = await link(r.business_id, crypto.decrypt(r.token_enc));
       out.url = url;
-      out.svg = await QRCode.toString(url, { type: "svg", margin: 1 });
+      out.svg = await QRCode.toString(url, { type: "svg", margin: 4 });
     }
     return out;
   };
