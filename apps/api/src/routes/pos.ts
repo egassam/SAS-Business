@@ -46,6 +46,7 @@ import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
+import { storedName } from "../encrypt-names.js";
 import type { Db } from "../db.js";
 import { HIDDEN_CLIENT, canSeeClient, requireClient, visibleClientIds } from "../client-access.js";
 
@@ -415,9 +416,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           await client.query("UPDATE visit_outcomes SET fee_status = 'paid', fee_sale_id = $2, fee_closed_by = $3, fee_closed_at = now() WHERE id = $1", [l.visitOutcomeId, saleId, m.userId]);
         }
         await client.query(
-          `INSERT INTO sale_lines (sale_id, position, kind, name, unit_cents, quantity, taxable, discount_cents, service_id, product_id, visit_outcome_id)
+          `INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable, discount_cents, service_id, product_id, visit_outcome_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [saleId, i, l.kind, l.name, l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null],
+          [saleId, i, l.kind, crypto.encrypt(l.name), l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null],
         );
       }
       for (const p of b.payments) {
@@ -435,9 +436,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         for (let q = 0; q < l.quantity; q++) {
           const price = q === l.quantity - 1 ? net - Math.floor(net / l.quantity) * (l.quantity - 1) : Math.floor(net / l.quantity);
           await client.query(
-            `INSERT INTO client_packages (business_id, client_id, package_type_id, name, sessions_total, price_cents, service_ids, source, sale_id, created_by, created_date)
+            `INSERT INTO client_packages (business_id, client_id, package_type_id, name_enc, sessions_total, price_cents, service_ids, source, sale_id, created_by, created_date)
              VALUES ($1,$2,$3,$4,$5,$6,$7,'sale',$8,$9,$10)`,
-            [m.businessId, clientId, l.packageTypeId, l.name, t.sessions, price, t.service_ids, saleId, m.userId, saleDate],
+            [m.businessId, clientId, l.packageTypeId, crypto.encrypt(l.name), t.sessions, price, t.service_ids, saleId, m.userId, saleDate],
           );
         }
       }
@@ -545,11 +546,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       )
     ).rows[0];
     if (!s) throw new HttpError(404, "not_found");
-    const lines = (await db.query("SELECT kind, name, unit_cents, quantity, taxable, discount_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [s.id])).rows;
+    const lines = (await db.query("SELECT kind, name_enc, unit_cents, quantity, taxable, discount_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [s.id])).rows;
     const gifts = (await db.query("SELECT id, initial_cents, recipient_name_enc FROM gift_certificates WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const payments = (
       await db.query(
-        `SELECT p.method, p.amount_cents, p.tendered_cents, p.reference_enc, cp.name AS package_name, g.code_enc AS gift_code_enc
+        `SELECT p.method, p.amount_cents, p.tendered_cents, p.reference_enc, cp.name_enc AS package_name_enc, g.code_enc AS gift_code_enc
            FROM sale_payments p LEFT JOIN client_packages cp ON cp.id = p.client_package_id LEFT JOIN gift_certificates g ON g.id = p.gift_certificate_id
           WHERE p.sale_id = $1 ORDER BY p.seq`,
         [s.id],
@@ -586,10 +587,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       totalCents: s.total_cents,
       changeCents: s.change_cents,
       refundedCents,
-      lines: lines.map((l) => ({ kind: l.kind, name: l.name, unitCents: l.unit_cents, quantity: l.quantity, taxable: l.taxable, discountCents: l.discount_cents })),
+      lines: lines.map((l) => ({ kind: l.kind, name: storedName(crypto, l), unitCents: l.unit_cents, quantity: l.quantity, taxable: l.taxable, discountCents: l.discount_cents })),
       payments: payments.map((p) => ({
         method: p.method, amountCents: p.amount_cents, tenderedCents: p.tendered_cents,
-        reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "", packageName: p.package_name ?? null,
+        reference: p.reference_enc ? crypto.decrypt(p.reference_enc) : "", packageName: p.package_name_enc ? storedName(crypto, { name_enc: p.package_name_enc }) : null,
         giftLast4: p.gift_code_enc ? crypto.decrypt(p.gift_code_enc).slice(-4) : null,
       })),
       refunds: refunds.map((r) => ({
@@ -960,7 +961,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       id: p.id,
       clientId: p.client_id,
       clientName: crypto.decrypt(p.client_name_enc),
-      name: p.name,
+      name: storedName(crypto, p),
       sessionsTotal: p.sessions_total,
       sessionsLeft: p.sessions_total - p.used,
       priceCents: p.price_cents,
@@ -1054,13 +1055,13 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       }
       if (p.used + b.sessionsLeft > 1000) throw new HttpError(400, "invalid_input", "That is too many sessions.");
       const amountsChanged = b.sessionsLeft !== sessionsBefore || b.valueLeftCents !== valueBefore;
-      const nameChanged = b.name !== p.name;
+      const nameChanged = b.name !== storedName(crypto, p);
       const servicesChanged = [...serviceIds].sort().join() !== [...p.service_ids].sort().join();
       if (!amountsChanged && !nameChanged && !servicesChanged) throw new HttpError(400, "unchanged", "Nothing was changed.");
       await client.query(
-        `UPDATE client_packages SET name = $2, sessions_total = $3, price_cents = $4, service_ids = $5,
+        `UPDATE client_packages SET name_enc = $2, sessions_total = $3, price_cents = $4, service_ids = $5,
                 rate_cents = CASE WHEN $6 THEN $7::int ELSE rate_cents END WHERE id = $1`,
-        [id, b.name, p.used + b.sessionsLeft, p.used_value + b.valueLeftCents, serviceIds, amountsChanged, Math.floor(b.valueLeftCents / b.sessionsLeft)],
+        [id, crypto.encrypt(b.name), p.used + b.sessionsLeft, p.used_value + b.valueLeftCents, serviceIds, amountsChanged, Math.floor(b.valueLeftCents / b.sessionsLeft)],
       );
       await client.query(
         `INSERT INTO package_corrections (client_package_id, sessions_left_before, sessions_left_after, value_left_before, value_left_after, name_changed, services_changed, corrected_date, created_by)
@@ -1101,9 +1102,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       ? ((await db.query("SELECT service_ids FROM package_types WHERE id = $1 AND business_id = $2", [b.packageTypeId, m.businessId])).rows[0]?.service_ids ?? [])
       : [];
     const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO client_packages (business_id, client_id, package_type_id, name, sessions_total, price_cents, service_ids, source, created_by, created_date)
+      `INSERT INTO client_packages (business_id, client_id, package_type_id, name_enc, sessions_total, price_cents, service_ids, source, created_by, created_date)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9) RETURNING id`,
-      [m.businessId, clientId, b.packageTypeId ?? null, b.name, b.sessionsLeft, b.valueLeftCents, serviceIds, m.userId, await businessToday(m.businessId)],
+      [m.businessId, clientId, b.packageTypeId ?? null, crypto.encrypt(b.name), b.sessionsLeft, b.valueLeftCents, serviceIds, m.userId, await businessToday(m.businessId)],
     );
     await recordAudit(db, { action: "package.opening_balance", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client_package", resourceId: rows[0]!.id, ip: req.ip, metadata: { valueCents: b.valueLeftCents } });
     return reply.status(201).send({ id: rows[0]!.id });

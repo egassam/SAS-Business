@@ -120,7 +120,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ### 2026-12-10: Following HIPAA as a practice (owner: "I like following HIPPA as a practice"; chose all three fixes)
 - Online booking with an unpaid cancellation or no-show charge: the page shows the same "Thanks! Check your email to confirm." screen as any booking (it now reads "You asked for …"), and the client is emailed only at the address on file (no amount, no name); Email history shows "Online booking not made (unpaid fee)". Migration 079.
 - Website: "Please don't send health details by email. Doug will ask about them at your visit." in every footer, on the contact page and in the home page's Questions line.
-- Encrypting sale line and package names: see the next entry.
+- Item names on sales and package names are now stored encrypted (migration 080; `src/encrypt-names.ts` encrypts the names already stored when the app starts, then removes the plain column). Receipts, packages, reports, the client portal and data downloads read the encrypted names.
+- Tests: typecheck clean; site 15, core 321, API 353, browser 162/162 passed.
 - Owner to check: More → Settings → Email server should be Amazon SES (email-smtp.us-east-2.amazonaws.com), which the AWS BAA covers.
 
 ### 2026-12-10: Complete look-over (owner: "Let's get this app a complete look over and make sure everything is working properly"; scope: live app, tests and code, website; "Fix small things, list big ones")

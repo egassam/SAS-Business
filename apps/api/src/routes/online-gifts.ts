@@ -472,8 +472,8 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
           [businessId, receipt, saleDate, total, owner],
         )
       ).rows[0]!.id;
-      await c.query("INSERT INTO sale_lines (sale_id, position, kind, name, unit_cents, quantity, taxable) VALUES ($1,0,'gift','Gift certificate (online)',$2,1,false)", [saleId, o.amount_cents]);
-      if (o.fee_cents) await c.query("INSERT INTO sale_lines (sale_id, position, kind, name, unit_cents, quantity, taxable) VALUES ($1,1,'custom','Card fee',$2,1,false)", [saleId, o.fee_cents]);
+      await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,0,'gift',$3,$2,1,false)", [saleId, o.amount_cents, crypto.encrypt("Gift certificate (online)")]);
+      if (o.fee_cents) await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,1,'custom',$3,$2,1,false)", [saleId, o.fee_cents, crypto.encrypt("Card fee")]);
       await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(intent.id)]);
       let code = "";
       for (let attempt = 0; attempt < 5; attempt++) {

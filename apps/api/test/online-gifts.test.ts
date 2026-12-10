@@ -211,11 +211,12 @@ describe("selling gift certificates online", () => {
     expect(money.tables[1].rows[0].cells[2]).toBe(9270);
     const sale = (await db.query("SELECT id, total_cents, tax_cents FROM sales WHERE business_id = $1", [t.businessId])).rows[0];
     expect(sale).toMatchObject({ total_cents: 9270, tax_cents: 0 });
-    const lines = (await db.query("SELECT kind, name, unit_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [sale.id])).rows;
-    expect(lines).toEqual([
-      { kind: "gift", name: "Gift certificate (online)", unit_cents: 9000 },
-      { kind: "custom", name: "Card fee", unit_cents: 270 },
-    ]);
+    const lines = (await db.query("SELECT kind, name_enc, unit_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [sale.id])).rows;
+    expect(lines.map((l) => [l.kind, l.unit_cents])).toEqual([["gift", 9000], ["custom", 270]]);
+    // Item names are stored encrypted (owner, 2026-12-10).
+    expect(lines.every((l) => typeof l.name_enc === "string" && !l.name_enc.includes("Card fee") && !l.name_enc.includes("Gift"))).toBe(true);
+    const saleView = (await t.req("GET", `/sales/${sale.id}`)).json();
+    expect(saleView.lines.map((l: { name: string }) => l.name)).toEqual(["Gift certificate (online)", "Card fee"]);
     expect((await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [sale.id])).rows).toEqual([{ method: "card_online", amount_cents: 9270 }]);
     const gifts = (await t.req("GET", "/gift-certificates")).json();
     expect(gifts.outstandingCents).toBe(9000);

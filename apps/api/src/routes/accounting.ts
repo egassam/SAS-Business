@@ -30,6 +30,7 @@ import {
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
+import { storedName } from "../encrypt-names.js";
 import type { Db } from "../db.js";
 import { BUSINESS_TODAY_SQL, outstandingGiftsCents } from "./gifts.js";
 import { loadTrips, postDueRepeats } from "./accounting-extras.js";
@@ -180,12 +181,12 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     ).rows;
     if (!sales.length) return [];
     const lines = (
-      await db.query("SELECT sale_id, kind, name, unit_cents, quantity, discount_cents, taxable FROM sale_lines WHERE sale_id = ANY($1) ORDER BY sale_id, position", [sales.map((s) => s.id)])
+      await db.query("SELECT sale_id, kind, name_enc, unit_cents, quantity, discount_cents, taxable FROM sale_lines WHERE sale_id = ANY($1) ORDER BY sale_id, position", [sales.map((s) => s.id)])
     ).rows;
     const byId = new Map<string, SaleFact["lines"]>();
     for (const l of lines) {
       const list = byId.get(l.sale_id) ?? [];
-      list.push({ kind: l.kind, name: l.name, unitCents: l.unit_cents, quantity: l.quantity, discountCents: l.discount_cents, taxable: l.taxable });
+      list.push({ kind: l.kind, name: storedName(crypto, l), unitCents: l.unit_cents, quantity: l.quantity, discountCents: l.discount_cents, taxable: l.taxable });
       byId.set(l.sale_id, list);
     }
     return sales.map((s) => {

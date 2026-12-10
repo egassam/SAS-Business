@@ -8,6 +8,7 @@ import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarnin
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { logSafeUrl } from "./log-url.js";
+import { encryptPlainNames } from "./encrypt-names.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
 import { registerAccounting } from "./routes/accounting.js";
 import { registerAccountingExtras } from "./routes/accounting-extras.js";
@@ -94,6 +95,8 @@ const moduleList = z.array(z.string()).max(MODULE_IDS.length).refine((ms) => ms.
 
 export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
+  // Item and package names stored before they were encrypted (migration 080).
+  await encryptPlainNames(db, crypto);
   const mailer = codeMailer ?? defaultCodeMailer(db, crypto, config);
   /** Emails a code and says where it went (masked). */
   const sendCode = async (userId: string, purpose: "login" | "enable" | "confirm") => {

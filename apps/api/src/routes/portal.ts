@@ -7,6 +7,7 @@ import { HttpError, maskEmail } from "../auth.js";
 import { systemMailSettings } from "../code-mail.js";
 import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
+import { storedName } from "../encrypt-names.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { formsNeeded } from "../intake-links.js";
@@ -265,7 +266,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       await db.query(
         `SELECT s.id, s.client_id, s.receipt_number, s.sale_date, s.total_cents,
                 COALESCE((SELECT sum(r.amount_cents) FROM sale_refunds r WHERE r.sale_id = s.id), 0)::int AS refunded_cents,
-                COALESCE((SELECT array_agg(l.name ORDER BY l.position) FROM sale_lines l WHERE l.sale_id = s.id), '{}') AS items
+                COALESCE((SELECT json_agg(json_build_object('name_enc', l.name_enc) ORDER BY l.position) FROM sale_lines l WHERE l.sale_id = s.id), '[]') AS items
            FROM sales s WHERE s.business_id = $1 AND s.client_id = ANY($2) AND s.sale_date >= $3
           ORDER BY s.sale_date DESC, s.receipt_number DESC LIMIT 50`,
         [b.id, ids, fromDay(todayN - 730)],
@@ -283,7 +284,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       past: past.slice(0, 30),
       forms,
       receipts: sales.map((r) => ({
-        id: r.id, number: r.receipt_number, date: r.sale_date, totalCents: r.total_cents, refundedCents: r.refunded_cents, items: r.items as string[], clientName: names.get(r.client_id) ?? "",
+        id: r.id, number: r.receipt_number, date: r.sale_date, totalCents: r.total_cents, refundedCents: r.refunded_cents, items: (r.items as Array<{ name_enc: string | null }>).map((l) => storedName(crypto, l)), clientName: names.get(r.client_id) ?? "",
       })),
     };
   });

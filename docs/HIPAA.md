@@ -201,7 +201,9 @@ books on that record but never writes the typed email onto it and never sends th
 typed address, since anyone can type a phone number (2026-12-10 review). Pay and card tokens and gift codes in a
 request's address are hidden in the server log (`log-url.ts`). A booking held back by an unpaid cancellation or no-show
 charge gets the same answer on the page as any booking ("check your email"); the client is told by email only at
-the address on file, with no amount, so the page never shows who is a client (owner, 2026-12-10). Upgrade (027): existing clients stay visible to the owner and to anyone who already
+the address on file, with no amount, so the page never shows who is a client (owner, 2026-12-10). Item names on sales and package
+names are stored encrypted (`name_enc`, migration 080): they can name a treatment. At start the app encrypts names
+stored earlier and removes the plain column (`src/encrypt-names.ts`). Upgrade (027): existing clients stay visible to the owner and to anyone who already
 has appointments or notes with them. Staff can now add and edit their own clients (`phi:write`).
 
 ## Front desk (schedules for everyone, limited details)
