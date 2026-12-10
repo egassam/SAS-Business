@@ -54,7 +54,7 @@ export function BusinessSwitcher({ businesses, currentId, children }: { business
               <li key={b.id}>
                 <button type="button" className="switcher-item" aria-current={b.id === currentId ? "true" : undefined} onClick={() => choose(b.id)}>
                   <span>{b.name}</span>
-                  {b.id === currentId ? <span className="hint">Open now</span> : b.closed ? <span className="hint">Closed</span> : null}
+                  {b.closed ? <span className="hint">Closed</span> : b.id === currentId ? <span className="hint">Open now</span> : null}
                 </button>
               </li>
             ))}

@@ -41,6 +41,7 @@ import { Ads } from "./pages/Ads";
 import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
+import { Terms } from "./pages/Terms";
 import { GiftBuyPage } from "./pages/GiftBuyPage";
 import { PayInvoicePage } from "./pages/PayInvoicePage";
 import { CardPayPage } from "./pages/CardPayPage";
@@ -153,6 +154,15 @@ export function App() {
       <Routes>
         <Route path="/card/:token" element={<CardPayPage />} />
       </Routes>
+    );
+  }
+
+  // The subscription terms: public (linked from Stripe's payment page and emails), no app menus.
+  if (location.pathname === "/terms") {
+    return (
+      <Layout showNav={false}>
+        <Terms />
+      </Layout>
     );
   }
 

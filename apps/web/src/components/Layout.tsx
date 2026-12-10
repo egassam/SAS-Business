@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
-import { useCurrentBusiness } from "../lib/business";
+import { currentBusinessSummary, useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
@@ -47,9 +47,10 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       <BrandTheme palette={brand?.brandColor ? brand.palette : null} />
       <a className="skip-link" href="#main">Skip to main content</a>
       <header className="topbar">
-        {me && brand && me.businesses.length > 1 ? (
-          <BusinessSwitcher businesses={me.businesses} currentId={business?.id ?? null}>
-            {name}
+        {me && me.businesses.length > 1 ? (
+          // Also on a closed business's screen (no branding then), so there's always a way back.
+          <BusinessSwitcher businesses={me.businesses} currentId={business?.id ?? currentBusinessSummary(me)?.id ?? null}>
+            {brand ? name : <span className="business-brand">{currentBusinessSummary(me)?.name ?? "Your businesses"}</span>}
           </BusinessSwitcher>
         ) : (
           <NavLink to="/" className="brand">

@@ -6,7 +6,9 @@ import { HttpError, requireAuth, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { BillingError, currentPrice, ensurePrices, finishCheckout, isPlatformAdmin, planCounts, planOf, portalUrl, startCheckout, syncPlan } from "../platform-billing.js";
+import { systemMailSettings } from "../code-mail.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, portalUrl, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
+import { PLATFORM_CONTACT } from "./data.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
 /**
@@ -60,6 +62,9 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
         intro: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro"),
         monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly"),
       },
+      // For a first-year price chosen now: the first payment and the commitment's end.
+      introPreview: introPreview(plan.trialEndsAt),
+      contact: PLATFORM_CONTACT,
       prices: SUBSCRIPTION_PRICES,
       ready,
     };
@@ -84,7 +89,9 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     const ok = await finishCheckout(db, crypto, stripe, m.businessId, sessionId).catch(fail);
     await recordAudit(db, { action: "subscription.start", outcome: ok ? "success" : "failure", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
     if (!ok) throw new HttpError(400, "not_finished", "Stripe doesn't show this subscription as finished. If you paid, wait a minute and open Your plan again.");
-    return { ok: true };
+    // What they agreed to, by email (a failure to send doesn't undo the plan).
+    const emailed = await sendSubscribedEmail(db, crypto, systemMailSettings(config), m.businessId, base(req), PLATFORM_CONTACT).catch(() => 0);
+    return { ok: true, emailed: emailed > 0 };
   });
 
   /** Reads the plan again from Stripe (after changing the card or canceling on Stripe's page). */

@@ -20,6 +20,10 @@ export interface PlanInfo {
   introAvailable: boolean;
   /** When the plan ends after a cancel. */
   cancelAt: string | null;
+  /** For the first-year price chosen now: the first payment and the end of the 1-year commitment. */
+  introPreview: { firstPaymentOn: string; endsOn: string };
+  /** Where No SAS Business answers plan questions. */
+  contact: string;
   prices: SubscriptionPrices;
   /** No SAS Business's Stripe account is connected, so subscribing works. */
   ready: boolean;

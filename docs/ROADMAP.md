@@ -112,6 +112,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Commitment rules and clear sign-up wording (owner: "Closing isn't allowed during the one year commitment. We need to make sure this is all very clear in the sign up wording")
+- Owner's answers: closing during the 1-year commitment is refused, with the end date and info@bcswellnessmhk.com (data download still works); otherwise closing cancels the Stripe plan at the end of the paid month (no refund); reopening undoes a cancel the close made (migration 078, businesses.plan_canceled_by_close). Wording everywhere: Your plan choice and checkbox (12 monthly payments, first payment date, can't cancel or close before the end date, no partial-month refunds), Stripe's payment page (`custom_text[submit][message]`), a confirmation email to the owners after subscribing, a public subscription terms page (/terms; seller "No SAS Business"; no partial-month refunds; 30 days' email notice of price changes), and a line on Set up your business (free 30 days, then $49 first year with a 1-year commitment or $59 with none).
+- The terms page is a draft: have a lawyer review it.
+- Switching business also works from a closed business's screen (the owner closed Test Studio and had no name to tap); a closed business shows "Closed" in the list.
+- Tests: API close refused during the commitment (409 commitment), close cancels at period end and reopen undoes it, Stripe page and email wording; e2e terms page (axe, light and dark, phone and desktop), Your plan wording, setup line, switching back from a closed business. Typecheck clean; site 15, core 321, API 349, browser 162 passed.
+
 ### 2026-12-10: Your plan checks with Stripe; test subscription worked (owner: "Finish the update")
 - The owner subscribed a test business in No SAS Business's Stripe sandbox at the first-year price: Your plan showed "First-year price until Sunday, January 9, 2028, then $59.00 a month". They then cancelled on Stripe's billing page, which said it ends January 9, 2027. On phones Stripe's page has no return link, so the app never heard about the cancel.
 - Fix: Your plan reads a subscribed business's plan again from Stripe each time it opens, and when the app comes back into view (Stripe's page closed with its X). That is also when a cancel during the 1-year commitment is moved to the year's end.

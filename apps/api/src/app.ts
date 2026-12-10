@@ -732,7 +732,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerCardRequests(app, { db, crypto, config, stripe });
   await registerRooms(app, { db });
-  await registerData(app, { db, crypto, config });
+  await registerData(app, { db, crypto, config, stripe });
   await registerEmergency(app, { db, crypto, config });
   await registerPayroll(app, { db, crypto });
   await registerPayrollTaxes(app, { db, updateUrl: config.UPDATE_CHECK_URL });

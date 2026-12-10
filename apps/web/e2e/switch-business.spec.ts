@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, fillEmailedCode, massagePractice } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -7,13 +7,14 @@ async function noHorizontalScroll(page: Page) {
 }
 
 test("switch business: someone in two businesses taps the name at the top to switch", async ({ page }) => {
-  await massagePractice(page);
+  const { email } = await massagePractice(page);
   // One business: the name is a plain link home.
   const banner = page.getByRole("banner");
   await expect(banner.getByRole("button", { name: /switch business/ })).toHaveCount(0);
 
   // A second business of their own.
   await page.goto("/setup");
+  await expect(page.getByText(/Free for 30 days\. Then \$49\.00 a month for the first year with a 1-year commitment, or \$59\.00 a month with no commitment\./)).toBeVisible();
   await page.getByLabel("Business name").fill("Riverside Studio");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("radio", { name: /Other business/ }).check();
@@ -36,5 +37,22 @@ test("switch business: someone in two businesses taps the name at the top to swi
   await toggle.click();
   await banner.getByRole("button", { name: /Healing Hands Massage/ }).click();
   await expect(banner.getByRole("button", { name: /Healing Hands Massage.*switch business/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
+
+  // A closed business's screen still has the name to switch back.
+  await banner.getByRole("button", { name: /switch business/ }).click();
+  await banner.getByRole("button", { name: /Riverside Studio/ }).last().click();
+  await page.goto("/your-data");
+  const closing = page.getByRole("region", { name: "Close this business" });
+  await closing.getByRole("button", { name: "Close this business…" }).click();
+  await closing.getByLabel("Your password").fill("a long test password");
+  await fillEmailedCode(closing, email);
+  await closing.getByRole("checkbox", { name: /I understand everything in Riverside Studio/ }).check();
+  await closing.getByRole("button", { name: "Close business" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Riverside Studio is closed" })).toBeVisible();
+  const back = banner.getByRole("button", { name: /Riverside Studio.*switch business/ });
+  await back.click();
+  await expect(banner.getByRole("button", { name: /Riverside Studio/ }).last()).toContainText("Closed");
+  await banner.getByRole("button", { name: /Healing Hands Massage/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
 });

@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { SUBSCRIPTION_PRICES } from "@sas/core";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
-import { sendIntroReminders, syncAllPlans } from "../src/platform-billing.js";
+import { checkoutTerms, sendIntroReminders, subscribedEmail, syncAllPlans } from "../src/platform-billing.js";
 import { stripeApi } from "../src/stripe.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
@@ -243,6 +243,14 @@ describe("No SAS Business subscriptions", () => {
     expect(co.statusCode, co.body).toBe(200);
     const session = [...sessions.values()].at(-1)!;
     expect(session.form.get("metadata[term]")).toBe("intro");
+    // Stripe's payment page spells out the commitment, with the dates (owner: "very clear").
+    const preview = (await t.req("GET", "/subscription")).json().introPreview;
+    const terms = session.form.get("custom_text[submit][message]")!;
+    expect(terms).toMatch(/^You're agreeing to a 1-year commitment: 12 monthly payments of \$49\.00/);
+    expect(terms).toContain("You can't cancel the plan or close the business before");
+    expect(terms).toContain("No refunds for partial months. Terms: https://app.example.com/terms");
+    expect(terms.length).toBeLessThanOrEqual(1200);
+    expect(Date.parse(preview.endsOn) - Date.parse(preview.firstPaymentOn)).toBeGreaterThan(364 * 86_400_000);
     const introPrice = prices.find((p) => p.id === session.form.get("line_items[0][price]"))!;
     expect([introPrice.lookup_key, introPrice.unit_amount]).toEqual(["sas_base_intro_monthly", SUBSCRIPTION_PRICES.introBaseCents]);
     const audit = (await db.query("SELECT metadata FROM audit_events WHERE action = 'subscription.checkout' AND business_id = $1 ORDER BY seq DESC LIMIT 1", [t.id])).rows[0];
@@ -257,6 +265,12 @@ describe("No SAS Business subscriptions", () => {
     let plan = (await t.req("GET", "/subscription")).json();
     expect(plan).toMatchObject({ status: "active", term: "intro", introEndsAt: yearEnd.toISOString(), introAvailable: false, cancelAt: null });
     expect(plan.price.totalCents).toBe(SUBSCRIPTION_PRICES.introBaseCents);
+
+    // During the commitment the business can't be closed (it's refused before the password is even checked).
+    const close = await t.req("POST", "/close", { password: "wrong", confirm: true });
+    expect(close.statusCode).toBe(409);
+    expect(close.json()).toMatchObject({ error: "commitment", message: expect.stringMatching(/can't be closed until .*2028.*info@bcswellnessmhk\.com/) });
+    expect((await db.query("SELECT closed_at FROM businesses WHERE id = $1", [t.id])).rows[0].closed_at).toBeNull();
 
     // Cancelling on Stripe's page (at the month's end) is moved to the end of the year.
     subs.get(subId)!.cancel_at_period_end = true;
@@ -311,5 +325,42 @@ describe("No SAS Business subscriptions", () => {
     await t.req("POST", "/subscription/refresh");
     expect((await t.req("POST", "/subscription/checkout", { term: "intro", agreeCommitment: true })).json()).toMatchObject({ error: "intro_used" });
     expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).statusCode).toBe(200);
+  });
+  it("month to month: closing the business ends the plan at the end of the paid month; reopening undoes that", async () => {
+    const t = await business();
+    expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).statusCode).toBe(200);
+    const session = [...sessions.values()].at(-1)!;
+    expect(session.form.get("custom_text[submit][message]")).toBe(
+      "$59.00 a month, no commitment. Cancel any time; the plan ends at the end of the month you've paid for. No refunds for partial months. Terms: https://app.example.com/terms",
+    );
+    const subId = completeCheckout(session.id);
+    expect((await t.req("POST", "/subscription/finish", { sessionId: session.id })).json()).toMatchObject({ ok: true, emailed: false });
+
+    const closed = await t.req("POST", "/close", { password: "correct horse battery", confirm: true });
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect(subs.get(subId)!.cancel_at_period_end).toBe(true);
+    expect((await db.query("SELECT plan_canceled_by_close FROM businesses WHERE id = $1", [t.id])).rows[0].plan_canceled_by_close).toBe(true);
+
+    expect((await t.req("POST", "/reopen")).statusCode).toBe(200);
+    expect(subs.get(subId)!.cancel_at_period_end).toBe(false);
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ status: "active", cancelAt: null });
+  });
+
+  it("the words: Stripe's payment page and the email after subscribing say what was agreed to", () => {
+    const when = { firstPaymentOn: "2027-01-09T00:00:00.000Z", endsOn: "2028-01-09T00:00:00.000Z" };
+    expect(checkoutTerms("intro", 4900, when, "https://app.example.com/terms")).toBe(
+      "You're agreeing to a 1-year commitment: 12 monthly payments of $49.00 (more if your team grows), the first on Saturday, January 9, 2027. " +
+        "You can't cancel the plan or close the business before Sunday, January 9, 2028; if you ask to cancel sooner, billing continues until then. " +
+        "After that the plan is $59.00 a month for up to 4 users, and you can cancel any time. No refunds for partial months. Terms: https://app.example.com/terms",
+    );
+    const intro = subscribedEmail({ business: "Lakeside Massage", term: "intro", totalCents: 4900, firstPaymentOn: when.firstPaymentOn, introEndsAt: when.endsOn, termsUrl: "https://app.example.com/terms", contact: "info@bcswellnessmhk.com" });
+    expect(intro.subject).toBe("Your No SAS Business plan for Lakeside Massage");
+    expect(intro.text).toContain("12 monthly payments, the first on Saturday, January 9, 2027.");
+    expect(intro.text).toContain("You can't cancel the plan or close the business before Sunday, January 9, 2028.");
+    expect(intro.text).toContain("We'll email you 30 days before the price changes.");
+    expect(intro.text).toContain("Questions: info@bcswellnessmhk.com");
+    const monthly = subscribedEmail({ business: "Lakeside Massage", term: "monthly", totalCents: 5900, firstPaymentOn: when.firstPaymentOn, introEndsAt: null, termsUrl: "https://app.example.com/terms", contact: "info@bcswellnessmhk.com" });
+    expect(monthly.text).toContain("Your plan: $59.00 a month, no commitment.");
+    expect(monthly.text).toContain("Closing the business also ends it then.");
   });
 });

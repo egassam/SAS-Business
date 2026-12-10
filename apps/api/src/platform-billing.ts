@@ -142,6 +142,7 @@ export async function startCheckout(
   db: Q, crypto: FieldCrypto, stripe: StripeApi,
   p: { businessId: string; returnBase: string; term: PlanTerm; now?: number },
 ): Promise<string> {
+  const now = p.now ?? Date.now();
   const secret = await platformSecret(db, crypto);
   if (!secret) throw new BillingError("not_ready", "Subscriptions aren't set up yet. Please try again later.");
   const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_customer_id, trial_ends_at FROM businesses WHERE id = $1", [p.businessId])).rows[0];
@@ -162,6 +163,8 @@ export async function startCheckout(
     "subscription_data[metadata][term]": p.term,
     success_url: `${p.returnBase}/plan?session={CHECKOUT_SESSION_ID}`,
     cancel_url: `${p.returnBase}/plan`,
+    // The terms, in plain words, right above Stripe's Pay button (owner, 2026-12-10: "very clear").
+    "custom_text[submit][message]": checkoutTerms(p.term, plan.totalCents, introPreview(new Date(b.trial_ends_at).toISOString(), now), `${p.returnBase}/terms`),
   };
   plan.lines.forEach((l, i) => {
     form[`line_items[${i}][price]`] = prices[priceName(l, p.term)];
@@ -169,10 +172,76 @@ export async function startCheckout(
   });
   // Days left on the free trial stay free (Stripe needs the trial to end at least two days out).
   const trialEnd = Date.parse(new Date(b.trial_ends_at).toISOString());
-  if (b.plan_status === "none" && trialEnd > (p.now ?? Date.now()) + 2 * 86_400_000) form["subscription_data[trial_end]"] = String(Math.floor(trialEnd / 1000));
+  if (b.plan_status === "none" && trialEnd > now + 2 * 86_400_000) form["subscription_data[trial_end]"] = String(Math.floor(trialEnd / 1000));
   if (b.plan_customer_id) form.customer = b.plan_customer_id;
   const s = await stripe.request<{ id: string; url: string }>(secret, "POST", "/v1/checkout/sessions", form);
   return s.url;
+}
+
+/** What a business agrees to, shown on Stripe's payment page (Stripe allows up to 1200 characters). */
+export function checkoutTerms(term: PlanTerm, totalCents: number, when: { firstPaymentOn: string; endsOn: string }, termsUrl: string): string {
+  const day = (v: string) => longDate(v.slice(0, 10));
+  const regular = fmt(SUBSCRIPTION_PRICES.baseCents);
+  return term === "intro"
+    ? `You're agreeing to a 1-year commitment: 12 monthly payments of ${fmt(totalCents)} (more if your team grows), the first on ${day(when.firstPaymentOn)}. ` +
+        `You can't cancel the plan or close the business before ${day(when.endsOn)}; if you ask to cancel sooner, billing continues until then. ` +
+        `After that the plan is ${regular} a month for up to ${SUBSCRIPTION_PRICES.baseUsers} users, and you can cancel any time. No refunds for partial months. Terms: ${termsUrl}`
+    : `${fmt(totalCents)} a month, no commitment. Cancel any time; the plan ends at the end of the month you've paid for. No refunds for partial months. Terms: ${termsUrl}`;
+}
+
+/** The email to a business's owners after subscribing: what they agreed to, in plain words. No client information. */
+export function subscribedEmail(v: { business: string; term: PlanTerm; totalCents: number; firstPaymentOn: string; introEndsAt: string | null; termsUrl: string; contact: string }) {
+  const day = (d: string) => longDate(d.slice(0, 10));
+  const subject = `Your No SAS Business plan for ${v.business}`;
+  const lines =
+    v.term === "intro" && v.introEndsAt
+      ? [
+          `Thank you for subscribing ${v.business} to No SAS Business.`,
+          `Your plan: the first-year price, ${fmt(v.totalCents)} a month (more if your team grows), with a 1-year commitment. That's 12 monthly payments, the first on ${day(v.firstPaymentOn)}.`,
+          `You can't cancel the plan or close the business before ${day(v.introEndsAt)}. If you ask to cancel sooner, the plan keeps working, and billing, until then.`,
+          `After ${day(v.introEndsAt)} the plan is ${fmt(SUBSCRIPTION_PRICES.baseCents)} a month for up to ${SUBSCRIPTION_PRICES.baseUsers} users, and you can cancel any time. We'll email you 30 days before the price changes.`,
+          `No refunds for partial months. The full terms: ${v.termsUrl}`,
+          `Questions: ${v.contact}`,
+        ]
+      : [
+          `Thank you for subscribing ${v.business} to No SAS Business.`,
+          `Your plan: ${fmt(v.totalCents)} a month, no commitment. Your ${Date.parse(v.firstPaymentOn) > Date.now() + DAY ? "first" : "next"} payment is on ${day(v.firstPaymentOn)}.`,
+          "Cancel any time in No SAS Business, More, Your plan; the plan ends at the end of the month you've paid for. Closing the business also ends it then. No refunds for partial months.",
+          `The full terms: ${v.termsUrl}`,
+          `Questions: ${v.contact}`,
+        ];
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${esc(l)}</p>`).join("") };
+}
+
+/** Emails the owners what they agreed to. Returns how many were sent (0 when no email is set up). */
+export async function sendSubscribedEmail(db: Q, crypto: FieldCrypto, system: MailSettings | null, businessId: string, base: string, contact: string): Promise<number> {
+  const mail = system ?? (await mailSettings(db as Db, crypto, businessId));
+  if (!mail) return 0;
+  const b = (await db.query("SELECT name, display_name FROM businesses WHERE id = $1", [businessId])).rows[0];
+  const plan = await planOf(db, businessId);
+  const counts = await planCounts(db, businessId);
+  const trialLeft = Date.parse(plan.trialEndsAt) > Date.now();
+  const email = subscribedEmail({
+    business: b.display_name || b.name,
+    term: plan.term ?? "monthly",
+    totalCents: currentPrice(plan, counts.users, counts.locations).totalCents,
+    firstPaymentOn: trialLeft ? plan.trialEndsAt : (plan.periodEnd ?? new Date().toISOString()),
+    introEndsAt: plan.introEndsAt,
+    termsUrl: `${base}/terms`,
+    contact,
+  });
+  const owners = (await db.query("SELECT u.email_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role = 'owner'", [businessId])).rows;
+  let sent = 0;
+  for (const o of owners) {
+    try {
+      await sendMail(mail, crypto.decrypt(o.email_enc), email.subject, email.text, email.html);
+      sent++;
+    } catch {
+      // The plan is still in place; Your plan shows the same details.
+    }
+  }
+  return sent;
 }
 
 /** After Checkout: records the subscription Stripe made, if the session is this business's and is done. */
@@ -338,6 +407,46 @@ export async function sendIntroReminders(db: Db, crypto: FieldCrypto, system: Ma
     }
   }
   return { sent, failed };
+}
+
+/** When the business's 1-year commitment ends, while it's in one (a running plan on the first-year price). */
+export async function commitmentEnd(db: Q, businessId: string, now = Date.now()): Promise<string | null> {
+  const b = (await db.query("SELECT plan_status, plan_term, plan_intro_ends_at FROM businesses WHERE id = $1", [businessId])).rows[0];
+  if (!b || b.plan_term !== "intro" || !b.plan_intro_ends_at || !["active", "past_due"].includes(b.plan_status)) return null;
+  const end = new Date(b.plan_intro_ends_at);
+  return end.getTime() > now ? end.toISOString() : null;
+}
+
+/** The first payment and the end of the 1-year commitment, for a business subscribing now on the first-year price. */
+export function introPreview(trialEndsAt: string, now = Date.now()): { firstPaymentOn: string; endsOn: string } {
+  const trialEnd = Date.parse(trialEndsAt);
+  const start = trialEnd > now + 2 * DAY ? trialEnd : now;
+  return { firstPaymentOn: new Date(start).toISOString(), endsOn: introEndsAt(start) };
+}
+
+/**
+ * Closing a business (owner, 2026-12-10): its subscription ends at the end of the month already paid.
+ * Not called during a 1-year commitment (closing is refused then). Nothing to do without a running plan.
+ */
+export async function cancelForClose(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
+  const secret = await platformSecret(db, crypto);
+  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_cancel_at FROM businesses WHERE id = $1", [businessId])).rows[0];
+  if (!secret || !b?.plan_subscription_id || !["active", "past_due"].includes(b.plan_status) || b.plan_cancel_at) return;
+  await stripe.request(secret, "POST", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`, { cancel_at_period_end: "true" });
+  await db.query("UPDATE businesses SET plan_canceled_by_close = true WHERE id = $1", [businessId]);
+  await syncPlan(db, crypto, stripe, businessId);
+}
+
+/** Reopening a business: undoes the cancel its close made (not one the owner made on Stripe's page). */
+export async function undoCloseCancel(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
+  const secret = await platformSecret(db, crypto);
+  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_canceled_by_close FROM businesses WHERE id = $1", [businessId])).rows[0];
+  if (!secret || !b?.plan_subscription_id || !b.plan_canceled_by_close) return;
+  if (["active", "past_due"].includes(b.plan_status)) {
+    await stripe.request(secret, "POST", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`, { cancel_at_period_end: "false" });
+  }
+  await db.query("UPDATE businesses SET plan_canceled_by_close = false WHERE id = $1", [businessId]);
+  await syncPlan(db, crypto, stripe, businessId);
 }
 
 /** Stripe's own billing page: the card on file, past invoices and receipts, and canceling. */

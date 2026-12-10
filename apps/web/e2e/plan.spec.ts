@@ -32,6 +32,8 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   // Two ways to pay: the first-year price (chosen first) or month to month.
   const ways = price.getByRole("group", { name: "How to pay" });
   await expect(ways.getByRole("radio", { name: /\$49\.00 a month for the first year, with a 1-year commitment/ })).toBeChecked();
+  await expect(ways).toContainText(/12 monthly payments, the first on .*You can't cancel or close the business before/);
+  await expect(price.getByRole("link", { name: "subscription terms" })).toHaveAttribute("href", "/terms");
   await expect(price).toContainText("$49.00");
   await ways.getByRole("radio", { name: /\$59\.00 a month, no commitment/ }).check();
   await expect(price.locator("dd.total")).toHaveText("$59.00");
@@ -89,4 +91,14 @@ test("plan: someone who isn't the No SAS Business admin can't open the admin pag
   await expect(page.getByRole("link", { name: /^No SAS Business admin/ })).toHaveCount(0);
   await page.goto("/admin");
   await expect(page.getByRole("alert")).toContainText("Only the No SAS Business admin can open this page.");
+});
+
+test("plan: the subscription terms page is public and readable", async ({ page }) => {
+  await page.goto("/terms");
+  await expect(page.getByRole("heading", { level: 1, name: "No SAS Business subscription terms" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "3. The 1-year commitment" })).toBeVisible();
+  await expect(page.getByText("You can't close the business in the app. You can always download its data.")).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("$49.00 a month, with a 1-year commitment");
+  await expectAccessible(page, "subscription terms");
+  await noHorizontalScroll(page);
 });

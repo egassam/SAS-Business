@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
+import { plan } from "../lib/plan";
 import { useSession } from "../lib/session";
 import { Alert } from "./Alert";
 import { ReauthFields, reauthReady } from "./ReauthFields";
@@ -18,6 +19,17 @@ export function CloseBusiness({ businessId, businessName }: { businessId: string
   const [error, setError] = useState<string | null>(null);
   const needsCode = !!me?.user.mfaEnabled;
   const deleteOn = longDate(new Date(Date.now() + DAYS * 86_400_000));
+  // During the 1-year commitment the business can't be closed (owner, 2026-12-10); the server refuses it too.
+  const [committed, setCommitted] = useState<{ until: string; contact: string } | null>(null);
+  useEffect(() => {
+    plan
+      .get(businessId)
+      .then((p) => {
+        const until = p.term === "intro" && p.introEndsAt && ["active", "past_due"].includes(p.status) && Date.parse(p.introEndsAt) > Date.now() ? p.introEndsAt : null;
+        setCommitted(until ? { until, contact: p.contact } : null);
+      })
+      .catch(() => {});
+  }, [businessId]);
 
   async function close(e: FormEvent) {
     e.preventDefault();
@@ -42,7 +54,12 @@ export function CloseBusiness({ businessId, businessName }: { businessId: string
       <p className="muted" style={{ margin: 0 }}>
         The activity log is kept for 6 years, as HIPAA requires. It holds only ids and actions, no names or health information.
       </p>
-      {!open ? (
+      {committed ? (
+        <Alert kind="info">
+          {businessName} is in its 1-year commitment, so it can't be closed until {longDate(new Date(committed.until))}. You can still download its data above. To talk about it, email{" "}
+          <a href={`mailto:${committed.contact}`}>{committed.contact}</a>.
+        </Alert>
+      ) : !open ? (
         <div>
           <button className="btn btn-secondary btn-block" type="button" onClick={() => setOpen(true)}>
             Close this business…

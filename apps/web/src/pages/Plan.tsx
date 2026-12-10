@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { formatCents, planPriceText, type PlanTerm } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -121,7 +121,10 @@ export function Plan() {
                         <input type="radio" name="plan-term" checked={chosen === "intro"} onChange={() => setTerm("intro")} />
                         <span>
                           {formatCents(p.choices.intro.totalCents)} a month for the first year, with a 1-year commitment
-                          <span className="hint">Then {formatCents(p.choices.monthly.totalCents)} a month, cancel any time.</span>
+                          <span className="hint">
+                            12 monthly payments, the first on {day(p.introPreview.firstPaymentOn)}. You can't cancel or close the business before {day(p.introPreview.endsOn)}. Then{" "}
+                            {formatCents(p.choices.monthly.totalCents)} a month, cancel any time.
+                          </span>
                         </span>
                       </label>
                     )}
@@ -129,7 +132,7 @@ export function Plan() {
                       <input type="radio" name="plan-term" checked={chosen === "monthly"} onChange={() => setTerm("monthly")} />
                       <span>
                         {formatCents(p.choices.monthly.totalCents)} a month, no commitment
-                        <span className="hint">Cancel any time.</span>
+                        <span className="hint">Cancel any time; the plan ends at the end of the month you've paid for.</span>
                       </span>
                     </label>
                   </div>
@@ -153,9 +156,15 @@ export function Plan() {
                 <label className="choice">
                   <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                   <span>
-                    I agree to a 1-year commitment: {formatCents(p.choices.intro.totalCents)} a month (more if my team grows) for 12 months. If I cancel sooner, my plan keeps running, and billing, until the 12 months are up.
+                    I agree to a 1-year commitment: 12 monthly payments of {formatCents(p.choices.intro.totalCents)} (more if my team grows), the first on {day(p.introPreview.firstPaymentOn)}. I can't cancel the plan or
+                    close the business before {day(p.introPreview.endsOn)}; if I ask to cancel sooner, billing continues until then. No refunds for partial months.
                   </span>
                 </label>
+              )}
+              {canSubscribe && (
+                <p className="hint" style={{ margin: 0 }}>
+                  Read the <Link to="/terms">subscription terms</Link>. Questions: <a href={`mailto:${p.contact}`}>{p.contact}</a>
+                </p>
               )}
               {canSubscribe &&
                 (p.ready ? (
