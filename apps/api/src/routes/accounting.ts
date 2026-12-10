@@ -207,7 +207,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const b = (await db.query<{ basis: AccountingBasis; today: string }>(`SELECT accounting_basis AS basis, ${BUSINESS_TODAY_SQL} AS today FROM businesses b WHERE id = $1`, [businessId])).rows[0]!;
     const certs = (
       await db.query(
-        "SELECT id, created_date, expires_on, initial_cents, voided_date, void_refund_cents, voided_by_order_refund FROM gift_certificates WHERE business_id = $1",
+        "SELECT id, created_date, expires_on, initial_cents, voided_date, void_refund_cents, voided_by_order_refund, opening FROM gift_certificates WHERE business_id = $1",
         [businessId],
       )
     ).rows;
@@ -236,7 +236,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       kept: [] as Array<{ d: string; c: number }>,
     };
     for (const g of certs) {
-      const incomeOn = giftIncomeDate(g.created_date, b.basis, g.expires_on);
+      // Brought over from another program: on a cash basis its money was counted there already, so every use comes off income here.
+      const incomeOn = g.opening && b.basis === "cash" ? "0000-00-00" : giftIncomeDate(g.created_date, b.basis, g.expires_on);
       const list = usesOf.get(g.id) ?? [];
       const voidedFirst = g.voided_date !== null && !after(g.voided_date, incomeOn);
       if (voidedFirst) {

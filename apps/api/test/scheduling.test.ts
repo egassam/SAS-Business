@@ -329,7 +329,7 @@ describe("importing clients", () => {
     expect(res.json().created.map((c: { name: string }) => c.name)).toEqual(["Avery Stone"]);
     expect(res.json().skipped).toEqual(["jamie  rivera", "Avery Stone"]);
     const { rows } = await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action = 'client.import'", [ctx.businessId]);
-    expect(rows[0].metadata).toEqual({ created: 1, skipped: 2 });
+    expect(rows[0].metadata).toEqual({ created: 1, skipped: 2, filled: 0, forOther: false });
     expect(JSON.stringify(rows)).not.toContain("Avery");
   });
 

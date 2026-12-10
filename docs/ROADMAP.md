@@ -9,7 +9,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Branding.
   - Services: pick from suggested services for the exact business type and the specialties on the team, or make your own.
   - Scheduling: repeating visits that never run out, double-booking checks (with skip-the-clashing-dates for repeating bookings), a pinned date bar and swiping between days, weeks and months, working hours and time off, calendar view, treatment rooms (no two visits in one room at once).
-  - Imports from QuickBooks and Google Calendar.
+  - One-button import (2026-12-10): choose files (several at once or a .zip) from QuickBooks, Google Calendar, Square, Vagaro, MassageBook, Mindbody, Jane, ClinicSense, a bank or card, or any spreadsheet; each is recognized (clients, balances, services, products, packages, gift certificates, appointments, expenses), shown to check and fix, and imported in the right order with one button. Duplicates skipped; existing clients only get blanks filled. Also offered at the end of new-business setup.
   - Online booking and email reminders; clients cancel or change a visit from the email link (until 24 hours before).
   - Intake forms and SOAP notes.
   - Point of sale: packages, gift certificates (24 designs in five groups: holidays, seasons, spa and wellness, elegant, all year; a gift helper that suggests designs and words; live preview, designed PDF), quick sale, no-show and late-cancel fees; each client's own prices; account credit (incl. balances imported from QuickBooks).
@@ -26,7 +26,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
-- **Latest tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
+- **Latest tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser BROWSER_RESULT.
+- **Earlier tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
 - **Earlier tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
 - **Earlier tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificates by state; cash or accrual):** typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
@@ -117,6 +118,15 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: One-button import (owner: "make importing business information as slick as grease. One button for bringing an information they want. They just need to provide the file")
+- Owner's answers: all kinds (clients, balances, appointments, plus services and products, gift certificates and packages, expenses); sources Square, Vagaro, MassageBook, Mindbody, Jane, ClinicSense, any spreadsheet (plus QuickBooks and Google Calendar); quick check, then Import; on the Import page and during setup; duplicates skipped, blanks filled, never overwritten; several files at once or a .zip; owner and admins (bookkeepers too for balances and expenses).
+- Decision: bookkeepers import **expenses only**: balances must be matched to the client list, which bookkeepers can't see (client privacy). Tell the owner.
+- Built: `packages/core/src/smart-import.ts` (recognizes each file and its columns; readers for every kind; `canImport`); API `routes/imports.ts` (services, products, packages, gift certificates, expenses), `/clients/import` now fills blanks only and can import for another provider, `/appointments/import-named` (appointments by client and staff name: the client becomes that provider's client); the Import page rewritten around one button; setup's last step can lead to Import (after two-step sign-in for healthcare).
+- Gift certificates brought over are marked `opening`: on a cash basis their money isn't counted as income again. Gift codes are now unique **within a business** (migration 082), since other programs' codes (GC-1001) repeat between businesses; every lookup already names the business.
+- The other programs' column names come from their documentation, not their real files: the first real file from each may need Check and fix.
+- Tests: typecheck clean; site 15, core 341, API 370, browser BROWSER_RESULT.
+- Next: toll-free registration follow-ups once AWS approves it (see the entry below).
+
 ### 2026-12-10: Toll-free number requested; privacy policy and texting terms (owner: "Yes, go ahead and request the number"; "Yes, build the privacy and texting terms pages")
 - AWS (us-east-2): toll-free number **+1 833-750-6791** (`phone-5146cac2e0554d8cb0d2f3b5dcd810f5`, transactional, SMS, delete protection on, $2.00/month from now) and registration `registration-99577f691e4a4be19357eba27eb2b849` (US_TOLL_FREE_REGISTRATION, linked to the number, still a draft: **not submitted**). Live field list read from AWS: company legal name, business type, EIN (conditional), website, street address, a real contact person with email and phone, monthly volume, use case (APPOINTMENT), details, privacy policy URL, texting terms URL, opt-in type and description, opt-in screenshot, 1–3 sample texts.
 - The account is in AWS's texting test mode: $1/month limit (max 1), verified numbers only. After the registration is approved, ask AWS Support to leave test mode and raise the limit.

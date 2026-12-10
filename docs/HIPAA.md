@@ -186,7 +186,7 @@ Locks, unlocks (and failed tries) and PIN changes are audited.
 ## Each provider sees only their own clients (minimum necessary)
 
 Every role, the owner included, sees only the clients they provide care to (except through emergency access, above) (`client_access`, kind
-`provider`: they added the client, the client booked with them online, they imported them) and clients who
+`provider`: they added the client, the client booked with them online, they imported them, or an imported appointment named them as the provider) and clients who
 agreed to share with them. Sharing needs the client's OK: a checkbox on their signed consent form (shown when
 the business has more than one provider; the signed answer is kept with the form, and sets sharing with every
 provider) or recorded on the client page by one of the client's own providers, who must confirm the client
@@ -240,3 +240,13 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - What a text says: the business's name, the date and time, a change link or the business's phone, and the opt-out words. No client name, service or health details (`reminderText` in `packages/core/src/text-reminders.ts`).
 - Consent: off until the client agrees (tick box on online booking, or staff tick it on the client page after the client says yes). When and how is kept (`text_ok_at`, `text_ok_source`); audit `client.text_consent` (ids only). A changed phone number turns it off; a STOP reply turns it off (audit `client.text_opt_out`).
 - `text_log` keeps no phone numbers or message text; Recent texts (owner) is audited `text_log.list`. Errors keep the AWS reason code only.
+
+## Importing from other programs
+
+Files chosen on the Import page are read in the browser; only the rows the person imports are sent, over
+the same encrypted, audited routes as typing them in (`*_enc` columns; audit events with counts and ids
+only, never names). Only owners and admins import anything with client information (bookkeepers import
+expenses only). Duplicate checks look only at the clients the importing provider can see; clients brought
+in for another provider (a client list for them, or appointments naming them) become that provider's
+clients, and the person importing doesn't gain access to them. Imported gift certificates keep their
+codes, stored as encrypted text with a keyed lookup, unique within the business.

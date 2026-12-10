@@ -24,7 +24,7 @@ const ITEMS = [
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
   { to: "/rooms", label: "Rooms", hint: "Your treatment rooms, so two visits never share a room." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
-  { to: "/import", label: "Import", hint: "Bring in clients from QuickBooks and appointments from Google Calendar." },
+  { to: "/import", label: "Import", hint: "Bring over clients, appointments, services, gift certificates and more from your old program. Just choose the files." },
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
   { to: "/branding", label: "Branding", hint: "Your logo, name, color and state." },
   { to: "/activity", label: "Activity log", hint: "Who did what, and when." },

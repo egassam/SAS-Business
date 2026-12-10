@@ -22,6 +22,7 @@ export function Setup() {
   const [modules, setModules] = useState<ModuleId[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importNext, setImportNext] = useState(false);
 
   function next(e: FormEvent) {
     e.preventDefault();
@@ -42,7 +43,7 @@ export function Setup() {
       const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, state: state || null } });
       rememberBusiness(res.id);
       // Navigate first: refreshing swaps this wizard out for the full app.
-      navigate(res.healthcare ? "/account/two-step?setup=1" : "/");
+      navigate(res.healthcare ? `/account/two-step?setup=1${importNext ? "&next=import" : ""}` : importNext ? "/import" : "/");
       await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save. Try again.");
@@ -130,6 +131,13 @@ export function Setup() {
                 </label>
               ))}
             </div>
+            <label className="choice" style={{ marginTop: "1rem" }}>
+              <input type="checkbox" checked={importNext} onChange={(e) => setImportNext(e.target.checked)} />
+              <span>
+                <strong>Bring my information over from another program next</strong>
+                <span className="hint">Clients, appointments, services, gift certificates and more, from QuickBooks, Square, Vagaro, Mindbody, a spreadsheet or others. You can also do this later from More, Import.</span>
+              </span>
+            </label>
             {template?.healthcare && (
               <div style={{ marginTop: "1rem" }}>
                 <Alert kind="info">

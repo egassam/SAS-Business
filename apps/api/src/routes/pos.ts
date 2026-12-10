@@ -18,7 +18,7 @@ import {
   formatCents,
   nextSessionValue,
   newGiftCode,
-  normalizeGiftCode,
+  giftCodeForLookup,
   giftExpired,
   giftExpiresOn,
   giftExpireYears,
@@ -355,7 +355,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     if (giftLines.length && (b.orderDiscountCents ?? 0) > 0) throw new HttpError(400, "invalid_input", "Gift certificates cannot be discounted.");
     if (giftLines.length && giftPayments.length) throw new HttpError(400, "invalid_input", "A gift certificate cannot be used to buy another gift certificate.");
     const giftCodes = giftPayments.map((p) => {
-      const code = normalizeGiftCode(p.giftCode ?? "");
+      const code = giftCodeForLookup(p.giftCode ?? "");
       if (!code) throw new HttpError(400, "invalid_input", "Check the gift certificate code.");
       return code;
     });

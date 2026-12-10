@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MONEY_METHODS, can, formatCents, giftChoiceWarning, giftExpireYears, giftExpired, giftLaw, giftLongDate, normalizeGiftCode, utcToZoned } from "@sas/core";
+import { MONEY_METHODS, can, formatCents, giftChoiceWarning, giftExpireYears, giftExpired, giftLaw, giftLongDate, giftCodeForLookup, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -84,7 +84,7 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
   /** Balance check by code (the code itself is never stored in plain text). */
   app.get<{ Params: { id: string }; Querystring: { code?: string } }>("/api/businesses/:id/gift-certificates/lookup", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const m = await member(req, req.params.id, "sell");
-    const code = normalizeGiftCode(req.query.code ?? "");
+    const code = giftCodeForLookup(req.query.code ?? "");
     if (!code) throw new HttpError(400, "invalid_input", "Check the code: it looks like GFT-XXXX-XXXX-XXXX.");
     const row = (await db.query("SELECT id FROM gift_certificates WHERE code_lookup = ANY($1) AND business_id = $2", [crypto.lookups(code), m.businessId])).rows[0];
     if (!row) {

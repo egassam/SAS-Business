@@ -155,8 +155,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "business-setup",
     title: "Branding, modules, import and install",
     paths: ["/branding", "/modules", "/import", "/install"],
-    keywords: ["logo", "brand", "branding", "color", "name", "state", "modules", "turn on", "turn off", "import", "quickbooks", "google calendar", "install", "home screen", "app"],
-    text: `More, Branding: logo, the name shown in the app, color and your state (used for gift certificate rules). More, Modules turns tools on or off. More, Import brings in clients and balances from QuickBooks and appointments from Google Calendar (choose which columns hold what, then check the results). More, Install on your phone puts the app on your home screen.`,
+    keywords: ["logo", "brand", "branding", "color", "name", "state", "modules", "turn on", "turn off", "import", "quickbooks", "google calendar", "square", "vagaro", "mindbody", "massagebook", "jane", "clinicsense", "spreadsheet", "csv", "excel", "install", "home screen", "app"],
+    text: `More, Branding: logo, the name shown in the app, color and your state (used for gift certificate rules). More, Modules turns tools on or off. More, Import has one button: choose files (several at once, or a .zip) exported from QuickBooks, Google Calendar, Square, Vagaro, MassageBook, Mindbody, Jane, ClinicSense, a bank or card, or any spreadsheet. Each file is recognized as clients, balances, services, products, packages, gift certificates, appointments or expenses; check what was found (Check and fix lets you change what a file has and which columns hold what), then one Import button brings everything in, in the right order. Anything already here is skipped; existing clients only get missing details filled in, never overwritten. Owners and admins import; bookkeepers can import expenses only. New businesses can tick "Bring my information over" at the end of setup. More, Install on your phone puts the app on your home screen.`,
   },
   {
     id: "plan-data",
@@ -176,8 +176,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "not-yet",
     title: "What the app doesn't do yet",
     paths: [],
-    keywords: ["text confirmation", "two-way", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "bank import", "quickbooks export", "signature"],
-    text: `Not available yet: texts other than appointment reminders (booking confirmations, changes, two-way texting; copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); importing bank or card transactions; exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
+    keywords: ["text confirmation", "two-way", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "bank connection", "bank feed", "quickbooks export", "signature"],
+    text: `Not available yet: texts other than appointment reminders (booking confirmations, changes, two-way texting; copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); a live bank connection (bank and card statements can be imported as files: More, Import); exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
   },
   {
     id: "troubleshooting",

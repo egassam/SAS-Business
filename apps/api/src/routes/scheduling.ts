@@ -5,6 +5,7 @@ import {
   MONTHLY_INTERVALS,
   WEEKLY_INTERVALS,
   can,
+  canImport,
   describeSchedule,
   conflictDates,
   findConflicts,
@@ -292,34 +293,73 @@ export async function registerScheduling(
     return reply.status(201).send({ id: rows[0]!.id });
   });
 
-  /** Adds many clients at once (for example from QuickBooks), skipping names that already exist. */
+  /** A provider of this business (not a bookkeeper or front desk), or a 400. */
+  async function requireProvider(businessId: string, userId: string) {
+    const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')`, [businessId, userId]);
+    if (!ok.rowCount) throw new HttpError(400, "invalid_input", "Choose a provider from this business.");
+  }
+
+  /**
+   * Adds many clients at once (one-button import). The clients become the chosen provider's (the importer's by
+   * default). A client already there (same name, among that provider's clients) is never overwritten: only
+   * missing phone, email and birthday are filled in.
+   */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients/import", { bodyLimit: 5_000_000 }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
-    if (m.role === "front_desk") throw new HttpError(403, "forbidden", "Imports are done by a provider, so the clients become theirs.");
-    const { clients } = z.object({ clients: z.array(clientBody).min(1).max(5000) }).parse(req.body);
+    if (!canImport(m.role, "clients")) throw new HttpError(403, "forbidden", "Only the owner and admins can import clients.");
+    const { clients, providerId } = z
+      .object({
+        clients: z.array(clientBody.extend({ birthday: z.string().regex(/^\d{2}-\d{2}$/).nullable().optional() })).min(1).max(5000),
+        providerId: uuid.optional(),
+      })
+      .parse(req.body);
+    const provider = providerId ?? m.userId;
+    if (provider !== m.userId) await requireProvider(m.businessId, provider);
     const key = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    // Duplicates are looked for among this person's own clients only.
-    const existing = await db.query(`SELECT c.name_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [m.businessId, m.userId]);
-    const seen = new Set(existing.rows.map((r) => key(crypto.decrypt(r.name_enc))));
     const created: Array<{ id: string; name: string }> = [];
+    const matched: Array<{ id: string; name: string }> = [];
     const skipped: string[] = [];
+    let filled = 0;
     await inTransaction(db, async (c) => {
+      // Duplicates are looked for among the provider's own clients only.
+      const existing = await c.query<{ id: string; name_enc: string; phone_enc: string | null; email_enc: string | null; birthday_enc: string | null }>(
+        `SELECT c.id, c.name_enc, c.phone_enc, c.email_enc, c.birthday_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`,
+        [m.businessId, provider],
+      );
+      const seen = new Map(existing.rows.map((r) => [key(crypto.decrypt(r.name_enc)), r]));
       for (const cl of clients) {
-        if (seen.has(key(cl.name))) {
+        const have = seen.get(key(cl.name));
+        if (have) {
           skipped.push(cl.name);
+          matched.push({ id: have.id, name: cl.name });
+          const phone = !have.phone_enc && cl.phone ? cl.phone : null;
+          const email = !have.email_enc && cl.email ? cl.email : null;
+          const birthday = !have.birthday_enc && cl.birthday ? cl.birthday : null;
+          if (phone || email || birthday) {
+            await c.query("UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), email_enc = COALESCE(email_enc, $3), birthday_enc = COALESCE(birthday_enc, $4) WHERE id = $1", [
+              have.id, phone ? crypto.encrypt(phone) : null, email ? crypto.encrypt(email) : null, birthday ? crypto.encrypt(birthday) : null,
+            ]);
+            have.phone_enc ??= phone ? "x" : null;
+            have.email_enc ??= email ? "x" : null;
+            have.birthday_enc ??= birthday ? "x" : null;
+            filled++;
+          }
           continue;
         }
-        seen.add(key(cl.name));
         const { rows } = await c.query<{ id: string }>(
-          "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id",
-          [m.businessId, crypto.encrypt(cl.name), cl.phone ? crypto.encrypt(cl.phone) : null, cl.email ? crypto.encrypt(cl.email) : null],
+          "INSERT INTO clients (business_id, name_enc, phone_enc, email_enc, birthday_enc) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+          [m.businessId, crypto.encrypt(cl.name), cl.phone ? crypto.encrypt(cl.phone) : null, cl.email ? crypto.encrypt(cl.email) : null, cl.birthday ? crypto.encrypt(cl.birthday) : null],
         );
-        await grantProvider(c, m.businessId, rows[0]!.id, m.userId, "import", m.userId);
+        await grantProvider(c, m.businessId, rows[0]!.id, provider, "import", m.userId);
+        seen.set(key(cl.name), { id: rows[0]!.id, name_enc: "", phone_enc: cl.phone || null, email_enc: cl.email || null, birthday_enc: cl.birthday ?? null });
         created.push({ id: rows[0]!.id, name: cl.name });
       }
     });
-    await recordAudit(db, { action: "client.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { created: created.length, skipped: skipped.length } });
-    return { created, skipped };
+    await recordAudit(db, {
+      action: "client.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip,
+      metadata: { created: created.length, skipped: skipped.length, filled, forOther: provider !== m.userId },
+    });
+    return { created, skipped, matched, filled };
   });
 
   app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId", async (req) => {
@@ -557,7 +597,7 @@ export async function registerScheduling(
   });
 
   /** Books one appointment: validates, then checks double-booking (always) and hours (unless booked anyway). */
-  async function createAppointment(m: { businessId: string; userId: string }, b: z.infer<typeof appointmentBody>, ip: string, source: "staff" | "online" = "staff", opts: { roomOptional?: boolean } = {}) {
+  async function createAppointment(m: { businessId: string; userId: string }, b: z.infer<typeof appointmentBody>, ip: string, source: "staff" | "online" = "staff", opts: { roomOptional?: boolean; imported?: boolean } = {}) {
     const schedule: Schedule = {
       startDate: b.date,
       startMinute: b.startMinute,
@@ -568,7 +608,8 @@ export async function registerScheduling(
     checkSchedule(schedule);
     await assertBelongs(m.businessId, b.staffUserId, b.clientId, b.serviceId);
     if (source === "staff") {
-      await requireClient(db, m, b.clientId);
+      // An import by the owner or an admin books another provider's client without the importer seeing them.
+      if (!opts.imported) await requireClient(db, m, b.clientId);
       if (!(await canSeeClient(db, m.businessId, b.staffUserId, b.clientId))) {
         throw new HttpError(
           403,
@@ -623,6 +664,7 @@ export async function registerScheduling(
    */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments/import", { bodyLimit: 5_000_000 }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    if (!canImport(m.role, "appointments")) throw new HttpError(403, "forbidden", "Only the owner and admins can import appointments.");
     const { items } = z.object({ items: z.array(z.unknown()).min(1).max(2000) }).parse(req.body);
     const results: Array<{ ok: true; id: string } | { ok: false; error: string; message: string; conflicts?: unknown }> = [];
     for (const raw of items) {
@@ -639,6 +681,74 @@ export async function registerScheduling(
       }
     }
     return { results };
+  });
+
+  /**
+   * Books appointments from another program's export by names (one-button import): each visit goes to the
+   * provider named in the file (or chosen), with that provider's client of that name, added as their client
+   * if they don't have one yet. The importer (owner or admin) needn't see the client: privacy between
+   * providers holds, and the importer sees another provider's visits as Busy afterwards.
+   */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments/import-named", { bodyLimit: 5_000_000 }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:write");
+    if (!canImport(m.role, "appointments")) throw new HttpError(403, "forbidden", "Only the owner and admins can import appointments.");
+    const { items } = z
+      .object({
+        items: z
+          .array(
+            z.object({
+              clientName: z.string().trim().min(1).max(120),
+              staffUserId: uuid,
+              serviceName: z.string().trim().max(120).default(""),
+              date,
+              startMinute: z.number().int().min(0).max(1439),
+              durationMinutes: z.number().int().min(5).max(720),
+            }),
+          )
+          .min(1)
+          .max(2000),
+      })
+      .parse(req.body);
+    for (const staff of new Set(items.map((i) => i.staffUserId))) await requireProvider(m.businessId, staff);
+    const key = (n: string) => n.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const services = new Map((await db.query<{ id: string; name: string }>("SELECT id, name FROM services WHERE business_id = $1 AND active", [m.businessId])).rows.map((r) => [key(r.name), r.id]));
+    const clientsOf = new Map<string, Map<string, string>>();
+    let newClients = 0;
+    const results: Array<{ ok: true; id: string } | { ok: false; error: string; message: string; conflicts?: unknown }> = [];
+    for (const it of items) {
+      try {
+        let theirs = clientsOf.get(it.staffUserId);
+        if (!theirs) {
+          const rows = (await db.query<{ id: string; name_enc: string }>(`SELECT c.id, c.name_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [m.businessId, it.staffUserId])).rows;
+          theirs = new Map(rows.map((r) => [key(crypto.decrypt(r.name_enc)), r.id]));
+          clientsOf.set(it.staffUserId, theirs);
+        }
+        let clientId = theirs.get(key(it.clientName));
+        if (!clientId) {
+          clientId = await inTransaction(db, async (c) => {
+            const id = (await c.query<{ id: string }>("INSERT INTO clients (business_id, name_enc) VALUES ($1,$2) RETURNING id", [m.businessId, crypto.encrypt(it.clientName)])).rows[0]!.id;
+            await grantProvider(c, m.businessId, id, it.staffUserId, "import", m.userId);
+            return id;
+          });
+          theirs.set(key(it.clientName), clientId);
+          newClients++;
+        }
+        const r = await createAppointment(
+          m,
+          appointmentBody.parse({ staffUserId: it.staffUserId, clientId, serviceId: services.get(key(it.serviceName)) ?? null, date: it.date, startMinute: it.startMinute, durationMinutes: it.durationMinutes, allowOutsideHours: true }),
+          req.ip,
+          "staff",
+          { roomOptional: true, imported: true },
+        );
+        results.push({ ok: true, id: r.id });
+      } catch (err) {
+        if (err instanceof HttpError) results.push({ ok: false, error: err.code, message: err.message, ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}) });
+        else if (err instanceof z.ZodError) results.push({ ok: false, error: "invalid_input", message: err.issues[0]?.message ?? "Invalid appointment." });
+        else throw err;
+      }
+    }
+    await recordAudit(db, { action: "appointment.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { booked: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, newClients } });
+    return { results, newClients };
   });
 
   /** Turns a one-time appointment into one that repeats (for example, forever). */

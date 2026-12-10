@@ -30,6 +30,7 @@ import { registerMarketing } from "./routes/marketing.js";
 import { registerClientPrices } from "./routes/client-prices.js";
 import { registerClientCredit } from "./routes/client-credit.js";
 import { registerBalances } from "./routes/balances.js";
+import { registerImports } from "./routes/imports.js";
 import { registerEarlyList } from "./routes/early-list.js";
 import { registerRetention } from "./routes/retention.js";
 import { registerAutoEmails } from "./routes/auto-emails.js";
@@ -758,6 +759,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClientPrices(app, { db });
   await registerClientCredit(app, { db, crypto });
   await registerBalances(app, { db, crypto });
+  await registerImports(app, { db, crypto });
   await registerEarlyList(app, { db, crypto, url: config.EARLY_LIST_URL });
   await registerRetention(app, { db, crypto });
   await registerAutoEmails(app, { db, crypto });

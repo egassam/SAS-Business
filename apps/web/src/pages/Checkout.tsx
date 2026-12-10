@@ -11,7 +11,7 @@ import {
   giftLook,
   seasonalGiftDesign,
   PAYMENT_METHOD_LABELS,
-  normalizeGiftCode,
+  giftCodeForLookup,
   giftExpiresOn,
   giftLongDate,
   type GiftDesign,
@@ -277,7 +277,7 @@ export function Checkout() {
   async function checkGift() {
     setError(null);
     setGiftCheck(null);
-    const code = normalizeGiftCode(giftCode);
+    const code = giftCodeForLookup(giftCode);
     if (!code) return setError("Check the code: it looks like GFT-XXXX-XXXX-XXXX.");
     try {
       const r = await api<{ code: string; balanceCents: number; voided: boolean; expired: boolean; expiresOn: string | null; recipientName: string }>(

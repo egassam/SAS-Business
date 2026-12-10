@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { can, utcToZoned } from "@sas/core";
+import { can, canImport, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { visibleSql } from "../client-access.js";
@@ -65,7 +65,7 @@ export async function registerBalances(app: FastifyInstance, { db, crypto }: { d
    */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/balances/import-owed", async (req) => {
     const m = await requireMembership(db, req, req.params.id, null);
-    if (!can(m.role, "business:manage") && !can(m.role, "finance:write")) throw new HttpError(403, "forbidden", "Only the owner and bookkeepers can import balances.");
+    if (!canImport(m.role, "balances") && !can(m.role, "finance:write")) throw new HttpError(403, "forbidden", "Only the owner, admins and bookkeepers can import balances.");
     const b = z
       .object({
         asOf: date,

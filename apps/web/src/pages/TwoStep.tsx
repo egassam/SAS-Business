@@ -49,7 +49,11 @@ export function TwoStep() {
         <PageTitle>Two-step sign-in is on</PageTitle>
         <div className="stack">
           <Alert kind="success">Your account is protected. Each time you sign in, we email you a 6-digit code to enter after your password.</Alert>
-          <Link className="btn" to="/">Go to your dashboard</Link>
+          {params.get("next") === "import" ? (
+            <Link className="btn" to="/import">Next: bring your information over</Link>
+          ) : (
+            <Link className="btn" to="/">Go to your dashboard</Link>
+          )}
         </div>
       </div>
     );

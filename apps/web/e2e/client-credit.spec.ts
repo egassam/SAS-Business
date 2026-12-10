@@ -42,15 +42,17 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
 
   // Balances brought over from QuickBooks: credit, and what an organization owes; only clients already in the app.
   await page.goto("/import");
-  await page.getByLabel("Customer balance file (Excel or CSV)").setInputFiles({ name: "Customer Balance Summary.csv", mimeType: "text/csv", buffer: Buffer.from(BALANCES) });
-  const imp = page.getByRole("region", { name: "Balances from QuickBooks" });
-  await expect(imp.getByRole("status").filter({ hasText: "Found" })).toHaveText("Found 1 credit ($125.00) and 1 owed balance ($640.00); 1 not in your client list.");
-  await expect(imp).toContainText("Pat Morgan ($40.00 credit)");
-  await expect(imp).toContainText("Lakeside Senior Center: owes you $640.00");
+  await page.getByLabel("Files to import").setInputFiles({ name: "Customer Balance Summary.csv", mimeType: "text/csv", buffer: Buffer.from(BALANCES) });
+  const imp = page.getByRole("region", { name: "Balances (credit and what clients owe)" });
+  await expect(imp).toContainText("1 credit ($125.00) and 1 owed balance ($640.00); 1 not in your client list (left out).");
+  await imp.getByText("Check and fix").click();
+  await expect(imp).toContainText("Pat Morgan: $40.00 credit");
+  await expect(imp).toContainText("Not in your client list");
+  await expect(imp).toContainText("Lakeside Senior Center: owes $640.00");
   await expectAccessible(page, "credit import");
   await noHorizontalScroll(page);
-  await imp.getByRole("button", { name: "Import 1 credit ($125.00) and 1 owed balance ($640.00)" }).click();
-  await expect(imp.getByRole("status").filter({ hasText: "1 credit imported ($125.00); 1 owed balance imported ($640.00)" })).toBeVisible();
+  await page.getByRole("button", { name: "Import this file" }).click();
+  await expect(imp).toContainText("1 credit ($125.00) and 1 owed balance ($640.00) imported. 1 name not in your client list, left out.");
 
   // The client list shows balances, and can show just who owes you.
   await page.goto("/clients");
@@ -67,7 +69,7 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
   await expect(balance.getByRole("definition").first()).toHaveText("$640.00");
   await expect(balance).toContainText("$640.00 on 1 unpaid invoice.");
   await balance.getByRole("link", { name: "See unpaid invoices" }).click();
-  await expect(page.getByText(/Carried over from QuickBooks/)).toBeVisible();
+  await expect(page.getByText(/Carried over from your old program/)).toBeVisible();
 
   await page.goto(clientUrl);
   const credit = page.getByRole("region", { name: "Account credit" });
