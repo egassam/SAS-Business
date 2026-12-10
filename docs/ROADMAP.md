@@ -9,6 +9,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Branding.
   - Services: pick from suggested services for the exact business type and the specialties on the team, or make your own.
   - Scheduling: repeating visits that never run out, double-booking checks (with skip-the-clashing-dates for repeating bookings), a pinned date bar and swiping between days, weeks and months, working hours and time off, calendar view, treatment rooms (no two visits in one room at once).
+  - Calendar sync (2026-12-10), both ways: private subscribe addresses for Google, Apple and Outlook (own appointments; everyone's for the owner and front desk; "Appointment" only unless the owner confirms a BAA), and busy times read every 15 minutes from a person's own calendar (block online booking, warn staff).
   - One-button import (2026-12-10): choose files (several at once or a .zip) from QuickBooks, Google Calendar, Square, Vagaro, MassageBook, Mindbody, Jane, ClinicSense, a bank or card, or any spreadsheet; each is recognized (clients, balances, services, products, packages, gift certificates, appointments, expenses), shown to check and fix, and imported in the right order with one button. Duplicates skipped; existing clients only get blanks filled. Also offered at the end of new-business setup.
   - Online booking and email reminders; clients cancel or change a visit from the email link (until 24 hours before).
   - Intake forms and SOAP notes.
@@ -118,6 +119,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Calendar sync (owner: "Make the able to sync with other calendars")
+- Owner's answers: both ways; subscribe link (works with Google, Apple, Outlook; no Google review needed); each provider their own appointments, the owner and front desk the whole business. Privacy: the owner first chose initials; told that initials plus a date are still health information, they chose "Appointment" by default, initials or full names only after the owner confirms a BAA. Busy times block online booking and warn staff (book anyway allowed); an event's title is seen only by its own person.
+- Built: core `calendar-sync.ts` (feed file in UTC, titles, busy times from a calendar file: repeating events expanded, free and all-day events left out, allowed calendar hosts); migration 083 (`calendar_feeds` with only the token's hash, `calendar_links` with the address encrypted, `calendar_busy` with titles encrypted); API `routes/calendar-sync.ts` (addresses, the feed at `/api/cal/<token>.ics`, rate-limited, audited `calendar_feed.read` with counts; adding, checking and removing calendars), `calendar-refresh.ts` (every 15 minutes in the background jobs; only Google, iCloud and Outlook hosts over HTTPS, redirects checked, 15-second and 5 MB limits; a broken address keeps the last busy times and says so); busy times in online booking's open times, in the staff warning (`busy_personal`, same "book anyway" as working hours) and on the schedule (gray, "own calendar"); More, Calendar sync page.
+- On the home (laptop) install without an online address, the feed address is the one the person is using (works for phones that reach the laptop, e.g. over Tailscale; Google can't reach it). Online, it's app.nosasbusiness.com.
+- Not built: changing appointments from Google (true two-way editing) and instant updates; both need Google's and Microsoft's app review.
+- Tests: TESTS_LINE.
+- Next: toll-free registration follow-ups once AWS approves it.
+
 ### 2026-12-10: One-button import (owner: "make importing business information as slick as grease. One button for bringing an information they want. They just need to provide the file")
 - Owner's answers: all kinds (clients, balances, appointments, plus services and products, gift certificates and packages, expenses); sources Square, Vagaro, MassageBook, Mindbody, Jane, ClinicSense, any spreadsheet (plus QuickBooks and Google Calendar); quick check, then Import; on the Import page and during setup; duplicates skipped, blanks filled, never overwritten; several files at once or a .zip; owner and admins (bookkeepers too for balances and expenses).
 - Decision: bookkeepers import **expenses only**: balances must be matched to the client list, which bookkeepers can't see (client privacy). Tell the owner.

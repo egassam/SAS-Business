@@ -36,3 +36,4 @@ export * from "./cancel-policy.js";
 export * from "./app-guide.js";
 export * from "./text-reminders.js";
 export * from "./smart-import.js";
+export * from "./calendar-sync.js";

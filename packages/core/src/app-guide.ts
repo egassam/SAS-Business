@@ -23,7 +23,7 @@ export const APP_GUIDE: GuideSection[] = [
     title: "Getting around",
     paths: ["/", "/more"],
     keywords: ["menu", "find", "where", "home", "navigate", "more", "settings", "screen", "lost"],
-    text: `The menu (bottom bar on a phone, side menu on a computer) has Home, Schedule, Clients, Sales and More. Home shows today and shortcuts. More lists everything else: Team, Accounting and reports, Customer retention, Marketing, Invoices, Services, Payments packages and products, Gift certificates, Online booking, Intake forms, Email and reminders, Rooms, Working hours and time off, Import, Modules, Branding, Activity log, Install on your phone, Your plan, Your data and Account and security. If something is missing, your role may not include it (ask the owner), or its module is off (More, Modules). Someone in two or more businesses taps the business name at the top to switch.`,
+    text: `The menu (bottom bar on a phone, side menu on a computer) has Home, Schedule, Clients, Sales and More. Home shows today and shortcuts. More lists everything else: Team, Accounting and reports, Customer retention, Marketing, Invoices, Services, Payments packages and products, Gift certificates, Online booking, Intake forms, Email and reminders, Rooms, Working hours and time off, Calendar sync, Import, Modules, Branding, Activity log, Install on your phone, Your plan, Your data and Account and security. If something is missing, your role may not include it (ask the owner), or its module is off (More, Modules). Someone in two or more businesses taps the business name at the top to switch.`,
   },
   {
     id: "schedule",
@@ -37,7 +37,14 @@ export const APP_GUIDE: GuideSection[] = [
     title: "Working hours, time off and rooms",
     paths: ["/availability", "/rooms"],
     keywords: ["hours", "working hours", "time off", "vacation", "holiday", "closed", "room", "rooms", "available", "availability", "open times"],
-    text: `More, Working hours and time off: set each person's weekly hours, and add time off with a first and last day (and a note). Online booking only offers times inside working hours and outside time off. More, Rooms: add your treatment rooms and choose which services use a room; two visits never share a room at once. If online booking shows no times, check working hours, time off, rooms, and Online booking's minimum notice and days ahead.`,
+    text: `More, Working hours and time off: set each person's weekly hours, and add time off with a first and last day (and a note). Online booking only offers times inside working hours and outside time off. More, Rooms: add your treatment rooms and choose which services use a room; two visits never share a room at once. If online booking shows no times, check working hours, time off, busy times from a synced calendar, rooms, and Online booking's minimum notice and days ahead.`,
+  },
+  {
+    id: "calendar-sync",
+    title: "Calendar sync (Google, Apple, Outlook)",
+    paths: ["/calendar-sync"],
+    keywords: ["sync", "calendar sync", "google calendar", "apple calendar", "icloud", "outlook", "iphone calendar", "subscribe", "ical", "ics", "webcal", "busy", "personal calendar", "block times"],
+    text: `More, Calendar sync works both ways. Out: Get my calendar address, then tap Apple Calendar, Google Calendar or Outlook to subscribe; appointments show up and stay up to date (Apple checks within the hour; Google can take several hours). Events say only "Appointment" (the whole-business calendar adds the provider's first name), because client names are health information; only the owner can choose client initials or names, after confirming a BAA covers that calendar (free Google, iCloud and Outlook.com calendars have none). Providers sync their own appointments; the owner and front desk can also sync everyone's. The address is shown once; Make a new address stops the old one, and Stop syncing turns it off. In: paste your own calendar's secret address (Google: Settings, your calendar, Secret address in iCal format; iCloud: share as Public Calendar; Outlook: publish the calendar and copy the ICS link). It's read every 15 minutes; its events block those times from online booking, and staff booking over one get a warning and can book anyway. Only you see your events' names; others see Busy. All-day and "free" events don't block anything; use Time off for days away. Syncing a calendar in two directions at once (editing appointments from Google) isn't available.`,
   },
   {
     id: "clients",

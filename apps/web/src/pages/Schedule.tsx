@@ -10,7 +10,7 @@ import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type StaffMember, type Visit, skippedSummary } from "../lib/scheduling";
+import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type BusyTime, type StaffMember, type Visit, skippedSummary } from "../lib/scheduling";
 import { fees, pos, type PosSettings } from "../lib/pos";
 import { mayUseEmergency } from "../lib/emergency";
 
@@ -94,6 +94,7 @@ export function Schedule() {
   const viewParam = params.get("view");
   const view: View = viewParam === "week" || viewParam === "month" ? viewParam : "day";
   const [visits, setVisits] = useState<Visit[] | null>(null);
+  const [personal, setPersonal] = useState<BusyTime[]>([]);
   const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const location = useLocation();
@@ -123,6 +124,7 @@ export function Schedule() {
         if (!current) return;
         setVisits(r.visits);
         setTimeOff(r.timeOff ?? []);
+        setPersonal(r.busyTimes ?? []);
         setError(null);
       })
       .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load the schedule."));
@@ -214,7 +216,14 @@ export function Schedule() {
         : longDate(date);
 
   // Hours shown: 8 AM to 8 PM, widened to fit every visit in view.
-  const shown = (visits ?? []).filter((v) => days.includes(v.date));
+  // Busy times from people's own calendars, drawn like visits (gray, not openable).
+  const personalVisits: Visit[] = personal.map((b) => ({
+    appointmentId: `busy-${b.id}`, date: b.date, startMinute: b.startMinute, durationMinutes: b.durationMinutes, staffUserId: b.userId, clientId: "", clientName: "Busy",
+    serviceName: null, repeating: false, recurrence: null, serviceId: null, summary: "", busy: true, personal: { title: b.title },
+  }));
+  const calendarItems = visits ? [...visits, ...personalVisits] : null;
+  const shown = (calendarItems ?? []).filter((v) => days.includes(v.date));
+  const realShown = shown.filter((v) => !v.personal);
   const firstHour = Math.min(8, ...shown.map((v) => Math.floor(v.startMinute / 60)));
   const lastHour = Math.max(20, ...shown.map((v) => Math.ceil(Math.min(24 * 60, v.startMinute + Math.max(v.durationMinutes, MIN_EVENT_MINUTES)) / 60)));
   const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
@@ -226,11 +235,13 @@ export function Schedule() {
   const canByRoom = roomList.length > 0;
   const canByPerson = staff.length > 1;
   const mode: Columns = view !== "day" ? "all" : columns === "room" && canByRoom ? "room" : columns === "person" && canByPerson ? "person" : "all";
-  const dayVisits = (visits ?? []).filter((v) => v.date === date);
+  const dayVisits = (calendarItems ?? []).filter((v) => v.date === date);
   type Col = { key: string; label?: string; day: string; list: Visit[]; off: boolean; staffId?: string };
   let cols: Col[];
   if (mode === "room") {
     const known = (v: Visit) => !!v.roomId && roomList.some((r) => r.id === v.roomId);
+    // Rooms show visits only: a person's own busy time takes no room.
+    const dayVisits = (visits ?? []).filter((v) => v.date === date);
     cols = roomList
       .filter((r) => r.active || dayVisits.some((v) => v.roomId === r.id))
       .map((r) => ({ key: r.id, label: r.name, day: date, list: dayVisits.filter((v) => v.roomId === r.id), off: false }));
@@ -247,7 +258,7 @@ export function Schedule() {
       staffId: id,
     }));
   } else {
-    cols = days.map((d) => ({ key: d, day: d, list: (visits ?? []).filter((v) => v.date === d), off: offIn(d).length > 0 }));
+    cols = days.map((d) => ({ key: d, day: d, list: (calendarItems ?? []).filter((v) => v.date === d), off: offIn(d).length > 0 }));
   }
 
   function bookAt(e: React.MouseEvent<HTMLDivElement>, day: string, staffId?: string) {
@@ -371,7 +382,7 @@ export function Schedule() {
       <div className="cal-swipe" onTouchStart={swipeStart} onTouchEnd={swipeEnd}>
       {visits && view !== "month" && (
         <>
-          {shown.length === 0 && <p className="muted">{view === "day" ? "No appointments." : "No appointments this week."}</p>}
+          {realShown.length === 0 && <p className="muted">{view === "day" ? "No appointments." : "No appointments this week."}</p>}
           {canWrite && <p className="hint cal-tip">Tap an empty time to book it.</p>}
           <div
             className={`cal-grid cal-${view}${mode !== "all" ? " cal-grouped" : ""}${mode !== "all" && cols.length > 2 ? " cal-many" : ""}`}
@@ -436,7 +447,17 @@ export function Schedule() {
                           width: `${100 / lanes}%`,
                         }}
                       >
-                        {v.busy ? (
+                        {v.personal ? (
+                          // A busy time from someone's own calendar: its title only for its own person.
+                          <div className={`cal-event is-busy is-personal${v.durationMinutes < 50 ? " is-short" : ""}`}>
+                            <span className="visit-time">
+                              {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
+                            </span>{" "}
+                            <span className="visit-client">{v.personal.title ? `Busy: ${v.personal.title}` : "Busy"}</span>
+                            {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)} · own calendar</span>}
+                            {staff.length <= 1 && <span className="cal-event-meta"> · own calendar</span>}
+                          </div>
+                        ) : v.busy ? (
                           // Another provider's visit: the time and who, nothing about the client.
                           // A provider can open it with emergency access (when covering for a colleague).
                           canEmergency ? (
@@ -902,7 +923,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           <Field label="New start time" type="time" step={300} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
           <label className="choice">
             <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
-            <span>Allow outside working hours or time off</span>
+            <span>Allow outside working hours, time off or busy times</span>
           </label>
           <button className="btn" type="submit">
             Move visit
@@ -966,7 +987,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           )}
           <label className="choice">
             <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
-            <span>Allow outside working hours or time off</span>
+            <span>Allow outside working hours, time off or busy times</span>
           </label>
           <button className="btn" type="submit">
             Change from {shortDate(visit.date)} on

@@ -31,6 +31,7 @@ import { EmergencyAccess } from "./pages/EmergencyAccess";
 import { ClosedBusiness } from "./pages/ClosedBusiness";
 import { currentBusinessSummary } from "./lib/business";
 import { Availability } from "./pages/Availability";
+import { CalendarSync } from "./pages/CalendarSync";
 import { Rooms } from "./pages/Rooms";
 import { Payroll } from "./pages/Payroll";
 import { PayrollPerson } from "./pages/PayrollPerson";
@@ -245,6 +246,7 @@ export function App() {
         <Route path="/notes/:noteId" element={<Note />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
+        <Route path="/calendar-sync" element={<CalendarSync />} />
         <Route path="/rooms" element={<Rooms />} />
         <Route path="/payroll" element={<Payroll />} />
         <Route path="/payroll/tax-tables" element={<TaxTables />} />

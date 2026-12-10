@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { refreshDueCalendars } from "./calendar-refresh.js";
 import { hostname } from "node:os";
 import { ArchiveError, archiveOldMonths, type ArchiveStore } from "./audit-archive.js";
 import { runAuditCheck } from "./audit-check.js";
@@ -128,6 +129,8 @@ export function startJobs(opts: {
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
       }
+      const cal = await refreshDueCalendars(db, crypto);
+      if (cal.ok || cal.failed) log.info({ ok: cal.ok, failed: cal.failed }, "calendars read for busy times");
       const ir = await sendIntroReminders(db, crypto, opts.systemMail ?? null);
       if (ir.sent || ir.failed) log.info({ sent: ir.sent, failed: ir.failed }, "first-year price reminders");
     } catch (err) {

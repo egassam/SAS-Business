@@ -29,6 +29,17 @@ export interface Visit {
   /** The room it's in (null: none, or booked before the business added rooms). */
   roomId?: string | null;
   roomName?: string | null;
+  /** A busy time from someone's own calendar (calendar sync): its title only for its own person. */
+  personal?: { title: string | null };
+}
+
+export interface BusyTime {
+  id: string;
+  userId: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  title: string | null;
 }
 
 export interface Client {
@@ -72,7 +83,7 @@ export interface ConflictInfo {
 }
 
 export const scheduling = {
-  visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }> }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
+  visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>; busyTimes?: BusyTime[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
   clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
   services: (b: string) => api<{ services: Service[]; teamSpecialties?: string[] }>(`/api/businesses/${b}/services`),
   staff: (b: string) => api<{ staff: StaffMember[] }>(`/api/businesses/${b}/staff`),

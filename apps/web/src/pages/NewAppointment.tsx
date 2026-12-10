@@ -184,7 +184,7 @@ export function NewAppointment() {
       // A skipped first date: open the calendar on the first date that was booked.
       navigate(`/schedule?date=${date}&saved=1`, { state: skipped.length ? { skipped } : undefined });
     } catch (err) {
-      if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off")) {
+      if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off" || err.code === "busy_personal")) {
         setAvailability(err.message);
       } else if (err instanceof ApiError && err.code === "fee_owed") {
         setFeeOwed({ message: err.message, clientId });

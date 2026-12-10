@@ -250,3 +250,15 @@ expenses only). Duplicate checks look only at the clients the importing provider
 in for another provider (a client list for them, or appointments naming them) become that provider's
 clients, and the person importing doesn't gain access to them. Imported gift certificates keep their
 codes, stored as encrypted text with a keyed lookup, unique within the business.
+
+## Calendar sync
+
+Outside calendars (Google, Apple iCloud, Outlook) get appointments through a private address. Those
+services have no BAA on their free plans, so events say only "Appointment" (the whole-business calendar
+adds the provider's first name; staff names aren't health information) and a link back to the app. Client
+initials or names go out only after the owner confirms a signed BAA covers that calendar (stored and
+audited); initials plus a date count as health information. Only the address's SHA-256 is stored; it
+is hidden from server logs; each read is audited (counts only); it stops working when the person leaves
+the business, loses the role, makes a new address or stops syncing. Coming in, a person's own calendar
+address is stored encrypted and read only from Google, iCloud and Outlook over HTTPS; event titles are
+stored encrypted and shown only to that person (others see "Busy").

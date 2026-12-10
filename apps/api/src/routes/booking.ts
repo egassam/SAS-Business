@@ -185,6 +185,13 @@ export function registerBooking(
     const timeOff = (
       await db.query<{ start_date: string; end_date: string }>("SELECT start_date, end_date FROM staff_time_off WHERE business_id = $1 AND user_id = $2 AND start_date <= $3 AND end_date >= $3", [b.id, staff.id, day])
     ).rows.map((t) => ({ startDate: t.start_date, endDate: t.end_date }));
+    // Busy times from the person's own calendar (calendar sync) are never offered online.
+    for (const r of (
+      await db.query<{ start_date: string; start_minute: number; duration_minutes: number }>(
+        "SELECT start_date, start_minute, duration_minutes FROM calendar_busy WHERE business_id = $1 AND user_id = $2 AND start_date BETWEEN $3 AND $4",
+        [b.id, staff.id, fromDay(toDay(day) - 1), day],
+      )
+    ).rows) booked.push({ startDate: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes, recurrence: null });
     return openSlots({ date: day, durationMinutes: duration, hours: staff.hours, booked, timeOff, bufferMinutes: b.booking_buffer_minutes, earliestMinute });
   }
 
@@ -344,7 +351,7 @@ export function registerBooking(
         "online",
       );
     } catch (err) {
-      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off")) {
+      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off" || err.code === "busy_personal")) {
         throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
       }
       throw err;
@@ -571,7 +578,7 @@ export function registerBooking(
         ).rows[0]!.id;
       });
     } catch (err) {
-      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off")) {
+      if (err instanceof HttpError && (err.code === "conflict" || err.code === "room_conflict" || err.code === "outside_hours" || err.code === "time_off" || err.code === "busy_personal")) {
         throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
       }
       throw err;

@@ -13,6 +13,7 @@ import {
   fromDay,
   lastDay,
   outsideHours,
+  overlapsBusy,
   type HoursRange,
   occurrenceDays,
   toDay,
@@ -196,6 +197,29 @@ export async function availabilityProblem(c: PoolClient, businessId: string, sta
       [businessId, staffUserId, schedule.startDate],
     );
     if (off.rows[0]) return new HttpError(409, "time_off", `This staff member is off from ${off.rows[0].start_date} to ${off.rows[0].end_date}.`);
+  }
+  // Busy times from the person's own calendar (calendar sync): staff are warned and may book anyway.
+  const busyDate = await busyOverlap(c, businessId, staffUserId, schedule);
+  if (busyDate) return new HttpError(409, "busy_personal", `This overlaps a busy time on this person's own calendar on ${busyDate}.`);
+  return null;
+}
+
+/** The first date a visit (or series) overlaps a busy time from the person's own calendar, or null. */
+export async function busyOverlap(c: Pick<PoolClient, "query">, businessId: string, staffUserId: string, schedule: Schedule): Promise<string | null> {
+  const first = toDay(schedule.startDate);
+  const last = lastDay(schedule);
+  const rows = (
+    await c.query<{ start_date: string; start_minute: number; duration_minutes: number }>(
+      "SELECT start_date, start_minute, duration_minutes FROM calendar_busy WHERE business_id = $1 AND user_id = $2 AND start_date >= $3" + (last !== null ? " AND start_date <= $4" : "") + " ORDER BY start_date",
+      last !== null ? [businessId, staffUserId, fromDay(first - 1), fromDay(last)] : [businessId, staffUserId, fromDay(first - 1)],
+    )
+  ).rows;
+  if (!rows.length) return null;
+  const blocks = rows.map((r) => ({ date: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes }));
+  const lastBlock = toDay(blocks[blocks.length - 1]!.date) + 1;
+  for (const d of occurrenceDays(schedule, first, lastBlock + 1)) {
+    const date = fromDay(d);
+    if (overlapsBusy({ date, startMinute: schedule.startMinute, durationMinutes: schedule.durationMinutes }, blocks)) return date;
   }
   return null;
 }
@@ -532,6 +556,13 @@ export async function registerScheduling(
         [m.businessId, from, to],
       )
     ).rows.map((t) => ({ id: t.id, userId: t.user_id, startDate: t.start_date, endDate: t.end_date, label: t.label }));
+    // Busy times from people's own calendars: the title only for its own person, "Busy" for everyone else.
+    const busyTimes = (
+      await db.query<{ id: string; user_id: string; start_date: string; start_minute: number; duration_minutes: number; title_enc: string }>(
+        "SELECT id, user_id, start_date, start_minute, duration_minutes, title_enc FROM calendar_busy WHERE business_id = $1 AND start_date BETWEEN $2 AND $3 ORDER BY start_date, start_minute",
+        [m.businessId, from, to],
+      )
+    ).rows.map((b) => ({ id: b.id, userId: b.user_id, date: b.start_date, startMinute: b.start_minute, durationMinutes: b.duration_minutes, title: b.user_id === m.userId ? crypto.decrypt(b.title_enc) : null }));
     // A visit links to its first sale (its checkout); later extra purchases do not replace it.
     const sales = new Map<string, string>();
     for (const r of (
@@ -593,7 +624,7 @@ export async function registerScheduling(
     }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
     await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
-    return { visits, timeOff };
+    return { visits, timeOff, busyTimes };
   });
 
   /** Books one appointment: validates, then checks double-booking (always) and hours (unless booked anyway). */
