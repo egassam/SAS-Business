@@ -152,6 +152,19 @@ describe("online booking", () => {
     expect((await t.req("GET", "/clients")).json().clients).toHaveLength(1);
   });
 
+  it("a phone-only match never gets the typed email or that record's forms link", async () => {
+    const t = await setup();
+    const id = (await t.req("POST", "/clients", { name: "Jamie Rivera", phone: "(555) 010-1234" })).json().id;
+    // Someone else types Jamie's number with their own address.
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, agreePolicy: true, name: "Not Jamie", email: "other@example.com", phone: "555-010-1234" })).statusCode).toBe(201);
+    const clients = (await t.req("GET", "/clients")).json().clients;
+    expect(clients).toHaveLength(1);
+    expect((await t.req("GET", `/clients/${id}`)).json().email).toBeFalsy();
+    // Seven matching digits are not a match.
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: plusDays(utcToday(), 9), startMinute: 540, agreePolicy: true, name: "Sam Lee", email: "sam@example.com", phone: "010-1234" })).statusCode).toBe(201);
+    expect((await t.req("GET", "/clients")).json().clients).toHaveLength(2);
+  });
+
   it("refuses a time that was just taken, including by a never-ending series", async () => {
     const t = await setup();
     const client = (await t.req("POST", "/clients", { name: "Morgan Lee" })).json().id;

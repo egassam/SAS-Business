@@ -41,6 +41,7 @@ export async function registerSharing(app: FastifyInstance, { db, crypto }: { db
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     const clientId = clientParam(req.params.clientId);
     await requireClient(db, m, clientId);
+    await recordAudit(db, { action: "sharing.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip });
     return sharing(m.businessId, clientId, m.userId);
   });
 

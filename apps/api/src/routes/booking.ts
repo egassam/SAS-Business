@@ -274,11 +274,15 @@ export function registerBooking(
     const digits = body.phone.replace(/\D/g, "");
     // Only among the chosen provider's own clients (and those shared with them): another provider's client record
     // is not handed over without the client's OK, so a new record is made for this provider instead.
-    const existing = (
+    const existingRows = (
       await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [b.id, chosen])
-    ).rows.find(
-      (c) => (c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email) || (c.phone_enc && digits.length >= 7 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").endsWith(digits.slice(-10))),
-    );
+    ).rows;
+    // A match by email is the person on file (the confirmation goes to that address). A match by phone alone is
+    // not proof: anyone can type a phone number, so it books on that record but never writes the typed email onto
+    // it and never sends that record's forms link to the typed address. A full 10-digit number is needed.
+    const byEmail = existingRows.find((c) => c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email);
+    const existing =
+      byEmail ?? existingRows.find((c) => c.phone_enc && digits.length >= 10 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").slice(-10) === digits.slice(-10));
     // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
     // The answer stays general, so it says nothing about whether this person is a client.
     if (existing && (await owesFee(db, b.id, existing.id))) {
@@ -289,7 +293,6 @@ export function registerBooking(
     let clientId: string;
     if (existing) {
       clientId = existing.id;
-      if (!existing.email_enc) await db.query("UPDATE clients SET email_enc = $2 WHERE id = $1", [clientId, crypto.encrypt(email)]);
     } else {
       clientId = (
         await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
@@ -343,7 +346,8 @@ export function registerBooking(
         ])
       ).rows[0]!.id;
       // The forms link when the client still needs forms. Its address never comes from this public request.
-      const formsLink = await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
+      // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
+      const formsLink = existing && !byEmail ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
       const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id) });
       try {

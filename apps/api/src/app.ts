@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
+import { logSafeUrl } from "./log-url.js";
 import { chainStatus, checkAuditChains, checkInSnapshot, saveChainResult } from "./audit-check.js";
 import { registerAccounting } from "./routes/accounting.js";
 import { registerAccountingExtras } from "./routes/accounting-extras.js";
@@ -111,6 +112,10 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
             level: "info",
             // Never log credentials or bodies; request logs carry method, path and status only.
             redact: ["req.headers.cookie", "req.headers.authorization", "res.headers['set-cookie']"],
+            // Pay and card tokens and gift codes in an address are hidden (see log-url.ts).
+            serializers: {
+              req: (req: { method: string; url: string; hostname?: string; ip?: string }) => ({ method: req.method, url: logSafeUrl(req.url), host: req.hostname, remoteAddress: req.ip }),
+            },
           },
   });
 

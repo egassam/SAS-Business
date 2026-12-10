@@ -208,6 +208,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         [m.businessId, clientId.data],
       )
     ).rows;
+    await recordAudit(db, { action: "fee.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId.data, ip: req.ip, metadata: { count: rows.length } });
     return { fees: rows.map((r) => ({ id: r.id, kind: r.kind, date: r.visit_date, cents: r.fee_cents })) };
   });
 
@@ -1083,7 +1084,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     if (!can(m.role, "phi:read")) throw new HttpError(403, "forbidden");
     const clientId = z.uuid().parse(req.params.clientId);
     await requireClient(db, m, clientId);
-    return { packages: await packagesOf(m.businessId, clientId) };
+    const packages = await packagesOf(m.businessId, clientId);
+    await recordAudit(db, { action: "package.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { count: packages.length } });
+    return { packages };
   });
 
   /** Adds a package a client bought before No SAS Business (sessions left and what they are worth). */

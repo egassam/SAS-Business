@@ -95,6 +95,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto }: { db: 
       [m.businessId],
     );
     const visible = await visibleClientIds(db, m.businessId, m.userId);
+    await recordAudit(db, { action: "email_log.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "email_log", ip: req.ip, metadata: { count: rows.length } });
     return {
       emails: rows.map((r) => ({
         kind: r.kind, status: r.status, visitDate: r.visit_date, error: r.error, createdAt: r.created_at, sentAt: r.sent_at,

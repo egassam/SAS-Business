@@ -117,6 +117,15 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Complete look-over (owner: "Let's get this app a complete look over and make sure everything is working properly"; scope: live app, tests and code, website; "Fix small things, list big ones")
+- Checked: full test run (typecheck; site 15, core 321, API 351, browser 162/162); the live app's public pages (booking, gift, terms, sign in) on phone 320px and desktop, light and dark, with axe: no problems, no sideways scroll; the live app runs the latest foundation; the website's 4 pages on phone and desktop: no axe problems, links work.
+- Fixed:
+  - Online booking: a match by phone alone no longer writes the typed email onto that client or sends that client's forms link to it, and needs all 10 digits (it took 7). A stranger who typed a client's number could have received that client's forms link.
+  - Audit entries added for five reads: email log, a client's fees owed, a client's packages, who may see a client, an invoice's pay link.
+  - Pay and card tokens and gift codes no longer appear in server request logs.
+  - Closing a business read the platform's Stripe key even with no subscription (an occasional test failure); it now reads it only when needed.
+- Listed for the owner (not changed): invoice, gift and appointment emails carry client names and service names (allowed only with a BAA'd mail provider); the "you owe a fee" answer at online booking hints that a phone or email belongs to a client; Cloudflare Web Analytics is turned on for bcswellnessmhk.com but blocked by the site's security rules (console error on every page); http:// on the website isn't sent to https://; plain-text names in sale lines and packages; the signed-in screens weren't walked on the live server (that would add a test business to real data): the browser suite covers them locally.
+
 ### 2026-12-10: Commitment rules and clear sign-up wording (owner: "Closing isn't allowed during the one year commitment. We need to make sure this is all very clear in the sign up wording")
 - Owner's answers: closing during the 1-year commitment is refused, with the end date and info@bcswellnessmhk.com (data download still works); otherwise closing cancels the Stripe plan at the end of the paid month (no refund); reopening undoes a cancel the close made (migration 078, businesses.plan_canceled_by_close). Wording everywhere: Your plan choice and checkbox (12 monthly payments, first payment date, can't cancel or close before the end date, no partial-month refunds), Stripe's payment page (`custom_text[submit][message]`), a confirmation email to the owners after subscribing, a public subscription terms page (/terms; seller "No SAS Business"; no partial-month refunds; 30 days' email notice of price changes), and a line on Set up your business (free 30 days, then $49 first year with a 1-year commitment or $59 with none).
 - The terms page is a draft: have a lawyer review it.

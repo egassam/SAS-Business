@@ -253,7 +253,9 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
     const id = z.uuid().safeParse(req.params.invoiceId);
     if (!id.success) throw new HttpError(404, "not_found");
     await core.load(db, m, id.data);
-    return { url: await invoicePayLink(db, crypto, m.businessId, id.data, config.PUBLIC_URL) };
+    const url = await invoicePayLink(db, crypto, m.businessId, id.data, config.PUBLIC_URL);
+    await recordAudit(db, { action: "invoice.pay_link", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id.data, ip: req.ip });
+    return { url };
   });
 
   /** Gives a card payment back through Stripe (owners and admins): the whole payment, then it leaves the invoice's totals. */

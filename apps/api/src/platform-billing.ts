@@ -429,9 +429,11 @@ export function introPreview(trialEndsAt: string, now = Date.now()): { firstPaym
  * Not called during a 1-year commitment (closing is refused then). Nothing to do without a running plan.
  */
 export async function cancelForClose(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
-  const secret = await platformSecret(db, crypto);
+  // The platform key is read only for a business that has a subscription to change.
   const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_cancel_at FROM businesses WHERE id = $1", [businessId])).rows[0];
-  if (!secret || !b?.plan_subscription_id || !["active", "past_due"].includes(b.plan_status) || b.plan_cancel_at) return;
+  if (!b?.plan_subscription_id || !["active", "past_due"].includes(b.plan_status) || b.plan_cancel_at) return;
+  const secret = await platformSecret(db, crypto);
+  if (!secret) return;
   await stripe.request(secret, "POST", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`, { cancel_at_period_end: "true" });
   await db.query("UPDATE businesses SET plan_canceled_by_close = true WHERE id = $1", [businessId]);
   await syncPlan(db, crypto, stripe, businessId);
@@ -439,9 +441,10 @@ export async function cancelForClose(db: Q, crypto: FieldCrypto, stripe: StripeA
 
 /** Reopening a business: undoes the cancel its close made (not one the owner made on Stripe's page). */
 export async function undoCloseCancel(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
-  const secret = await platformSecret(db, crypto);
   const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_canceled_by_close FROM businesses WHERE id = $1", [businessId])).rows[0];
-  if (!secret || !b?.plan_subscription_id || !b.plan_canceled_by_close) return;
+  if (!b?.plan_subscription_id || !b.plan_canceled_by_close) return;
+  const secret = await platformSecret(db, crypto);
+  if (!secret) return;
   if (["active", "past_due"].includes(b.plan_status)) {
     await stripe.request(secret, "POST", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`, { cancel_at_period_end: "false" });
   }
