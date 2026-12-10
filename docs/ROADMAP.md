@@ -2,7 +2,7 @@
 
 New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
-## Where we are now (updated 2026-12-09)
+## Where we are now (updated 2026-12-10)
 - **Stage:** test phase. The owner runs the local install (Docker, Windows laptop) in their massage therapy practice. **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
@@ -24,7 +24,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificates sold online, paid by card through Stripe, with an optional card fee for credit cards.
   - Cancellation policy written once (from the fee settings plus the owner's words) and shown on the booking page (agreed to before booking), the change page, the business page, the website and appointment emails.
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
-- **Latest tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
+  - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
+  - Switching between businesses by tapping the business name at the top.
+- **Latest tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
+- **Earlier tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
 - **Earlier tests (2026-12-09, owner chooses gift certificate expiration):** typecheck clean; site 15, core 316, API 340, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificates by state; cash or accrual):** typecheck clean; site 15, core 315, API 339, browser 156 of 156 passed.
 - **Earlier tests (2026-12-09, gift certificate expiration):** typecheck clean; site 15, core 311, API 338, browser 156 (154 in the full run; refund-fix passed on its own after a fix).
@@ -36,8 +39,10 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - **Next session:** AWS Quick way steps 7-8: security checks (AWS_SETUP.md step 13; turn two-step sign-in back on), the `docs/HIPAA.md` go-live checklist, Cost Anomaly Detection, then moving day (laptop backup → backups bucket → `restore.sh` → restart). Done so far: steps 0-6. Earlier plan, for reference: (account opened, advanced features on and BAA accepted 2026-12-07; next account lock-down, upload the template in us-east-2, data key, Cloudflare A record `app` DNS only (Claude can add it once the owner gives the server address), first empty start, checks, moving day). Fix anything the first real run turns up. Then the HIPAA go-live checklist. Otherwise: the owner's business website (bcswellnessmhk.com) or payroll. Owner to confirm the emergency access choices (4 hours; providers only; owners and admins emailed and review each use).
 - **Waiting on the owner:**
   - a texting provider with a BAA (for text reminders);
-  - ~~a card processor~~ **Stripe** chosen and live for online gift certificates (2026-12-08); in-person card payments, invoice pay-by-card links and subscriptions are not built yet;
-  - subscription prices;
+  - ~~a card processor~~ **Stripe** chosen and live for online gift certificates (2026-12-08); subscriptions built (2026-12-10);
+  - ~~subscription prices~~ set 2026-12-09/10; for subscriptions to take real payments: No SAS Business's live Stripe account (customer portal set up as in the sandbox: payment methods, invoices, cancel at the end of the billing period, no plan switching, quantities or pausing) and live keys (a restricted key) connected on the admin page;
+  - a lawyer's review of the subscription terms page (/terms, a plain-language draft);
+  - sales tax on subscriptions: ask the accountant whether it must be collected in other states (Stripe Tax could be turned on then);
   - the rest of the HIPAA paperwork (policies, incident and breach plan, training record), then the date to move the laptop's data online.
 
 ## Decisions (owner)
