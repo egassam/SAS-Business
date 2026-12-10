@@ -156,6 +156,24 @@ export function appointmentEmail(
 }
 
 /**
+ * When an online booking was not made because of an unpaid cancellation or no-show charge. Sent only to the
+ * address the business has on file for that client (never to the address typed on the booking page), and the
+ * booking page shows the same "check your email" screen as for any booking, so the page says nothing about
+ * who is a client (owner, 2026-12-10). No amounts, dates of the charge, service or health details.
+ */
+export function bookingNotMadeEmail(v: { business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; canReply?: boolean }) {
+  const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
+  const replies = v.canReply ?? true;
+  const ways = (p: (s: string) => string) =>
+    v.phone ? (replies ? `${phoneVerb(v.phoneVia)} ${p(v.phone)} or reply to this email` : `${phoneVerb(v.phoneVia)} ${p(v.phone)}`) : replies ? "reply to this email" : `contact ${p(v.business)}`;
+  const subject = `Your booking request for ${longDate(v.date)}`;
+  const line = `We couldn't book the appointment you asked for on ${when} online. If you have an unpaid cancellation or no-show charge, it needs to be paid before booking again.`;
+  const text = `Hello,\n\n${line}\n\nTo pay it or to book, please ${ways((x) => x)}.\n\n${v.business}`;
+  const html = `<p>Hello,</p><p>${esc(line)}</p><p>To pay it or to book, please ${ways(esc)}.</p><p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
+/**
  * The notice to the business when a client books online, or cancels or moves a visit from their link.
  * Sent to the business's own mailbox. No client name, service or health details:
  * only the date and time and who it was with; the schedule shows the rest.

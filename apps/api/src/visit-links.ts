@@ -20,6 +20,12 @@ export function visitStartsAt(date: string, minute: number, timezone: string): n
 /** A little room so a link is never emailed moments before it would stop working. */
 const MIN_USEFUL_MS = 30 * 60_000;
 
+/** Whether a change link could go in an email for this visit (so a reply can look the same without making one). */
+export async function changeLinkPossible(db: Db, opts: { businessId: string; visitDate: string; startMinute: number; timezone: string; publicUrl?: string; now?: number }): Promise<boolean> {
+  if (!clientMayChange(visitStartsAt(opts.visitDate, opts.startMinute, opts.timezone), (opts.now ?? Date.now()) + MIN_USEFUL_MS)) return false;
+  return (await publicBase(db, opts.businessId, opts.publicUrl)) !== null;
+}
+
 /**
  * Makes the link for an email, or returns null when there is no address clients can
  * open, or the visit is already within 24 hours (the email then just says to call).

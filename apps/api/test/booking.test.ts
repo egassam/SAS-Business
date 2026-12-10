@@ -130,19 +130,32 @@ describe("online booking", () => {
     expect(JSON.stringify(agreed.rows[0].metadata)).not.toContain("Jamie");
   });
 
-  it("refuses an online booking while the client owes a no-show or late-cancel charge, without saying who owes", async () => {
+  it("doesn't book while the client owes a charge; the page looks like any booking and the client on file is emailed", async () => {
     const t = await setup();
-    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com" })).json().id as string;
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com", phone: "(555) 010-1234" })).json().id as string;
     const appt = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: day(), startMinute: 540, durationMinutes: 60, recurrence: null })).json().id;
     await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500 });
     await t.req("POST", `/appointments/${appt}/cancel`, { date: day(), late: true });
-    const refused = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person });
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().error).toBe("fee_owed");
-    expect(refused.json().message).toContain("If you have an unpaid cancellation or no-show charge");
-    expect(refused.json().message).not.toContain("$");
-    // Someone new books as usual.
-    expect((await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-9999" })).statusCode).toBe(201);
+    const before = inbox.length;
+    // Someone types Jamie's phone with another address: the page answers as for any booking.
+    const refused = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person, email: "stranger@example.com" });
+    const booked = await t.pub("POST", "", { serviceId: t.svc, date: plusDays(utcToday(), 9), startMinute: 540, ...person, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-9999" });
+    expect(refused.statusCode).toBe(201);
+    expect(booked.statusCode).toBe(201);
+    expect(Object.keys(refused.json()).sort()).toEqual(Object.keys(booked.json()).sort());
+    expect(refused.json()).toMatchObject({ ok: true, emailed: true, changeByLink: booked.json().changeByLink });
+    // No visit was made for Jamie; the email went to Jamie's address on file only, with no amount.
+    const visits = await db.query("SELECT count(*)::int AS n FROM appointments WHERE business_id = $1 AND client_id = $2", [t.businessId, client]);
+    expect(visits.rows[0].n).toBe(1);
+    const sent = inbox.slice(before);
+    expect(sent.some((m) => m.to.includes("stranger@example.com"))).toBe(false);
+    const notice = sent.find((m) => m.to === "jamie@example.com");
+    const body = (notice?.raw ?? "").replace(/=\r?\n/g, "");
+    expect(body).toContain("unpaid cancellation or no-show charge");
+    expect(body).not.toContain("$");
+    expect(body).not.toContain("Jamie");
+    const log = await db.query("SELECT status FROM email_log WHERE business_id = $1 AND kind = 'booking_refused'", [t.businessId]);
+    expect(log.rows).toEqual([{ status: "sent" }]);
   });
 
   it("matches a returning client by email instead of adding them twice", async () => {

@@ -121,12 +121,13 @@ export function BookingPage() {
       {done ? (
         <section className="card stack" aria-labelledby="done-title">
           <h2 id="done-title" ref={doneRef} tabIndex={-1}>
-            You're booked!
+            {done.emailed ? "Thanks! Check your email to confirm." : "Thanks!"}
           </h2>
+          {/* The same screen for every booking (owner, 2026-12-10): it never shows whether the person is a client. */}
           <p>
-            <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
+            You asked for <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
           </p>
-          <p>{done.emailed ? `A confirmation was sent to ${email}.` : "Please keep a note of this time."}</p>
+          <p>{done.emailed ? `We sent an email to ${email}.` : "Please keep a note of this time."}</p>
           {done.changeByLink ? (
             <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
           ) : (

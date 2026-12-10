@@ -89,7 +89,7 @@ test("ads: make an ad with checked words, get its link, count a booking from it,
   await client.getByLabel("Phone").fill("555-010-7777");
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
-  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
   await clientContext.close();
 
   // It counts for the ad; spend goes into expenses; cost per new client is worked out.

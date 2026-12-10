@@ -32,6 +32,9 @@ HTML each has a `<!-- FILL IN: … -->` note. When one is filled, remove its `fi
 14. **No Cloudflare changes to the pages** (owner, 2026-12-10: Web Analytics off): `_headers` sends
     `Cache-Control: … no-transform`, so Cloudflare doesn't insert its analytics script (which the site's
     security rules blocked anyway). Always Use HTTPS is on for the zone (http:// goes to https://).
+15. **No health details by email** (owner, 2026-12-10, following HIPAA as a practice): every page's footer, the
+    contact page and the home page's Questions line say "Please don't send health details by email. Doug will
+    ask about them at your visit." (free Gmail signs no BAA).
 11. **Services:** sports contract massage removed (owner, 2026-12-08); only Massage (30, 60, 90 minutes).
 
 The logo (`public/logo.png`, `favicon.png`, `apple-touch-icon.png`) is the practice's own,

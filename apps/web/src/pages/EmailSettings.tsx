@@ -306,7 +306,7 @@ export function EmailSettings() {
             {log.map((r, i) => (
               <li key={i} className="card">
                 <strong>
-                  {r.kind === "reminder" ? "Reminder" : r.kind === "confirmation" ? "Booking confirmation" : "Test email"}
+                  {r.kind === "reminder" ? "Reminder" : r.kind === "confirmation" ? "Booking confirmation" : r.kind === "booking_refused" ? "Online booking not made (unpaid fee)" : "Test email"}
                   {r.clientName && ` to ${r.clientName}`}
                   {r.visitDate && ` for ${shortDate(r.visitDate)}`}
                 </strong>

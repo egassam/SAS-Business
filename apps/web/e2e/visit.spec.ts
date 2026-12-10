@@ -66,7 +66,7 @@ test("a client changes, then cancels, their visit from the email link", async ({
   await client.getByLabel("Phone").fill("555-010-7777");
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
-  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
 
   // Change the time.
   await client.goto(await linkFor(slug, day));

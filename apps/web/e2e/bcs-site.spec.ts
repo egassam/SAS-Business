@@ -52,6 +52,8 @@ test("BCS Wellness: a home page with booking and gift certificates, and pages fo
   await page.goto(`${SITE}/contact`);
   await expect(page.getByText("Doug takes texts, not calls.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Email bcswellnessmhk@gmail.com" })).toHaveAttribute("href", "mailto:bcswellnessmhk@gmail.com");
+  // Following HIPAA as a practice (owner, 2026-12-10): no health details by email.
+  await expect(page.getByRole("main").getByText("Please don't send health details by email. Doug will ask about them at your visit.")).toBeVisible();
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   expect(await sideways(page)).toBeLessThanOrEqual(0);
 });

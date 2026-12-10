@@ -50,7 +50,7 @@ test("a client books online without signing in, and it lands on the schedule", a
   await snap(client, info, "14-booking-page");
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
-  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
   await expectAccessible(client, "booking confirmation");
 
   // The same time is no longer offered.

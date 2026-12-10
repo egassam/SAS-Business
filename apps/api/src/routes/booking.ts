@@ -23,8 +23,8 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { cancelPolicyFor } from "../cancel-policy.js";
 import { owesFee } from "../owed-fees.js";
-import { acceptsReplies, appointmentEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
-import { emailChangeLink, visitStartsAt } from "../visit-links.js";
+import { acceptsReplies, appointmentEmail, bookingNotMadeEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
+import { changeLinkPossible, emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
 import type * as S from "./scheduling.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
@@ -285,10 +285,26 @@ export function registerBooking(
       byEmail ?? existingRows.find((c) => c.phone_enc && digits.length >= 10 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").slice(-10) === digits.slice(-10));
     // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
     // The answer stays general, so it says nothing about whether this person is a client.
+    // The page answers exactly as for a booking ("check your email"), so it says nothing about who is a client;
+    // the client is told by email, only at the address the business has on file (owner, 2026-12-10).
     if (existing && (await owesFee(db, b.id, existing.id))) {
       await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: req.ip, metadata: { reason: "fee_owed" } });
-      const reach = b.contact_phone ? ` Please ${reachBy(b.phone_contact, b.contact_phone)}.` : " Please contact us.";
-      throw new HttpError(409, "fee_owed", `This booking can't be made online. If you have an unpaid cancellation or no-show charge, it needs to be paid before booking again.${reach}`);
+      const mail = await mailSettings(db, crypto, b.id);
+      const onFile = existing.email_enc ? crypto.decrypt(existing.email_enc) : "";
+      if (mail && onFile) {
+        const msg = bookingNotMadeEmail({ business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, canReply: acceptsReplies(mail) });
+        const log = (
+          await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, existing.id, body.date])
+        ).rows[0]!.id;
+        try {
+          await sendMail(mail, onFile, msg.subject, msg.text, msg.html);
+          await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+        } catch {
+          await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
+        }
+      }
+      const changeByLink = !!mail && (await changeLinkPossible(db, { businessId: b.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }));
+      return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink });
     }
     let clientId: string;
     if (existing) {

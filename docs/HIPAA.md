@@ -199,7 +199,9 @@ Online booking matches a returning client only among the chosen provider's clien
 gets a separate record. A match by email is the person on file. A match by phone alone (a full 10-digit number)
 books on that record but never writes the typed email onto it and never sends that record's forms link to the
 typed address, since anyone can type a phone number (2026-12-10 review). Pay and card tokens and gift codes in a
-request's address are hidden in the server log (`log-url.ts`). Upgrade (027): existing clients stay visible to the owner and to anyone who already
+request's address are hidden in the server log (`log-url.ts`). A booking held back by an unpaid cancellation or no-show
+charge gets the same answer on the page as any booking ("check your email"); the client is told by email only at
+the address on file, with no amount, so the page never shows who is a client (owner, 2026-12-10). Upgrade (027): existing clients stay visible to the owner and to anyone who already
 has appointments or notes with them. Staff can now add and edit their own clients (`phi:write`).
 
 ## Front desk (schedules for everyone, limited details)
