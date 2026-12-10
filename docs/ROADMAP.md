@@ -112,6 +112,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Your plan checks with Stripe; test subscription worked (owner: "Finish the update")
+- The owner subscribed a test business in No SAS Business's Stripe sandbox at the first-year price: Your plan showed "First-year price until Sunday, January 9, 2028, then $59.00 a month". They then cancelled on Stripe's billing page, which said it ends January 9, 2027. On phones Stripe's page has no return link, so the app never heard about the cancel.
+- Fix: Your plan reads a subscribed business's plan again from Stripe each time it opens, and when the app comes back into view (Stripe's page closed with its X). That is also when a cancel during the 1-year commitment is moved to the year's end.
+- Found by the full run: at 200% text on desktop, the page was 2px wider than the window on the Activity log. Fixed: the desktop layout's main column is `minmax(0, 1fr)`, and `.visually-hidden` has the usual -1px margin and clip-path.
+- Next: the owner opens Your plan for the test business to confirm "set to end on January 9, 2028". Before switching to live keys, set the test business's plan back (its subscription only exists in the sandbox).
+- Tests: typecheck clean; site 15, core 321, API 347, browser 160 passed.
+
 ### 2026-12-10: Switching business (owner: "How do I switch to training?"; chose "Tap the business name")
 - Someone in two or more businesses taps the business name at the top: a list of their businesses opens ("Open now" marks the current one); choosing one reloads the app in that business, so nothing from the other stays on screen. One business: the name is still a plain link home. Escape or tapping elsewhere closes the list. `components/BusinessSwitcher.tsx`.
 - The "Training" business on the admin page isn't the owner's (they never created it): someone signed up with another email on 2026-12-02.

@@ -21,8 +21,22 @@ export function Plan() {
 
   const load = useCallback(() => {
     if (!business) return;
-    plan.get(business.id).then(setP).catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load your plan." }));
+    const show = () => plan.get(business.id).then(setP).catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load your plan." }));
+    // A subscribed business: read it again from Stripe first, so a change made on Stripe's billing page
+    // (a cancel, a new card) shows even when Stripe's page was closed without its return link (phones).
+    const subscribed = business.plan && ["active", "past_due", "canceled"].includes(business.plan.status);
+    if (subscribed) plan.refresh(business.id).catch(() => {}).finally(() => void show());
+    else void show();
   }, [business]);
+
+  // Coming back to the app from Stripe's page (closed with its X): read the plan again.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [load]);
 
   // Back from Stripe: record the new subscription (once), or read the plan again after Stripe's billing page.
   useEffect(() => {

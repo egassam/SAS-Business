@@ -120,7 +120,9 @@ a { color: var(--primary); text-underline-offset: 0.15em; }
 
 .visually-hidden {
   position: absolute !important; width: 1px; height: 1px; overflow: hidden;
-  clip: rect(0 0 0 0); white-space: nowrap;
+  /* margin -1px keeps it from adding a sliver of sideways scroll at the screen's edge */
+  margin: -1px; padding: 0; border: 0;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
 }
 
 /* ---- Layout: bottom tab bar on phones, side bar on desktop ---- */
@@ -148,7 +150,7 @@ main:focus { outline: none; }
 .nav-icon { font-size: 1.25rem; line-height: 1; padding: 0.15rem min(0.9rem, 2vw); border-radius: 1rem; }
 
 @media (min-width: 900px) {
-  .shell { grid-template-columns: 14rem 1fr; grid-template-rows: auto 1fr; grid-template-areas: "top top" "nav main"; }
+  .shell { grid-template-columns: 14rem minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "top top" "nav main"; }
   .nav { position: static; border-top: 0; border-right: 1px solid var(--border); padding: var(--space) 0.5rem; }
   .nav ul { grid-auto-flow: row; grid-auto-columns: auto; gap: 0.25rem; align-content: start; }
   .nav a { flex-direction: row; justify-content: flex-start; gap: 0.75rem; font-size: 1rem; min-height: var(--tap); padding: 0.5rem 0.75rem; border-radius: var(--radius); }
