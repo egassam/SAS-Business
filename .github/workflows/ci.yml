@@ -35,5 +35,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the local-install image
+      - name: Build the Docker image
         run: docker build -t sas-business:ci .

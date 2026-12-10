@@ -111,7 +111,7 @@ export function Account() {
         {turningOff && (
           <form className="stack" onSubmit={turnOff} noValidate>
             <Alert kind="info">
-              Without it, anyone who learns your password can see your client records. We recommend turning it back on before No SAS Business is used outside your own computer and Wi-Fi.
+              Without it, anyone who learns your password can see your client records. We recommend keeping it on.
               {businessRequires && isOwner && " This also stops requiring it for everyone in your business."}
             </Alert>
             <Field label="Your password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />

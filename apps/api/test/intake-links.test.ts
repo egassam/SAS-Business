@@ -81,7 +81,7 @@ describe("the forms link in booking confirmations and reminders", () => {
     expect(linkIn(inbox.at(-1)!.raw)).toBeNull();
     expect(body(inbox.at(-1)!.raw)).toContain("Your appointment is booked");
 
-    // The owner opens the app from the Wi-Fi address (Phone mode): it is learned.
+    // The owner opens the app from an address clients can reach: it is learned.
     await t.req("GET", "/intake/settings", undefined, { origin: WIFI });
     expect((await t.req("GET", "/intake/settings")).json().linkAddress).toBe(WIFI);
 
@@ -181,7 +181,7 @@ describe("the forms link in booking confirmations and reminders", () => {
 });
 
 describe("addresses clients can open", () => {
-  it("never uses this computer's or a private Tailscale address for client links", async () => {
+  it("never uses this computer's or a private network address for client links", async () => {
     const { clientReachableOrigin } = await import("../src/intake-links.js");
     expect(clientReachableOrigin("http://192.168.1.20:8080/x")).toBe("http://192.168.1.20:8080");
     expect(clientReachableOrigin("https://app.example.com")).toBe("https://app.example.com");

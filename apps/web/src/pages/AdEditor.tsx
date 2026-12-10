@@ -21,7 +21,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
-import { adUrl, ads as adsApi, isPrivateAddress, type Ad, type AdInput } from "../lib/ads";
+import { adUrl, ads as adsApi, type Ad, type AdInput } from "../lib/ads";
 import { useCurrentBusiness } from "../lib/business";
 import { todayIn } from "../lib/dates";
 import { designs as designsApi, type Design, type MarketingProfile } from "../lib/designs";
@@ -350,12 +350,6 @@ export function AdEditor() {
                 <p style={{ margin: 0, overflowWrap: "anywhere" }}>
                   <code>{link}</code>
                 </p>
-                {isPrivateAddress() && (
-                  <Alert kind="info">
-                    This copy of the app runs on your own computer, so this link only opens on your computer and Wi-Fi, not for people who see your ad. Paid ads with a link need the app
-                    online. Until then, post ads yourself with your phone number; bookings are counted once the app is online.
-                  </Alert>
-                )}
                 <p className="hint" style={{ margin: 0 }}>
                   Use this link in the ad. Bookings made through it are counted for this ad. Nothing about the person is sent to Facebook or Google.
                 </p>

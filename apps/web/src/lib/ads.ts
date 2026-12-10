@@ -64,12 +64,3 @@ export function adUrl(a: { code: string; landing: string; bookingPath: string | 
   return path ? `${window.location.origin}${path}?ad=${a.code}` : null;
 }
 
-/** True when this copy of the app runs on a computer at home or work (not online), so its links don't work for the public. */
-export function isPrivateAddress(hostname = window.location.hostname): boolean {
-  // Includes Tailscale (100.64.0.0/10 and *.ts.net), which reaches a home computer from your own phones only.
-  return (
-    /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1\]?$)/.test(hostname) ||
-    hostname.endsWith(".local") ||
-    hostname.endsWith(".ts.net")
-  );
-}

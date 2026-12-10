@@ -22,11 +22,7 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
-/**
- * Private remote-access addresses (Tailscale): a "*.ts.net" name or a 100.64.0.0/10
- * address. Staff reach the laptop this way from anywhere, but clients cannot, so
- * these never go into emails to clients.
- */
+/** Private network addresses (a "*.ts.net" name or 100.64.0.0/10) that clients can't open: never put in emails. */
 const PRIVATE_REMOTE = (host: string) => {
   if (/\.ts\.net$/i.test(host)) return true;
   const m = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
@@ -48,8 +44,8 @@ export function clientReachableOrigin(value: string | undefined | null): string 
 const remembered = new Map<string, string>();
 
 /**
- * Remembers where signed-in staff use the app from (for example the Wi-Fi address
- * Phone mode shows), so emailed links point somewhere clients can open. Only called
+ * Without PUBLIC_URL (development and tests): remembers where signed-in staff use the app from,
+ * so emailed links point somewhere clients can open. Online, PUBLIC_URL is used instead. Only called
  * for signed-in members' successful requests, never from public pages, so nobody
  * outside the business can change the address that goes into emails.
  */

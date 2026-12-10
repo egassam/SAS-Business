@@ -365,11 +365,6 @@ function TaxTablesCard({ taxes }: { taxes: TaxTables }) {
   return (
     <section className="card stack" aria-labelledby="pr-taxes">
       <h2 id="pr-taxes">Tax tables</h2>
-      {taxes.updateReady.length > 0 && (
-        <p style={{ margin: 0 }}>
-          <strong>An update with newer tax tables is ready: {taxes.updateReady.join(", ")}.</strong> Run "Update (Windows).bat".
-        </p>
-      )}
       <p style={{ margin: 0 }}>
         {waiting.length
           ? `Approve before your next pay run: ${waiting.map((t) => t.name).join(", ")}.`

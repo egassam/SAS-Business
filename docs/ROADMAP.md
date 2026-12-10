@@ -3,7 +3,7 @@
 New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ## Where we are now (updated 2026-12-10)
-- **Stage:** test phase. The owner runs the local install (Docker, Windows laptop) in their massage therapy practice. **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
+- **Stage:** test phase. The app runs online only; the laptop install was removed from the files on 2026-12-10 (owner: "The laptop install is gone"). **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
   - Branding.
@@ -92,10 +92,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - More → Team: one click on a specialty invites a person (link or email) and adds that specialty's services (prices $0, off online booking until turned on); invitations for one email, 14 days, single use; join page creates an account or signs in, then joins; roles (admin, manager, staff, bookkeeper) and specialty can change; removal refused while they have upcoming visits.
 - Services belong to a specialty (or anyone): online booking offers a service only with people of its specialty; the booking form offers each person their services. A health-care provider joining makes the business follow health-care rules.
 
-### Local install
-- One Docker image (API serves the web app), Postgres with a persistent volume.
-- Double-click start files for Mac and Windows; `scripts/local.sh` / `local.ps1`: start, phone, stop, backup, restore, update.
-- Keys generated on first run into `.env` (owner must back it up).
+### Local install (removed 2026-12-10)
+- Was: one Docker image with Postgres on the owner's laptop, double-click start files and `scripts/local.*`. The Docker image remains; the AWS server runs it.
 
 ### Scheduling (first part)
 - **Repeating appointments never run out (owner requirement, 2026-11-29):** a series is stored as a rule and expanded for any dates; it only ends when a person stops it, or sets an end when booking.
@@ -120,6 +118,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-10: Laptop install removed (owner: "The laptop install is gone. Remove it from the files")
+- Owner's answers: files, docs and app wording; keep past log entries (only "Where we are now" changed).
+- Deleted: the Windows `.bat` start/backup/update/password/phone files, the Mac `.command` start file, `scripts/local.sh`, `local.ps1`, `local.cmd`, the laptop `docker-compose.yml`, `docs/LOCAL_INSTALL.md`, the computer-install update check (`UPDATE_CHECK_URL`, `newerTaxTables`, `write-app-latest.ts`, the website's `app-latest.json`, "update ready" on the payroll screens).
+- App wording: no more "only on this computer / your Wi-Fi" hints or disabled email buttons; the Install page always shows the QR code. Development and tests still learn the address being used when `PUBLIC_URL` isn't set.
+- Docs: README, ONBOARDING, ARCHITECTURE, AWS_SETUP (step 14 is now "Restoring a backup"), KEY_CHANGE, HIPAA, TAX_UPDATES.
+- Left as is on purpose: `infra/aws/sas-business.yaml` (its laptop wording sits in the server's start-up script and the data key secret's placeholder; changing them could replace the live server or reset the data key secret on the next stack update). The Dockerfile stays (the server uses it).
+- Tests: typecheck clean; core 343, API 373 passed; browser run in progress.
 ### 2026-12-10: Calendar sync (owner: "Make the able to sync with other calendars")
 - Owner's answers: both ways; subscribe link (works with Google, Apple, Outlook; no Google review needed); each provider their own appointments, the owner and front desk the whole business. Privacy: the owner first chose initials; told that initials plus a date are still health information, they chose "Appointment" by default, initials or full names only after the owner confirms a BAA. Busy times block online booking and warn staff (book anyway allowed); an event's title is seen only by its own person.
 - Built: core `calendar-sync.ts` (feed file in UTC, titles, busy times from a calendar file: repeating events expanded, free and all-day events left out, allowed calendar hosts); migration 083 (`calendar_feeds` with only the token's hash, `calendar_links` with the address encrypted, `calendar_busy` with titles encrypted); API `routes/calendar-sync.ts` (addresses, the feed at `/api/cal/<token>.ics`, rate-limited, audited `calendar_feed.read` with counts; adding, checking and removing calendars), `calendar-refresh.ts` (every 15 minutes in the background jobs; only Google, iCloud and Outlook hosts over HTTPS, redirects checked, 15-second and 5 MB limits; a broken address keeps the last busy times and says so); busy times in online booking's open times, in the staff warning (`busy_personal`, same "book anyway" as working hours) and on the schedule (gray, "own calendar"); More, Calendar sync page.

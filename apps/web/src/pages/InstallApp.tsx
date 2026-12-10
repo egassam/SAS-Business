@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { PageTitle } from "../components/PageTitle";
 import QRCode from "qrcode";
-import { canPromptInstall, deviceKind, isComputerOnlyAddress, isInstalled, onInstallChange, promptInstall, type Device } from "../lib/install";
+import { canPromptInstall, deviceKind, isInstalled, onInstallChange, promptInstall, type Device } from "../lib/install";
 
 function IphoneSteps() {
   return (
@@ -60,7 +60,6 @@ export function InstallApp() {
   const [done, setDone] = useState(false);
   useEffect(() => onInstallChange(() => setCanPrompt(canPromptInstall())), []);
   const address = location.origin;
-  const computerOnly = isComputerOnlyAddress();
 
   async function install() {
     if (await promptInstall()) {
@@ -96,20 +95,11 @@ export function InstallApp() {
               <h2 id="install-scan" style={{ margin: 0 }}>
                 Open it on your phone
               </h2>
-              {computerOnly ? (
-                <p style={{ margin: 0 }}>
-                  This address only works on this computer. To use your phone, open the address that <strong>Phone mode</strong> shows (see the install guide), then come back
-                  to this page on the phone.
-                </p>
-              ) : (
-                <>
-                  <p style={{ margin: 0 }}>Point your phone's camera at this code, or type the address below in the phone's browser. Then follow the steps for your phone.</p>
-                  <AddressCode url={address} />
-                  <p style={{ margin: 0 }}>
-                    <strong className="install-address">{address}</strong>
-                  </p>
-                </>
-              )}
+              <p style={{ margin: 0 }}>Point your phone's camera at this code, or type the address below in the phone's browser. Then follow the steps for your phone.</p>
+              <AddressCode url={address} />
+              <p style={{ margin: 0 }}>
+                <strong className="install-address">{address}</strong>
+              </p>
             </section>
           )}
 

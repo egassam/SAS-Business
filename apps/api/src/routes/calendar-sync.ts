@@ -42,8 +42,7 @@ const labelFor = (url: string) => LABELS.find(([re]) => re.test(new URL(url).hos
  * (encrypted); its events become Busy times that block online booking and warn staff.
  */
 export async function registerCalendarSync(app: FastifyInstance, { db, crypto, publicUrl }: { db: Db; crypto: FieldCrypto; publicUrl?: string }): Promise<void> {
-  // The app's online address; on a home install without one, the address this person is using now
-  // (it works for a phone that reaches the install, such as over a private network).
+  // The app's online address; without one (development and tests), the address this person is using now.
   const feedAddress = async (businessId: string, token: string, origin: string | undefined) => {
     let base = await publicBase(db, businessId, publicUrl);
     if (!base && origin && /^https?:\/\/[^/]+$/.test(origin)) base = origin;

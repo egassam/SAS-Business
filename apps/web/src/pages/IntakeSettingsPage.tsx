@@ -84,11 +84,11 @@ export function IntakeSettingsPage() {
         {inEmails &&
           (loaded.linkAddress ? (
             <p className="hint" style={{ margin: 0 }}>
-              Links in emails use {loaded.linkAddress}. This is the address you last used No SAS Business from on your Wi-Fi; if your computer's address changes, open No SAS Business from the new one.
+              Links in emails use {loaded.linkAddress}.
             </p>
           ) : (
             <Alert kind="info">
-              Emails go out without the link until No SAS Business knows an address clients can open: open No SAS Business once from the address Phone mode shows (not localhost).
+              Emails go out without the link until No SAS Business has an address clients can open.
             </Alert>
           ))}
         <Field label="Links work for (days)" type="number" min={1} max={60} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} style={{ maxWidth: "8rem" }} />

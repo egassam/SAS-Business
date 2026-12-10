@@ -30,7 +30,6 @@ export function Team() {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const formTitle = useRef<HTMLHeadingElement>(null);
   const businessId = business?.id;
-  const onThisComputerOnly = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 
   const load = useCallback(() => {
     if (!businessId) return;
@@ -203,15 +202,10 @@ export function Team() {
               <button className="btn" type="submit" disabled={busy}>
                 Get an invitation link
               </button>
-              <button className="btn btn-secondary" type="button" disabled={busy || onThisComputerOnly} onClick={(e) => invite(e as unknown as FormEvent, true)}>
+              <button className="btn btn-secondary" type="button" disabled={busy} onClick={(e) => invite(e as unknown as FormEvent, true)}>
                 Email the invitation
               </button>
             </div>
-            {onThisComputerOnly && (
-              <p className="hint" style={{ margin: 0 }}>
-                To email an invitation they can open, use No SAS Business from its Wi-Fi address (the one Phone mode shows), not localhost. Until No SAS Business is online, invitations open only on your Wi-Fi.
-              </p>
-            )}
             {link && (
               <div className="stack">
                 <label htmlFor="join-link">Link for {link.who} (works for 14 days, only for their email)</label>

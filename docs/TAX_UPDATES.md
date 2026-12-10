@@ -32,9 +32,7 @@ revenue department). Never a payroll vendor, blog or summary site.
    by hand from its tables (`official: false`) and show the working in a test.
    If the publication prints no worked examples, the screen marks the set
    "Look at these more closely", because hand-worked examples only catch copying slips.
-4. Run `pnpm app-latest` (updates `apps/site/public/app-latest.json`, which the
-   website publishes so computer installs can say an update is ready; a test
-   fails if it's out of date). Then run `pnpm --filter @sas/core test`. Every example must match to the cent.
+4. Run `pnpm --filter @sas/core test`. Every example must match to the cent.
    A mismatch means the tables or the code are wrong: fix them, never the example.
    The one exception: an example that contradicts the publication's own table (a
    misprinted rate, say). Leave it out and say so, with both numbers, in `summary`
@@ -68,7 +66,7 @@ approval and replaces that choice.
    added or corrected, its source, and its examples (printed or worked by hand).
 2. Check every number against the publication yourself. Run the full suite.
 3. Merge into `foundation` and push only if the owner says to, and everything passes.
-   The website then lists the new tables, and computer installs say an update is ready.
+   The website then lists the new tables.
    Hosted (online) copies update on the next deploy.
 
 Never invent a number. If a publication is unclear or missing, say so in the

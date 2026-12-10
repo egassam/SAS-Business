@@ -14,7 +14,6 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const onThisComputerOnly = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 
   const load = useCallback(() => {
     intake
@@ -118,18 +117,13 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
               Get a link
             </button>
             {hasEmail && (
-              <button className="btn btn-secondary" disabled={busy || !kinds.length || onThisComputerOnly} onClick={() => run("email")}>
+              <button className="btn btn-secondary" disabled={busy || !kinds.length} onClick={() => run("email")}>
                 Email the link
               </button>
             )}
           </div>
-          {hasEmail && onThisComputerOnly && (
-            <p className="hint" style={{ margin: 0 }}>
-              To email a link the client can open, use No SAS Business from its Wi-Fi address (the one Phone mode shows), not localhost.
-            </p>
-          )}
           <p className="hint" style={{ margin: 0 }}>
-            "Fill in now" opens the forms on this device for the client; hand it back after they sign. Links work only on your Wi-Fi until No SAS Business is online.
+            "Fill in now" opens the forms on this device for the client; hand it back after they sign.
           </p>
           {link && (
             <div className="stack">

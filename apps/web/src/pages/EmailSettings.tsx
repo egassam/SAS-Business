@@ -313,8 +313,7 @@ export function EmailSettings() {
           </p>
         )}
         <Alert kind="info">
-          Reminders say only your business name, the date and time, and your phone number: never the service or anything about health. While No SAS Business runs on your
-          computer, reminders are sent only while it is on and Docker Desktop is running.
+          Reminders say only your business name, the date and time, and your phone number: never the service or anything about health.
         </Alert>
         <button className="btn" type="submit" disabled={busy}>
           Save reminder settings

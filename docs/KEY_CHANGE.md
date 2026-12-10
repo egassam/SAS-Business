@@ -4,7 +4,7 @@ Everything that can identify a client or hold health information is encrypted wi
 data key (`DATA_KEY`): names, contact details, notes, forms, receipts, payroll details,
 sign-in secrets, and the keyed hashes used to find an account by email or a gift
 certificate by its code. Change the key when it may have been seen by someone who
-shouldn't have it (a lost laptop with the `.env` file, a former employee who could read
+shouldn't have it (a lost computer with a copy of it, a former employee who could read
 it, a copy left somewhere), and on a schedule your security policy sets (for example once
 a year).
 
@@ -32,15 +32,6 @@ Nothing has to stop: the app keeps working while it changes.
 **Keep the old key** in `DATA_KEY_PREVIOUS` afterwards (and in your password manager):
 backups made before the change, and activity log archives (hosted), were encrypted with it
 and can't be read without it. Once the job is done it costs nothing to keep it loaded.
-
-## On the laptop (local install)
-
-Windows: `scripts\local.cmd change-key`. Mac: `./scripts/local.sh change-key`.
-
-It asks you to type CHANGE, makes a backup, writes the new key into `.env` (the old one
-goes to `DATA_KEY_PREVIOUS`), restarts the app and runs the job, then says how many values
-it encrypted again. **Then back up the new `.env` file** in your password manager, and keep
-the old copy too.
 
 ## Hosted (AWS)
 

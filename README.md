@@ -8,7 +8,7 @@ and to work as well on a phone as on a desktop.
 
 > **Status: test phase.** Scheduling, online booking, reminders, intake forms,
 > SOAP notes, point of sale, accounting and team features are built and tested,
-> running in the owner's practice on a local install. See
+> running online at app.nosasbusiness.com (AWS). See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for where we are and what is next.
 >
 > **New to the project?** Read [docs/ONBOARDING.md](docs/ONBOARDING.md).
@@ -24,10 +24,6 @@ and to work as well on a phone as on a desktop.
 | `apps/api` | API server (Node, Fastify, PostgreSQL) |
 | `apps/web` | Web app (React, Vite), installable on phones |
 | `docs/` | Architecture, HIPAA, accessibility and roadmap |
-
-## Try it in your business (no programming)
-
-See **[docs/LOCAL_INSTALL.md](docs/LOCAL_INSTALL.md)**: install Docker Desktop, double-click the start file, done.
 
 ## Run it for development
 
@@ -58,4 +54,3 @@ pnpm test:a11y   # browser tests: WCAG 2.2 AA checks (axe) on phone and desktop,
 - [HIPAA safeguards and go-live checklist](docs/HIPAA.md)
 - [Accessibility](docs/ACCESSIBILITY.md)
 - [Roadmap](docs/ROADMAP.md)
-- [Run it on your own computer](docs/LOCAL_INSTALL.md)

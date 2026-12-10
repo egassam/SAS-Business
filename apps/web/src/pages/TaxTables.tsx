@@ -45,12 +45,6 @@ export function TaxTables() {
             The business is responsible for withholding the right amounts. Each version below shows where its numbers came from, and reruns the publication's own worked examples so you can see
             they match. Look them over, or have your accountant do it, before approving.
           </p>
-          {data.updateReady.length > 0 && (
-            <Alert kind="info">
-              An update with newer tax tables is ready: {data.updateReady.join(", ")}. Run "Update (Windows).bat" on the computer that runs the app (or ask whoever set it up), then approve them
-              here.
-            </Alert>
-          )}
           {data.nextYear && (
             <Alert kind="info">
               {data.nextYear.year} tables aren't in the app yet: {data.nextYear.names.join(", ")}. They're added in an app update once each government publishes them (the IRS usually does in

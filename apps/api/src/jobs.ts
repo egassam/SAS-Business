@@ -61,7 +61,7 @@ export function startJobs(opts: {
   intervalSeconds: number;
   /** Archive activity log months older than keepMonths (hosted). */
   archive?: { store: ArchiveStore; keepMonths: number };
-  /** The address for links in emails (hosted); otherwise each business's learned Wi-Fi address. */
+  /** The address for links in emails (online); without it (development and tests), each business's learned address. */
   publicUrl?: string;
   /** Stripe, to finish gift certificate orders whose buyer left during the bank's check. */
   stripe?: StripeApi;

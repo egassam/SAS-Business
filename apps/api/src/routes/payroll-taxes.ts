@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { TAX_TABLE_SETS, carryForwardOptions, checkTaxTableSet, newerTaxTables, needsCloserLook, nextYearMissing, runTaxExample, taxApprovalProblem, taxTableName, taxTableSet, utcToZoned, type TaxApproval } from "@sas/core";
+import { TAX_TABLE_SETS, carryForwardOptions, checkTaxTableSet, needsCloserLook, nextYearMissing, runTaxExample, taxApprovalProblem, taxTableName, taxTableSet, utcToZoned, type TaxApproval } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Db } from "../db.js";
@@ -26,25 +26,7 @@ export async function workStates(q: Q, businessId: string): Promise<string[]> {
 }
 
 /** Tax tables: what's in each version, where it came from, its worked examples rerun live, and this business's approval. */
-/** The website's list of the newest tax tables, fetched at most every 6 hours (computer installs only). */
-function updateChecker(url: string | undefined) {
-  let cached: { at: number; newer: string[] } | null = null;
-  return async (): Promise<string[]> => {
-    if (!url) return [];
-    if (cached && Date.now() - cached.at < 6 * 3600_000) return cached.newer;
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(5000), headers: { accept: "application/json" } });
-      const newer = res.ok ? newerTaxTables(await res.json()) : [];
-      cached = { at: Date.now(), newer };
-      return newer;
-    } catch {
-      return cached?.newer ?? [];
-    }
-  };
-}
-
-export async function registerPayrollTaxes(app: FastifyInstance, { db, updateUrl }: { db: Db; updateUrl?: string }): Promise<void> {
-  const newerOnWebsite = updateChecker(updateUrl);
+export async function registerPayrollTaxes(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
   const todayOf = async (businessId: string) => {
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
     return utcToZoned(Date.now(), tz).date;
@@ -88,7 +70,7 @@ export async function registerPayrollTaxes(app: FastifyInstance, { db, updateUrl
       const a = approvals.find((x) => x.table_id === o.id && x.carried_from === o.fromId);
       return { ...o, keptBy: a ? { role: a.approved_role, at: a.approved_at.toISOString(), byYou: a.mine } : null };
     });
-    return { tables, keep, nextYear: nextYearMissing(today, states), updateReady: await newerOnWebsite() };
+    return { tables, keep, nextYear: nextYearMissing(today, states) };
   });
 
   app.post<{ Params: { id: string; tableId: string } }>("/api/businesses/:id/payroll/tax-tables/:tableId/approve", async (req) => {

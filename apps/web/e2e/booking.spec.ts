@@ -19,8 +19,6 @@ test("a client books online without signing in, and it lands on the schedule", a
   // Turn on online booking.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Online booking/ }).click();
-  // The test runs on localhost, like a home install: the notice says the page only opens on your Wi-Fi (online it is not shown).
-  await expect(page.getByText(/only opens on your own Wi-Fi/)).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: "Online booking" })).toBeVisible();
   const slug = `healing-${info.project.name}-${uid()}`;
   await page.getByLabel("Booking page name").fill(slug);

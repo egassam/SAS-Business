@@ -110,9 +110,6 @@ export function BusinessPageSettings() {
               <span className="hint">Print this on flyers or your front desk so people can scan it.</span>
             </div>
           )}
-          <p className="hint" style={{ margin: 0 }}>
-            While No SAS Business runs on your computer, the page opens only on your Wi-Fi. Once it's online, anyone can open it.
-          </p>
         </section>
 
         <section className="card stack" aria-labelledby="page-words-title">

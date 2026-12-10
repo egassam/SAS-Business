@@ -78,15 +78,6 @@ never the front desk or a bookkeeper) can open another provider's client from Mo
   appropriate or for follow-up; a person's own use is reviewed by another owner or admin when there is one.
   The reviewer sees the client's name only if they may see that client; otherwise the client's provider.
 
-## Local test install (owner's own computer)
-
-`docs/LOCAL_INSTALL.md` runs SAS Business on the owner's computer for testing in
-their own practice. The app's safeguards (encryption, two-step sign-in, automatic
-logoff, audit log) are the same. Differences: plain http on the computer and
-private Wi-Fi (no TLS), the computer's own security (disk encryption, screen lock),
-and backups kept by the owner. Whether HIPAA applies depends on whether the
-practice is a covered entity; that is the owner's determination.
-
 ## Email reminders
 
 Reminders are sent from the business's own mailbox (SMTP) and say only the business name, the date
@@ -111,7 +102,7 @@ client cancel or move that one visit, up to 24 hours before it (owner's rule, `C
 - Each change is audited (`appointment.client_cancel`, `appointment.client_move`, `visit_link.create`)
   with ids only and no signed-in actor.
 - Links are only put in emails when the app has an address clients can open (the hosted address, or
-  one learned from staff); a Tailscale or this-computer-only address is never used.
+  in development one learned from staff).
 
 ## Client portal
 
@@ -153,8 +144,8 @@ them; bookkeepers cannot. Practices covered by HIPAA can turn on a Notice of Pri
 acknowledgment (Intake forms settings); the notice itself is the practice's own document.
 
 Booking confirmations and reminders include a fresh single-use forms link only when the client still needs
-forms for that visit (owner can turn this off). The link's address is the hosted `PUBLIC_URL`, or locally
-the Wi-Fi address learned from signed-in staff's successful requests: never from a public page's headers,
+forms for that visit (owner can turn this off). The link's address is the hosted `PUBLIC_URL`, or in development
+the address learned from signed-in staff's successful requests: never from a public page's headers,
 so nobody outside the business can make emails point somewhere else. Only one automatic link per client
 is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
 
@@ -233,7 +224,6 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - Every view and change of a person or pay run is audited with ids only; no names, numbers or amounts in audit metadata.
 - Payroll holds no client health information; pay runs read only counts and totals from checkouts (services, sales, tips) for the linked team member.
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.
-- The update check (computer installs, `UPDATE_CHECK_URL`) only downloads the website's public `app-latest.json`; no business, user or payroll data is sent.
 
 ## Text reminders (2026-12-10)
 - Vendor: AWS End User Messaging SMS, under the AWS BAA. One shared toll-free number for the app.

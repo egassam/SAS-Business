@@ -8,8 +8,7 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "test:a11y": "pnpm --filter @sas/web test:a11y",
-    "app-latest": "pnpm --filter @sas/api exec tsx ../../packages/core/scripts/write-app-latest.ts"
+    "test:a11y": "pnpm --filter @sas/web test:a11y"
   },
   "devDependencies": {
     "typescript": "5.9.3"

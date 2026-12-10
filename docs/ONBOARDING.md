@@ -14,7 +14,7 @@ The **Session log** at the bottom of the roadmap explains why each feature works
 
 ## 2. Ground rules
 
-- **Fake data only.** Never put real client, patient or business data in your computer, in tests, in screenshots, in issues or pull requests, or in an AI tool. The owner's real data lives only on the owner's own computer. Developers do not need it and do not get it.
+- **Fake data only.** Never put real client, patient or business data in your computer, in tests, in screenshots, in issues or pull requests, or in an AI tool. The owner's real data lives only in the online copy on AWS. Developers do not need it and do not get it.
 - **No PHI anywhere it could leak.** That means logs, URLs, error messages, analytics, email or text bodies, and AI prompts.
 - **Encrypt and audit.** Any field that can hold health information or identify a client is encrypted with `FieldCrypto` (`apps/api/src/crypto.ts`). Every read or change of it writes an audit event (`recordAudit`) that holds ids only.
 - **Narrowest access.** Each route uses `requireMembership` with the smallest permission it needs. Client records also go through `apps/api/src/client-access.ts`, because each provider sees only their own clients unless the client agreed to share.
@@ -38,7 +38,7 @@ pnpm --filter @sas/api dev               # API on http://localhost:3001
 pnpm --filter @sas/web dev               # app on http://localhost:5173
 ```
 
-Database migrations are in `apps/api/migrations` (numbered `NNN_name.sql`) and run when the API starts. To test the owner's experience, run the Docker version instead (see [`docs/LOCAL_INSTALL.md`](LOCAL_INSTALL.md)).
+Database migrations are in `apps/api/migrations` (numbered `NNN_name.sql`) and run when the API starts.
 
 ## 4. Where things are
 
@@ -49,7 +49,6 @@ Database migrations are in `apps/api/migrations` (numbered `NNN_name.sql`) and r
 | `apps/api/migrations` | Database changes, in order. Never edit one that has shipped: add a new one |
 | `apps/web` | Web app (React + Vite), installable on phones |
 | `apps/web/e2e` | Browser tests with accessibility checks |
-| `scripts/`, `*.bat`, `*.command` | Owner's local install: start, update, back up (Windows and Mac) |
 | `docs/` | Everything in step 1 |
 
 ## 5. How work flows

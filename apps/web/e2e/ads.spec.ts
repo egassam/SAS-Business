@@ -71,7 +71,6 @@ test("ads: make an ad with checked words, get its link, count a booking from it,
   await expect(linkText).toBeVisible();
   const link = (await linkText.textContent())!;
   expect(link).toContain(`/book/${slug}?ad=new-client-special-`);
-  await expect(page.getByText(/only opens on your computer and Wi-Fi/)).toBeVisible(); // the test runs on localhost
   await expect(page.getByText(/Never upload your client list/)).toBeVisible();
   await expect(page.getByText("Austin, TX, 10 miles around").first()).toBeVisible();
   await check(page, "ad editor saved");

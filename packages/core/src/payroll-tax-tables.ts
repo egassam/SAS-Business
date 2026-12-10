@@ -995,24 +995,3 @@ export function nextYearMissing(today: string, workStates: string[]): { year: nu
   return names.length ? { year: next, names } : null;
 }
 
-/**
- * The newest tax table versions, as the No SAS Business website lists them
- * (apps/site/public/app-latest.json, kept equal to TAX_TABLE_SETS by a test).
- * Returns the names of versions this copy of the app doesn't have yet, so a
- * computer install can say an update is ready.
- */
-export function newerTaxTables(latest: unknown): string[] {
-  const t = (latest as { taxTables?: unknown })?.taxTables;
-  if (!t || typeof t !== "object") return [];
-  const out: string[] = [];
-  for (const [id, rev] of Object.entries(t as Record<string, unknown>)) {
-    const m = /^([A-Z]{2})-(\d{4})$/.exec(id);
-    if (!m || typeof rev !== "number") continue;
-    const have = taxTableSet(id);
-    if (!have || have.revision < rev) out.push(taxTableName({ jurisdiction: m[1]!, year: Number(m[2]) }));
-  }
-  return out.sort();
-}
-
-/** What the website publishes for computer installs to compare against. */
-export const appLatest = () => ({ taxTables: Object.fromEntries(TAX_TABLE_SETS.map((s) => [s.id, s.revision])) });

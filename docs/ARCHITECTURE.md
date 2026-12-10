@@ -49,7 +49,7 @@ Only HIPAA-eligible AWS services may touch PHI.
 
 ## Running many copies (scaling)
 
-The local install runs everything in one process with the defaults. With several copies of the app:
+One copy of the app runs everything in one process with the defaults. With several copies of the app:
 
 | Setting | Where | What it does |
 | --- | --- | --- |

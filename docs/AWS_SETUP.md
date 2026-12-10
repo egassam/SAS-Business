@@ -4,7 +4,7 @@ Step-by-step plan to put SAS Business online on AWS for the owner's practice and
 at about **$40–50 a month**. Nothing here is created until the owner approves it (CLAUDE.md).
 Prices are estimates from AWS list prices (US East); check them in the AWS Pricing Calculator.
 
-**What it builds:** one small server running the same Docker image as the local install, with Caddy
+**What it builds:** one small server running the app's Docker image, with Caddy
 for HTTPS, a private encrypted PostgreSQL database, encrypted secrets and keys, an S3 bucket for
 activity log archives (locked for 6 years), backups, logs, alarms and a budget alert.
 
@@ -21,7 +21,7 @@ With the template below: about an hour of your time, plus about 30 minutes of wa
 
 `infra/aws/sas-business.yaml` (a CloudFormation template) builds steps 2–12 in one go, with the choices made on
 2026-12-07: region **us-east-2 (Ohio)**, web address **app.nosasbusiness.com** (DNS stays at Cloudflare),
-**moving the laptop's data**. The steps below are what's left for you; sections 1–17 explain what each part is.
+**moving the laptop's data** (done; the laptop install has since been removed, 2026-12-10). The steps below are what's left for you; sections 1–17 explain what each part is.
 
 What the template does **not** do: lock down the account (step 1.1–1.3), Cost Anomaly Detection (1.5), the website
 health check (12.3; its alarm can only live in us-east-1), and the security and HIPAA checks (13).
@@ -42,9 +42,8 @@ health check (12.3; its alarm can only live in us-east-1), and the security and 
    It takes about 20–30 minutes (the database is the slow part). The review page lists everything it makes.
    One thing can't be undone: archives in `sas-<account>-archive` can't be deleted by anyone for 6 years (that is the HIPAA point).
 3. **Confirm the alert email** AWS sends you ("AWS Notification - Subscription Confirmation").
-4. **Put the laptop's data key in.** On the laptop, open the `.env` file in the No SAS Business folder and copy the
-   value after `DATA_KEY=` (exactly, including any `=` at the end). In AWS: **Secrets Manager → sas/data-key →
-   Retrieve secret value → Edit** → replace `PASTE-THE-LAPTOP-DATA-KEY-HERE` with it → **Save**.
+4. **Put the data key in** (done with the former laptop install's key). In AWS: **Secrets Manager → sas/data-key →
+   Retrieve secret value → Edit** → replace the placeholder (`PASTE-THE-LAPTOP-DATA-KEY-HERE`) with the key → **Save**.
    The app refuses to start until this is done. Keep your offline copy of the key (step 2.3).
 5. **Point the web address at the server.** CloudFormation → `sas-business` → **Outputs** → `ServerAddress`.
    In Cloudflare (nosasbusiness.com → DNS): add an **A** record, name `app`, that address, **Proxy status: DNS only**
@@ -56,8 +55,8 @@ health check (12.3; its alarm can only live in us-east-1), and the security and 
    If it doesn't come up: `sudo journalctl -u sas -n 50` and `sudo cat /var/log/sas-setup.log`.
 7. **Before real data:** the security checks (step 13) and the `docs/HIPAA.md` go-live checklist; add the health check
    (step 12.3, in Route 53, which also offers its alarm) and Cost Anomaly Detection (step 1.5).
-8. **Moving day** (step 14, shortened): on the laptop double-click **Back up (Windows).bat**; upload the new
-   `backups\sas-business-<date>.dump` in **S3 → `sas-<account>-backups` → Upload**. In Session Manager:
+8. **Moving day** (done; step 14 now describes restoring any backup): upload the laptop's backup
+   `sas-business-<date>.dump` in **S3 → `sas-<account>-backups` → Upload**. In Session Manager:
    `sudo /opt/sas-config/restore.sh sas-business-<date>.dump` (type `REPLACE`; it empties the online database first),
    then `sudo systemctl restart sas`. Sign in with your usual account, check clients, visits, notes, sales and the
    Activity screen. From then on use only the online copy.
@@ -80,7 +79,7 @@ all three buckets refuse unencrypted connections; the server has 2 GB swap so th
 | Region | The one closest to most customers, e.g. `us-east-1` (N. Virginia) or `us-east-2` (Ohio). Use one region for everything. |
 | Web address | A domain you own, e.g. `app.yourbusiness.com` (Route 53 can register one, about $12–15 a year). |
 | Who gets AWS access | The owner, plus anyone who maintains it. Everyone signs in as a named person with two-step sign-in. |
-| Data to start with | **Fresh** (new key, empty database) or **move the practice's data from the laptop** (step 14; keeps the laptop's `DATA_KEY`). |
+| Data to start with | **Fresh** (new key, empty database) or **restore a backup** (step 14; keeps the `DATA_KEY` it was made with). |
 | Archive age | Keep 12 months of activity log in the database, archive older months (`AUDIT_ARCHIVE_AFTER_MONTHS=12`). |
 
 Names used below (change the `sas-` prefix if you like): VPC `sas-vpc`, key `alias/sas-business`,
@@ -105,8 +104,8 @@ database `sas-db`, buckets `sas-<account-id>-archive`, `sas-<account-id>-backups
 2. **Secrets Manager → Store a new secret** (other type of secret, plaintext), encrypted with `alias/sas-business`:
    - `sas/data-key`: the 32-byte base64 `DATA_KEY`.
      - **Fresh start:** generate one on your computer: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
-     - **Moving the laptop's data:** copy `DATA_KEY` exactly from the laptop's `.env` (without it, the
-       moved client data, notes and archives cannot be read).
+     - **Restoring a backup:** use the `DATA_KEY` it was made with, exactly (without it, the
+       restored client data, notes and archives cannot be read).
    - `sas/db-password`: a long random password (Secrets Manager can generate one; avoid `@ : / ?` characters).
    (about $0.80/month for two)
 3. Keep an offline copy of `DATA_KEY` too (for example in a password manager). Losing it means losing the data.
@@ -299,8 +298,8 @@ WantedBy=multi-user.target
 and creates the database tables. Open `https://app.yourbusiness.com`: it should show the sign-in page with a padlock.
 
 Notes:
-- `HOSTED=true` makes the app refuse to start with settings only safe on a laptop (plain-http cookies, no
-  `https://` `PUBLIC_URL`, the computer-install update check, no activity log archiving); the error says which.
+- `HOSTED=true` makes the app refuse to start with settings only safe in development (plain-http cookies, no
+  `https://` `PUBLIC_URL`, no activity log archiving); the error says which.
 - `PUBLIC_URL` is the address clients open: links in emails (intake forms, changing a visit) use it.
 - `COOKIE_SECURE` is not set: production turns secure cookies on by itself.
 - `AI_PROVIDER=bedrock` runs the coach on Claude Haiku through Bedrock (see "Turning on the AI coach" in step 17). Until the model is turned on for the account, the coach answers from its built-in guide; `AI_PROVIDER=mock` keeps it there.
@@ -344,22 +343,16 @@ Notes:
 - [ ] `docs/HIPAA.md` go-live checklist done (risk analysis, policies, workforce training, incident plan).
 - [ ] Budget alert and alarm emails received (send a test from SNS).
 
-## 14. Moving the practice's data from the laptop (if chosen in step 0)
+## 14. Restoring a backup into the database
 
-1. On the laptop: double-click **Back up (Windows).bat**. That makes `backups\sas-business-<date>.dump`.
-2. Upload it to `sas-<account-id>-backups` (S3 console upload; it stays encrypted in S3).
-3. Make sure `sas/data-key` holds the **laptop's** `DATA_KEY` (step 2).
-4. On the server, before the first start (or after `docker compose ... stop app`), restore it into RDS with a
-   one-time container (replace the names; the password comes from the secret):
-   ```bash
-   aws s3 cp s3://sas-ACCOUNT-backups/sas-business-DATE.dump /tmp/restore.dump
-   docker run --rm -v /tmp/restore.dump:/restore.dump:ro -v /opt/sas-config/rds-ca.pem:/ca.pem:ro postgres:16 \
-     pg_restore --no-owner --exit-on-error \
-     -d "postgres://sas:PASSWORD@DB_HOST:5432/sas_business?sslmode=verify-full&sslrootcert=/ca.pem" /restore.dump
-   rm /tmp/restore.dump
-   ```
-5. Start the app (`sudo systemctl restart sas`); sign in, check clients, appointments, notes, sales and the Activity screen.
-6. Stop using the laptop copy for real work from then on (or keep it only as a read-only reference).
+(This section was first written for moving the practice's data from the laptop install, done in December 2026.
+The laptop install has since been removed.)
+
+1. Upload the `.dump` file to `sas-<account-id>-backups` (S3 console upload; it stays encrypted in S3).
+2. Make sure `sas/data-key` holds the `DATA_KEY` the backup was made with (step 2).
+3. In Session Manager: `sudo /opt/sas-config/restore.sh <file>.dump` (type `REPLACE`; it empties the online
+   database first), then `sudo systemctl restart sas`.
+4. Sign in; check clients, appointments, notes, sales and the Activity screen.
 
 ## 15. Updating to a new version
 

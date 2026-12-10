@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PAYROLL_STATES } from "../src/payroll-states.js";
 import { STATES_WITH_INCOME_TAX_RULES } from "../src/payroll-state-tax.js";
-import { TAX_TABLE_SETS, appLatest, newerTaxTables, carryForwardOptions, checkTaxTableSet, needsCloserLook, nextYearMissing, numbersYearFor, requiredTaxTables, taxApprovalProblem, taxTableName, taxTableSet } from "../src/payroll-tax-tables.js";
+import { TAX_TABLE_SETS, carryForwardOptions, checkTaxTableSet, needsCloserLook, nextYearMissing, numbersYearFor, requiredTaxTables, taxApprovalProblem, taxTableName, taxTableSet } from "../src/payroll-tax-tables.js";
 import { stateWithholding, NO_STATE_W4 } from "../src/payroll-state-tax.js";
 import { DEFAULT_W4 } from "../src/payroll.js";
 import { PAYROLL_YEARS } from "../src/payroll.js";
@@ -93,17 +93,3 @@ describe("tables that don't change", () => {
   });
 });
 
-describe("update ready (computer installs)", () => {
-  it("the website's app-latest.json lists exactly the tax tables in this version", async () => {
-    const { readFileSync } = await import("node:fs");
-    const file = JSON.parse(readFileSync(new URL("../../../apps/site/public/app-latest.json", import.meta.url), "utf8"));
-    expect(file).toEqual(appLatest());
-  });
-  it("names versions the website has that this copy doesn't", () => {
-    expect(newerTaxTables(appLatest())).toEqual([]);
-    expect(newerTaxTables({ taxTables: { ...appLatest().taxTables, "US-2027": 1, "NC-2026": 2 } })).toEqual(["Federal 2027", "North Carolina 2026"]);
-    expect(newerTaxTables({ taxTables: { "NC-2026": 1, "bad id": 9, "XX-2027": "1" } })).toEqual([]);
-    expect(newerTaxTables(null)).toEqual([]);
-    expect(newerTaxTables("<html>")).toEqual([]);
-  });
-});

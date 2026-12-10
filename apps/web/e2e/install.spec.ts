@@ -12,11 +12,8 @@ test("install on your phone: steps for the device, and a code to scan from a com
   } else if (/iPhone|iPad/.test(ua)) {
     await expect(page.getByRole("heading", { name: "On this iPhone or iPad" })).toBeVisible();
   } else {
-    // A computer. Online it shows a code the phone's camera can scan; here the test opens the app at
-    // localhost, which a phone can't reach, so the page says to use Phone mode's address instead.
-    const host = new URL(page.url()).hostname;
-    if (host === "localhost" || host === "127.0.0.1") await expect(page.getByText(/only works on this computer/)).toBeVisible();
-    else await expect(page.getByRole("img", { name: /QR code that opens http/ })).toBeVisible();
+    // A computer: a code the phone's camera can scan to open the same address.
+    await expect(page.getByRole("img", { name: /QR code that opens http/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "On an iPhone or iPad" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "On an Android phone" })).toBeVisible();
   }

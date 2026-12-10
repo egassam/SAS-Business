@@ -727,7 +727,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     return reply.header("Content-Type", b.logo_mime).header("X-Content-Type-Options", "nosniff").send(b.logo);
   });
 
-  // Learn the address signed-in staff use the app from (e.g. the Wi-Fi address on a phone), so emailed
+  // Without PUBLIC_URL (development and tests): learn the address signed-in staff use the app from, so emailed
   // links point somewhere clients can open. Only for members' successful requests to their business.
   app.addHook("onResponse", async (req, reply) => {
     if (!req.auth || reply.statusCode >= 400 || config.PUBLIC_URL) return;
@@ -754,7 +754,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerData(app, { db, crypto, config, stripe });
   await registerEmergency(app, { db, crypto, config });
   await registerPayroll(app, { db, crypto });
-  await registerPayrollTaxes(app, { db, updateUrl: config.UPDATE_CHECK_URL });
+  await registerPayrollTaxes(app, { db });
   await registerAds(app, { db, crypto });
   await registerMarketing(app, { db, crypto });
   await registerClientPrices(app, { db });
@@ -837,7 +837,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     return { ideas: reply.ideas, provider: reply.provider, redactions };
   });
 
-  // ---- Web app (local install) --------------------------------------------
+  // ---- Web app (served from the Docker image) --------------------------------------------
   if (config.WEB_DIST) {
     await app.register(fastifyStatic, { root: config.WEB_DIST, wildcard: false, cacheControl: false });
     app.setNotFoundHandler((req, reply) => {

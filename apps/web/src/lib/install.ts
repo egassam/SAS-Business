@@ -59,7 +59,3 @@ export function deviceKind(ua = navigator.userAgent, touchPoints = navigator.max
   return "computer";
 }
 
-/** An address a phone can't open (this computer only), so the QR code would not help. */
-export function isComputerOnlyAddress(host = location.hostname): boolean {
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-}

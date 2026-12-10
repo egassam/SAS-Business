@@ -132,8 +132,6 @@ export interface TaxTables {
   tables: TaxTable[];
   keep: TaxTableKeep[];
   nextYear: { year: number; names: string[] } | null;
-  /** Computer installs: newer tables on the website that this copy doesn't have. */
-  updateReady: string[];
 }
 
 const base = (b: string) => `/api/businesses/${b}/payroll`;

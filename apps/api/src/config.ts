@@ -4,7 +4,7 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   /**
    * "true" on the online (hosted) version. The app then refuses to start with settings that are only
-   * safe on the owner's own computer: plain-http cookies, no https PUBLIC_URL, or the computer-install update check.
+   * safe in development and tests: plain-http cookies or no https PUBLIC_URL.
    */
   HOSTED: z.enum(["true", "false"]).default("false"),
   DATABASE_URL: z.string().min(1),
@@ -23,9 +23,9 @@ const schema = z.object({
   PORT: z.coerce.number().default(3001),
   SESSION_IDLE_MINUTES: z.coerce.number().default(15),
   SESSION_MAX_HOURS: z.coerce.number().default(12),
-  /** Send the session cookie only over HTTPS. Defaults to on in production; the local install turns it off (plain http on the owner's computer). */
+  /** Send the session cookie only over HTTPS. Defaults to on in production; off in development (plain http). */
   COOKIE_SECURE: z.enum(["true", "false"]).optional(),
-  /** Folder with the built web app. When set, the API also serves the app (local install). */
+  /** Folder with the built web app. When set, the API also serves the app (the Docker image). */
   WEB_DIST: z.string().optional(),
   /** How often to look for reminders to send, in seconds (0 turns the background sender off). */
   REMINDER_INTERVAL_SECONDS: z.coerce.number().int().min(0).default(300),
@@ -68,7 +68,7 @@ const schema = z.object({
    */
   SYSTEM_SMTP_URL: z.string().optional(),
   SYSTEM_MAIL_FROM: z.email().optional(),
-  /** The address clients open (hosted version, e.g. https://app.yourbusiness.com). Locally the app learns the Wi-Fi address instead. */
+  /** The address clients open (hosted version, e.g. https://app.yourbusiness.com). Without it (development and tests), the app uses the address staff open it from. */
   PUBLIC_URL: z.url().optional(),
   /** Where Stripe's API is (browser tests point it at a stand-in). */
   STRIPE_API_BASE: z.url().default("https://api.stripe.com"),
@@ -82,12 +82,6 @@ const schema = z.object({
    * install get the Early list page, which reads the website's sign-ups with a secret key.
    */
   EARLY_LIST_URL: z.url().optional(),
-  /**
-   * Computer installs only: the website's list of the newest tax tables
-   * (https://nosasbusiness.com/app-latest.json). When set, the Tax tables screen says
-   * when an update with newer tables is ready. Only this public file is fetched; nothing is sent.
-   */
-  UPDATE_CHECK_URL: z.url().optional(),
 });
 
 export type Config = z.infer<typeof schema>;
@@ -120,7 +114,6 @@ export function hostedProblems(config: Config): string[] {
   if (!config.PUBLIC_URL) problems.push("PUBLIC_URL must be set to the web address clients open, e.g. https://app.yourbusiness.com.");
   else if (!config.PUBLIC_URL.startsWith("https://")) problems.push("PUBLIC_URL must start with https://.");
   if (config.STRIPE_API_BASE !== "https://api.stripe.com") problems.push("STRIPE_API_BASE is for tests only; leave it out online.");
-  if (config.UPDATE_CHECK_URL) problems.push("UPDATE_CHECK_URL is for computer installs only; leave it out online.");
   if (config.AUDIT_ARCHIVE_AFTER_MONTHS === 0) problems.push("AUDIT_ARCHIVE_AFTER_MONTHS must be set (e.g. 12) so the activity log is archived and kept 6 years.");
   return problems;
 }
