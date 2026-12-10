@@ -25,3 +25,10 @@ describe("AI fallback", () => {
     expect(gifts.ideas.length).toBeGreaterThan(0);
   });
 });
+
+describe("coach replies as plain text", () => {
+  it("takes out Markdown marks", async () => {
+    const { plainCoachText } = await import("../src/ai/bedrock.js");
+    expect(plainCoachText("# Selling a package\n\n1. Tap **New sale**.\n* Add the __package__.")).toBe("Selling a package\n\n1. Tap New sale.\n- Add the package.");
+  });
+});

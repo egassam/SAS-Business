@@ -5,6 +5,16 @@ import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type Co
 /** The coach's instructions: the rules, then the whole guide to the app (the same every time, so it can be cached). */
 export const COACH_SYSTEM = `${COACH_SYSTEM_PROMPT}\n\n# Guide to No SAS Business\n\n${guideText()}`;
 
+/** The Help window shows plain text: take out Markdown marks the model may still add. */
+export function plainCoachText(text: string): string {
+  return text
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/^(\s*)[*•]\s+/gm, "$1- ")
+    .trim();
+}
+
 /** The conversation for Claude: earlier turns (oldest first), then this message. It must start with the person. */
 export function coachMessages(req: CoachRequest): Message[] {
   const turns = [...(req.history ?? []), { from: "you" as const, text: req.message }];
@@ -48,7 +58,7 @@ export class BedrockProvider implements AiProvider {
       }),
     );
     const text = out.output?.message?.content?.map((c) => ("text" in c ? c.text : "")).join("") ?? "";
-    return { text: text || "Sorry, I could not answer that just now.", provider: this.name };
+    return { text: plainCoachText(text) || "Sorry, I could not answer that just now.", provider: this.name };
   }
 
   /** Claude suggests designs and words; anything unusable falls back to the built-in ideas. */

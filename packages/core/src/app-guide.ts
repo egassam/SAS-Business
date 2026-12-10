@@ -142,7 +142,7 @@ export const APP_GUIDE: GuideSection[] = [
     title: "Team and roles",
     paths: ["/team", "/agreement"],
     keywords: ["team", "staff", "employee", "invite", "add someone", "role", "roles", "permission", "front desk", "bookkeeper", "manager", "admin", "remove"],
-    text: `Team, Add someone: their email, name and what they do; they get an invitation and join with their own account (and sign the confidentiality agreement). Roles: Owner and Admin see everything; Manager runs daily work and reports; Staff (providers) see their own clients, schedule and checkout; Front desk books and checks out; Bookkeeper sees money only, never health details. Give each person the lowest role that fits. An unfinished sign-up can be removed so they can start again from the same link.`,
+    text: `Team, Add someone: their email, name and what they do; they get an invitation and join with their own account (and sign the confidentiality agreement). Roles: Owner and Admin see everything; Manager runs daily work and reports; Staff (providers) see their own clients, schedule and checkout; Front desk books, checks out and keeps client contact details (but can't read or write SOAP notes); Bookkeeper sees money only, never health details. Give each person the lowest role that fits. An unfinished sign-up can be removed so they can start again from the same link.`,
   },
   {
     id: "account-security",
@@ -171,6 +171,13 @@ export const APP_GUIDE: GuideSection[] = [
     paths: ["/activity", "/emergency-access"],
     keywords: ["activity", "log", "audit", "who did", "privacy", "hipaa", "breach", "emergency access", "health information"],
     text: `More, Activity log shows who did what and when; it's checked daily and alerts owners if anything looks tampered with. Emergency access uses are listed there for review. Health details are encrypted, never put in emails, texts or AI messages, and each person sees only what their role needs.`,
+  },
+  {
+    id: "not-yet",
+    title: "What the app doesn't do yet",
+    paths: [],
+    keywords: ["text message", "texts", "sms", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "bank import", "quickbooks export", "signature"],
+    text: `Not available yet: text message (SMS) reminders or texts (they need a texting company that signs a HIPAA agreement; use email reminders, or copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); importing bank or card transactions; exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
   },
   {
     id: "troubleshooting",

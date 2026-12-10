@@ -138,7 +138,9 @@ describe("activity log check", () => {
     expect(status.ok).toBe(false);
     expect(status.brokenSince).toBeTruthy();
     // Nothing about which event: the screen only says that something changed.
-    expect(JSON.stringify(status)).not.toContain("42");
+    // (Times are left out of this check: a clock reading :42 isn't an event number.)
+    expect(Object.keys(status).sort()).toEqual(["brokenSince", "checkedAt", "ok"]);
+    expect(JSON.stringify({ ...status, checkedAt: "", brokenSince: "" })).not.toContain("42");
   });
 
   it("checks now on request, once a minute, audited, never for someone outside the business", async () => {
