@@ -215,7 +215,8 @@ export function BookingPage() {
                   <span>
                     Text me appointment reminders at this number
                     <span className="hint" id="text-ok-terms">
-                      From {info.name}, about one text per appointment. Message and data rates may apply. Reply STOP to stop, HELP for help. Optional: you can book without it.
+                      From {info.name}, about one text per appointment. Message and data rates may apply. Reply STOP to stop, HELP for help. Optional: you can book without it.{" "}
+                      <a href="/sms-terms" target="_blank" rel="noopener">Texting terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a> (open in a new tab).
                     </span>
                   </span>
                 </label>

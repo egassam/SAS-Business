@@ -1,0 +1,106 @@
+import { Link } from "react-router";
+import { PageTitle } from "../components/PageTitle";
+import { PLATFORM_CONTACT } from "./SmsTerms";
+
+/**
+ * No SAS Business privacy policy (owner, 2026-12-10). Public: linked from the booking page's text tick box,
+ * the texting terms and the toll-free number's carrier registration, which needs a privacy policy that covers
+ * texts. Plain language, matching what the app really does (docs/HIPAA.md). Draft: to be reviewed by the
+ * owner's lawyer.
+ */
+export function Privacy() {
+  return (
+    <div className="stack" style={{ maxWidth: "44rem" }}>
+      <PageTitle sub="Last updated December 10, 2026">No SAS Business privacy policy</PageTitle>
+      <p>
+        No SAS Business (&quot;the app&quot;) is scheduling, client records and checkout software for small wellness businesses, such as massage therapists. This policy explains what information the app keeps, why, and who
+        can see it. Questions: <a href={`mailto:${PLATFORM_CONTACT}`}>{PLATFORM_CONTACT}</a>.
+      </p>
+
+      <section className="stack" aria-labelledby="p-who">
+        <h2 id="p-who">1. Who this covers</h2>
+        <ul>
+          <li>
+            <strong>Businesses</strong> that use the app, and the owners and staff who sign in to it.
+          </li>
+          <li>
+            <strong>Clients</strong> of those businesses: people who book online, get reminders, or whose visits are kept in the app.
+          </li>
+        </ul>
+        <p>
+          A business decides what it keeps about its own clients and is responsible for its own privacy practices. The app keeps that information for the business and uses it only to run the business&apos;s app. If you&apos;re a client,
+          you can ask the business you booked with to see, correct or delete your information.
+        </p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-what">
+        <h2 id="p-what">2. What the app keeps</h2>
+        <ul>
+          <li>For people who sign in: name, email address, a scrambled (hashed) password and sign-in settings.</li>
+          <li>For clients: what you or the business enter, such as name, email, phone number, appointments, visit notes and forms, purchases, and whether you agreed to texts and when.</li>
+          <li>Records of who opened or changed client information, kept for security, without the information itself.</li>
+        </ul>
+        <p>The app uses only the cookies it needs to keep you signed in. It has no advertising or tracking cookies and no analytics that follow you.</p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-protect">
+        <h2 id="p-protect">3. How it&apos;s protected</h2>
+        <p>
+          Client information, including health information, is encrypted when it&apos;s stored and when it travels over the internet. Staff see only what their role allows. The app is built to follow HIPAA, the US health privacy
+          law, and its hosting (Amazon Web Services) is under a HIPAA Business Associate Agreement.
+        </p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-texts">
+        <h2 id="p-texts">4. Text messages</h2>
+        <p>
+          If you agree to text reminders from a business, the app uses your phone number to text you about your appointments with that business. You can say no and still book. The texts contain the business&apos;s name, the
+          date and time, and a way to change the appointment. They never contain health details.
+        </p>
+        <p>
+          <strong>
+            Your phone number and your agreement to receive texts are not shared with or sold to anyone for marketing. No mobile information is shared with third parties or affiliates for marketing or promotional purposes.
+          </strong>{" "}
+          Texts are sent through Amazon Web Services and the phone carriers, only to deliver them.
+        </p>
+        <p>
+          Reply STOP to stop texts and HELP for help. See the <Link to="/sms-terms">texting terms</Link>.
+        </p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-share">
+        <h2 id="p-share">5. Who else sees it</h2>
+        <p>The app doesn&apos;t sell information or use it for advertising. It&apos;s shared only with the services that run the app, and only what each needs:</p>
+        <ul>
+          <li>Amazon Web Services: hosting, storage, text messages and the in-app help assistant (questions are stripped of personal details first).</li>
+          <li>Stripe: card payments. Card numbers go straight to Stripe; the app never sees or stores them, and no health information is sent.</li>
+          <li>The business&apos;s own email account, for emails the business sends you.</li>
+        </ul>
+        <p>Information may also be shared when the law requires it.</p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-keep">
+        <h2 id="p-keep">6. How long it&apos;s kept</h2>
+        <p>
+          Information is kept while the business uses the app. When a business closes, it has 30 days to reopen or download its data; after that its information is deleted. Security records are kept for 6 years, as HIPAA
+          requires.
+        </p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-changes">
+        <h2 id="p-changes">7. Changes</h2>
+        <p>If this policy changes, the new version is posted here with a new date. Businesses are emailed about important changes.</p>
+      </section>
+
+      <section className="stack" aria-labelledby="p-contact">
+        <h2 id="p-contact">8. Contact</h2>
+        <p>
+          Email <a href={`mailto:${PLATFORM_CONTACT}`}>{PLATFORM_CONTACT}</a> with any questions about this policy.
+        </p>
+      </section>
+      <p>
+        <Link to="/">Back to No SAS Business</Link>
+      </p>
+    </div>
+  );
+}

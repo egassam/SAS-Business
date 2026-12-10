@@ -75,7 +75,10 @@ test("clients: add an email when booking a new client, and edit contact details 
   await page.getByLabel("Email (optional)").fill("riley@example.com");
   await page.getByLabel("Date", { exact: true }).fill("2031-03-04");
   await page.getByLabel("Start time").fill("10:00");
+  // Wait for the booking to save before leaving the page (going to Clients too soon raced it).
+  const booked = page.waitForResponse((r) => r.request().method() === "POST" && /\/appointments$/.test(new URL(r.url()).pathname));
   await page.getByRole("button", { name: "Book appointment" }).click();
+  expect((await booked).ok()).toBe(true);
   await page.goto("/clients");
   await expect(page.getByRole("link", { name: /Riley Booked/ })).toContainText("riley@example.com");
 

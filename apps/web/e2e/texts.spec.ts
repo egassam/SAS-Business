@@ -3,6 +3,11 @@ import { expectAccessible, massagePractice, uid } from "./helpers";
 
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
+async function noHorizontalScroll(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
 function call(page: Page, method: string, url: string, body?: object) {
   return page.evaluate(
     async ({ method, url, body }) => {
@@ -59,6 +64,8 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   const tick = client.getByRole("checkbox", { name: /Text me appointment reminders/ });
   await expect(tick).not.toBeChecked();
   await expect(tick).toHaveAccessibleDescription(/Reply STOP to stop/);
+  await expect(client.getByRole("link", { name: "Texting terms" })).toHaveAttribute("href", "/sms-terms");
+  await expect(client.getByRole("link", { name: "privacy policy" })).toHaveAttribute("href", "/privacy");
   await expectAccessible(client, "booking page with text tick box");
   await tick.check();
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
@@ -70,4 +77,18 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   const list = (await call(page, "GET", `${b}/clients`)).json.clients as Array<{ id: string; name: string }>;
   await page.goto(`/clients/${list.find((c) => c.name === "Riley Booker")!.id}`);
   await expect(page.getByRole("checkbox", { name: /Text appointment reminders/ })).toBeChecked();
+});
+
+test("text reminders: the texting terms and privacy policy are public and readable", async ({ page }) => {
+  await page.goto("/sms-terms");
+  await expect(page.getByRole("heading", { level: 1, name: "Appointment reminder texts: terms" })).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Message and data rates may apply");
+  await expect(page.getByRole("main")).toContainText("Reply HELP for help");
+  await expectAccessible(page, "texting terms");
+  await noHorizontalScroll(page);
+  await page.getByRole("link", { name: "privacy policy" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "No SAS Business privacy policy" })).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("No mobile information is shared with third parties or affiliates for marketing or promotional purposes.");
+  await expectAccessible(page, "privacy policy");
+  await noHorizontalScroll(page);
 });

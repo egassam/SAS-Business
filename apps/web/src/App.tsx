@@ -42,6 +42,8 @@ import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
 import { BookingPage } from "./pages/BookingPage";
 import { Terms } from "./pages/Terms";
+import { Privacy } from "./pages/Privacy";
+import { SmsTerms } from "./pages/SmsTerms";
 import { GiftBuyPage } from "./pages/GiftBuyPage";
 import { PayInvoicePage } from "./pages/PayInvoicePage";
 import { CardPayPage } from "./pages/CardPayPage";
@@ -162,6 +164,15 @@ export function App() {
     return (
       <Layout showNav={false}>
         <Terms />
+      </Layout>
+    );
+  }
+
+  // The privacy policy and texting terms: public (linked from the booking page and the texting number's carrier registration).
+  if (location.pathname === "/privacy" || location.pathname === "/sms-terms") {
+    return (
+      <Layout showNav={false}>
+        {location.pathname === "/privacy" ? <Privacy /> : <SmsTerms />}
       </Layout>
     );
   }

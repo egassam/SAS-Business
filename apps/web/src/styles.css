@@ -187,6 +187,8 @@ main:focus { outline: none; }
 .field { display: flex; flex-direction: column; gap: 0.35rem; }
 .field label, .legend { font-weight: 600; }
 .hint { color: var(--muted); font-size: 0.9rem; }
+/* A hint inside a tick-box label (a span) starts on its own line, below the label text. */
+.choice span.hint { display: block; }
 .error-text { color: var(--danger); font-size: 0.95rem; font-weight: 600; }
 .warning-text { color: var(--text); border-inline-start: 4px solid var(--danger); padding-inline-start: 0.6rem; }
 input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {

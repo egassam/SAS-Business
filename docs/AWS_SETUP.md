@@ -438,11 +438,17 @@ later, put `us.anthropic.claude-haiku-5-5` in place of the model id in the same 
 Reminder texts go out through **AWS End User Messaging SMS** (covered by the AWS BAA) from one shared **toll-free
 number** for the whole app; each text starts with the business's name. Cost: about $2 a month for the number plus
 about 1 cent a text (US carriers add a small fee). Steps (each needs the owner's OK; nothing is created before):
+Done 2026-12-10: number +1 833-750-6791 (`phone-5146cac2e0554d8cb0d2f3b5dcd810f5`) and draft registration
+`registration-99577f691e4a4be19357eba27eb2b849`, waiting for the owner's business details. Public pages for the
+registration: `https://app.nosasbusiness.com/privacy` and `/sms-terms`; opt-in screenshot `docs/screenshots/sms-opt-in.png`.
+The account starts in texting test mode ($1 a month, verified numbers only): after approval, open an AWS Support
+request to move to production and raise the monthly limit.
 1. **Request the number and register it** (End User Messaging SMS console, US East (Ohio): Phone numbers → Request
    originator → United States, Toll-free, SMS, Transactional). The toll-free registration asks for the company's
    details, how clients agree to texts (the "Text me appointment reminders" tick box on the booking page and the
    client page; a screenshot of the booking page tick box), and a sample text:
    `BCS Wellness: Reminder of your appointment Fri, Dec 11 at 10:00 AM. To change it, call (785) 555-0100. Reply STOP to opt out.`
+   The registration's privacy policy and terms URLs must match what clients see at the tick box (both are linked there).
    Approval usually takes a couple of weeks. Keep HELP and STOP keyword answers on (AWS's defaults).
 2. **Permission:** the role policy `sas-texts` (in the template) lets the server send texts only.
 3. **Switch the server on**, once the number is approved, in Session Manager (put in the number's id, `phone-...`):
