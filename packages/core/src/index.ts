@@ -37,3 +37,4 @@ export * from "./app-guide.js";
 export * from "./text-reminders.js";
 export * from "./smart-import.js";
 export * from "./calendar-sync.js";
+export * from "./waitlist.js";

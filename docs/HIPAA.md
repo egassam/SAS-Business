@@ -197,6 +197,14 @@ names are stored encrypted (`name_enc`, migration 080): they can name a treatmen
 stored earlier and removes the plain column (`src/encrypt-names.ts`). Upgrade (027): existing clients stay visible to the owner and to anyone who already
 has appointments or notes with them. Staff can now add and edit their own clients (`phi:write`).
 
+Waitlist (2026-12-11): an entry staff add names a client record and follows these rules (listed, offered and removed
+only by those who see the client). An entry from the booking page has no client record until it books: what the
+person typed is stored encrypted on the entry (`name_enc`, `email_enc`, `phone_enc`) and is seen by the provider it
+asked for (everyone who takes bookings, when it asked for anyone) and the front desk. Booking an opening matches or
+adds the client exactly as online booking does, with the same unpaid-fee rule. Offer emails carry only the business,
+date and time; links are tokens after "#" with only their SHA-256 stored (`waitlist_offers`). Audit events
+(`waitlist.*`) hold ids only. Openings posts and emails carry times and service names, never provider or client names.
+
 ## Front desk (schedules for everyone, limited details)
 
 A "Front desk" role (`front_desk`) is for someone who books, reminds and checks out for every provider. They

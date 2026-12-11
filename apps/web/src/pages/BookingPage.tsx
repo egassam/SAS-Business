@@ -6,6 +6,7 @@ import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
+import { WaitlistJoin } from "../components/WaitlistJoin";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { addDays, longDate } from "../lib/dates";
 
@@ -26,6 +27,8 @@ interface PageInfo {
   surchargeNotice?: string | null;
   /** The business sends reminder texts to clients who tick the box. */
   textReminders?: boolean;
+  /** "Join the waitlist" when no time fits. */
+  waitlist?: boolean;
 }
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -49,6 +52,7 @@ export function BookingPage() {
   const [agreed, setAgreed] = useState(false);
   const [textOk, setTextOk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
 
@@ -123,7 +127,19 @@ export function BookingPage() {
         <h1>Book with {info.name}</h1>
       </header>
 
-      {done ? (
+      {waiting && service ? (
+        <WaitlistJoin
+          slug={slug!}
+          business={info.name}
+          serviceId={service.id}
+          serviceName={service.name}
+          staff={info.staff}
+          today={info.today}
+          daysAhead={info.daysAhead}
+          date={date || info.today}
+          onClose={() => setWaiting(false)}
+        />
+      ) : done ? (
         <section className="card stack" aria-labelledby="done-title">
           <h2 id="done-title" ref={doneRef} tabIndex={-1}>
             {done.emailed ? "Thanks! Check your email to confirm." : "Thanks!"}
@@ -184,7 +200,7 @@ export function BookingPage() {
               {times === null ? (
                 <p role="status">Finding open times…</p>
               ) : times.length === 0 ? (
-                <p role="status">No open times this day. Please try another day.</p>
+                <p role="status">No open times this day. Please try another day{info.waitlist ? ", or join the waitlist" : ""}.</p>
               ) : (
                 <div className="time-grid">
                   {times.map((t) => (
@@ -194,6 +210,14 @@ export function BookingPage() {
                     </label>
                   ))}
                 </div>
+              )}
+              {info.waitlist && times !== null && (
+                <p className="hint" style={{ margin: 0 }}>
+                  {times.length ? "None of these work? " : ""}
+                  <button type="button" className="btn btn-secondary" onClick={() => setWaiting(true)}>
+                    Join the waitlist
+                  </button>
+                </p>
               )}
             </fieldset>
           )}

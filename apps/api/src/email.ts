@@ -180,14 +180,41 @@ export function bookingNotMadeEmail(v: { business: string; date: string; minute:
 }
 
 /**
+ * An opening offered to someone on the waitlist (owner, 2026-12-11: everyone who fits is emailed at once; the
+ * first to tap books it). General like every client email: the business, the date and time, no service or health
+ * details. The link opens a page to book it, or to leave the waitlist.
+ */
+export function waitlistOfferEmail(v: { name: string; business: string; date: string; minute: number; link: string; phone?: string | null; phoneVia?: string | null; canReply?: boolean }) {
+  const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const subject = `A time opened up: ${longDate(v.date)}`;
+  const line = `A time you were waiting for at ${v.business} just opened up: ${when}.`;
+  const rule = "Other people on the waitlist got this email too, so the first to book it gets it.";
+  const text = `Hi ${first},\n\n${line}\n\n${rule}\n\nBook it here:\n${v.link}\n\nNo longer need it? The same link lets you leave the waitlist.\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(line)}</p><p>${esc(rule)}</p><p><a href="${esc(v.link)}">Book this time</a></p><p>No longer need it? The same link lets you leave the waitlist.</p><p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
+/** "You're on the waitlist", after joining from the booking page. Dates only; no service or health details. */
+export function waitlistJoinedEmail(v: { name: string; business: string; fromDate: string; toDate: string }) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const range = v.fromDate === v.toDate ? longDate(v.fromDate) : `${longDate(v.fromDate)} to ${longDate(v.toDate)}`;
+  const subject = `You're on the waitlist at ${v.business}`;
+  const line = `You're on the waitlist for ${range}. If a time that fits opens up, we'll email you right away with a link to book it. The first person to book an opening gets it.`;
+  const text = `Hi ${first},\n\n${line}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(line)}</p><p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
+/**
  * The notice to the business when a client books online, or cancels or moves a visit from their link.
  * Sent to the business's own mailbox. No client name, service or health details:
  * only the date and time and who it was with; the schedule shows the rest.
  */
-export function businessNoticeEmail(v: { kind: "booked" | "cancelled" | "moved"; staffName: string; date: string; minute: number; newDate?: string; newMinute?: number }) {
+export function businessNoticeEmail(v: { kind: "booked" | "waitlist" | "cancelled" | "moved"; staffName: string; date: string; minute: number; newDate?: string; newMinute?: number }) {
   const old = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const subject =
-    v.kind === "booked"
+    v.kind === "booked" || v.kind === "waitlist"
       ? `New online booking for ${longDate(v.date)}`
       : v.kind === "cancelled"
         ? `A client cancelled a visit on ${longDate(v.date)}`
@@ -195,6 +222,8 @@ export function businessNoticeEmail(v: { kind: "booked" | "cancelled" | "moved";
   const line =
     v.kind === "booked"
       ? `A client booked a visit with ${v.staffName} on ${old}, using your online booking page.`
+      : v.kind === "waitlist"
+      ? `A client on your waitlist booked the opening with ${v.staffName} on ${old}.`
       : v.kind === "cancelled"
       ? `A client cancelled their visit with ${v.staffName} on ${old}, using the link in their email.`
       : `A client moved their visit with ${v.staffName} from ${old} to ${longDate(v.newDate!)} at ${formatMinute(v.newMinute!)}, using the link in their email.`;

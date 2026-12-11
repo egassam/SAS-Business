@@ -203,6 +203,7 @@ export function Schedule() {
     go({ date: shift(dx < 0 ? 1 : -1) });
   }
   const canWrite = business.permissions.includes("schedule:write");
+  const canPostOpenings = business.permissions.includes("marketing:write");
   const canEmergency = mayUseEmergency(business.role, business.permissions);
   const days = view === "week" ? Array.from({ length: 7 }, (_, i) => addDays(from, i)) : [date];
 
@@ -356,6 +357,11 @@ export function Schedule() {
         {canWrite && (
           <Link className="btn" to={`/schedule/new?date=${view === "month" && date.slice(0, 7) !== today.slice(0, 7) ? monthStart : date}`}>
             New appointment
+          </Link>
+        )}
+        {canPostOpenings && view === "day" && (date === today || date === addDays(today, 1)) && (
+          <Link className="btn btn-secondary" to={`/openings?date=${date}`}>
+            Post openings
           </Link>
         )}
       </div>
@@ -873,14 +879,16 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           onSubmit={(e) =>
             run(
               e,
-              () => api(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateCharges ? chargeFee : false } }),
-              late
-                ? lateCharges && chargeFee
-                  ? lateFull
-                    ? "Visit cancelled. The full price of the visit is owed as a late-cancel fee."
-                    : `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.`
-                  : "Visit cancelled and recorded as a late cancellation."
-                : "Visit cancelled.",
+              () => api<{ waitlistOffered?: number }>(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateCharges ? chargeFee : false } }),
+              (r) =>
+                (late
+                  ? lateCharges && chargeFee
+                    ? lateFull
+                      ? "Visit cancelled. The full price of the visit is owed as a late-cancel fee."
+                      : `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.`
+                    : "Visit cancelled and recorded as a late cancellation."
+                  : "Visit cancelled.") +
+                (r.waitlistOffered ? ` The time was emailed to ${r.waitlistOffered} ${r.waitlistOffered === 1 ? "person" : "people"} on the waitlist.` : ""),
             )
           }
         >

@@ -41,6 +41,9 @@ import { PayStub } from "./pages/PayStub";
 import { Ads } from "./pages/Ads";
 import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
+import { WaitlistOfferPage } from "./pages/WaitlistOfferPage";
+import { Waitlist } from "./pages/Waitlist";
+import { Openings } from "./pages/Openings";
 import { BookingPage } from "./pages/BookingPage";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
@@ -113,6 +116,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/visit" element={<VisitPage />} />
+      </Routes>
+    );
+  }
+
+  // An opening offered to someone on the waitlist: no sign-in (the private link is the key), no app menus.
+  if (location.pathname === "/waitlist") {
+    return (
+      <Routes>
+        <Route path="/waitlist" element={<WaitlistOfferPage />} />
       </Routes>
     );
   }
@@ -305,6 +317,8 @@ export function App() {
         <Route path="/admin" element={<PlatformAdmin />} />
         <Route path="/install" element={<InstallApp />} />
         <Route path="/appearance" element={<Appearance />} />
+        <Route path="/schedule/waitlist" element={<Waitlist />} />
+        <Route path="/openings" element={<Openings />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />

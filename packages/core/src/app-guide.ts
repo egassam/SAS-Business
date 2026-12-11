@@ -23,7 +23,7 @@ export const APP_GUIDE: GuideSection[] = [
     title: "Getting around",
     paths: ["/", "/more"],
     keywords: ["menu", "find", "where", "home", "navigate", "more", "settings", "screen", "lost"],
-    text: `The menu (bottom bar on a phone, side menu on a computer) has Home, Schedule, Clients, Sales and More. Home shows today and shortcuts. More lists everything else: Team, Accounting and reports, Customer retention, Marketing, Invoices, Services, Payments packages and products, Gift certificates, Online booking, Intake forms, Email and reminders, Rooms, Working hours and time off, Calendar sync, Import, Modules, Branding, Activity log, Install on your phone, Your plan, Your data and Account and security. If something is missing, your role may not include it (ask the owner), or its module is off (More, Modules). Someone in two or more businesses taps the business name at the top to switch.`,
+    text: `The menu (bottom bar on a phone, side menu on a computer) has Home, Schedule, Clients, Sales and More. Home shows today and shortcuts. More lists everything else: Team, Accounting and reports, Customer retention, Marketing, Invoices, Services, Payments packages and products, Gift certificates, Online booking, Intake forms, Email and reminders, Waitlist, Rooms, Working hours and time off, Calendar sync, Import, Modules, Branding, Activity log, Light or dark, Install on your phone, Your plan, Your data and Account and security. If something is missing, your role may not include it (ask the owner), or its module is off (More, Modules). Someone in two or more businesses taps the business name at the top to switch.`,
   },
   {
     id: "schedule",
@@ -38,6 +38,20 @@ export const APP_GUIDE: GuideSection[] = [
     paths: ["/availability", "/rooms"],
     keywords: ["hours", "working hours", "time off", "vacation", "holiday", "closed", "room", "rooms", "available", "availability", "open times"],
     text: `More, Working hours and time off: set each person's weekly hours, and add time off with a first and last day (and a note). Online booking only offers times inside working hours and outside time off. More, Rooms: add your treatment rooms and choose which services use a room; two visits never share a room at once. If online booking shows no times, check working hours, time off, busy times from a synced calendar, rooms, and Online booking's minimum notice and days ahead.`,
+  },
+  {
+    id: "waitlist",
+    title: "Waitlist (filling cancellations)",
+    paths: ["/schedule/waitlist"],
+    keywords: ["waitlist", "wait list", "waiting list", "cancellation", "fill cancellations", "opening", "opened up", "first to book"],
+    text: `More, Waitlist. The owner turns it on and chooses how late an opening is still offered (for example up to 2 hours before). It uses the online booking page: clients tap Join the waitlist when no time works, and choose the days, mornings, afternoons or evenings, and who with (or anyone). Staff can also add one of their clients (Add a client to the waitlist). When a visit is cancelled or moved, by staff or by the client from their email link, everyone waiting who fits is emailed at once with a link; the first to book gets it, and the others are told it's taken and stay on the list. The booking has the usual checks and the cancellation policy, and an unpaid no-show or late-cancel charge stops it as on the booking page. Emails say only the business, the date and the time. Texts aren't sent yet (they need a texting provider with a BAA). Someone who books or taps Leave the waitlist comes off the list; Remove takes someone off by hand.`,
+  },
+  {
+    id: "openings",
+    title: "Last-minute openings (post or email)",
+    paths: ["/openings"],
+    keywords: ["openings", "last minute", "last-minute", "open times", "post openings", "fill the schedule", "slow day"],
+    text: `Marketing, Last-minute openings (or Post openings on the Schedule's day view for today or tomorrow) shows the open times on your booking page for today or tomorrow, by service. Make a social post opens the design studio with a ready post (times, services, Book now and a QR code to your booking page) to look over and download. Email your clients makes an email campaign draft with the same times and a Book now button, sent to clients who get marketing emails once you press send. Provider names are left off. Needs online booking turned on.`,
   },
   {
     id: "calendar-sync",

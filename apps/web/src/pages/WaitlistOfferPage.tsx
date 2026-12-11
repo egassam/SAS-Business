@@ -1,0 +1,172 @@
+import { useEffect, useRef, useState } from "react";
+import { formatMinute, reachBy } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { BrandTheme } from "../components/BrandTheme";
+import { CancelPolicy } from "../components/CancelPolicy";
+import { PoweredBy } from "../components/SasLogo";
+import { api, ApiError, type BrandPalette } from "../lib/api";
+import { longDate } from "../lib/dates";
+
+interface OfferInfo {
+  business: string;
+  palette: BrandPalette | null;
+  logoUrl: string | null;
+  phone: string;
+  phoneVia?: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  staffName: string;
+  available: boolean;
+  cancelPolicy?: string[];
+}
+
+type Done = { kind: "booked"; emailed: boolean; changeByLink: boolean } | { kind: "left" };
+
+/**
+ * The page someone on the waitlist opens from the "a time opened up" email: book the opening (the first
+ * to book gets it) or leave the waitlist. No sign-in: the token after "#" is the key, sent only in request bodies.
+ */
+export function WaitlistOfferPage() {
+  const [token] = useState(() => window.location.hash.slice(1));
+  const [info, setInfo] = useState<OfferInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<Done | null>(null);
+  const doneRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const reload = () => window.location.reload();
+    window.addEventListener("hashchange", reload);
+    return () => window.removeEventListener("hashchange", reload);
+  }, []);
+
+  useEffect(() => {
+    document.title = "A time opened up";
+    if (!token) {
+      setLoadError("This link is not complete. Please open it again from your email.");
+      return;
+    }
+    api<OfferInfo>("/api/waitlist-offer/open", { body: { token } })
+      .then((r) => {
+        setInfo(r);
+        document.title = `A time opened up at ${r.business}`;
+      })
+      .catch((e) => setLoadError(e instanceof ApiError ? e.message : "This link no longer works."));
+  }, [token]);
+
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
+
+  function finished(d: Done) {
+    history.replaceState(null, "", window.location.pathname);
+    setDone(d);
+  }
+
+  async function book() {
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await api<{ emailed: boolean; changeByLink: boolean }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed } });
+      finished({ kind: "booked", emailed: r.emailed, changeByLink: r.changeByLink });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "slot_taken" && info) setInfo({ ...info, available: false });
+      setError(err instanceof ApiError ? err.message : "That did not go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function leave() {
+    setError(null);
+    setBusy(true);
+    try {
+      await api("/api/waitlist-offer/leave", { body: { token } });
+      finished({ kind: "left" });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "That did not go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loadError) {
+    return (
+      <main className="booking stack" id="main">
+        <h1>A time opened up</h1>
+        <Alert kind="error">{loadError}</Alert>
+        <PoweredBy />
+      </main>
+    );
+  }
+  if (!info) {
+    return (
+      <main className="booking" id="main">
+        <p role="status">Loading…</p>
+      </main>
+    );
+  }
+
+  const when = `${longDate(info.date)} at ${formatMinute(info.startMinute)}`;
+  return (
+    <main className="booking stack" id="main">
+      <BrandTheme palette={info.palette} />
+      <header className="booking-head">
+        {info.logoUrl && <img src={info.logoUrl} alt="" className="business-logo" />}
+        <h1>A time opened up at {info.business}</h1>
+      </header>
+      {done ? (
+        <section className="card stack" aria-labelledby="offer-done">
+          <h2 id="offer-done" ref={doneRef} tabIndex={-1}>
+            {done.kind === "booked" ? "You're booked!" : "You've left the waitlist"}
+          </h2>
+          {done.kind === "booked" ? (
+            <>
+              <p>
+                Your appointment with {info.staffName} is on <strong>{when}</strong>.
+              </p>
+              {done.emailed && <p>We sent you a confirmation email.</p>}
+              {done.changeByLink ? (
+                <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
+              ) : (
+                info.phone && <p>To change or cancel, {reachBy(info.phoneVia, info.phone)}.</p>
+              )}
+            </>
+          ) : (
+            <p>You won't get any more emails about openings.</p>
+          )}
+        </section>
+      ) : (
+        <section className="card stack" aria-labelledby="offer-title">
+          <h2 id="offer-title">{when}</h2>
+          <p>
+            {info.durationMinutes} minutes with {info.staffName}.
+          </p>
+          {error && <Alert kind="error">{error}</Alert>}
+          {info.available ? (
+            <>
+              <p className="hint">Other people on the waitlist were told too. The first to book gets it.</p>
+              <CancelPolicy lines={info.cancelPolicy} heading="h3" />
+              <label className="choice">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                <span>I agree to the cancellation policy.</span>
+              </label>
+              <button className="btn btn-block" type="button" onClick={book} disabled={busy || !agreed}>
+                {busy ? "Booking…" : `Book ${formatMinute(info.startMinute)}`}
+              </button>
+            </>
+          ) : (
+            !error && <Alert kind="info">Sorry, someone else booked this time first. You're still on the waitlist, and we'll email you if another time opens up.</Alert>
+          )}
+          <button className="btn btn-secondary" type="button" onClick={leave} disabled={busy}>
+            Leave the waitlist
+          </button>
+        </section>
+      )}
+      <PoweredBy />
+    </main>
+  );
+}

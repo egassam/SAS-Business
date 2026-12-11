@@ -26,6 +26,7 @@ import {
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
+import type { NotifyOpening } from "./waitlist.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -252,6 +253,10 @@ export async function registerScheduling(
   { db, crypto, publicUrl, bookingLimit, textingAvailable = false }: { db: Db; crypto: FieldCrypto; publicUrl?: string; bookingLimit?: number; textingAvailable?: boolean },
 ): Promise<void> {
   const dec = (v: string | null) => (v ? crypto.decrypt(v) : null);
+  /** Offers freed time to the waitlist (set once online booking is registered, below). */
+  let notifyOpening: NotifyOpening = async () => 0;
+  const opened = (businessId: string, row: AppointmentRow, day: string) =>
+    notifyOpening({ businessId, staffUserId: row.staff_user_id, date: day, startMinute: row.start_minute, durationMinutes: row.duration_minutes }).catch(() => 0);
 
   // ---- Staff ----------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/staff", async (req) => {
@@ -851,7 +856,8 @@ export async function registerScheduling(
       }
     });
     await recordAudit(db, { action: "appointment.cancel_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day, late: late === true, feeCents: lateFee } });
-    return { ok: true, feeCents: lateFee };
+    const offered = await opened(m.businessId, row, day);
+    return { ok: true, feeCents: lateFee, waitlistOffered: offered };
   });
 
   /** Marks one visit as a no-show (it stays on the schedule, marked), or takes the mark off. Only for today or earlier. */
@@ -932,6 +938,7 @@ export async function registerScheduling(
       return rows[0]!.id;
     });
     await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });
+    await opened(m.businessId, row, b.date);
     return reply.status(201).send({ id });
   });
 
@@ -1019,9 +1026,11 @@ export async function registerScheduling(
     const row = await loadAppointment(m, req.params.appointmentId);
     await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
     await recordAudit(db, { action: "appointment.cancel_all", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
-    return { ok: true };
+    // A one-time visit frees its time; a whole series is too many dates to offer at once.
+    const offered = row.recurrence ? 0 : await opened(m.businessId, row, row.start_date);
+    return { ok: true, waitlistOffered: offered };
   });
 
   // ---- Online booking ----------------------------------------------------------------
-  registerBooking(app, { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit, textingAvailable });
+  notifyOpening = registerBooking(app, { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit, textingAvailable });
 }

@@ -32,6 +32,7 @@ import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
 import { grantProvider, visibleSql } from "../client-access.js";
 import { assignRoom, roomCalendars } from "../rooms.js";
+import { registerWaitlist, type NotifyOpening } from "./waitlist.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -57,7 +58,7 @@ export function registerBooking(
     /** Text reminders are set up for the app (SMS_PROVIDER). */
     textingAvailable?: boolean;
   },
-): void {
+): NotifyOpening {
   const { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5, textingAvailable = false } = deps;
 
   // ---- Owner settings ------------------------------------------------------------
@@ -119,12 +120,134 @@ export function registerBooking(
     await recordAudit(db, { action: "client.text_consent", outcome: "success", actorUserId: null, businessId, resourceType: "client", resourceId: clientId, ip, metadata: { source: "booking", ok: true } });
   }
 
+  /**
+   * Finds the client by email or phone among the provider's own clients, or adds them (online booking and
+   * waitlist bookings). With an unpaid no-show or late-cancel charge nothing is booked: the client is told by
+   * email at the address on file, and `refused` is the answer the page shows (the same as a booking).
+   */
+  async function matchClient(
+    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean },
+    chosen: string,
+    who: { name: string; email: string; phone: string; textOk?: boolean },
+    ip: string,
+    visitDate: string,
+    startMinute: number,
+  ): Promise<{ refused: { ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean }; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }> {
+    const body = { ...who, date: visitDate, startMinute };
+    // Find the client by email or phone, or add them.
+    const email = body.email.trim().toLowerCase();
+    const digits = body.phone.replace(/\D/g, "");
+    // Only among the chosen provider's own clients (and those shared with them): another provider's client record
+    // is not handed over without the client's OK, so a new record is made for this provider instead.
+    const existingRows = (
+      await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [b.id, chosen])
+    ).rows;
+    // A match by email is the person on file (the confirmation goes to that address). A match by phone alone is
+    // not proof: anyone can type a phone number, so it books on that record but never writes the typed email onto
+    // it and never sends that record's forms link to the typed address. A full 10-digit number is needed.
+    const byEmail = existingRows.find((c) => c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email);
+    const existing =
+      byEmail ?? existingRows.find((c) => c.phone_enc && digits.length >= 10 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").slice(-10) === digits.slice(-10));
+    // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
+    // The answer stays general, so it says nothing about whether this person is a client.
+    // The page answers exactly as for a booking ("check your email"), so it says nothing about who is a client;
+    // the client is told by email, only at the address the business has on file (owner, 2026-12-10).
+    if (existing && (await owesFee(db, b.id, existing.id))) {
+      await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: ip, metadata: { reason: "fee_owed" } });
+      const mail = await mailSettings(db, crypto, b.id);
+      const onFile = existing.email_enc ? crypto.decrypt(existing.email_enc) : "";
+      if (mail && onFile) {
+        const msg = bookingNotMadeEmail({ business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, canReply: acceptsReplies(mail) });
+        const log = (
+          await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, existing.id, body.date])
+        ).rows[0]!.id;
+        try {
+          await sendMail(mail, onFile, msg.subject, msg.text, msg.html);
+          await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+        } catch {
+          await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
+        }
+      }
+      const changeByLink = !!mail && (await changeLinkPossible(db, { businessId: b.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }));
+      return { refused: { ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink } };
+    }
+    let clientId: string;
+    if (existing) {
+      clientId = existing.id;
+      // Consent counts for the number on file only when it's the number they typed, on a record matched by email.
+      const onFilePhone = existing.phone_enc ? crypto.decrypt(existing.phone_enc).replace(/\D/g, "").slice(-10) : "";
+      if (body.textOk && textingAvailable && !!b.text_reminders && byEmail && digits.length >= 10 && onFilePhone === digits.slice(-10)) await recordTextConsent(b.id, clientId, ip);
+    } else {
+      clientId = (
+        await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
+          b.id, crypto.encrypt(body.name), crypto.encrypt(body.phone), crypto.encrypt(email),
+        ])
+      ).rows[0]!.id;
+      if (body.textOk && textingAvailable && !!b.text_reminders) await recordTextConsent(b.id, clientId, ip);
+      await grantProvider(db, b.id, clientId, chosen, "booking", null);
+      await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: ip, metadata: { source: "online" } });
+    }
+
+    return { clientId, existing: !!existing, byEmail: !!byEmail };
+  }
+
+  /**
+   * After a booking (online, or an opening from the waitlist): the notice to the business's own mailbox and the
+   * client's confirmation. Best effort; the booking stands either way.
+   */
+  async function sendBookedEmails(
+    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string },
+    v: { kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; name: string; email: string; staffName: string; formsOk: boolean },
+  ): Promise<{ emailed: boolean; changeByLink: boolean }> {
+    const body = { date: v.date, startMinute: v.startMinute, name: v.name };
+    const result = { id: v.appointmentId };
+    const { clientId, email } = v;
+    // Confirmation email (best effort; the booking stands either way).
+    let emailed = false;
+    let changeByLink = false;
+    const mail = await mailSettings(db, crypto, b.id);
+    if (mail) {
+      // Tell the business (its own mailbox): the date, time and who it's with, no client name.
+      const notice = businessNoticeEmail({ kind: v.kind, staffName: v.staffName, date: body.date, minute: body.startMinute });
+      const noticeLog = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'business_notice',$2,$3,$4,'sending',1) RETURNING id", [
+          b.id, clientId, result.id, body.date,
+        ])
+      ).rows[0]!.id;
+      try {
+        await sendMail(mail, mail.fromAddress, notice.subject, notice.text, notice.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [noticeLog]);
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [noticeLog]);
+      }
+      const log = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'confirmation',$2,$3,$4,'sending',1) RETURNING id", [
+          b.id, clientId, result.id, body.date,
+        ])
+      ).rows[0]!.id;
+      // The forms link when the client still needs forms. Its address never comes from this public request.
+      // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
+      const formsLink = !v.formsOk ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
+      const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice });
+      try {
+        await sendMail(mail, email, msg.subject, msg.text, msg.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+        emailed = true;
+        changeByLink = changeLink !== null;
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'confirmation could not be sent' WHERE id = $1", [log]);
+      }
+    }
+    return { emailed, changeByLink };
+  }
+
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
         `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, text_reminders,
-                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online
+                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
       )
@@ -196,6 +319,8 @@ export function registerBooking(
     return openSlots({ date: day, durationMinutes: duration, hours: staff.hours, booked, timeOff, bufferMinutes: b.booking_buffer_minutes, earliestMinute });
   }
 
+  const notifyOpening = registerWaitlist(app, { db, crypto, publicUrl, bookingLimit, bookingBusiness, bookableStaff, slotsFor, matchClient, sendBookedEmails, createAppointment });
+
   app.get<{ Params: { slug: string } }>("/api/book/:slug", async (req) => {
     const b = await bookingBusiness(req.params.slug);
     const services = (await db.query("SELECT id, name, duration_minutes, price_cents FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
@@ -218,6 +343,8 @@ export function registerBooking(
       cancelPolicy: await cancelPolicyFor(db, b.id),
       /** The credit card surcharge notice (told in advance), or null when there is none. */
       surchargeNotice: (await loadSurcharge(db, b.id)).notice,
+      /** "Join the waitlist" when no time fits. */
+      waitlist: b.waitlist_enabled,
     };
   });
 
@@ -290,59 +417,10 @@ export function registerBooking(
       throw new HttpError(409, "slot_taken", "Sorry, that time was just taken. Please choose another.");
     }
 
-    // Find the client by email or phone, or add them.
+    const matched = await matchClient(b, chosen, body, req.ip, body.date, body.startMinute);
+    if (matched.refused) return reply.status(201).send(matched.refused);
+    const { clientId, existing, byEmail } = matched;
     const email = body.email.trim().toLowerCase();
-    const digits = body.phone.replace(/\D/g, "");
-    // Only among the chosen provider's own clients (and those shared with them): another provider's client record
-    // is not handed over without the client's OK, so a new record is made for this provider instead.
-    const existingRows = (
-      await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [b.id, chosen])
-    ).rows;
-    // A match by email is the person on file (the confirmation goes to that address). A match by phone alone is
-    // not proof: anyone can type a phone number, so it books on that record but never writes the typed email onto
-    // it and never sends that record's forms link to the typed address. A full 10-digit number is needed.
-    const byEmail = existingRows.find((c) => c.email_enc && crypto.decrypt(c.email_enc).toLowerCase() === email);
-    const existing =
-      byEmail ?? existingRows.find((c) => c.phone_enc && digits.length >= 10 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").slice(-10) === digits.slice(-10));
-    // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
-    // The answer stays general, so it says nothing about whether this person is a client.
-    // The page answers exactly as for a booking ("check your email"), so it says nothing about who is a client;
-    // the client is told by email, only at the address the business has on file (owner, 2026-12-10).
-    if (existing && (await owesFee(db, b.id, existing.id))) {
-      await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: req.ip, metadata: { reason: "fee_owed" } });
-      const mail = await mailSettings(db, crypto, b.id);
-      const onFile = existing.email_enc ? crypto.decrypt(existing.email_enc) : "";
-      if (mail && onFile) {
-        const msg = bookingNotMadeEmail({ business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, canReply: acceptsReplies(mail) });
-        const log = (
-          await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, existing.id, body.date])
-        ).rows[0]!.id;
-        try {
-          await sendMail(mail, onFile, msg.subject, msg.text, msg.html);
-          await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
-        } catch {
-          await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
-        }
-      }
-      const changeByLink = !!mail && (await changeLinkPossible(db, { businessId: b.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }));
-      return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink });
-    }
-    let clientId: string;
-    if (existing) {
-      clientId = existing.id;
-      // Consent counts for the number on file only when it's the number they typed, on a record matched by email.
-      const onFilePhone = existing.phone_enc ? crypto.decrypt(existing.phone_enc).replace(/\D/g, "").slice(-10) : "";
-      if (body.textOk && textingAvailable && b.text_reminders && byEmail && digits.length >= 10 && onFilePhone === digits.slice(-10)) await recordTextConsent(b.id, clientId, req.ip);
-    } else {
-      clientId = (
-        await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
-          b.id, crypto.encrypt(body.name), crypto.encrypt(body.phone), crypto.encrypt(email),
-        ])
-      ).rows[0]!.id;
-      if (body.textOk && textingAvailable && b.text_reminders) await recordTextConsent(b.id, clientId, req.ip);
-      await grantProvider(db, b.id, clientId, chosen, "booking", null);
-      await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { source: "online" } });
-    }
 
     // Book with the normal checks: double-booking (all future dates) and working hours.
     let result: { id: string };
@@ -363,43 +441,10 @@ export function registerBooking(
     // Kept as proof the client agreed to the cancellation policy (ids only).
     await recordAudit(db, { action: "booking.policy_agreed", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "appointment", resourceId: result.id, ip: req.ip, metadata: { clientId } });
 
-    // Confirmation email (best effort; the booking stands either way).
-    let emailed = false;
-    let changeByLink = false;
-    const mail = await mailSettings(db, crypto, b.id);
-    if (mail) {
-      // Tell the business (its own mailbox): the date, time and who it's with, no client name.
-      const notice = businessNoticeEmail({ kind: "booked", staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", date: body.date, minute: body.startMinute });
-      const noticeLog = (
-        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'business_notice',$2,$3,$4,'sending',1) RETURNING id", [
-          b.id, clientId, result.id, body.date,
-        ])
-      ).rows[0]!.id;
-      try {
-        await sendMail(mail, mail.fromAddress, notice.subject, notice.text, notice.html);
-        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [noticeLog]);
-      } catch {
-        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [noticeLog]);
-      }
-      const log = (
-        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'confirmation',$2,$3,$4,'sending',1) RETURNING id", [
-          b.id, clientId, result.id, body.date,
-        ])
-      ).rows[0]!.id;
-      // The forms link when the client still needs forms. Its address never comes from this public request.
-      // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
-      const formsLink = existing && !byEmail ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
-      const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice });
-      try {
-        await sendMail(mail, email, msg.subject, msg.text, msg.html);
-        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
-        emailed = true;
-        changeByLink = changeLink !== null;
-      } catch {
-        await db.query("UPDATE email_log SET status = 'failed', error = 'confirmation could not be sent' WHERE id = $1", [log]);
-      }
-    }
+    const { emailed, changeByLink } = await sendBookedEmails(b, {
+      kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, name: body.name, email,
+      staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", formsOk: !(existing && !byEmail),
+    });
     return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink });
   });
 
@@ -547,6 +592,7 @@ export function registerBooking(
       metadata: { date: v.date, source: "email_link" },
     });
     await sendChangeEmails(v, { kind: "cancelled" });
+    await notifyOpening({ businessId: v.business.id, staffUserId: v.staff.id, date: v.date, startMinute: v.appointment.start_minute, durationMinutes: v.appointment.duration_minutes }).catch(() => 0);
     return { ok: true, date: v.date, startMinute: v.appointment.start_minute };
   });
 
@@ -591,8 +637,11 @@ export function registerBooking(
       metadata: { date: v.date, newAppointmentId: newId, source: "email_link" },
     });
     await sendChangeEmails(v, { kind: "moved", appointmentId: newId, date: body.date, minute: body.startMinute });
+    await notifyOpening({ businessId: v.business.id, staffUserId: v.staff.id, date: v.date, startMinute: v.appointment.start_minute, durationMinutes: v.appointment.duration_minutes }).catch(() => 0);
     return { ok: true, date: body.date, startMinute: body.startMinute };
   });
+
+  return notifyOpening;
 }
 
 export type { PoolClient };

@@ -23,6 +23,7 @@ const ITEMS = [
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
   { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
+  { to: "/schedule/waitlist", label: "Waitlist", hint: "Who's waiting for a time. Cancelled times are emailed to them, and the first to book gets it." },
   { to: "/rooms", label: "Rooms", hint: "Your treatment rooms, so two visits never share a room." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/calendar-sync", label: "Calendar sync", hint: "See appointments in Google, Apple or Outlook calendar, and block times from your own calendar." },
