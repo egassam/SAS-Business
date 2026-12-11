@@ -170,6 +170,7 @@ async function rekeyLookups(db: Db, crypto: FieldCrypto): Promise<number> {
     { table: "team_invitations", source: "email_enc", lookup: "email_lookup", where: "true" },
     { table: "gift_certificates", source: "code_enc", lookup: "code_lookup", where: "true" },
     { table: "membership_members", source: "code_enc", lookup: "code_lookup", where: "true" },
+    { table: "member_accounts", source: "link_token_enc", lookup: "link_token_lookup", where: "link_token_enc IS NOT NULL" },
   ];
   let changed = 0;
   for (const t of targets) {

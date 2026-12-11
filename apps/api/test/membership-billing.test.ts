@@ -1,0 +1,366 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { SMTPServer } from "smtp-server";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FieldCrypto } from "../src/crypto.js";
+import type { Db } from "../src/db.js";
+import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "../src/routes/membership-billing.js";
+import { stripeApi } from "../src/stripe.js";
+import { H, setupApp, signUp } from "./helpers.js";
+
+// Fake data only. A stand-in for Stripe: the card token's name says what happens ("declined", "3ds", "debit",
+// "laterfails": a card that pays now and is refused when charged later).
+type Obj = { id: string; status: string; amount?: number; client_secret: string; payment_method: string; last_payment_error?: { message: string } | null };
+const objects = new Map<string, Obj>();
+const byKey = new Map<string, Obj>();
+const posts: Array<{ path: string; form: URLSearchParams }> = [];
+let stripeServer: Server;
+let app: FastifyInstance;
+let db: Db;
+let crypto: FieldCrypto;
+let smtp: SMTPServer;
+let smtpPort = 0;
+const inbox: Array<{ to: string; raw: string }> = [];
+const PUBLIC = "https://app.example.com";
+
+beforeAll(async () => {
+  stripeServer = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const send = (status: number, json: object) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+      if (req.headers.authorization !== "Bearer sk_test_good") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
+      const url = new URL(req.url!, "http://x");
+      const key = req.headers["idempotency-key"] as string | undefined;
+      const form = new URLSearchParams(body);
+      if (req.method === "POST") posts.push({ path: url.pathname, form });
+      if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
+      const ct = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && ct) return send(200, { id: ct, payment_method_preview: { type: "card", card: { funding: ct.includes("debit") ? "debit" : "credit" } } });
+      const pm = url.pathname.match(/^\/v1\/payment_methods\/(pm_\w+)$/)?.[1];
+      if (req.method === "GET" && pm) return send(200, { id: pm, card: { brand: "visa", last4: pm.includes("debit") ? "5556" : "4242", funding: pm.includes("debit") ? "debit" : "credit" } });
+      if (req.method === "POST" && url.pathname === "/v1/customers") {
+        if (key && byKey.has(key)) return send(200, byKey.get(key)!);
+        const c = { id: `cus_${objects.size + 1}`, status: "", client_secret: "", payment_method: "" };
+        objects.set(c.id, c);
+        if (key) byKey.set(key, c);
+        return send(200, c);
+      }
+      if (req.method === "POST" && (url.pathname === "/v1/payment_intents" || url.pathname === "/v1/setup_intents")) {
+        if (key && byKey.has(key)) return send(200, byKey.get(key)!);
+        const setup = url.pathname === "/v1/setup_intents";
+        if (form.get("off_session")) {
+          if (form.get("payment_method")!.includes("laterfails")) return send(402, { error: { type: "card_error", code: "card_declined", message: "Your card was declined." } });
+        } else {
+          const t = form.get("confirmation_token")!;
+          if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
+        }
+        const t = form.get("confirmation_token") ?? "";
+        const id = `${setup ? "seti" : "pi"}_${objects.size + 1}`;
+        const o: Obj = {
+          id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: setup ? undefined : Number(form.get("amount")), client_secret: `${id}_secret_x`,
+          payment_method: form.get("payment_method") ?? `pm_${t.replace(/^ctoken_/, "")}`,
+        };
+        objects.set(id, o);
+        if (key) byKey.set(key, o);
+        return send(200, o);
+      }
+      const got = url.pathname.match(/^\/v1\/(?:payment_intents|setup_intents)\/(\w+)$/)?.[1];
+      if (req.method === "GET" && got && objects.has(got)) return send(200, objects.get(got)!);
+      send(404, { error: { type: "invalid_request_error", message: "No such object" } });
+    });
+  });
+  await new Promise<void>((r) => stripeServer.listen(0, "127.0.0.1", r));
+  smtp = new SMTPServer({
+    authOptional: true,
+    disabledCommands: ["STARTTLS"],
+    onAuth: (_a, _s, cb) => cb(null, { user: "t" }),
+    onData(stream, session, cb) {
+      let raw = "";
+      stream.on("data", (c: Buffer) => (raw += c.toString()));
+      stream.on("end", () => {
+        inbox.push({ to: session.envelope.rcptTo.map((r) => r.address).join(","), raw });
+        cb();
+      });
+    },
+  });
+  await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  smtpPort = (smtp.server.address() as AddressInfo).port;
+  ({ app, db, crypto } = await setupApp({ STRIPE_API_BASE: `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`, PUBLIC_URL: PUBLIC }));
+});
+afterAll(async () => {
+  await new Promise<void>((r) => stripeServer.close(() => r()));
+  await new Promise<void>((r) => smtp.close(r));
+  await app.close();
+  await db.end();
+});
+
+const stripe = () => stripeApi(`http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`);
+const today = () => new Date().toISOString().slice(0, 10);
+const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const text = (raw: string) => raw.replace(/=\r?\n/g, "").replace(/=3D/g, "=");
+const mailsTo = (to: string) => inbox.filter((m) => m.to === to);
+const linkIn = (raw: string) => /\/member#([A-Za-z0-9_-]+)/.exec(text(raw))?.[1] ?? null;
+let n = 0;
+const uniq = () => `${++n}-${Date.now() % 100000}`;
+
+const PLAN = {
+  name: "Unlimited", access: "unlimited", period: "month", priceCents: 5000, signupFeeCents: 0, minTermMonths: 0, earlyCancelFeeCents: 0,
+  discountPercent: 0, family: "none", addonCents: 0, maxPeople: 1, taxable: false, online: false,
+};
+
+async function setup(opts: { email?: boolean } = {}) {
+  const { cookie } = await signUp(app);
+  const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Iron Oak Gym", templateId: "salon", timezone: "UTC" } })).json().id as string;
+  const remoteAddress = `10.9.${n % 250}.${(++n % 250) + 1}`;
+  const req = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object, c = cookie) =>
+    app.inject({ method, url: `/api/businesses/${businessId}${url}`, remoteAddress, headers: method === "GET" ? { cookie: c } : { ...H, cookie: c }, ...(payload ? { payload } : {}) });
+  const pub = (url: string, payload?: object) => app.inject({ method: payload ? "POST" : "GET", url: `/api${url}`, remoteAddress, headers: payload ? H : {}, ...(payload ? { payload } : {}) });
+  expect((await req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_good" })).statusCode).toBe(200);
+  const slug = `iron-oak-${uniq()}`;
+  await db.query("UPDATE businesses SET booking_slug = $2 WHERE id = $1", [businessId, slug]);
+  if (opts.email !== false) {
+    await req("PUT", "/email/settings", { host: "127.0.0.1", port: smtpPort, secure: false, user: "", password: "", fromName: "Iron Oak Gym", fromAddress: `owner${uniq()}@example.com`, contactPhone: "(555) 010-0000", remindersEnabled: false, reminderHours: 24 });
+  }
+  const plan = async (extra: object = {}) => {
+    const r = await req("POST", "/membership-plans", { ...PLAN, ...extra });
+    expect(r.statusCode).toBe(201);
+    return r.json().id as string;
+  };
+  const client = async (name: string, email = "") => (await req("POST", "/clients", { name, ...(email ? { email } : {}) })).json().id as string;
+  /** Signs a client up at the desk (paid by hand until a card is saved). */
+  const deskMember = async (planId: string, clientId: string) => {
+    const r = await req("POST", "/memberships", { planId, clientId, agreed: true, signedName: "Jamie Rivera" });
+    expect(r.statusCode).toBe(201);
+    return r.json().id as string;
+  };
+  /** The token of the member's own page, as staff shows it at the desk. */
+  const tokenOf = async (accountId: string) => {
+    const r = await req("GET", `/memberships/${accountId}/link`);
+    expect(r.statusCode).toBe(200);
+    return /\/member#([A-Za-z0-9_-]+)$/.exec(r.json().url)![1]!;
+  };
+  return { cookie, businessId, slug, req, pub, plan, client, deskMember, tokenOf };
+}
+
+describe("joining online", () => {
+  it("is offered only for plans the owner chose; the payer names each person, signs, and pays the sign-up fee and first month with tax and surcharge", async () => {
+    const t = await setup();
+    const hidden = await t.plan({ name: "Hidden" });
+    expect((await t.pub(`/join/${t.slug}`)).statusCode).toBe(404);
+    const planId = await t.plan({ name: "Family", family: "addon", addonCents: 2000, maxPeople: 4, signupFeeCents: 1000, taxable: true, online: true });
+    await db.query("UPDATE businesses SET tax_rate_bps = 1000, card_fee_bps = 300, surcharge_starts_on = $2 WHERE id = $1", [t.businessId, plusDays(today(), -1)]);
+    const page = (await t.pub(`/join/${t.slug}`)).json();
+    expect(page.plans.map((p: { id: string }) => p.id)).toEqual([planId]);
+    expect(page.plans).not.toContainEqual(expect.objectContaining({ id: hidden }));
+    expect(page.waiver).toContain("RELEASE OF LIABILITY");
+    expect(page.publishableKey).toBe("pk_test_abc123");
+
+    // Two people: $10 sign-up + $50 + $20 = $80, tax 10% = $88, credit card surcharge 3% = $2.64.
+    const quote = (await t.pub(`/join/${t.slug}/quote`, { confirmationTokenId: "ctoken_fam1", planId, people: 2 })).json();
+    expect(quote).toMatchObject({ amountCents: 8800, feeCents: 264, totalCents: 9064, taxCents: 800 });
+    const debit = (await t.pub(`/join/${t.slug}/quote`, { confirmationTokenId: "ctoken_debit1", planId, people: 2 })).json();
+    expect(debit.feeCents).toBe(0);
+
+    const email = `pat${uniq()}@example.com`;
+    const join = (extra: object = {}) =>
+      t.pub(`/join/${t.slug}`, {
+        confirmationTokenId: "ctoken_fam1", planId, payer: { name: "Pat Rivera", email, phone: "(555) 010-3333" }, others: [{ name: "Sam Rivera" }],
+        agreed: true, signedName: "Pat Rivera", guardian: true, expectedTotalCents: 9064, ...extra,
+      });
+    expect((await join({ agreed: false })).statusCode).toBe(400);
+    expect((await join({ expectedTotalCents: 9000 })).statusCode).toBe(409);
+    const r = await join();
+    expect(r.statusCode).toBe(201);
+    expect(r.json().status).toBe("paid");
+    expect(r.json().memberLink).toMatch(/^https:\/\/app\.example\.com\/member#/);
+    // A double click: the same card token is one payment and one membership.
+    expect((await join()).json().status).toBe("paid");
+    const accounts = (await db.query("SELECT id, source, payment, card_label_enc, stripe_customer_id FROM member_accounts WHERE business_id = $1", [t.businessId])).rows;
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({ source: "online", payment: "card" });
+    expect(crypto.decrypt(accounts[0].card_label_enc)).toBe("Visa ending 4242");
+    expect(posts.find((p) => p.path === "/v1/customers" && p.form.get("metadata[ref]"))?.form.toString()).not.toMatch(/Rivera|example\.com/);
+    const charge = posts.filter((p) => p.path === "/v1/payment_intents").at(-1)!.form;
+    expect(charge.get("setup_future_usage")).toBe("off_session");
+    expect(charge.get("amount")).toBe("9064");
+
+    const detail = (await t.req("GET", `/memberships/${accounts[0].id}`)).json();
+    expect(detail.people.map((p: { name: string }) => p.name)).toEqual(["Pat Rivera", "Sam Rivera"]);
+    expect(detail.charges.every((c: { status: string }) => c.status === "paid")).toBe(true);
+    expect(detail).toMatchObject({ payment: "card", card: "Visa ending 4242", source: "online", status: "active" });
+    expect(detail.signedName).toMatch(/parent or guardian/);
+    const sale = (await db.query("SELECT total_cents, tax_cents FROM sales WHERE business_id = $1", [t.businessId])).rows;
+    expect(sale).toEqual([{ total_cents: 9064, tax_cents: 800 }]);
+    // Welcome (with the member link) and a receipt; nothing about the plan or health.
+    const mails = mailsTo(email);
+    expect(mails.map((m) => /Subject: (.*)/.exec(m.raw)![1])).toEqual(expect.arrayContaining(["Welcome to Iron Oak Gym", "Receipt from Iron Oak Gym"]));
+    expect(linkIn(mails[0]!.raw)).toBeTruthy();
+  });
+
+  it("a declined card makes nothing; the bank's check is finished by the page or the background check", async () => {
+    const t = await setup();
+    const planId = await t.plan({ online: true });
+    const body = (token: string) => ({ confirmationTokenId: token, planId, payer: { name: "Lee Park", email: `lee${uniq()}@example.com`, phone: "(555) 010-4444" }, agreed: true, signedName: "Lee Park", expectedTotalCents: 5000 });
+    const no = await t.pub(`/join/${t.slug}`, body("ctoken_declined1"));
+    expect(no.statusCode).toBe(402);
+    expect((await db.query("SELECT COUNT(*)::int AS n FROM member_accounts WHERE business_id = $1", [t.businessId])).rows[0].n).toBe(0);
+    const wait = (await t.pub(`/join/${t.slug}`, body("ctoken_3ds1"))).json();
+    expect(wait).toMatchObject({ status: "action", setup: false });
+    expect((await t.pub(`/join/${t.slug}/finish`, { paymentId: wait.paymentId })).json().status).toBe("action");
+    const pi = (await db.query("SELECT payment_intent_id FROM membership_payments WHERE id = $1", [wait.paymentId])).rows[0].payment_intent_id;
+    objects.get(pi)!.status = "succeeded";
+    await db.query("UPDATE membership_payments SET created_at = now() - interval '5 minutes' WHERE id = $1", [wait.paymentId]);
+    expect(await checkWaitingMembershipPayments(db, crypto, stripe(), PUBLIC)).toMatchObject({ paid: 1 });
+    expect((await t.pub(`/join/${t.slug}/finish`, { paymentId: wait.paymentId })).json()).toMatchObject({ status: "paid", memberLink: expect.stringContaining("/member#") });
+  });
+});
+
+describe("the member's own page", () => {
+  it("shows the membership and check-in codes; saving a card pays what is due and turns on automatic payments", async () => {
+    const t = await setup();
+    const planId = await t.plan({ signupFeeCents: 2500 });
+    const email = `jamie${uniq()}@example.com`;
+    const jamie = await t.client("Jamie Rivera", email);
+    const id = await t.deskMember(planId, jamie);
+    // The desk sign-up emails the welcome with the link.
+    expect(mailsTo(email).some((m) => /Welcome to Iron Oak Gym/.test(m.raw))).toBe(true);
+    const token = await t.tokenOf(id);
+    expect(linkIn(mailsTo(email)[0]!.raw)).toBe(token);
+    expect((await t.pub("/member/view", { token: "x".repeat(40) })).statusCode).toBe(404);
+    const view = (await t.pub("/member/view", { token })).json();
+    expect(view).toMatchObject({ business: "Iron Oak Gym", planName: "Unlimited", dueCents: 7500, autopay: false, card: null, cardPayments: true, cancelOnline: false });
+    expect(view.people[0]).toMatchObject({ name: "Jamie Rivera", code: expect.stringMatching(/^MBR-/) });
+
+    expect((await t.pub("/member/quote", { token, confirmationTokenId: "ctoken_jr1" })).json()).toMatchObject({ amountCents: 7500, feeCents: 0 });
+    const paid = await t.pub("/member/card", { token, confirmationTokenId: "ctoken_jr1", expectedTotalCents: 7500 });
+    expect(paid.statusCode).toBe(201);
+    const after = (await t.pub("/member/view", { token })).json();
+    expect(after).toMatchObject({ dueCents: 0, autopay: true, card: "Visa ending 4242" });
+    expect(mailsTo(email).some((m) => /Receipt from Iron Oak Gym/.test(m.raw))).toBe(true);
+
+    // Nothing due: a new card is only saved (no charge).
+    const before = posts.filter((p) => p.path === "/v1/payment_intents").length;
+    const saved = await t.pub("/member/card", { token, confirmationTokenId: "ctoken_debit2", expectedTotalCents: 0 });
+    expect(saved.json().status).toBe("paid");
+    expect(posts.filter((p) => p.path === "/v1/payment_intents").length).toBe(before);
+    expect((await t.pub("/member/view", { token })).json().card).toBe("Visa ending 5556");
+
+    // A new link: the old one stops working.
+    expect((await t.req("POST", `/memberships/${id}/link/new`)).statusCode).toBe(200);
+    expect((await t.pub("/member/view", { token })).statusCode).toBe(404);
+    // Staff can stop automatic payments.
+    expect((await t.req("POST", `/memberships/${id}/stop-autopay`)).statusCode).toBe(200);
+    expect((await t.req("GET", `/memberships/${id}`)).json()).toMatchObject({ payment: "manual", card: null });
+  });
+
+  it("cancels online only when the owner allows it; asks to freeze, and staff approve or decline", async () => {
+    const t = await setup();
+    const planId = await t.plan();
+    const email = `fr${uniq()}@example.com`;
+    const id = await t.deskMember(planId, await t.client("Fran Reyes", email));
+    const token = await t.tokenOf(id);
+    expect((await t.pub("/member/cancel", { token })).statusCode).toBe(403);
+
+    const from = plusDays(today(), 10);
+    const until = plusDays(today(), 40);
+    expect((await t.pub("/member/freeze", { token, from: plusDays(today(), -1), until })).statusCode).toBe(400);
+    expect((await t.pub("/member/freeze", { token, from, until, reason: "Travel" })).statusCode).toBe(201);
+    expect((await t.pub("/member/freeze", { token, from, until })).statusCode).toBe(409);
+    expect((await t.pub("/member/view", { token })).json().freezeRequest).toEqual({ from, until });
+    const list = (await t.req("GET", "/membership-freeze-requests")).json().requests;
+    expect(list).toEqual([expect.objectContaining({ accountId: id, name: "Fran Reyes", from, until, reason: "Travel" })]);
+    expect((await t.req("POST", `/membership-freeze-requests/${list[0].id}/approve`)).json()).toMatchObject({ ok: true, emailed: true });
+    expect(mailsTo(email).some((m) => /Your membership freeze is approved/.test(m.raw))).toBe(true);
+    const d = (await t.req("GET", `/memberships/${id}`)).json();
+    expect(d).toMatchObject({ freezeFrom: from, freezeTo: until, status: "active" });
+    // The day comes: the membership is frozen.
+    await db.query("UPDATE member_accounts SET freeze_from = $2 WHERE id = $1", [id, today()]);
+    expect((await t.req("GET", `/memberships/${id}`)).json()).toMatchObject({ status: "frozen", frozenUntil: until, freezeFrom: null });
+
+    // A second member's request is declined.
+    const email2 = `gr${uniq()}@example.com`;
+    const id2 = await t.deskMember(planId, await t.client("Gil Reyes", email2));
+    const token2 = await t.tokenOf(id2);
+    expect((await t.pub("/member/freeze", { token: token2, from: today(), until })).statusCode).toBe(201);
+    const req2 = (await t.req("GET", "/membership-freeze-requests")).json().requests[0];
+    expect((await t.req("POST", `/membership-freeze-requests/${req2.id}/decline`)).statusCode).toBe(200);
+    expect(mailsTo(email2).some((m) => /About your membership freeze/.test(m.raw))).toBe(true);
+    expect((await t.req("POST", `/membership-freeze-requests/${req2.id}/approve`)).statusCode).toBe(409);
+
+    await t.req("PUT", "/memberships/settings", { cancelOnline: true, graceDays: 7 });
+    const c = await t.pub("/member/cancel", { token: token2 });
+    expect(c.statusCode).toBe(200);
+    // It ends after the month already paid for (charged at sign-up).
+    expect(c.json().endsOn > plusDays(today(), 26)).toBe(true);
+    expect((await t.pub("/member/view", { token: token2 })).json()).toMatchObject({ cancelled: true });
+  });
+});
+
+describe("automatic payments", () => {
+  it("charges the saved card when dues come up; a refused card is tried again after 1, 3 and 7 days, with emails", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET card_fee_bps = 300, surcharge_starts_on = $2 WHERE id = $1", [t.businessId, plusDays(today(), -1)]);
+    const planId = await t.plan();
+    const email = `ap${uniq()}@example.com`;
+    const id = await t.deskMember(planId, await t.client("Avery Park", email));
+    const token = await t.tokenOf(id);
+    // The first month: $50 + 3% = $51.50, paid now, card saved.
+    expect((await t.pub("/member/card", { token, confirmationTokenId: "ctoken_ap1", expectedTotalCents: 5150 })).statusCode).toBe(201);
+    // A month later (moved back in time): the next dues come up and the saved card is charged.
+    await db.query("UPDATE member_accounts SET billing_anchor = billing_anchor - interval '1 month', start_date = start_date - interval '1 month' WHERE id = $1", [id]);
+    await db.query("UPDATE membership_charges SET period_start = period_start - interval '1 month', period_end = period_end - interval '1 month', due_date = due_date - interval '1 month' WHERE account_id = $1", [id]);
+    const r = await runMembershipAutopay(db, crypto, stripe(), PUBLIC);
+    expect(r.paid).toBeGreaterThanOrEqual(1);
+    const off = posts.filter((p) => p.path === "/v1/payment_intents" && p.form.get("off_session")).at(-1)!.form;
+    expect(off.get("amount")).toBe("5150");
+    expect(off.get("amount_details[surcharge][amount]")).toBe("150");
+    expect((await t.req("GET", `/memberships/${id}`)).json().charges.every((c: { status: string }) => c.status === "paid")).toBe(true);
+
+    // A card that is now refused.
+    await db.query("UPDATE member_accounts SET stripe_payment_method_id = 'pm_laterfails', billing_anchor = billing_anchor - interval '1 month', start_date = start_date - interval '1 month' WHERE id = $1", [id]);
+    await db.query("UPDATE membership_charges SET period_start = period_start - interval '1 month', period_end = period_end - interval '1 month', due_date = due_date - interval '1 month' WHERE account_id = $1", [id]);
+    const fails = () => runMembershipAutopay(db, crypto, stripe(), PUBLIC);
+    const due = async () => (await db.query("SELECT auto_attempts, next_try_on::text, due_date::text FROM membership_charges WHERE account_id = $1 AND status = 'due'", [id])).rows[0];
+    await fails();
+    let ch = await due();
+    expect(ch.auto_attempts).toBe(1);
+    expect(ch.next_try_on).toBe(plusDays(today(), 1));
+    expect(mailsTo(email).filter((m) => /didn't go through/.test(m.raw))).toHaveLength(1);
+    expect(text(mailsTo(email).find((m) => /didn't go through/.test(m.raw))!.raw)).toContain("Visa ending 4242");
+    await fails(); // not again until the next try's day
+    expect((await due()).auto_attempts).toBe(1);
+    for (const tries of [2, 3, 4]) {
+      await db.query("UPDATE membership_charges SET next_try_on = $2 WHERE account_id = $1 AND status = 'due'", [id, today()]);
+      await fails();
+      ch = await due();
+      expect(ch.auto_attempts).toBe(tries);
+    }
+    expect(ch.next_try_on).toBeNull();
+    // An email after the first refusal and after the last; then no more tries.
+    expect(mailsTo(email).filter((m) => /didn't go through/.test(m.raw))).toHaveLength(2);
+    await fails();
+    expect((await due()).auto_attempts).toBe(4);
+    // Updating the card on the member's page pays it.
+    const q = (await t.pub("/member/quote", { token, confirmationTokenId: "ctoken_ap2" })).json();
+    expect((await t.pub("/member/card", { token, confirmationTokenId: "ctoken_ap2", expectedTotalCents: q.totalCents })).statusCode).toBe(201);
+    expect(await due()).toBeUndefined();
+  });
+
+  it("emails the yearly renewal reminder 30 days before, once", async () => {
+    const t = await setup();
+    const planId = await t.plan({ period: "year", priceCents: 50000 });
+    const email = `yr${uniq()}@example.com`;
+    const id = await t.deskMember(planId, await t.client("Yuri Ross", email));
+    // Renews in 20 days.
+    const anchor = plusDays(today(), 20 - 365);
+    await db.query("UPDATE member_accounts SET billing_anchor = $2, start_date = $2 WHERE id = $1", [id, anchor]);
+    await db.query("UPDATE membership_charges SET period_start = $2, due_date = $2 WHERE account_id = $1", [id, anchor]);
+    await sendMembershipRenewals(db, crypto, PUBLIC);
+    await sendMembershipRenewals(db, crypto, PUBLIC);
+    const mails = mailsTo(email).filter((m) => /renews soon/.test(m.raw));
+    expect(mails).toHaveLength(1);
+    expect(text(mails[0]!.raw)).toContain("$500.00");
+  });
+});

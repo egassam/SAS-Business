@@ -31,6 +31,7 @@ import { registerMarketing } from "./routes/marketing.js";
 import { registerClientPrices } from "./routes/client-prices.js";
 import { registerClientCredit } from "./routes/client-credit.js";
 import { registerMemberships } from "./routes/memberships.js";
+import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerBalances } from "./routes/balances.js";
 import { registerImports } from "./routes/imports.js";
 import { registerCalendarSync } from "./routes/calendar-sync.js";
@@ -167,7 +168,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     "frame-ancestors 'none'",
   ].join("; ");
   app.addHook("onSend", async (req, reply, payload) => {
-    if (req.method === "GET" && (/^\/gift\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/(pay|card)\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
+    if (req.method === "GET" && (/^\/(gift|join)\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/(pay|card)\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url) || /^\/member\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
     return payload;
   });
   await app.register(cookie);
@@ -776,7 +777,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerMarketing(app, { db, crypto });
   await registerClientPrices(app, { db });
   await registerClientCredit(app, { db, crypto });
-  await registerMemberships(app, { db, crypto });
+  await registerMemberships(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  await registerMembershipBilling(app, { db, crypto, config, stripe });
   await registerBalances(app, { db, crypto });
   await registerImports(app, { db, crypto });
   await registerCalendarSync(app, { db, crypto, publicUrl: config.PUBLIC_URL });

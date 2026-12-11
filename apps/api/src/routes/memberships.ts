@@ -31,6 +31,7 @@ import {
   type PlanFamily,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { emailMember } from "./membership-billing.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -71,20 +72,22 @@ const planBody = z.object({
   maxPeople: z.number().int().min(1).max(12).default(1),
   taxable: z.boolean().default(false),
   active: z.boolean().default(true),
+  /** Offered on the public Join page (owner, 2026-12-11). */
+  online: z.boolean().default(false),
 });
 
-interface PlanRow {
+export interface PlanRow {
   id: string; name: string; access: "unlimited" | "visits"; visits_per_month: number | null; period: MembershipPeriod; price_cents: number;
   signup_fee_cents: number; min_term_months: number; early_cancel_fee_cents: number; discount_percent: number; family: PlanFamily;
-  addon_cents: number; max_people: number; taxable: boolean; active: boolean;
+  addon_cents: number; max_people: number; taxable: boolean; active: boolean; online: boolean;
 }
 
-const planOut = (p: PlanRow) => {
+export const planOut = (p: PlanRow) => {
   const input = planInput(p);
-  return { id: p.id, ...input, active: p.active, summary: describePlan(input), terms: planTerms(input) };
+  return { id: p.id, ...input, active: p.active, online: p.online, summary: describePlan(input), terms: planTerms(input) };
 };
 
-function planInput(p: PlanRow) {
+export function planInput(p: PlanRow) {
   return {
     name: p.name, access: p.access, visitsPerMonth: p.visits_per_month, period: p.period, priceCents: p.price_cents, signupFeeCents: p.signup_fee_cents,
     minTermMonths: p.min_term_months, earlyCancelFeeCents: p.early_cancel_fee_cents, discountPercent: p.discount_percent, family: p.family,
@@ -92,15 +95,16 @@ function planInput(p: PlanRow) {
   };
 }
 
-interface AccountRow {
+export interface AccountRow {
   id: string; plan_id: string; client_id: string; period: MembershipPeriod; price_cents: number; addon_cents: number; early_cancel_fee_cents: number;
   taxable: boolean; start_date: string; min_term_end: string | null; periods_charged: number; frozen_at: Date | null; frozen_on: string | null;
   frozen_until: string | null; billing_anchor: string; cancelled_at: Date | null; ends_on: string | null; family: PlanFamily;
+  freeze_from: string | null; freeze_to: string | null;
 }
 
-const ACCOUNT_COLS = `a.id, a.plan_id, a.client_id, a.period, a.price_cents, a.addon_cents, a.early_cancel_fee_cents, a.taxable, a.start_date::text,
+export const ACCOUNT_COLS = `a.id, a.plan_id, a.client_id, a.period, a.price_cents, a.addon_cents, a.early_cancel_fee_cents, a.taxable, a.start_date::text,
   a.min_term_end::text, a.periods_charged, a.frozen_at, a.frozen_on::text, a.frozen_until::text, a.billing_anchor::text, a.cancelled_at, a.ends_on::text,
-  p.family`;
+  p.family, a.freeze_from::text, a.freeze_to::text`;
 
 /** The business's "today" (its own time zone). */
 export async function businessToday(db: Q, businessId: string): Promise<string> {
@@ -109,7 +113,7 @@ export async function businessToday(db: Q, businessId: string): Promise<string> 
 }
 
 /** The last day already charged for, or the day before billing starts when nothing is. */
-function paidThrough(a: Pick<AccountRow, "billing_anchor" | "period" | "periods_charged">): string {
+export function paidThrough(a: Pick<AccountRow, "billing_anchor" | "period" | "periods_charged">): string {
   return addDays(periodStart(a.billing_anchor, a.period, a.periods_charged), -1);
 }
 
@@ -118,6 +122,11 @@ function paidThrough(a: Pick<AccountRow, "billing_anchor" | "period" | "periods_
  * Safe to run at any time and more than once (each period is charged once).
  */
 async function catchUpAccount(db: Q, businessId: string, a: AccountRow, today: string): Promise<void> {
+  if (!a.frozen_at && a.freeze_from && a.freeze_from <= today && !(a.ends_on && a.ends_on < a.freeze_from)) {
+    // A freeze approved for later starts on its day (no charges for periods that start from then on).
+    await db.query("UPDATE member_accounts SET frozen_at = now(), frozen_on = freeze_from, frozen_until = freeze_to, freeze_from = NULL, freeze_to = NULL WHERE id = $1", [a.id]);
+    Object.assign(a, { frozen_at: new Date(), frozen_on: a.freeze_from, frozen_until: a.freeze_to, freeze_from: null, freeze_to: null });
+  }
   if (a.frozen_at && a.frozen_until && a.frozen_until <= today) {
     // The freeze is over: billing starts again from the day it ended, or after what was already paid for.
     const through = paidThrough(a);
@@ -158,14 +167,86 @@ export async function catchUp(db: Q, businessId: string, today: string, accountI
 }
 
 /** Where a membership stands, from its row and its unpaid charges. */
-async function statusOf(db: Q, a: Pick<AccountRow, "id" | "start_date" | "frozen_at" | "ends_on">, today: string, graceDays: number): Promise<MemberStatus> {
+export async function statusOf(db: Q, a: Pick<AccountRow, "id" | "start_date" | "frozen_at" | "ends_on">, today: string, graceDays: number): Promise<MemberStatus> {
   const oldest = (
     await db.query<{ d: string | null }>("SELECT MIN(due_date)::text AS d FROM membership_charges WHERE account_id = $1 AND status = 'due' AND kind IN ('period','signup')", [a.id])
   ).rows[0]!.d;
   return memberStatus({ startDate: a.start_date, frozen: !!a.frozen_at, endsOn: a.ends_on, oldestUnpaid: oldest, today, graceDays });
 }
 
-export async function registerMemberships(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+/** The waiver now in use: the newest saved version, or the generic wording. */
+export async function currentWaiverOf(db: Q, businessId: string): Promise<{ id: string | null; body: string; isDefault: boolean; updatedAt: string | null }> {
+  const w = (await db.query<{ id: string; body: string; is_default: boolean; created_at: Date }>(
+    "SELECT id, body, is_default, created_at FROM membership_waivers WHERE business_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
+    [businessId],
+  )).rows[0];
+  if (w) return { id: w.id, body: w.body, isDefault: w.is_default, updatedAt: w.created_at.toISOString() };
+  const s = (await db.query<{ name: string; display_name: string | null }>("SELECT name, display_name FROM businesses WHERE id = $1", [businessId])).rows[0]!;
+  return { id: null, body: defaultMembershipWaiver(s.display_name || s.name), isDefault: true, updatedAt: null };
+}
+
+/** Whether the client is already on a membership that has not ended. */
+export async function onMembership(q: Q, businessId: string, clientId: string, today: string): Promise<boolean> {
+  const r = await q.query(
+    `SELECT 1 FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id
+      WHERE mm.business_id = $1 AND mm.client_id = $2 AND mm.removed_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= $3)`,
+    [businessId, clientId, today],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** A check-in code no one in the business has. */
+export async function newMemberCodeIn(q: Q, crypto: FieldCrypto, businessId: string): Promise<string> {
+  for (let i = 0; i < 5; i++) {
+    const code = newMemberCode((n) => randomBytes(n));
+    if (!(await q.query("SELECT 1 FROM membership_members WHERE business_id = $1 AND code_lookup = ANY($2)", [businessId, crypto.lookups(code)])).rowCount) return code;
+  }
+  throw new HttpError(500, "internal", "Try again.");
+}
+
+/**
+ * Cancels a membership (brought up to date first), today or at the end of the time already paid for. Before a
+ * minimum term is over, the plan's early-cancel fee is added (staff can waive it). actorUserId null: the member.
+ */
+export async function cancelMembership(
+  db: Db,
+  a: AccountRow,
+  o: { when: "now" | "period_end"; waiveEarlyFee: boolean; actorUserId: string | null; today: string },
+): Promise<{ endsOn: string; early: boolean }> {
+  const through = paidThrough(a);
+  const today = o.today;
+  // A membership that has not started yet ends the day before it would have.
+  const endsOn = a.start_date > today ? addDays(a.start_date, -1) : o.when === "now" || through < today ? today : through;
+  const early = cancelsEarly(a.min_term_end, endsOn) && a.early_cancel_fee_cents > 0;
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      "UPDATE member_accounts SET cancelled_at = now(), cancelled_by = $2, ends_on = $3, frozen_at = NULL, frozen_until = NULL, freeze_from = NULL, freeze_to = NULL WHERE id = $1 AND cancelled_at IS NULL",
+      [a.id, o.actorUserId, endsOn],
+    );
+    if (!r.rowCount) throw new HttpError(409, "cancelled", "This membership was already cancelled.");
+    // Periods that start after the last day are not owed.
+    await client.query("UPDATE membership_charges SET status = 'waived', closed_by = $3, closed_at = now() WHERE account_id = $1 AND kind = 'period' AND status = 'due' AND period_start > $2", [a.id, endsOn, o.actorUserId]);
+    await client.query("UPDATE membership_freeze_requests SET status = 'declined', decided_at = now() WHERE account_id = $1 AND status = 'pending'", [a.id]);
+    if (early) {
+      await client.query(
+        `INSERT INTO membership_charges (business_id, account_id, kind, due_date, cents, taxable, status, closed_by, closed_at)
+         SELECT business_id, $1, 'early_cancel', $2, $3, false, $4, $5, $6 FROM member_accounts WHERE id = $1`,
+        [a.id, today, a.early_cancel_fee_cents, o.waiveEarlyFee ? "waived" : "due", o.waiveEarlyFee ? o.actorUserId : null, o.waiveEarlyFee ? new Date() : null],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  return { endsOn, early };
+}
+
+export async function registerMemberships(app: FastifyInstance, { db, crypto, publicUrl }: { db: Db; crypto: FieldCrypto; publicUrl?: string }): Promise<void> {
   /** Selling, signing up, check-in, freezing and cancelling need sales:write; lists also open to bookkeepers; plans and settings are the owner's. */
   async function member(req: FastifyRequest, businessId: string, need: "sell" | "report" | "manage") {
     const m = await requireMembership(db, req, businessId, null);
@@ -209,34 +290,9 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
     if (!ok.rowCount) throw new HttpError(400, "invalid_input", "Choose a client from this business.");
   }
 
-  /** The waiver now in use: the newest saved version, or the generic wording. */
-  async function currentWaiver(businessId: string): Promise<{ id: string | null; body: string; isDefault: boolean; updatedAt: string | null }> {
-    const w = (await db.query<{ id: string; body: string; is_default: boolean; created_at: Date }>(
-      "SELECT id, body, is_default, created_at FROM membership_waivers WHERE business_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1",
-      [businessId],
-    )).rows[0];
-    if (w) return { id: w.id, body: w.body, isDefault: w.is_default, updatedAt: w.created_at.toISOString() };
-    const s = await settingsOf(businessId);
-    return { id: null, body: defaultMembershipWaiver(s.display_name || s.name), isDefault: true, updatedAt: null };
-  }
+  const currentWaiver = (businessId: string) => currentWaiverOf(db, businessId);
 
-  /** Whether the client is already on a membership that has not ended. */
-  async function onMembership(q: Q, businessId: string, clientId: string, today: string): Promise<boolean> {
-    const r = await q.query(
-      `SELECT 1 FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id
-        WHERE mm.business_id = $1 AND mm.client_id = $2 AND mm.removed_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= $3)`,
-      [businessId, clientId, today],
-    );
-    return (r.rowCount ?? 0) > 0;
-  }
-
-  async function newCode(q: Q, businessId: string): Promise<string> {
-    for (let i = 0; i < 5; i++) {
-      const code = newMemberCode((n) => randomBytes(n));
-      if (!(await q.query("SELECT 1 FROM membership_members WHERE business_id = $1 AND code_lookup = ANY($2)", [businessId, crypto.lookups(code)])).rowCount) return code;
-    }
-    throw new HttpError(500, "internal", "Try again.");
-  }
+  const newCode = (q: Q, businessId: string) => newMemberCodeIn(q, crypto, businessId);
 
   // ---- Settings and waiver ---------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/memberships/settings", async (req) => {
@@ -289,10 +345,10 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
     const id = (
       await db.query<{ id: string }>(
         `INSERT INTO membership_plans (business_id, name, access, visits_per_month, period, price_cents, signup_fee_cents, min_term_months, early_cancel_fee_cents,
-           discount_percent, family, addon_cents, max_people, taxable, active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+           discount_percent, family, addon_cents, max_people, taxable, active, online)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
         [m.businessId, b.name, b.access, b.access === "visits" ? b.visitsPerMonth : null, b.period, b.priceCents, b.signupFeeCents, b.minTermMonths, b.earlyCancelFeeCents,
-          b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active],
+          b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online],
       )
     ).rows[0]!.id;
     await recordAudit(db, { action: "membership_plan.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership_plan", resourceId: id, ip: req.ip });
@@ -308,10 +364,10 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
     if (!z.uuid().safeParse(req.params.planId).success) throw new HttpError(404, "not_found");
     const r = await db.query(
       `UPDATE membership_plans SET name = $3, access = $4, visits_per_month = $5, period = $6, price_cents = $7, signup_fee_cents = $8, min_term_months = $9,
-         early_cancel_fee_cents = $10, discount_percent = $11, family = $12, addon_cents = $13, max_people = $14, taxable = $15, active = $16
+         early_cancel_fee_cents = $10, discount_percent = $11, family = $12, addon_cents = $13, max_people = $14, taxable = $15, active = $16, online = $17
        WHERE id = $1 AND business_id = $2`,
       [req.params.planId, m.businessId, b.name, b.access, b.access === "visits" ? b.visitsPerMonth : null, b.period, b.priceCents, b.signupFeeCents, b.minTermMonths,
-        b.earlyCancelFeeCents, b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active],
+        b.earlyCancelFeeCents, b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "membership_plan.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership_plan", resourceId: req.params.planId, ip: req.ip });
@@ -326,11 +382,12 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
     await catchUp(db, m.businessId, today);
     const s = await settingsOf(m.businessId);
     const rows = (
-      await db.query<AccountRow & { plan_name: string; name_enc: string; people: number; due_cents: number; oldest_due: string | null; next_due: string }>(
+      await db.query<AccountRow & { plan_name: string; name_enc: string; people: number; due_cents: number; oldest_due: string | null; next_due: string; payment: string; freeze_asked: boolean }>(
         `SELECT ${ACCOUNT_COLS}, p.name AS plan_name, c.name_enc,
                 (SELECT COUNT(*) FROM membership_members mm WHERE mm.account_id = a.id AND mm.removed_at IS NULL)::int AS people,
                 COALESCE((SELECT SUM(cents) FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due'), 0)::int AS due_cents,
-                (SELECT MIN(due_date)::text FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due' AND ch.kind IN ('period','signup')) AS oldest_due
+                (SELECT MIN(due_date)::text FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due' AND ch.kind IN ('period','signup')) AS oldest_due,
+                a.payment, EXISTS (SELECT 1 FROM membership_freeze_requests f WHERE f.account_id = a.id AND f.status = 'pending') AS freeze_asked
            FROM member_accounts a JOIN membership_plans p ON p.id = a.plan_id JOIN clients c ON c.id = a.client_id JOIN businesses b ON b.id = a.business_id
           WHERE a.business_id = $1 AND ${seesSql(2)}`,
         [m.businessId, m.userId],
@@ -342,6 +399,7 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
       return {
         id: a.id, clientId: a.client_id, name: crypto.decrypt(a.name_enc), planName: a.plan_name, people: a.people, status, statusLabel: MEMBER_STATUS_LABEL[status],
         dueCents: a.due_cents, oldestDue: a.oldest_due, nextBill, endsOn: a.ends_on, frozenUntil: a.frozen_until, startDate: a.start_date,
+        payment: a.payment, freezeAsked: a.freeze_asked,
       };
     });
     out.sort((x, y) => x.name.localeCompare(y.name));
@@ -420,7 +478,9 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
       action: "membership.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership", resourceId: accountId, ip: req.ip,
       metadata: { planId: plan.id, people: people.length },
     });
-    return reply.status(201).send({ id: accountId });
+    // The welcome email with the member's own link (best effort; staff can send it again from the membership).
+    const emailed = await emailMember(db, crypto, m.businessId, accountId, "welcome", {}, publicUrl).catch(() => false);
+    return reply.status(201).send({ id: accountId, emailed });
   });
 
   /** One membership: plan, where it stands, people and their visits this month, charges and recent check-ins. */
@@ -455,7 +515,18 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
         [a.id],
       )
     ).rows;
-    const signed = (await db.query<{ signed_name_enc: string; signed_at: Date }>("SELECT signed_name_enc, signed_at FROM member_accounts WHERE id = $1", [a.id])).rows[0]!;
+    const signed = (
+      await db.query<{ signed_name_enc: string; signed_at: Date; payment: "manual" | "card"; card_label_enc: string | null; source: string; link: boolean; freeze_from: string | null; freeze_to: string | null }>(
+        "SELECT signed_name_enc, signed_at, payment, card_label_enc, source, link_token_enc IS NOT NULL AS link, freeze_from::text, freeze_to::text FROM member_accounts WHERE id = $1",
+        [a.id],
+      )
+    ).rows[0]!;
+    const freezeRequests = (
+      await db.query<{ id: string; from_date: string; until_date: string; reason_enc: string | null; created_at: Date }>(
+        "SELECT id, from_date::text, until_date::text, reason_enc, created_at FROM membership_freeze_requests WHERE account_id = $1 AND status = 'pending' ORDER BY created_at",
+        [a.id],
+      )
+    ).rows;
     const payer = people.find((p) => p.payer);
     await recordAudit(db, { action: "membership.read", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership", resourceId: a.id, ip: req.ip });
     const nextStart = periodStart(a.billing_anchor, a.period, a.periods_charged);
@@ -484,6 +555,13 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
       checkins: checkins.map((k) => ({ date: k.visit_date, at: k.created_at.toISOString(), name: crypto.decrypt(k.name_enc), overridden: k.overridden })),
       signedName: crypto.decrypt(signed.signed_name_enc),
       signedAt: signed.signed_at.toISOString(),
+      payment: signed.payment,
+      card: signed.card_label_enc ? crypto.decrypt(signed.card_label_enc) : null,
+      source: signed.source,
+      hasLink: signed.link,
+      freezeFrom: signed.freeze_from,
+      freezeTo: signed.freeze_to,
+      freezeRequests: freezeRequests.map((r) => ({ id: r.id, from: r.from_date, until: r.until_date, reason: r.reason_enc ? crypto.decrypt(r.reason_enc) : "", at: r.created_at.toISOString() })),
     };
   });
 
@@ -605,30 +683,7 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto }: 
     const today = await businessToday(db, m.businessId);
     await catchUp(db, m.businessId, today, a.id);
     const fresh = await requireAccount(m, a.id);
-    const through = paidThrough(fresh);
-    // A membership that has not started yet ends the day before it would have.
-    const endsOn = fresh.start_date > today ? addDays(fresh.start_date, -1) : b.when === "now" || through < today ? today : through;
-    const early = cancelsEarly(fresh.min_term_end, endsOn) && fresh.early_cancel_fee_cents > 0;
-    const client = await db.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query("UPDATE member_accounts SET cancelled_at = now(), cancelled_by = $2, ends_on = $3, frozen_at = NULL, frozen_until = NULL WHERE id = $1", [a.id, m.userId, endsOn]);
-      // Periods that start after the last day are not owed.
-      await client.query("UPDATE membership_charges SET status = 'waived', closed_by = $3, closed_at = now() WHERE account_id = $1 AND kind = 'period' AND status = 'due' AND period_start > $2", [a.id, endsOn, m.userId]);
-      if (early) {
-        await client.query(
-          `INSERT INTO membership_charges (business_id, account_id, kind, due_date, cents, taxable, status, closed_by, closed_at)
-           VALUES ($1,$2,'early_cancel',$3,$4,false,$5,$6,$7)`,
-          [m.businessId, a.id, today, fresh.early_cancel_fee_cents, b.waiveEarlyFee ? "waived" : "due", b.waiveEarlyFee ? m.userId : null, b.waiveEarlyFee ? new Date() : null],
-        );
-      }
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
+    const { endsOn, early } = await cancelMembership(db, fresh, { when: b.when, waiveEarlyFee: b.waiveEarlyFee, actorUserId: m.userId, today });
     await recordAudit(db, {
       action: "membership.cancel", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership", resourceId: a.id, ip: req.ip,
       metadata: { when: b.when, earlyFee: early, waived: early && b.waiveEarlyFee },

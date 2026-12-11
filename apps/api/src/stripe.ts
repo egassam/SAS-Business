@@ -9,7 +9,25 @@ export interface StripeIntent {
   amount: number;
   client_secret: string | null;
   metadata?: Record<string, string>;
-  last_payment_error?: { message?: string } | null;
+  last_payment_error?: { message?: string; code?: string } | null;
+  /** The card used (with setup_future_usage, the one saved for later charges). */
+  payment_method?: string | null;
+}
+
+/** A SetupIntent: saves a card for later charges without charging it now. */
+export interface StripeSetupIntent {
+  id: string;
+  status: string; // succeeded, requires_action, requires_payment_method, processing, canceled
+  client_secret: string | null;
+  payment_method?: string | null;
+  last_setup_error?: { message?: string } | null;
+}
+
+/** What the app keeps about a saved card: its brand, last 4 digits and kind (credit, debit, prepaid). */
+export interface StripeCard {
+  brand: string;
+  last4: string;
+  funding: string;
 }
 
 export interface StripeApi {
@@ -22,7 +40,18 @@ export interface StripeApi {
    * surchargeCents: the card fee inside amountCents, flagged to Stripe as a surcharge (credit cards only,
    * at most what Stripe allows; Stripe refuses the charge otherwise). Uses Stripe's surcharge API version.
    */
-  charge(secret: string, p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string; surchargeCents?: number }): Promise<StripeIntent>;
+  charge(
+    secret: string,
+    p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string; surchargeCents?: number; customerId?: string; saveCard?: boolean },
+  ): Promise<StripeIntent>;
+  /** Charges a saved card with nobody present (memberships). Declines come back as StripeError card_error. */
+  chargeSaved(secret: string, p: { amountCents: number; customerId: string; paymentMethodId: string; orderId: string; idempotencyKey: string; surchargeCents?: number }): Promise<StripeIntent>;
+  /** Saves a card for later without charging it (the card form's confirmation token). */
+  saveCard(secret: string, p: { customerId: string; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string }): Promise<StripeSetupIntent>;
+  setupIntent(secret: string, id: string): Promise<StripeSetupIntent>;
+  /** A Stripe customer to keep a saved card on. Only our id goes to Stripe (no name, email or phone). */
+  createCustomer(secret: string, p: { ref: string; idempotencyKey: string }): Promise<{ id: string }>;
+  card(secret: string, paymentMethodId: string): Promise<StripeCard>;
   intent(secret: string, id: string): Promise<StripeIntent>;
   /** Refunds a payment (in full, or the amount given). Same idempotency key, same refund (never refunded twice). */
   refund(secret: string, p: { paymentIntentId: string; orderId: string; idempotencyKey: string; amountCents?: number }): Promise<{ id: string; status: string }>;
@@ -85,12 +114,53 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
           "payment_method_types[0]": "card",
           return_url: p.returnUrl,
           "metadata[order]": p.orderId,
+          ...(p.customerId ? { customer: p.customerId } : {}),
+          ...(p.saveCard ? { setup_future_usage: "off_session" } : {}),
           // Stripe's surcharge fields: the total above includes the fee, and Stripe checks the fee is allowed.
           ...(p.surchargeCents ? { "amount_details[surcharge][amount]": String(p.surchargeCents), "amount_details[surcharge][enforce_validation]": "enabled" } : {}),
         },
         p.idempotencyKey,
         p.surchargeCents ? STRIPE_SURCHARGE_VERSION : STRIPE_VERSION,
       );
+    },
+    async chargeSaved(secret, p) {
+      return call<StripeIntent>(
+        secret,
+        "POST",
+        "/v1/payment_intents",
+        {
+          amount: String(p.amountCents),
+          currency: "usd",
+          confirm: "true",
+          off_session: "true",
+          customer: p.customerId,
+          payment_method: p.paymentMethodId,
+          "payment_method_types[0]": "card",
+          "metadata[order]": p.orderId,
+          ...(p.surchargeCents ? { "amount_details[surcharge][amount]": String(p.surchargeCents), "amount_details[surcharge][enforce_validation]": "enabled" } : {}),
+        },
+        p.idempotencyKey,
+        p.surchargeCents ? STRIPE_SURCHARGE_VERSION : STRIPE_VERSION,
+      );
+    },
+    async saveCard(secret, p) {
+      return call<StripeSetupIntent>(
+        secret,
+        "POST",
+        "/v1/setup_intents",
+        { confirm: "true", customer: p.customerId, confirmation_token: p.confirmationTokenId, usage: "off_session", "payment_method_types[0]": "card", return_url: p.returnUrl, "metadata[order]": p.orderId },
+        p.idempotencyKey,
+      );
+    },
+    async setupIntent(secret, id) {
+      return call<StripeSetupIntent>(secret, "GET", `/v1/setup_intents/${encodeURIComponent(id)}`);
+    },
+    async createCustomer(secret, p) {
+      return call<{ id: string }>(secret, "POST", "/v1/customers", { "metadata[ref]": p.ref }, p.idempotencyKey);
+    },
+    async card(secret, id) {
+      const pm = await call<{ card?: { brand?: string; last4?: string; funding?: string } }>(secret, "GET", `/v1/payment_methods/${encodeURIComponent(id)}`);
+      return { brand: pm.card?.brand ?? "card", last4: pm.card?.last4 ?? "", funding: pm.card?.funding ?? "unknown" };
     },
     async intent(secret, id) {
       return call<StripeIntent>(secret, "GET", `/v1/payment_intents/${encodeURIComponent(id)}`);

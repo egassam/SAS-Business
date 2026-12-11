@@ -26,6 +26,7 @@ export const DESIGN_KINDS = [
   { id: "now-booking", label: "Now booking", hint: "Open times this week, book online.", format: "story", icon: "📅" },
   { id: "grand-opening", label: "Grand opening", hint: "Announce a new business or location.", format: "flyer", icon: "🎉" },
   { id: "gift-certificates", label: "Gift certificates", hint: "Holidays, birthdays, thank-yous.", format: "post", icon: "🎁" },
+  { id: "memberships", label: "Memberships", hint: "Join online, with a QR code to your Join page.", format: "post", icon: "🏋️" },
   { id: "referral", label: "Refer a friend", hint: "Reward customers who send friends.", format: "post", icon: "🤝" },
   { id: "holiday-hours", label: "Hours or closing", hint: "Holiday hours, vacation, new hours.", format: "post", icon: "🕘" },
   { id: "tip", label: "Helpful tip", hint: "Share your know-how; builds trust.", format: "post", icon: "💡" },
@@ -248,6 +249,11 @@ export function designIdeas(kind: string, templateId: string, business: string):
       return [
         { headline: templateId === "massage" ? "Give the gift of relaxation" : `Give the gift of a great ${w.thing}`, body: `Gift certificates for any amount. Perfect for birthdays and holidays.`, badge: "Gift cards", cta: "Ask us today" },
         { headline: "The easiest gift", body: `Let them choose their own ${w.thing}. Print or email it in minutes.`, badge: "Any amount", cta: "Buy a gift certificate" },
+      ];
+    case "memberships":
+      return [
+        { headline: "Become a member", body: `Membership perks every month. Join online in a few minutes.`, badge: "Members save", cta: "Join today" },
+        { headline: "Join the club", body: `Monthly and yearly memberships, with family plans. Scan to join.`, badge: "Now open", cta: "Join online" },
       ];
     case "referral":
       return [

@@ -226,3 +226,37 @@ export function defaultMembershipWaiver(business: string): string {
     `By typing my name below, I confirm that I have read and understood this agreement, that I am signing it freely, and that I agree to it.`,
   ].join("\n\n");
 }
+
+// ---- Automatic card billing (part 2) -------------------------------------------------------
+
+/** After a failed automatic charge it is tried again this many days after its due date (owner, 2026-12-11). */
+export const RETRY_AFTER_DAYS = [1, 3, 7] as const;
+/** The first try and the retries. */
+export const MAX_AUTO_ATTEMPTS = RETRY_AFTER_DAYS.length + 1;
+
+/** The day of the next try after `attempts` failed tries of a charge due on `dueDate`, or null when no tries are left. */
+export function nextTryOn(dueDate: string, attempts: number, today: string): string | null {
+  if (attempts >= MAX_AUTO_ATTEMPTS) return null;
+  const planned = addDays(dueDate, RETRY_AFTER_DAYS[attempts - 1] ?? 1);
+  const tomorrow = addDays(today, 1);
+  return planned > tomorrow ? planned : tomorrow;
+}
+
+/** "Visa ending 4242". */
+export function cardLabel(brand: string, last4: string): string {
+  const names: Record<string, string> = { visa: "Visa", mastercard: "Mastercard", amex: "American Express", discover: "Discover", diners: "Diners Club", jcb: "JCB", unionpay: "UnionPay" };
+  const b = names[brand.toLowerCase()] ?? "Card";
+  return last4 ? `${b} ending ${last4}` : b;
+}
+
+/** The longest freeze a member can ask for. */
+export const MAX_FREEZE_DAYS = 366;
+
+/** What is wrong with a freeze a member asks for, or null. */
+export function freezeRequestProblem(from: string, until: string, today: string): string | null {
+  if (from < today) return "Choose today or a later start.";
+  if (from > addDays(today, 366)) return "Choose a start within a year.";
+  if (until <= from) return "Choose an end after the start.";
+  if (daysBetween(from, until) > MAX_FREEZE_DAYS) return "A freeze can be up to a year.";
+  return null;
+}

@@ -6,7 +6,7 @@ import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
-import { memberships, type MembershipRow } from "../lib/memberships";
+import { memberships, type FreezeRequest, type MembershipRow } from "../lib/memberships";
 
 const FILTERS: Array<{ id: string; label: string; match: (s: MemberStatus) => boolean }> = [
   { id: "current", label: "Current", match: (s) => s !== "ended" },
@@ -22,6 +22,10 @@ export function Memberships() {
   const [hasPlans, setHasPlans] = useState(true);
   const [filter, setFilter] = useState("current");
   const [error, setError] = useState<string | null>(null);
+  const [requests, setRequests] = useState<FreezeRequest[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
   const perms = business?.permissions ?? [];
   const owner = perms.includes("business:manage");
   const sells = perms.includes("sales:write");
@@ -36,7 +40,27 @@ export function Memberships() {
       .plans(business.id)
       .then((r) => setHasPlans(r.plans.some((p) => p.active)))
       .catch(() => {});
-  }, [business]);
+    memberships
+      .freezeRequests(business.id)
+      .then((r) => setRequests(r.requests))
+      .catch(() => setRequests([]));
+  }, [business, tick]);
+
+  async function answer(r: FreezeRequest, a: "approve" | "decline") {
+    if (!business) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await memberships.answerFreeze(business.id, r.id, a);
+      setNote(`${a === "approve" ? "Approved" : "Declined"} ${r.name}'s freeze.${res.emailed ? " They were emailed the answer." : " They have no email on file, so let them know."}`);
+      setTick((t) => t + 1);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That didn't work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (!business) return null;
   const f = FILTERS.find((x) => x.id === filter)!;
@@ -78,7 +102,37 @@ export function Memberships() {
         <Link className="btn btn-secondary" to="/memberships/settings">
           {owner ? "Settings and waiver" : "Waiver"}
         </Link>
+        {sells && (
+          <Link className="btn btn-secondary" to="/memberships/join-link">
+            Join page and QR sign
+          </Link>
+        )}
       </div>
+      {note && <Alert kind="success">{note}</Alert>}
+
+      {sells && requests.length > 0 && (
+        <section className="card stack" aria-labelledby="ms-freeze">
+          <h2 id="ms-freeze">Asked to freeze ({requests.length})</h2>
+          <ul className="plain-list stack">
+            {requests.map((r) => (
+              <li key={r.id} className="stack" style={{ gap: "0.25rem" }}>
+                <span>
+                  <Link to={`/memberships/${r.accountId}`}>{r.name}</Link>: {shortDate(r.from)} to {shortDate(r.until)}
+                </span>
+                {r.reason && <span className="hint">“{r.reason}”</span>}
+                <div className="row">
+                  <button type="button" className="btn" disabled={busy} onClick={() => answer(r, "approve")}>
+                    Approve<span className="visually-hidden"> {r.name}'s freeze</span>
+                  </button>
+                  <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => answer(r, "decline")}>
+                    Decline<span className="visually-hidden"> {r.name}'s freeze</span>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {behind.length > 0 && (
         <p role="status">
@@ -115,6 +169,8 @@ export function Memberships() {
                   {r.dueCents > 0 ? `Owes ${formatCents(r.dueCents)}${r.oldestDue ? ` since ${shortDate(r.oldestDue)}` : ""}` : "Paid up"}
                   {r.endsOn ? ` · ${r.status === "ended" ? "Ended" : "Ends"} ${shortDate(r.endsOn)}` : r.nextBill ? ` · Next due ${shortDate(r.nextBill)}` : ""}
                   {r.frozenUntil ? ` · Frozen until ${shortDate(r.frozenUntil)}` : ""}
+                  {r.payment === "card" ? " · Card on file" : ""}
+                  {r.freezeAsked ? " · Asked to freeze" : ""}
                 </span>
               </Link>
             </li>

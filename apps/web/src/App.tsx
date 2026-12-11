@@ -1,6 +1,9 @@
 import { AgreementPage } from "./pages/AgreementPage";
 import { LockScreen } from "./pages/LockScreen";
 import { JoinPage } from "./pages/JoinPage";
+import { MembershipJoinPage } from "./pages/MembershipJoinPage";
+import { MemberPage } from "./pages/MemberPage";
+import { MembershipJoinLink } from "./pages/MembershipJoinLink";
 import { Team } from "./pages/Team";
 import { Mileage } from "./pages/Mileage";
 import { IntakeFormView } from "./pages/IntakeFormView";
@@ -106,6 +109,24 @@ export function App() {
     return (
       <Routes>
         <Route path="/join" element={<JoinPage />} />
+      </Routes>
+    );
+  }
+
+  // Joining a membership online (memberships part 2): no sign-in, no app menus.
+  if (location.pathname.startsWith("/join/")) {
+    return (
+      <Routes>
+        <Route path="/join/:slug" element={<MembershipJoinPage />} />
+      </Routes>
+    );
+  }
+
+  // A member's own page (the private link is the key, after "#"): no sign-in, no app menus.
+  if (location.pathname === "/member") {
+    return (
+      <Routes>
+        <Route path="/member" element={<MemberPage />} />
       </Routes>
     );
   }
@@ -329,6 +350,7 @@ export function App() {
         <Route path="/openings" element={<Openings />} />
         <Route path="/hipaa" element={<Hipaa />} />
         <Route path="/memberships" element={<Memberships />} />
+        <Route path="/memberships/join-link" element={<MembershipJoinLink />} />
         <Route path="/memberships/plans" element={<MembershipPlans />} />
         <Route path="/memberships/settings" element={<MembershipSettings />} />
         <Route path="/memberships/new" element={<MembershipSignUp />} />

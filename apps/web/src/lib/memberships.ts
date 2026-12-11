@@ -1,4 +1,4 @@
-import type { MemberStatus, MembershipAccess, MembershipPeriod, PlanFamily } from "@sas/core";
+import type { BrandPalette, MemberStatus, MembershipAccess, MembershipPeriod, PlanFamily } from "@sas/core";
 import { api } from "./api";
 
 export interface MembershipPlan {
@@ -17,6 +17,8 @@ export interface MembershipPlan {
   maxPeople: number;
   taxable: boolean;
   active: boolean;
+  /** Offered on the public Join page. */
+  online: boolean;
   summary: string;
   terms: string[];
 }
@@ -44,6 +46,8 @@ export interface MembershipRow {
   endsOn: string | null;
   frozenUntil: string | null;
   startDate: string;
+  payment: "manual" | "card";
+  freezeAsked: boolean;
 }
 
 export interface MembershipCharge {
@@ -82,6 +86,23 @@ export interface MembershipDetail {
   checkins: Array<{ date: string; at: string; name: string; overridden: boolean }>;
   signedName: string;
   signedAt: string;
+  payment: "manual" | "card";
+  card: string | null;
+  source: "desk" | "online";
+  hasLink: boolean;
+  freezeFrom: string | null;
+  freezeTo: string | null;
+  freezeRequests: FreezeRequest[];
+}
+
+export interface FreezeRequest {
+  id: string;
+  accountId?: string;
+  name?: string;
+  from: string;
+  until: string;
+  reason: string;
+  at: string;
 }
 
 export interface MemberDue {
@@ -144,4 +165,89 @@ export const memberships = {
   search: (id: string, q: string) =>
     api<{ members: Array<{ memberId: string; accountId: string; clientId: string; name: string; planName: string }> }>(`${b(id)}/check-in/search?q=${encodeURIComponent(q)}`),
   checkIn: (id: string, body: { code?: string; memberId?: string; override?: boolean }) => api<CheckInResult>(`${b(id)}/check-in`, { body }),
+  link: (id: string, accountId: string) => api<{ url: string; qrSvg: string; canEmail: boolean; stripeConnected: boolean }>(`${b(id)}/memberships/${accountId}/link`),
+  emailLink: (id: string, accountId: string) => api(`${b(id)}/memberships/${accountId}/link/email`, { body: {} }),
+  newLink: (id: string, accountId: string) => api(`${b(id)}/memberships/${accountId}/link/new`, { body: {} }),
+  stopAutopay: (id: string, accountId: string) => api(`${b(id)}/memberships/${accountId}/stop-autopay`, { body: {} }),
+  freezeRequests: (id: string) => api<{ requests: FreezeRequest[] }>(`${b(id)}/membership-freeze-requests`),
+  answerFreeze: (id: string, requestId: string, answer: "approve" | "decline") => api<{ ok: true; emailed: boolean }>(`${b(id)}/membership-freeze-requests/${requestId}/${answer}`, { body: {} }),
+  joinLink: (id: string) => api<{ path: string | null; url: string | null; qrSvg: string | null; ready: boolean; needs: string[]; emailReady: boolean }>(`${b(id)}/memberships/join-link`),
+};
+
+// ---- Public pages (no sign-in) ----------------------------------------------------------------
+
+export type PayDone =
+  | { status: "paid"; memberLink?: string | null }
+  | { status: "action"; paymentId: string; clientSecret: string; setup: boolean }
+  | { status: "failed"; message: string };
+
+export interface Quote { amountCents: number; feeCents: number; totalCents: number; feeLabel: string; taxCents?: number }
+
+export interface MemberView {
+  business: string;
+  palette: BrandPalette | null;
+  logoUrl: string | null;
+  phone: string;
+  today: string;
+  planName: string;
+  planSummary: string;
+  status: MemberStatus;
+  statusLabel: string;
+  people: Array<{ name: string; code: string; qrSvg: string }>;
+  dueCents: number;
+  dueTaxCents: number;
+  due: Array<{ name: string; dueDate: string; cents: number }>;
+  nextBill: string | null;
+  nextBillCents: number | null;
+  period: MembershipPeriod;
+  paidThrough: string | null;
+  card: string | null;
+  autopay: boolean;
+  cancelOnline: boolean;
+  cancelled: boolean;
+  endsOn: string | null;
+  minTermEnd: string | null;
+  earlyCancelFeeCents: number;
+  frozen: boolean;
+  frozenUntil: string | null;
+  freezeFrom: string | null;
+  freezeTo: string | null;
+  freezeRequest: { from: string; until: string } | null;
+  cardPayments: boolean;
+  publishableKey: string | null;
+  feeBps: number;
+  surchargeNotice: string | null;
+}
+
+export const memberPage = {
+  view: (token: string) => api<MemberView>("/api/member/view", { body: { token } }),
+  quote: (token: string, confirmationTokenId: string) => api<Quote>("/api/member/quote", { body: { token, confirmationTokenId } }),
+  card: (token: string, confirmationTokenId: string, expectedTotalCents: number) => api<PayDone>("/api/member/card", { body: { token, confirmationTokenId, expectedTotalCents } }),
+  finish: (token: string, paymentId: string) => api<PayDone>("/api/member/finish", { body: { token, paymentId } }),
+  cancel: (token: string) => api<{ endsOn: string; earlyFeeCents: number }>("/api/member/cancel", { body: { token } }),
+  freeze: (token: string, body: { from: string; until: string; reason: string }) => api("/api/member/freeze", { body: { token, ...body } }),
+};
+
+export interface JoinPlan extends MembershipPlan { maxPeople: number }
+export interface JoinInfo {
+  name: string;
+  palette: BrandPalette | null;
+  logoUrl: string | null;
+  phone: string;
+  taxRateBps: number;
+  plans: JoinPlan[];
+  waiver: string;
+  feeBps: number;
+  surchargeNotice: string | null;
+  publishableKey: string;
+  bookingPath: string | null;
+}
+export interface JoinPerson { name: string; email: string; phone: string }
+
+export const joinPage = {
+  get: (slug: string) => api<JoinInfo>(`/api/join/${encodeURIComponent(slug)}`),
+  quote: (slug: string, body: { confirmationTokenId: string; planId: string; people: number }) => api<Quote>(`/api/join/${encodeURIComponent(slug)}/quote`, { body }),
+  join: (slug: string, body: { confirmationTokenId: string; planId: string; payer: JoinPerson; others: JoinPerson[]; agreed: boolean; signedName: string; guardian: boolean; expectedTotalCents: number; website: string }) =>
+    api<PayDone>(`/api/join/${encodeURIComponent(slug)}`, { body }),
+  finish: (slug: string, paymentId: string) => api<PayDone>(`/api/join/${encodeURIComponent(slug)}/finish`, { body: { paymentId } }),
 };

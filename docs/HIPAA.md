@@ -221,6 +221,19 @@ ids only). Member cards carry the business name, the person's name and the code;
 at checkout are sale lines (kind `membership`, `membership_charge_id`), named by plan, encrypted like all item names.
 Merging clients moves memberships; export and closing include them.
 
+Membership card billing, the member's page and the Join page (part 2, 2026-12-11). Cards are typed into Stripe's own
+form on the business's Stripe account; the app keeps Stripe's ids only (customer, saved card) plus "Visa ending 4242",
+encrypted (`card_label_enc`), and the card kind for the surcharge. Stripe gets amounts and our ids (a customer's only
+metadata is the membership or join id): never names, emails or phones. The member's page is opened by a private link
+whose token is after "#" (never in a server log), kept encrypted with a keyed hash to find it (`link_token_enc`,
+`link_token_lookup`, redone by the data-key change); staff can replace it. The page shows the business, plan, payments
+and each person's name and check-in code, and is rate-limited. Someone joining online is kept encrypted until paid
+(`membership_joins.details_enc`), then becomes clients of the owner (as online bookings belong to the provider booked);
+the payer is matched by email among the owner's clients only. A freeze request's note is encrypted (`reason_enc`); the
+page asks for no health details. Emails (welcome, receipt, failed payment, renewal reminder, freeze answer) carry the
+business name, amounts, dates and the member's link only. Every read and change is audited (`membership.*`, ids and
+amounts only; public actions with no user).
+
 ## Front desk (schedules for everyone, limited details)
 
 A "Front desk" role (`front_desk`) is for someone who books, reminds and checks out for every provider. They

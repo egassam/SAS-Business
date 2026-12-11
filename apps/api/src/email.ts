@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import { fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
+import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
@@ -375,4 +375,65 @@ export async function sendDueReminders(
     }
   }
   return sms ? { sent, failed, texts } : { sent, failed };
+}
+
+/**
+ * Membership emails (owner, 2026-12-11). Business name, amounts, dates and the member's own link only:
+ * never the plan's details, visits or anything about health. The link's token is after "#", so it never
+ * reaches a server log.
+ */
+export function membershipEmail(
+  kind: "welcome" | "receipt" | "failed" | "renewal" | "freeze_approved" | "freeze_declined" | "link",
+  v: { name: string; business: string; link: string; amountCents?: number; date?: string; until?: string; card?: string; final?: boolean },
+) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const amount = v.amountCents !== undefined ? formatCents(v.amountCents) : "";
+  let subject: string;
+  let lines: string[];
+  let button: string;
+  switch (kind) {
+    case "welcome":
+      subject = `Welcome to ${v.business}`;
+      lines = ["Thank you for joining. Your membership page has your check-in code to show at the front desk, what you pay and when, and your card on file."];
+      button = "Open my membership";
+      break;
+    case "link":
+      subject = `Your membership at ${v.business}`;
+      lines = ["Here is your membership page. It has your check-in code, what you pay and when, and a place to save a card so your payments are made automatically."];
+      button = "Open my membership";
+      break;
+    case "receipt":
+      subject = `Receipt from ${v.business}`;
+      lines = [`Your membership payment of ${amount}${v.card ? ` was charged to your ${v.card}` : " was received"}${v.date ? ` on ${longDate(v.date)}` : ""}. Thank you.`];
+      button = "See my membership";
+      break;
+    case "failed":
+      subject = "Your membership payment didn't go through";
+      lines = [
+        `We couldn't charge ${amount} to your ${v.card ?? "card"} for your membership at ${v.business}.`,
+        v.final
+          ? "We won't try this card again. Please update your card to keep your membership going."
+          : "We'll try again in a few days. To pay now or use a different card, update your card.",
+      ];
+      button = "Update my card";
+      break;
+    case "renewal":
+      subject = `Your membership at ${v.business} renews soon`;
+      lines = [`Your yearly membership renews on ${v.date ? longDate(v.date) : "its renewal date"}${amount ? ` for ${amount}` : ""}.${v.card ? ` It will be charged to your ${v.card}.` : ""}`];
+      button = "See my membership";
+      break;
+    case "freeze_approved":
+      subject = "Your membership freeze is approved";
+      lines = [`Your membership at ${v.business} is frozen from ${v.date ? longDate(v.date) : "today"} until ${v.until ? longDate(v.until) : "the day you chose"}. You won't be charged while it's frozen.`];
+      button = "See my membership";
+      break;
+    case "freeze_declined":
+      subject = "About your membership freeze";
+      lines = [`${v.business} couldn't approve your request to freeze your membership. Please contact them with any questions.`];
+      button = "See my membership";
+      break;
+  }
+  const text = `Hi ${first},\n\n${lines.join("\n\n")}\n\n${button}:\n${v.link}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}<p><a href="${esc(v.link)}">${esc(button)}</a></p><p>${esc(v.business)}</p>`;
+  return { subject, text, html };
 }

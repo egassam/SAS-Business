@@ -22,6 +22,7 @@ interface PageInfo {
   staff: Array<{ id: string; name: string }>;
   portalPath?: string | null;
   giftPath?: string | null;
+  joinPath?: string | null;
   cancelPolicy?: string[];
   /** The credit card surcharge notice, or null when there is none. */
   surchargeNotice?: string | null;
@@ -273,6 +274,11 @@ export function BookingPage() {
       {info.giftPath && (
         <p className="hint">
           Looking for a gift? <a href={info.giftPath}>Buy a gift certificate</a>.
+        </p>
+      )}
+      {info.joinPath && (
+        <p className="hint">
+          Come often? <a href={info.joinPath}>Become a member</a>.
         </p>
       )}
       <PoweredBy />

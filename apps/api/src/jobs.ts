@@ -16,6 +16,7 @@ import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
+import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 
@@ -75,6 +76,8 @@ export function startJobs(opts: {
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
   let lastUpkeep = 0;
+  let lastMembershipRun = 0;
+  let lastRenewalRun = 0;
   const tick = async () => {
     if (running) return;
     running = true;
@@ -116,6 +119,11 @@ export function startJobs(opts: {
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
       const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
+      if (Date.now() - lastRenewalRun > 15 * 60 * 1000) {
+        lastRenewalRun = Date.now();
+        const mr = await sendMembershipRenewals(db, crypto, publicUrl);
+        if (mr.sent || mr.failed) log.info({ sent: mr.sent, failed: mr.failed }, "membership renewal reminders");
+      }
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
       if (stripe) {
@@ -125,6 +133,14 @@ export function startJobs(opts: {
         if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
+        const mw = await checkWaitingMembershipPayments(db, crypto, stripe, publicUrl);
+        if (mw.paid || mw.failed) log.info({ paid: mw.paid, closed: mw.failed }, "membership card payments checked");
+        // Dues come up by the day: saved cards are charged every 15 minutes at most.
+        if (Date.now() - lastMembershipRun > 15 * 60 * 1000) {
+          lastMembershipRun = Date.now();
+          const ma = await runMembershipAutopay(db, crypto, stripe, publicUrl);
+          if (ma.paid || ma.failed) log.info({ paid: ma.paid, failed: ma.failed }, "membership automatic payments");
+        }
         // No SAS Business subscriptions, read again from Stripe once a day each.
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");

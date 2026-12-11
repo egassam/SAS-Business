@@ -26,11 +26,12 @@ interface Form {
   maxPeople: string;
   taxable: boolean;
   active: boolean;
+  online: boolean;
 }
 
 const EMPTY: Form = {
   name: "", access: "unlimited", visitsPerMonth: "8", period: "month", price: "", signupOn: false, signupFee: "", termOn: false, minTermMonths: "12", earlyFee: "",
-  discountOn: false, discountPercent: "10", family: "none", addon: "", maxPeople: "4", taxable: false, active: true,
+  discountOn: false, discountPercent: "10", family: "none", addon: "", maxPeople: "4", taxable: false, active: true, online: false,
 };
 
 const dollars = (c: number) => (c ? (c / 100).toFixed(2) : "");
@@ -40,7 +41,7 @@ function fromPlan(p: MembershipPlan): Form {
     name: p.name, access: p.access, visitsPerMonth: String(p.visitsPerMonth ?? 8), period: p.period, price: dollars(p.priceCents) || "0.00",
     signupOn: p.signupFeeCents > 0, signupFee: dollars(p.signupFeeCents), termOn: p.minTermMonths > 0, minTermMonths: String(p.minTermMonths || 12),
     earlyFee: dollars(p.earlyCancelFeeCents), discountOn: p.discountPercent > 0, discountPercent: String(p.discountPercent || 10), family: p.family,
-    addon: dollars(p.addonCents), maxPeople: String(p.maxPeople > 1 ? p.maxPeople : 4), taxable: p.taxable, active: p.active,
+    addon: dollars(p.addonCents), maxPeople: String(p.maxPeople > 1 ? p.maxPeople : 4), taxable: p.taxable, active: p.active, online: p.online,
   };
 }
 
@@ -63,7 +64,7 @@ function toBody(f: Form): { body: PlanBody } | { problem: string } {
     name: f.name.trim(), access: f.access, visitsPerMonth: f.access === "visits" ? Number(f.visitsPerMonth) || null : null, period: f.period, priceCents: price,
     signupFeeCents: signup, minTermMonths: f.termOn ? Number(f.minTermMonths) || 0 : 0, earlyCancelFeeCents: early,
     discountPercent: f.discountOn ? Number(f.discountPercent) || 0 : 0, family: f.family, addonCents: addon, maxPeople: f.family === "none" ? 1 : Number(f.maxPeople) || 0,
-    taxable: f.taxable, active: f.active,
+    taxable: f.taxable, active: f.active, online: f.online,
   };
   const problem = validatePlan(body);
   return problem ? { problem } : { body };
@@ -232,6 +233,14 @@ export function MembershipPlans() {
             <Field label="Most people, the payer included" type="number" inputMode="numeric" min={2} max={MAX_HOUSEHOLD} value={form.maxPeople} onChange={(e) => set({ maxPeople: e.target.value })} />
           )}
 
+          <label className="choice">
+            <input type="checkbox" checked={form.online} onChange={(e) => set({ online: e.target.checked })} />
+            <span>
+              <strong>Offer on the Join page</strong>
+              <span className="hint">People can join online and pay by card, which is saved for their next payments. Needs your Stripe account connected.</span>
+            </span>
+          </label>
+
           {editing !== "new" && (
             <label className="choice">
               <input type="checkbox" checked={form.active} onChange={(e) => set({ active: e.target.checked })} />
@@ -286,6 +295,7 @@ export function MembershipPlans() {
                     p.minTermMonths ? `${p.minTermMonths}-month minimum` : "No contract",
                     p.discountPercent ? `${p.discountPercent}% member discount` : null,
                     p.taxable ? "Taxed" : null,
+                    p.online ? "On the Join page" : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

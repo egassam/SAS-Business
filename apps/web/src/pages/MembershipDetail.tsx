@@ -20,7 +20,8 @@ export function MembershipDetail() {
   const [m, setM] = useState<Detail | null>(null);
   const [message, setMessage] = useState<Message>(params.get("new") ? { kind: "success", text: "Signed up. Take the first payment, then print or show the member card." } : null);
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<"freeze" | "cancel" | "add" | null>(null);
+  const [panel, setPanel] = useState<"freeze" | "cancel" | "add" | "link" | "stop" | null>(null);
+  const [link, setLink] = useState<{ url: string; qrSvg: string; canEmail: boolean; stripeConnected: boolean } | null>(null);
   const [freezeUntil, setFreezeUntil] = useState("");
   const [cancelWhen, setCancelWhen] = useState<"now" | "period_end">("period_end");
   const [waiveEarly, setWaiveEarly] = useState(false);
@@ -41,6 +42,16 @@ export function MembershipDetail() {
   useEffect(() => {
     if (panel) panelRef.current?.focus();
     if (panel === "add" && business) scheduling.clients(business.id).then((r) => setClients(r.clients)).catch(() => setClients([]));
+    if (panel === "link" && business) {
+      setLink(null);
+      memberships
+        .link(business.id, accountId)
+        .then(setLink)
+        .catch((e) => {
+          setPanel(null);
+          setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not show the member's link." });
+        });
+    }
   }, [panel, business]);
 
   if (!business) return null;
@@ -79,12 +90,14 @@ export function MembershipDetail() {
         <ul className="plain-list">
           <li>
             {formatCents(m.price.periodCents)} {m.price.period === "month" ? "a month" : "a year"}
-            {m.price.taxable ? ", plus sales tax" : ""} · paid by hand
+            {m.price.taxable ? ", plus sales tax" : ""} · {m.payment === "card" && m.card ? `paid automatically with ${m.card}` : "paid by hand"}
           </li>
           <li>Member since {shortDate(m.startDate)}</li>
           {m.paidThrough && <li>Billed through {shortDate(m.paidThrough)}</li>}
           {m.nextBill && <li>Next due {shortDate(m.nextBill)}</li>}
           {m.minTermEnd && <li>Minimum term until {shortDate(m.minTermEnd)}</li>}
+          {m.freezeFrom && m.freezeTo && <li>Freezes from {shortDate(m.freezeFrom)} until {shortDate(m.freezeTo)}</li>}
+          {m.source === "online" && <li>Joined online</li>}
           {m.frozenOn && <li>Frozen since {shortDate(m.frozenOn)}{m.frozenUntil ? `, until ${shortDate(m.frozenUntil)}` : ""}</li>}
           {m.endsOn && <li>{ended ? "Ended" : "Cancelled: ends"} {shortDate(m.endsOn)}</li>}
           {statusBad && <li>Access stops when a payment is more than {m.graceDays} day{m.graceDays === 1 ? "" : "s"} late.</li>}
@@ -161,6 +174,95 @@ export function MembershipDetail() {
           </div>
         )}
       </section>
+
+      {sells && m.freezeRequests.length > 0 && (
+        <section className="card stack" aria-labelledby="md-asked">
+          <h2 id="md-asked">Asked to freeze</h2>
+          {m.freezeRequests.map((r) => (
+            <div key={r.id} className="stack" style={{ gap: "0.25rem" }}>
+              <span>
+                From {shortDate(r.from)} until {shortDate(r.until)}
+              </span>
+              {r.reason && <span className="hint">“{r.reason}”</span>}
+              <div className="row">
+                <button type="button" className="btn" disabled={busy} onClick={() => act(() => memberships.answerFreeze(business.id, r.id, "approve"), "Approved. The member was emailed the answer if they have an email on file.")}>
+                  Approve freeze
+                </button>
+                <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(() => memberships.answerFreeze(business.id, r.id, "decline"), "Declined. The member was emailed the answer if they have an email on file.")}>
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {sells && !ended && (
+        <section className="card stack" aria-labelledby="md-auto">
+          <h2 id="md-auto">{m.payment === "card" ? "Automatic payments" : "Set up automatic payments"}</h2>
+          <p>
+            {m.payment === "card" && m.card
+              ? `Dues are charged to the member's ${m.card} when they come up. A refused card is tried again after 1, 3 and 7 days, and the member is emailed a link to update it.`
+              : "The member saves a card on their own phone, from their membership page. What's due now is paid with it, and later dues are charged automatically. Paying at the desk still works."}
+          </p>
+          <div className="row">
+            <button type="button" className="btn" onClick={() => setPanel("link")}>
+              {m.payment === "card" ? "Show the member's page" : "Show QR code and send link"}
+            </button>
+            {m.payment === "card" && (
+              <button type="button" className="btn btn-secondary" onClick={() => setPanel("stop")}>
+                Stop automatic payments
+              </button>
+            )}
+          </div>
+          {panel === "link" && (
+            <div className="stack">
+              <h3 ref={panelRef} tabIndex={-1}>
+                The member's page
+              </h3>
+              {!link ? (
+                <p role="status">Loading…</p>
+              ) : (
+                <>
+                  {!link.stripeConnected && <Alert kind="info">Connect your Stripe account (More, Sell gift certificates online) so members can save a card. They can still see their membership.</Alert>}
+                  <p className="hint">The member scans this with their phone camera. It's their private link, like a key: it shows their check-in codes.</p>
+                  <span className="member-card" role="img" aria-label="QR code to the member's page" dangerouslySetInnerHTML={{ __html: link.qrSvg }} />
+                  <div className="row">
+                    {link.canEmail && (
+                      <button type="button" className="btn" disabled={busy} onClick={() => act(() => memberships.emailLink(business.id, m.id), "Emailed the member their link.")}>
+                        Email the link
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(() => memberships.newLink(business.id, m.id), "Made a new link. The old one no longer works.")}>
+                      Make a new link
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setPanel(null)}>
+                      Done
+                    </button>
+                  </div>
+                  {!link.canEmail && <p className="hint">To email it, add the member's email on their client page and set up email (More, Email and reminders).</p>}
+                </>
+              )}
+            </div>
+          )}
+          {panel === "stop" && (
+            <div className="stack">
+              <h3 ref={panelRef} tabIndex={-1}>
+                Stop automatic payments?
+              </h3>
+              <p>The card is no longer charged. Dues are paid at the desk until the member saves a card again.</p>
+              <div className="row">
+                <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act(() => memberships.stopAutopay(business.id, m.id), "Automatic payments stopped.")}>
+                  Stop automatic payments
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => setPanel(null)}>
+                  Keep them
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="stack" aria-labelledby="md-charges">
         <h2 id="md-charges">Payments</h2>

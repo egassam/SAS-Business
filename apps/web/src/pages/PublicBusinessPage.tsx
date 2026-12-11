@@ -26,6 +26,7 @@ interface PublicPage {
   hours: Array<{ day: string; text: string }> | null;
   bookingPath: string | null;
   portalPath?: string | null;
+  joinPath?: string | null;
   cancelPolicy?: string[];
 }
 
@@ -111,6 +112,11 @@ export function PublicBusinessPage() {
           {p.address && (
             <a className="btn btn-secondary" href={mapLink(p.address)} target="_blank" rel="noopener noreferrer">
               Directions<span className="visually-hidden"> (opens a map)</span>
+            </a>
+          )}
+          {p.joinPath && (
+            <a className="btn btn-secondary" href={p.joinPath}>
+              Become a member
             </a>
           )}
           {p.portalPath && (

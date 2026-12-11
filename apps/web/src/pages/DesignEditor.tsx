@@ -61,7 +61,10 @@ function DesignPage() {
       .then(async ([p, d]) => {
         setProfile(p);
         setLogo(await loadImage(p.logoUrl));
-        const booking = p.bookingPath ? `${window.location.origin}${p.bookingPath}` : "";
+        const k0 = params.get("kind") ?? "special";
+        // A membership post points to the Join page (when plans are offered online); everything else to booking.
+        const joinUrl = p.joinPath ? `${window.location.origin}${p.joinPath}` : "";
+        const booking = k0 === "memberships" && joinUrl ? joinUrl : p.bookingPath ? `${window.location.origin}${p.bookingPath}` : "";
         if (d) {
           setKind(d.kind);
           setFormat(d.format);
@@ -71,7 +74,7 @@ function DesignPage() {
           const k = params.get("kind") ?? "special";
           const idea = designIdeas(k, p.templateId, p.name)[0]!;
           const contact = [p.phone, booking ? booking.replace(/^https?:\/\//, "") : ""].filter(Boolean).join("  ·  ");
-          setF({ ...EMPTY, ...idea, contact, qr: k === "business-card" && Boolean(booking), qrUrl: booking, ...(k === "business-card" ? { headline: "", body: "", badge: "" } : {}) });
+          setF({ ...EMPTY, ...idea, contact, qr: (k === "business-card" || (k === "memberships" && Boolean(joinUrl))) && Boolean(booking), qrUrl: booking, ...(k === "business-card" ? { headline: "", body: "", badge: "" } : {}) });
         }
         setReady(true);
       })
@@ -269,6 +272,18 @@ function DesignPage() {
                 onChange={(e) => set({ qrUrl: e.target.value })}
                 autoComplete="off"
               />
+            )}
+            {profile?.joinPath && (
+              <div className="row" role="group" aria-label="Point the button and QR code to">
+                {profile.bookingPath && (
+                  <button type="button" className="btn btn-secondary" onClick={() => set({ cta: "Book now", qr: true, qrUrl: `${window.location.origin}${profile.bookingPath}` })}>
+                    Book now
+                  </button>
+                )}
+                <button type="button" className="btn btn-secondary" onClick={() => set({ cta: "Join today", qr: true, qrUrl: `${window.location.origin}${profile.joinPath}` })}>
+                  Join (memberships)
+                </button>
+              </div>
             )}
             <p className="hint">Don't put customer names, photos or health details on a design unless they gave written permission.</p>
           </section>

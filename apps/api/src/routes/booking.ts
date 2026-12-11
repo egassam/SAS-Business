@@ -247,7 +247,8 @@ export function registerBooking(
     const b = (
       await db.query(
         `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, text_reminders,
-                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled
+                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled,
+                (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
         [slug],
       )
@@ -337,6 +338,8 @@ export function registerBooking(
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
       portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
       giftPath: b.gifts_online ? `/gift/${req.params.slug}` : null,
+      /** The membership Join page, when plans are offered online. */
+      joinPath: b.join_online ? `/join/${req.params.slug}` : null,
       /** The page offers "Text me reminders" (the client agrees by ticking it). */
       textReminders: textingAvailable && b.text_reminders,
       /** Shown before booking; the client agrees to it to book. */

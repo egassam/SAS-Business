@@ -809,3 +809,5 @@ a.cal-event.is-busy.is-short { display: flex; }
 .checkin-result.ok { border-color: var(--success, #1a7f37); }
 .checkin-result.no { border-color: var(--danger); }
 @media print { .member-card { break-inside: avoid; border-color: #000; } .waiver-text { max-height: none; overflow: visible; } }
+.join-sign svg { width: 16rem; }
+.join-sign h2 { margin: 0; color: #111; }

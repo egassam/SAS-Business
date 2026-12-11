@@ -17,6 +17,7 @@ export interface MarketingProfile {
   brandColor: string | null;
   logoUrl: string | null;
   bookingPath: string | null;
+  joinPath?: string | null;
 }
 
 const b = (id: string) => `/api/businesses/${id}`;

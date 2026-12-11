@@ -99,3 +99,23 @@ describe("memberships", () => {
     expect(defaultMembershipWaiver("  ")).toContain("the business");
   });
 });
+
+import { cardLabel, freezeRequestProblem, nextTryOn } from "../src/index.js";
+
+describe("automatic billing", () => {
+  it("retries after 1, 3 and 7 days, never in the past, then stops", () => {
+    expect(nextTryOn("2026-12-01", 1, "2026-12-01")).toBe("2026-12-02");
+    expect(nextTryOn("2026-12-01", 2, "2026-12-02")).toBe("2026-12-04");
+    expect(nextTryOn("2026-12-01", 3, "2026-12-04")).toBe("2026-12-08");
+    expect(nextTryOn("2026-12-01", 4, "2026-12-08")).toBeNull();
+    expect(nextTryOn("2026-12-01", 1, "2026-12-20")).toBe("2026-12-21");
+  });
+  it("names the card and checks freeze requests", () => {
+    expect(cardLabel("visa", "4242")).toBe("Visa ending 4242");
+    expect(cardLabel("weird", "")).toBe("Card");
+    expect(freezeRequestProblem("2026-12-11", "2027-01-11", "2026-12-11")).toBeNull();
+    expect(freezeRequestProblem("2026-12-10", "2027-01-11", "2026-12-11")).toMatch(/today/);
+    expect(freezeRequestProblem("2026-12-12", "2026-12-12", "2026-12-11")).toMatch(/after the start/);
+    expect(freezeRequestProblem("2026-12-12", "2028-01-01", "2026-12-11")).toMatch(/up to a year/);
+  });
+});

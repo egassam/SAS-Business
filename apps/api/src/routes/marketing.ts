@@ -51,7 +51,7 @@ export async function registerMarketing(app: FastifyInstance, { db, crypto }: { 
     const m = await member(req, req.params.id);
     const b = (
       await db.query(
-        "SELECT name, display_name, template_id, contact_phone, brand_color, logo_mime, logo_version, booking_enabled, booking_slug FROM businesses WHERE id = $1",
+        "SELECT name, display_name, template_id, contact_phone, brand_color, logo_mime, logo_version, booking_enabled, booking_slug, (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0]!;
@@ -62,6 +62,8 @@ export async function registerMarketing(app: FastifyInstance, { db, crypto }: { 
       brandColor: b.brand_color,
       logoUrl: b.logo_mime ? `/api/businesses/${m.businessId}/logo?v=${b.logo_version}` : null,
       bookingPath: b.booking_enabled && b.booking_slug ? `/book/${b.booking_slug}` : null,
+      /** The membership Join page, when plans are offered online (for a "Join" QR code). */
+      joinPath: b.join_online && b.booking_slug ? `/join/${b.booking_slug}` : null,
     };
   });
 

@@ -22,6 +22,8 @@ describe("app guide for the coach", () => {
     expect(searchGuide("How do I freeze a gym membership?", "/")[0]?.id).toBe("memberships");
     expect(searchGuide("How do I scan a member's card to check in?", "/")[0]?.id).toBe("check-in");
     expect(guideForPath("/memberships/:id")?.id).toBe("memberships");
+    expect(searchGuide("How do members join online and pay automatically?", "/")[0]?.id).toBe("memberships");
+    expect(guideForPath("/memberships/join-link")?.id).toBe("memberships");
   });
   it("puts every section into the text the AI gets", () => {
     const text = guideText();

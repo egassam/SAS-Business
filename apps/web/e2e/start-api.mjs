@@ -66,14 +66,37 @@ createServer((req, res) => {
     if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
     const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
     if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
-    if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
+    // Memberships: a customer to keep a saved card on, the saved card itself, and saving a card without a charge.
+    if (req.method === "POST" && url.pathname === "/v1/customers") {
+      const key = req.headers["idempotency-key"];
+      if (key && byKey.has(key)) return send(200, byKey.get(key));
+      const c = { id: `cus_e2e_${byKey.size + 1}` };
+      if (key) byKey.set(key, c);
+      return send(200, c);
+    }
+    const pm = url.pathname.match(/^\/v1\/payment_methods\/(pm_\w+)$/)?.[1];
+    if (req.method === "GET" && pm) return send(200, { id: pm, card: { brand: "visa", last4: "4242", funding: "credit" } });
+    if (req.method === "POST" && url.pathname === "/v1/setup_intents") {
       const form = new URLSearchParams(body);
       const key = req.headers["idempotency-key"];
       if (key && byKey.has(key)) return send(200, byKey.get(key));
       const t = form.get("confirmation_token");
+      const si = { id: `seti_e2e_${intents.size + 1}`, status: "succeeded", client_secret: "seti_secret_x", payment_method: `pm_${t.replace(/^ctoken_/, "")}` };
+      intents.set(si.id, si);
+      if (key) byKey.set(key, si);
+      return send(200, si);
+    }
+    if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
+      const form = new URLSearchParams(body);
+      const key = req.headers["idempotency-key"];
+      if (key && byKey.has(key)) return send(200, byKey.get(key));
+      const t = form.get("confirmation_token") ?? "";
       if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
       const id = `pi_e2e_${intents.size + 1}`;
-      const pi = { id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]") } };
+      const pi = {
+        id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]") },
+        payment_method: form.get("payment_method") ?? `pm_${t.replace(/^ctoken_/, "")}`,
+      };
       intents.set(id, pi);
       if (key) byKey.set(key, pi);
       return send(200, pi);

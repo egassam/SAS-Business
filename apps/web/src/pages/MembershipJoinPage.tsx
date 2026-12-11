@@ -1,0 +1,329 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useParams, useSearchParams } from "react-router";
+import { formatCents, periodCents } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { BrandTheme } from "../components/BrandTheme";
+import { Field } from "../components/Field";
+import { PoweredBy } from "../components/SasLogo";
+import { ApiError } from "../lib/api";
+import { joinPage, type JoinInfo, type JoinPerson, type PayDone, type Quote } from "../lib/memberships";
+import { useStripeCard } from "../lib/use-stripe-card";
+
+const EMPTY: JoinPerson = { name: "", email: "", phone: "" };
+
+/**
+ * Joining online (owner, 2026-12-11): the plans the owner offers on the Join page; the payer types each
+ * person's name, agrees to the terms and the waiver (signing for anyone under 18 as their parent or guardian),
+ * and pays the sign-up fee and first period by card, which is saved for the next payments. No sign-in.
+ */
+export function MembershipJoinPage() {
+  const { slug = "" } = useParams();
+  const [search] = useSearchParams();
+  const [info, setInfo] = useState<JoinInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [planId, setPlanId] = useState("");
+  const [payer, setPayer] = useState<JoinPerson>(EMPTY);
+  const [others, setOthers] = useState<JoinPerson[]>([]);
+  const [agreed, setAgreed] = useState(false);
+  const [signedName, setSignedName] = useState("");
+  const [guardian, setGuardian] = useState(false);
+  const [website, setWebsite] = useState("");
+  const [quote, setQuote] = useState<(Quote & { tokenId: string }) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ memberLink: string | null } | null>(null);
+  const doneRef = useRef<HTMLHeadingElement>(null);
+  const reviewRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.title = "Become a member";
+    joinPage
+      .get(slug)
+      .then((r) => {
+        setInfo(r);
+        document.title = `Become a member of ${r.name}`;
+        if (r.plans.length === 1) setPlanId(r.plans[0]!.id);
+      })
+      .catch((e) => setLoadError(e instanceof ApiError ? e.message : "Memberships aren't offered online here right now."));
+  }, [slug]);
+
+  // Coming back from a bank's check that opened another page: finish joining.
+  const returning = search.get("payment");
+  useEffect(() => {
+    if (!returning || !/^[0-9a-f-]{36}$/.test(returning)) return;
+    joinPage
+      .finish(slug, returning)
+      .then(finished)
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish joining."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, returning]);
+
+  const plan = info?.plans.find((p) => p.id === planId) ?? null;
+  const people = 1 + others.length;
+  const firstCents = plan ? plan.signupFeeCents + periodCents({ priceCents: plan.priceCents, family: plan.family, addonCents: plan.addonCents }, people) : null;
+  const card = useStripeCard(info?.publishableKey, firstCents && firstCents > 0 ? firstCents : 100);
+
+  useEffect(() => setQuote(null), [planId, people]);
+  useEffect(() => {
+    if (plan && others.length > plan.maxPeople - 1) setOthers((o) => o.slice(0, plan.maxPeople - 1));
+  }, [plan, others.length]);
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
+  useEffect(() => {
+    if (quote) reviewRef.current?.focus();
+  }, [quote]);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
+  function finished(r: PayDone) {
+    if (r.status === "paid") setDone({ memberLink: r.memberLink ?? null });
+    else {
+      setQuote(null);
+      setError(r.status === "failed" ? r.message : "It isn't finished yet. Please check your email in a few minutes.");
+    }
+  }
+
+  if (loadError) return <main className="booking stack" id="main"><h1>Become a member</h1><Alert kind="error">{loadError}</Alert></main>;
+  if (!info) return <main className="booking stack" id="main"><p role="status">Loading…</p></main>;
+
+  function problem(): string | null {
+    if (!plan) return "Choose a plan.";
+    if (payer.name.trim().length < 2) return "Enter your full name.";
+    if (!payer.email.trim()) return "Enter your email. Your membership link is sent there.";
+    if (payer.phone.trim().length < 7) return "Enter your phone number.";
+    if (others.some((o) => o.name.trim().length < 2)) return "Enter each person's full name, or remove the empty one.";
+    if (!agreed) return "Agree to the membership terms and the waiver to join.";
+    if (signedName.trim().length < 2) return "Type your full name to sign.";
+    if (!card.ready) return "Enter your card details.";
+    return null;
+  }
+
+  async function review(e: FormEvent) {
+    e.preventDefault();
+    const p = problem();
+    if (p) return setError(p);
+    setBusy(true);
+    setError(null);
+    try {
+      const tokenId = await card.token();
+      setQuote({ tokenId, ...(await joinPage.quote(slug, { confirmationTokenId: tokenId, planId, people })) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pay() {
+    if (!quote) return;
+    setBusy(true);
+    setError(null);
+    try {
+      let r = await joinPage.join(slug, { confirmationTokenId: quote.tokenId, planId, payer, others, agreed, signedName, guardian, expectedTotalCents: quote.totalCents, website });
+      if (r.status === "action") {
+        await card.confirm(r.clientSecret);
+        r = await joinPage.finish(slug, r.paymentId);
+      }
+      finished(r);
+    } catch (err) {
+      setQuote(null);
+      setError(err instanceof Error ? err.message : "The payment didn't go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const setOther = (i: number, patch: Partial<JoinPerson>) => setOthers((o) => o.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const period = plan?.period === "year" ? "year" : "month";
+
+  return (
+    <main className="booking stack" id="main">
+      <BrandTheme palette={info.palette} />
+      <header className="booking-head">
+        {info.logoUrl && <img src={info.logoUrl} alt="" className="business-logo" />}
+        <h1>Become a member of {info.name}</h1>
+      </header>
+
+      {done ? (
+        <section className="card stack" aria-labelledby="join-done">
+          <h2 id="join-done" ref={doneRef} tabIndex={-1}>
+            Welcome! You're a member.
+          </h2>
+          <p>Your payment went through and your card is saved for your next payments. Your membership page has your check-in {people === 1 ? "code" : "codes"}: bookmark it, or find the link in your welcome email.</p>
+          {done.memberLink && (
+            <p>
+              <a className="btn" href={new URL(done.memberLink).pathname + new URL(done.memberLink).hash}>
+                Open my membership
+              </a>
+            </p>
+          )}
+        </section>
+      ) : (
+        <form className="stack" onSubmit={review} noValidate>
+          <fieldset className="card stack" disabled={!!quote}>
+            <legend className="legend">1. Choose a plan</legend>
+            <div className="choice-list">
+              {info.plans.map((p) => (
+                <label key={p.id} className="choice">
+                  <input type="radio" name="join-plan" checked={planId === p.id} onChange={() => setPlanId(p.id)} />
+                  <span>
+                    <strong>{p.name}</strong>
+                    <span className="hint">{p.summary}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="card stack" disabled={!!quote}>
+            <legend className="legend">2. Who's joining</legend>
+            <Field label="Your full name" autoComplete="name" maxLength={80} value={payer.name} onChange={(e) => setPayer({ ...payer, name: e.target.value })} />
+            <Field label="Your email" type="email" autoComplete="email" maxLength={254} hint="Your membership link and receipts are sent here." value={payer.email} onChange={(e) => setPayer({ ...payer, email: e.target.value })} />
+            <Field label="Your phone" type="tel" autoComplete="tel" maxLength={30} value={payer.phone} onChange={(e) => setPayer({ ...payer, phone: e.target.value })} />
+            {others.map((o, i) => (
+              <div key={i} className="card stack" role="group" aria-labelledby={`join-person-${i}`}>
+                <h3 id={`join-person-${i}`}>Person {i + 2}</h3>
+                <Field label="Full name" autoComplete="off" maxLength={80} value={o.name} onChange={(e) => setOther(i, { name: e.target.value })} />
+                <Field label="Email (optional)" type="email" autoComplete="off" maxLength={254} value={o.email} onChange={(e) => setOther(i, { email: e.target.value })} />
+                <Field label="Phone (optional)" type="tel" autoComplete="off" maxLength={30} value={o.phone} onChange={(e) => setOther(i, { phone: e.target.value })} />
+                <div>
+                  <button type="button" className="btn btn-secondary" onClick={() => setOthers((x) => x.filter((_, j) => j !== i))}>
+                    Remove person {i + 2}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {plan && plan.maxPeople > people && (
+              <div>
+                <button type="button" className="btn btn-secondary" onClick={() => setOthers((x) => [...x, { ...EMPTY }])}>
+                  Add a person
+                </button>
+                {plan.family === "addon" && <p className="hint">{formatCents(plan.addonCents)} a {period} for each extra person. Up to {plan.maxPeople} people.</p>}
+                {plan.family === "flat" && <p className="hint">One price for up to {plan.maxPeople} people.</p>}
+              </div>
+            )}
+            <p className="hint">Each person gets their own check-in code.</p>
+            {/* Hidden from people; spam robots fill it in. */}
+            <div className="visually-hidden" aria-hidden="true">
+              <label>
+                Website
+                <input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+              </label>
+            </div>
+          </fieldset>
+
+          <section className="card stack" aria-labelledby="join-agreement">
+            <h2 id="join-agreement" className="legend">
+              3. Membership agreement
+            </h2>
+            {plan && (
+              <ul>
+                {plan.terms.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            )}
+            {/* Outside the fieldset below, so it stays scrollable by keyboard while the payment is reviewed. */}
+            <div className="waiver-text" tabIndex={0} role="region" aria-label="Membership agreement and waiver">
+              {info.waiver}
+            </div>
+            <fieldset className="stack" disabled={!!quote}>
+              <legend className="visually-hidden">Agree and sign</legend>
+              <label className="choice">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                <span>I agree to the membership terms and the waiver{plan ? ", and to automatic payments with my card" : ""}.</span>
+              </label>
+              {others.length > 0 && (
+                <label className="choice">
+                  <input type="checkbox" checked={guardian} onChange={(e) => setGuardian(e.target.checked)} />
+                  <span>For anyone under 18 on this membership, I sign as their parent or guardian.</span>
+                </label>
+              )}
+              <Field label="Type your full name to sign" autoComplete="name" maxLength={120} value={signedName} onChange={(e) => setSignedName(e.target.value)} />
+            </fieldset>
+          </section>
+
+          <section className="card stack" aria-labelledby="join-card">
+            <h2 id="join-card" className="legend">
+              4. Card
+            </h2>
+            <p className="hint">
+              Saved securely with Stripe; your card number never reaches {info.name}. You pay {plan && plan.signupFeeCents ? "the sign-up fee and " : ""}the first {period} now, then each {period} automatically.
+              {info.taxRateBps > 0 && plan?.taxable ? " Sales tax is added." : ""}
+              {info.surchargeNotice ? ` ${info.surchargeNotice}` : ""}
+            </p>
+            {card.error && <Alert kind="error">{card.error}</Alert>}
+            <div ref={card.ref} />
+          </section>
+
+          <div ref={errorRef} tabIndex={-1}>
+            {error && <Alert kind="error">{error}</Alert>}
+          </div>
+
+          {quote && plan ? (
+            <section className="card stack" aria-labelledby="join-review">
+              <h2 id="join-review" ref={reviewRef} tabIndex={-1}>
+                Review and pay
+              </h2>
+              <dl className="totals">
+                {plan.signupFeeCents > 0 && (
+                  <div>
+                    <dt>Sign-up fee</dt>
+                    <dd>{formatCents(plan.signupFeeCents)}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>
+                    First {period}
+                    {people > 1 ? ` for ${people} people` : ""}
+                  </dt>
+                  <dd>{formatCents(quote.amountCents - (quote.taxCents ?? 0) - plan.signupFeeCents)}</dd>
+                </div>
+                {(quote.taxCents ?? 0) > 0 && (
+                  <div>
+                    <dt>Sales tax</dt>
+                    <dd>{formatCents(quote.taxCents!)}</dd>
+                  </div>
+                )}
+                {quote.feeCents > 0 && (
+                  <div>
+                    <dt>{quote.feeLabel}</dt>
+                    <dd>{formatCents(quote.feeCents)}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>
+                    <strong>Total today</strong>
+                  </dt>
+                  <dd>
+                    <strong>{formatCents(quote.totalCents)}</strong>
+                  </dd>
+                </div>
+              </dl>
+              <button className="btn btn-block" type="button" onClick={pay} disabled={busy}>
+                {busy ? "Paying…" : `Pay ${formatCents(quote.totalCents)} and join`}
+              </button>
+              <button className="btn btn-secondary btn-block" type="button" onClick={() => setQuote(null)} disabled={busy}>
+                Change something
+              </button>
+            </section>
+          ) : (
+            <button className="btn btn-block" type="submit" disabled={busy}>
+              {busy ? "Checking…" : "Review"}
+            </button>
+          )}
+        </form>
+      )}
+      {info.phone && <p className="hint">Questions? Call {info.name} at {info.phone}.</p>}
+      {info.bookingPath && (
+        <p className="hint">
+          Want to book a visit? <a href={info.bookingPath}>Book online</a>.
+        </p>
+      )}
+      <PoweredBy />
+    </main>
+  );
+}
