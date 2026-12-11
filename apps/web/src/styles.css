@@ -788,4 +788,8 @@ a.cal-event.is-busy.is-short { display: flex; }
   .surcharge-sign h2 { font-size: 44pt; }
   .surcharge-sign .sign-rule { font-size: 26pt; }
   .surcharge-sign .sign-business { font-size: 20pt; }
+  /* Printing the sign: only the sign, on one page. */
+  body:has(.surcharge-sign) .shell > :not(main), body:has(.surcharge-sign) main > * > :not(.surcharge-sign) { display: none !important; }
+  body:has(.surcharge-sign), body:has(.surcharge-sign) #root, body:has(.surcharge-sign) .shell, body:has(.surcharge-sign) main, body:has(.surcharge-sign) main > * { min-height: 0 !important; height: auto !important; padding: 0 !important; margin: 0 !important; gap: 0 !important; }
+  .surcharge-sign { break-inside: avoid; }
 }

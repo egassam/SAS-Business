@@ -126,6 +126,9 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the cr
   await expect(sign).toContainText("Starting January 7, 2099, a 3% surcharge applies to credit card payments.");
   await expect(page.getByRole("button", { name: "Print" })).toBeEnabled();
   await expectAccessible(page, "surcharge sign");
+  // It prints on one Letter page, with no blank second page.
+  const pdf = (await page.pdf({ format: "Letter" })).toString("latin1");
+  expect(pdf.match(/\/Type\s*\/Page[^s]/g)?.length).toBe(1);
   await page.setViewportSize({ width: 320, height: 700 });
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.setViewportSize(info.project.use.viewport ?? { width: 412, height: 839 });
