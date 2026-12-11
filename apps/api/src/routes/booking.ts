@@ -23,6 +23,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { cancelPolicyFor } from "../cancel-policy.js";
 import { owesFee } from "../owed-fees.js";
+import { loadSurcharge } from "../surcharge.js";
 import { acceptsReplies, appointmentEmail, bookingNotMadeEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
 import { changeLinkPossible, emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
@@ -215,6 +216,8 @@ export function registerBooking(
       textReminders: textingAvailable && b.text_reminders,
       /** Shown before booking; the client agrees to it to book. */
       cancelPolicy: await cancelPolicyFor(db, b.id),
+      /** The credit card surcharge notice (told in advance), or null when there is none. */
+      surchargeNotice: (await loadSurcharge(db, b.id)).notice,
     };
   });
 
@@ -387,7 +390,7 @@ export function registerBooking(
       // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
       const formsLink = existing && !byEmail ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id) });
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice });
       try {
         await sendMail(mail, email, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);

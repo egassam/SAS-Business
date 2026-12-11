@@ -43,6 +43,15 @@ describe("sale parts", () => {
     expect(p.taxableCents).toBe(2000 - Math.floor((1100 * 2000) / 11000)); // same base the tax was charged on
     expect(p.incomeCents + p.taxCents).toBe(s.totalCents);
   });
+  it("counts a credit card surcharge as its own income, outside the discount and tax", () => {
+    const s = sale([line("service", 10000), line("product", 2000, { taxable: true }), line("surcharge", 330)], 1100);
+    const p = saleParts(s);
+    expect(p.surchargesCents).toBe(330);
+    const plain = saleParts(sale([line("service", 10000), line("product", 2000, { taxable: true })], 1100));
+    expect(p.taxableCents).toBe(plain.taxableCents); // same share as without the surcharge
+    expect(p.incomeCents).toBe(plain.incomeCents + 330);
+    expect(p.incomeCents + p.taxCents).toBe(s.totalCents);
+  });
   it("splits a partial refund in proportion, exactly", () => {
     const s = sale([line("service", 9000), line("product", 1000, { taxable: true })], 0, 1000);
     const p = saleParts(s);

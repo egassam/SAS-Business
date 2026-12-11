@@ -17,6 +17,9 @@ export interface PosSettings {
 export interface CardRequest {
   id: string;
   amountCents: number;
+  /** The credit card surcharge the client paid on top (credit cards only), and its receipt line. */
+  feeCents: number;
+  feeLabel: string | null;
   status: "open" | "paying" | "paid" | "canceled" | "refunded" | "expired";
   createdAt: string;
   saleId: string | null;

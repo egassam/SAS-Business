@@ -187,6 +187,14 @@ describe("message wording", () => {
     expect(appointmentEmail("cancelled", v).text).not.toContain("Cancellation policy");
   });
 
+  it("tells the client about a credit card surcharge on the booking confirmation", () => {
+    const surcharge = "Starting January 7, 2027, a 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash.";
+    const v = { clientName: "Jamie", business: "BCS Wellness", date: "2026-12-17", minute: 915, surcharge };
+    expect(appointmentEmail("confirmation", v).text).toContain(`Paying by card: ${surcharge}`);
+    expect(appointmentEmail("confirmation", v).html).toContain("<strong>Paying by card:</strong> Starting January 7, 2027");
+    expect(appointmentEmail("confirmation", { ...v, surcharge: null }).text).not.toContain("Paying by card");
+  });
+
   it("asks for a reply only when replies reach the business", () => {
     expect(acceptsReplies({ fromAddress: "no-reply@nosasbusiness.com" })).toBe(false);
     expect(acceptsReplies({ fromAddress: "NoReply@example.com" })).toBe(false);

@@ -3,11 +3,11 @@ import { formatCents, parseDollars } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { Link } from "react-router";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { onlineGifts, type OnlineGiftSettings as Settings } from "../lib/online-gifts";
 
-const FEES = [0, 100, 200, 250, 275, 300];
 const dollars = (c: number) => (c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2));
 
 /** Selling gift certificates online, paid by card through the owner's own Stripe account. */
@@ -29,7 +29,6 @@ export function OnlineGiftSettings() {
   const [minText, setMinText] = useState("25");
   const [maxText, setMaxText] = useState("500");
   const [services, setServices] = useState(true);
-  const [feeBps, setFeeBps] = useState(0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -46,7 +45,6 @@ export function OnlineGiftSettings() {
         if (r.minCents !== null) setMinText(dollars(r.minCents));
         if (r.maxCents !== null) setMaxText(dollars(r.maxCents));
         setServices(r.services);
-        setFeeBps(r.feeBps);
       })
       .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load."));
     return () => {
@@ -101,7 +99,7 @@ export function OnlineGiftSettings() {
     if (anyAmount && (min === null || max === null)) return setError("Enter the lowest and highest amount in dollars.");
     setBusy(true);
     try {
-      await onlineGifts.save(business!.id, { enabled, amountsCents: amounts as number[], minCents: min, maxCents: max, services, feeBps });
+      await onlineGifts.save(business!.id, { enabled, amountsCents: amounts as number[], minCents: min, maxCents: max, services });
       setSaved(enabled ? "Saved. Gift certificates are on sale online." : "Saved. Gift certificates are not on sale online.");
       setVersion((v) => v + 1);
     } catch (err) {
@@ -179,21 +177,9 @@ export function OnlineGiftSettings() {
         <p className="hint" id="gift-services-hint">
           Services you take online bookings for, that have a price.
         </p>
-        <div className="field">
-          <label htmlFor="card-fee">Card fee paid by the buyer</label>
-          <span className="hint" id="card-fee-hint">
-            Added for credit cards only, never debit cards, and shown with the total before they pay. It's sent to Stripe as a surcharge, and Stripe won't charge it on a
-            card where it isn't allowed. Before you turn it on: give the card networks (or your acquirer) 30 days' notice yourself, since Stripe doesn't do it for
-            you, and check your state allows it. Stripe charges you about 2.9% + 30¢ per sale.
-          </span>
-          <select id="card-fee" aria-describedby="card-fee-hint" value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))}>
-            {FEES.map((f) => (
-              <option key={f} value={f}>
-                {f === 0 ? "No card fee" : `${Number((f / 100).toFixed(2))}% (${formatCents(Math.round(f))} on $100)`}
-              </option>
-            ))}
-          </select>
-        </div>
+        <p className="hint" style={{ margin: 0 }}>
+          Credit card surcharge: {s.feeBps ? `${Number((s.feeBps / 100).toFixed(2))}%` : "none"}. <Link to="/surcharge">Change it in Credit card surcharge</Link> (it covers gift certificates, QR checkout and invoices).
+        </p>
         <label className="choice">
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={!s.stripeConnected} aria-describedby={!s.stripeConnected ? "gift-on-hint" : undefined} />
           <span>Sell gift certificates online</span>

@@ -59,7 +59,7 @@ export interface Invoice {
   sentAt: string | null;
   voidedDate: string | null;
   lines: Array<Required<InvoiceLine>>;
-  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; reference: string; removed: boolean }>;
+  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; /** Credit card surcharge paid on top (not part of the invoice). */ feeCents?: number; reference: string; removed: boolean }>;
   emails: Array<{ kind: "invoice" | "reminder"; status: "sending" | "sent" | "failed"; at: string }>;
   /** Where it was emailed; reminders go here. */
   emailTo: string;

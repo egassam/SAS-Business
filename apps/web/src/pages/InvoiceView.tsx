@@ -484,6 +484,7 @@ function InvoicePage() {
                 <li key={p.id} className="row" style={{ justifyContent: "space-between" }}>
                   <span>
                     <strong>{formatCents(p.amountCents)}</strong> · {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
+                    {p.feeCents ? ` (plus ${formatCents(p.feeCents)} credit card surcharge)` : ""}
                     {p.reference && ` · ${p.reference}`} · {shortDate(p.date)}
                     {p.removed && <span className="badge"> {p.method === "card_online" ? "Refunded" : "Removed"}</span>}
                   </span>

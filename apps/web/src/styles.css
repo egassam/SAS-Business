@@ -777,3 +777,15 @@ a.cal-event.is-busy.is-short { display: flex; }
 .switcher-list { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
 .switcher-item { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; width: 100%; min-height: var(--tap); padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .switcher-item[aria-current="true"] { font-weight: 700; }
+
+/* ---- Credit card surcharge sign (printed for the front desk and entrance) ---- */
+.surcharge-sign { border: 3px solid var(--text); border-radius: 12px; padding: 1.5rem; text-align: center; display: grid; gap: 1rem; }
+.surcharge-sign h2 { font-size: clamp(1.6rem, 7vw, 3rem); margin: 0; line-height: 1.15; }
+.surcharge-sign .sign-business { font-size: 1.25rem; font-weight: 700; margin: 0; }
+.surcharge-sign .sign-rule { font-size: clamp(1.15rem, 4.5vw, 1.9rem); margin: 0; }
+@media print {
+  .surcharge-sign { border-color: #000; margin-top: 1in; padding: 0.75in 0.5in; }
+  .surcharge-sign h2 { font-size: 44pt; }
+  .surcharge-sign .sign-rule { font-size: 26pt; }
+  .surcharge-sign .sign-business { font-size: 20pt; }
+}

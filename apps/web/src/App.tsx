@@ -74,6 +74,7 @@ import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
 import { PackagesReport } from "./pages/PackagesReport";
 import { PaymentSettings } from "./pages/PaymentSettings";
+import { SurchargeSettings, SurchargeSign } from "./pages/SurchargeSettings";
 import { QuickSale } from "./pages/QuickSale";
 import { Receipt } from "./pages/Receipt";
 import { Sales } from "./pages/Sales";
@@ -266,6 +267,8 @@ export function App() {
         <Route path="/packages" element={<PackagesReport />} />
         <Route path="/gift-certificates" element={<GiftCertificates />} />
         <Route path="/online-gifts" element={<OnlineGiftSettings />} />
+        <Route path="/surcharge" element={<SurchargeSettings />} />
+        <Route path="/surcharge/sign" element={<SurchargeSign />} />
         <Route path="/gift-certificates/:giftId" element={<GiftCertificate />} />
         <Route path="/email" element={<EmailSettings />} />
         <Route path="/online-booking" element={<BookingSettings />} />

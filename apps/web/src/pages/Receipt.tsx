@@ -171,7 +171,7 @@ export function Receipt() {
             </tr>
           </thead>
           <tbody>
-            {r.lines.map((l, i) => (
+            {r.lines.filter((l) => l.kind !== "surcharge").map((l, i) => (
               <tr key={i}>
                 <td>
                   {l.name}
@@ -204,6 +204,14 @@ export function Receipt() {
               <dd>{formatCents(r.tipCents)}</dd>
             </>
           )}
+          {r.lines
+            .filter((l) => l.kind === "surcharge")
+            .map((l, i) => (
+              <div key={`s${i}`} style={{ display: "contents" }}>
+                <dt>{l.name}</dt>
+                <dd>{formatCents(l.unitCents * l.quantity)}</dd>
+              </div>
+            ))}
           <dt className="total">Total</dt>
           <dd className="total">{formatCents(r.totalCents)}</dd>
           {r.payments.map((p, i) => (

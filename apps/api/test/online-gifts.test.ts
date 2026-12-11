@@ -125,9 +125,11 @@ async function practice(opts: { connect?: boolean; enable?: boolean; feeBps?: nu
   await req("PUT", "/email/settings", { host: "127.0.0.1", port: smtpPort, secure: false, user: "", password: "", fromName: "BCS Wellness", fromAddress: "info@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
   if (opts.connect !== false) expect((await req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_good" })).statusCode).toBe(200);
   if (opts.enable !== false && opts.connect !== false) {
-    const r = await req("PUT", "/online-gifts", { enabled: true, amountsCents: [10000, 5000, 7500], minCents: 2500, maxCents: 50000, services: true, feeBps: opts.feeBps ?? 300 });
+    const r = await req("PUT", "/online-gifts", { enabled: true, amountsCents: [10000, 5000, 7500], minCents: 2500, maxCents: 50000, services: true });
     expect(r.statusCode, r.body).toBe(200);
   }
+  // The business's credit card surcharge (started already, so it's charged today).
+  if (opts.connect !== false) expect((await req("PUT", "/surcharge", { bps: opts.feeBps ?? 300, startsOn: "2026-01-01" })).statusCode).toBe(200);
   const pub = (method: "GET" | "POST", url: string, payload?: object) =>
     app.inject({ method, url: `/api/gift/${slug}${url}`, remoteAddress, headers: method === "GET" ? {} : H, ...(payload ? { payload } : {}) });
   return { businessId, slug, req, pub, svc };
@@ -147,7 +149,7 @@ const buyer = (extra: object) => ({
 describe("selling gift certificates online", () => {
   it("connects Stripe, checks the key, and never sends the secret key back", async () => {
     const t = await practice({ connect: false });
-    expect((await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [5000], minCents: null, maxCents: null, services: false, feeBps: 0 })).json().message).toMatch(/Connect your Stripe/);
+    expect((await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [5000], minCents: null, maxCents: null, services: false })).json().message).toMatch(/Connect your Stripe/);
     const bad = await t.req("PUT", "/stripe", { publishableKey: "pk_test_abc123", secretKey: "sk_test_wrong" });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().message).toMatch(/didn't accept that secret key/);
@@ -159,7 +161,7 @@ describe("selling gift certificates online", () => {
     const stored = (await db.query("SELECT stripe_secret_enc FROM businesses WHERE id = $1", [t.businessId])).rows[0].stripe_secret_enc;
     expect(stored).not.toContain("sk_test_good");
     // The fee is capped at 3%.
-    expect((await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [5000], minCents: null, maxCents: null, services: false, feeBps: 350 })).statusCode).toBe(400);
+    expect((await t.req("PUT", "/surcharge", { bps: 350, startsOn: "2026-01-01" })).statusCode).toBe(400);
     // Not on sale yet: the page isn't there.
     expect((await t.pub("GET", "")).statusCode).toBe(404);
   });
@@ -212,11 +214,11 @@ describe("selling gift certificates online", () => {
     const sale = (await db.query("SELECT id, total_cents, tax_cents FROM sales WHERE business_id = $1", [t.businessId])).rows[0];
     expect(sale).toMatchObject({ total_cents: 9270, tax_cents: 0 });
     const lines = (await db.query("SELECT kind, name_enc, unit_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [sale.id])).rows;
-    expect(lines.map((l) => [l.kind, l.unit_cents])).toEqual([["gift", 9000], ["custom", 270]]);
+    expect(lines.map((l) => [l.kind, l.unit_cents])).toEqual([["gift", 9000], ["surcharge", 270]]);
     // Item names are stored encrypted (owner, 2026-12-10).
-    expect(lines.every((l) => typeof l.name_enc === "string" && !l.name_enc.includes("Card fee") && !l.name_enc.includes("Gift"))).toBe(true);
+    expect(lines.every((l) => typeof l.name_enc === "string" && !l.name_enc.includes("surcharge") && !l.name_enc.includes("Gift"))).toBe(true);
     const saleView = (await t.req("GET", `/sales/${sale.id}`)).json();
-    expect(saleView.lines.map((l: { name: string }) => l.name)).toEqual(["Gift certificate (online)", "Card fee"]);
+    expect(saleView.lines.map((l: { name: string }) => l.name)).toEqual(["Gift certificate (online)", "Credit card surcharge (3%)"]);
     expect((await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [sale.id])).rows).toEqual([{ method: "card_online", amount_cents: 9270 }]);
     const gifts = (await t.req("GET", "/gift-certificates")).json();
     expect(gifts.outstandingCents).toBe(9000);
@@ -226,7 +228,7 @@ describe("selling gift certificates online", () => {
     await expect.poll(() => inbox.filter((m) => m.to === "pat@example.com").length).toBe(1);
     await expect.poll(() => inbox.filter((m) => m.to === "jamie@example.com").length).toBe(1);
     const receipt = inbox.find((m) => m.to === "jamie@example.com")!.raw;
-    expect(receipt).toContain("Card fee: $2.70");
+    expect(receipt).toContain("Credit card surcharge (3%): $2.70");
     expect(receipt).toContain("Total paid: $92.70");
 
     // A double click with the same card token charges nothing more and makes no second certificate.
@@ -295,7 +297,7 @@ describe("selling gift certificates online", () => {
     expect((await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_x", choice: { amountCents: 7500 }, expectedTotalCents: 7500, ...buyer({ recipientEmail: "" }) })).json().message).toMatch(/recipient's email/);
     expect((await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_x", choice: { amountCents: 7500 }, expectedTotalCents: 7500, ...buyer({ website: "spam" }) })).statusCode).toBe(400);
     // Services off: a service can't be bought.
-    await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [7500], minCents: null, maxCents: null, services: false, feeBps: 0 });
+    await t.req("PUT", "/online-gifts", { enabled: true, amountsCents: [7500], minCents: null, maxCents: null, services: false });
     expect((await t.pub("GET", "")).json().services).toEqual([]);
     expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_x", choice: { serviceId: t.svc } })).statusCode).toBe(400);
     expect((await t.pub("POST", "/quote", { confirmationTokenId: "ctoken_x", choice: { amountCents: 4000 } })).json().message).toBe("Choose one of the amounts.");
@@ -526,7 +528,7 @@ describe("selling gift certificates online", () => {
 
     const refused = await t.pub("POST", "/buy", { confirmationTokenId: "ctoken_creditnosurcharge", choice: { amountCents: 5000 }, expectedTotalCents: 5150, ...buyer({ deliver: "me" }) });
     expect(refused.statusCode, refused.body).toBe(402);
-    expect(refused.json().message).toMatch(/card fee can't be added for this card, so it wasn't charged/);
+    expect(refused.json().message).toMatch(/credit card surcharge can't be added for this card, so it wasn't charged/);
     expect((await db.query("SELECT COUNT(*)::int AS n FROM online_gift_orders WHERE business_id = $1 AND status = 'failed'", [t.businessId])).rows[0].n).toBe(1);
   });
 

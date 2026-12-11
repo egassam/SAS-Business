@@ -100,7 +100,7 @@ export function monthsIn(from: string, to: string): string[] {
 // ---- Sales -----------------------------------------------------------------------------
 
 export interface SaleLineFact {
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;
@@ -124,6 +124,8 @@ export interface SaleParts {
   productsCents: number;
   /** No-show and late-cancel fees. */
   feesCents: number;
+  /** Credit card surcharges (never discounted or taxed). */
+  surchargesCents: number;
   otherCents: number;
   /** Line and whole-sale discounts on earned items. */
   discountCents: number;
@@ -142,16 +144,22 @@ export interface SaleParts {
 /** Splits one sale into income, prepaid (owed) amounts, tax and tip. */
 export function saleParts(s: SaleFact): SaleParts {
   const p: SaleParts = {
-    servicesCents: 0, productsCents: 0, feesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
+    servicesCents: 0, productsCents: 0, feesCents: 0, surchargesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
     packagesCents: 0, giftsCents: 0, taxableCents: 0, nonTaxableCents: 0, taxCents: s.taxCents, tipCents: s.tipCents,
   };
-  const nets = s.lines.map((l) => l.unitCents * l.quantity - l.discountCents);
+  // Surcharges take no share of the discount and no tax (as at checkout).
+  const lines = s.lines.filter((l) => l.kind !== "surcharge");
+  for (const l of s.lines) if (l.kind === "surcharge") {
+    p.surchargesCents += l.unitCents * l.quantity;
+    p.nonTaxableCents += l.unitCents * l.quantity;
+  }
+  const nets = lines.map((l) => l.unitCents * l.quantity - l.discountCents);
   const afterLines = nets.reduce((a, b) => a + b, 0);
   // The whole-sale discount is shared across lines as at checkout (last line takes the leftover cent).
   let shared = 0;
-  s.lines.forEach((l, i) => {
+  lines.forEach((l, i) => {
     const gross = l.unitCents * l.quantity;
-    const share = i === s.lines.length - 1 ? s.orderDiscountCents - shared : afterLines === 0 ? 0 : Math.floor((s.orderDiscountCents * nets[i]!) / afterLines);
+    const share = i === lines.length - 1 ? s.orderDiscountCents - shared : afterLines === 0 ? 0 : Math.floor((s.orderDiscountCents * nets[i]!) / afterLines);
     shared += share;
     const net = nets[i]! - share;
     if (l.kind === "package") p.packagesCents += net;
@@ -167,7 +175,7 @@ export function saleParts(s: SaleFact): SaleParts {
     }
   });
   // (Discounts on packages and gift certificates are already netted out of what is owed for them.)
-  p.incomeCents = p.servicesCents + p.productsCents + p.feesCents + p.otherCents - p.discountCents;
+  p.incomeCents = p.servicesCents + p.productsCents + p.feesCents + p.surchargesCents + p.otherCents - p.discountCents;
   return p;
 }
 

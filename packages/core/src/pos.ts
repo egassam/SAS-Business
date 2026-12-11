@@ -30,7 +30,8 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 };
 
 export interface SaleLine {
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee";
+  /** "surcharge": the credit card surcharge, added by the app (never discounted or taxed). */
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;
@@ -48,7 +49,10 @@ export interface SaleInput {
 }
 
 export interface SaleTotals {
+  /** Items before discounts (the surcharge is not in it). */
   subtotalCents: number;
+  /** Credit card surcharge lines, added after tax and tip. */
+  surchargeCents: number;
   discountCents: number;
   taxCents: number;
   tipCents: number;
@@ -69,7 +73,7 @@ export function validateSale(input: SaleInput): string | null {
       return `The discount on ${l.name} is more than its price.`;
     }
   }
-  const lineTotal = input.lines.reduce((s, l) => s + l.unitCents * l.quantity - (l.discountCents ?? 0), 0);
+  const lineTotal = input.lines.filter((l) => l.kind !== "surcharge").reduce((s, l) => s + l.unitCents * l.quantity - (l.discountCents ?? 0), 0);
   if (input.orderDiscountCents !== undefined && (!isCents(input.orderDiscountCents) || input.orderDiscountCents > lineTotal)) {
     return "The discount is more than the sale.";
   }
@@ -84,9 +88,12 @@ export function validateSale(input: SaleInput): string | null {
 const roundHalfUp = (numerator: number, denominator: number) => Math.floor((numerator * 2 + denominator) / (denominator * 2));
 
 export function computeTotals(input: SaleInput): SaleTotals {
-  const nets = input.lines.map((l) => l.unitCents * l.quantity - (l.discountCents ?? 0));
-  const lineDiscounts = input.lines.reduce((s, l) => s + (l.discountCents ?? 0), 0);
-  const gross = input.lines.reduce((s, l) => s + l.unitCents * l.quantity, 0);
+  // Credit card surcharges are added on top: no discount share and no tax.
+  const surcharge = input.lines.filter((l) => l.kind === "surcharge").reduce((s, l) => s + l.unitCents * l.quantity, 0);
+  const lines = input.lines.filter((l) => l.kind !== "surcharge");
+  const nets = lines.map((l) => l.unitCents * l.quantity - (l.discountCents ?? 0));
+  const lineDiscounts = lines.reduce((s, l) => s + (l.discountCents ?? 0), 0);
+  const gross = lines.reduce((s, l) => s + l.unitCents * l.quantity, 0);
   const afterLines = nets.reduce((a, b) => a + b, 0);
   const order = input.orderDiscountCents ?? 0;
 
@@ -98,16 +105,17 @@ export function computeTotals(input: SaleInput): SaleTotals {
   nets.forEach((net, i) => {
     const share = i === nets.length - 1 ? order - shared : afterLines === 0 ? 0 : Math.floor((order * net) / afterLines);
     shared += share;
-    if (input.lines[i]!.taxable) taxableBase += net - share;
+    if (lines[i]!.taxable) taxableBase += net - share;
   });
   const taxCents = roundHalfUp(Math.max(0, taxableBase) * (input.taxRateBps ?? 0), 10000);
   const tipCents = input.tipCents ?? 0;
   return {
     subtotalCents: gross,
+    surchargeCents: surcharge,
     discountCents: lineDiscounts + order,
     taxCents,
     tipCents,
-    totalCents: afterLines - order + taxCents + tipCents,
+    totalCents: afterLines - order + taxCents + tipCents + surcharge,
   };
 }
 

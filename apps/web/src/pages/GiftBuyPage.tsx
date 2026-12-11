@@ -116,7 +116,6 @@ export function GiftBuyPage() {
   if (!shop) return <main className="booking stack" id="main"><p role="status">Loading…</p></main>;
   const choice: GiftChoice | null = !pick || !valueCents ? null : pick.kind === "service" ? { serviceId: pick.id } : { amountCents: valueCents };
   const hasRange = shop.minCents !== null && shop.maxCents !== null;
-  const fee = shop.feeBps ? `${Number((shop.feeBps / 100).toFixed(2))}%` : null;
 
   function problem(): string | null {
     if (!choice) return pick?.kind === "other" ? `Enter an amount from ${formatCents(shop!.minCents!)} to ${formatCents(shop!.maxCents!)}.` : "Choose an amount.";
@@ -321,7 +320,7 @@ export function GiftBuyPage() {
             </h2>
             <p className="hint">
               Paid securely through Stripe; your card number never reaches {shop.name}.
-              {fee ? ` A ${fee} card fee is added for credit cards (not debit cards). You'll see the total before you pay.` : ""}
+              {shop.surchargeNotice ? ` ${shop.surchargeNotice} You'll see the total before you pay.` : ""}
               {shop.expireYears ? ` ${giftExpiryRule(shop.expireYears)}` : ""}
             </p>
             <div ref={cardRef} />

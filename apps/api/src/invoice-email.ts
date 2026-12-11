@@ -32,8 +32,10 @@ export interface InvoiceEmailData {
  * The invoice as an email to the client it is billed to: everything on the printed
  * invoice. The wording comes from the business; nothing about health is added.
  */
-export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: number }, payUrl?: string | null): { subject: string; text: string; html: string } {
+export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: number }, payUrl?: string | null, surchargeNotice?: string | null): { subject: string; text: string; html: string } {
   const pay = payUrl && v.balanceCents > 0 ? payUrl : null;
+  // Told in advance, with the card link (card rules): the credit card surcharge, if the business adds one.
+  const surcharge = pay && surchargeNotice ? surchargeNotice : null;
   const no = formatInvoiceNumber(v.number);
   const late = reminder ? (reminder.daysPastDue > 0 ? `${reminder.daysPastDue} ${reminder.daysPastDue === 1 ? "day" : "days"} past due` : "a reminder") : "";
   const intro = reminder
@@ -64,6 +66,7 @@ export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: numb
     ...(paid ? [`Paid: ${formatCents(paid)}`] : []),
     `Amount due: ${formatCents(v.balanceCents)}`,
     ...(pay ? ["", `Pay by card online: ${pay}`] : []),
+    ...(surcharge ? [surcharge] : []),
     ...(v.note ? ["", v.note] : []),
     ...(v.howToPay ? ["", "How to pay:", v.howToPay] : []),
     ...(v.footer ? ["", v.footer] : []),
@@ -94,6 +97,7 @@ ${v.payments.map((p) => `<tr><td style="padding:4px 12px">Paid ${esc(longDate(p.
 <tr><td style="padding:8px 12px;font-weight:bold;font-size:1.1rem">Amount due</td><td style="text-align:right;font-weight:bold;font-size:1.1rem">${formatCents(v.balanceCents)}</td></tr>
 </table>
 ${pay ? `<p style="margin:20px 0"><a href="${esc(pay)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Pay ${formatCents(v.balanceCents)} by card</a></p><p style="margin:0 0 16px;color:#4b5563;font-size:0.9rem">Paid securely through Stripe. Or open this link: ${esc(pay)}</p>` : ""}
+${surcharge ? `<p style="margin:0 0 16px;color:#4b5563;font-size:0.9rem">${esc(surcharge)}</p>` : ""}
 ${v.note ? `<p style="margin:16px 0">${lines(v.note)}</p>` : ""}
 ${v.howToPay ? `<h3 style="font-size:1rem;margin:16px 0 4px">How to pay</h3><p style="margin:0">${lines(v.howToPay)}</p>` : ""}
 ${v.footer ? `<p style="margin:16px 0;color:#4b5563">${lines(v.footer)}</p>` : ""}

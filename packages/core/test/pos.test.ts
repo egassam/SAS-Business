@@ -20,11 +20,20 @@ describe("sale totals", () => {
   it("adds items, tax on taxable items only, and a tip", () => {
     expect(computeTotals({ lines: [massage, oil], taxRateBps: 825, tipCents: 1800 })).toEqual({
       subtotalCents: 12198,
+      surchargeCents: 0,
       discountCents: 0,
       taxCents: 264, // 8.25% of 31.98 = 2.638... -> 2.64
       tipCents: 1800,
       totalCents: 12198 + 264 + 1800,
     });
+  });
+
+  it("adds a credit card surcharge on top: no discount share, no tax", () => {
+    const surcharge = { kind: "surcharge" as const, name: "Credit card surcharge (3%)", unitCents: 300, quantity: 1, taxable: true };
+    const without = computeTotals({ lines: [massage, oil], orderDiscountCents: 1000, taxRateBps: 825 });
+    const withIt = computeTotals({ lines: [massage, oil, surcharge], orderDiscountCents: 1000, taxRateBps: 825 });
+    expect(withIt).toMatchObject({ subtotalCents: without.subtotalCents, taxCents: without.taxCents, surchargeCents: 300, totalCents: without.totalCents + 300 });
+    expect(validateSale({ lines: [surcharge], orderDiscountCents: 100 })).toBe("The discount is more than the sale.");
   });
 
   it("applies line discounts before tax", () => {

@@ -4,10 +4,8 @@ import { z } from "zod";
 import {
   GIFT_DESIGN_IDS,
   giftDesignInfo,
-  MAX_CARD_FEE_BPS,
   brandPalette,
-  cardFeeCents,
-  feePercentText,
+  surchargeLabel,
   formatCents,
   giftExpiresOn,
   giftExpireYears,
@@ -24,6 +22,10 @@ import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { sendGiftEmail } from "../gifts.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
+import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
+
+/** The receipt line; orders from before 2026-12-11 kept no rate. */
+const feeName = (bps: number) => (bps ? surchargeLabel(bps) : "Credit card surcharge");
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const MAX_AMOUNTS = 8;
@@ -83,7 +85,6 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
         minCents: cents.nullable(),
         maxCents: cents.nullable(),
         services: z.boolean(),
-        feeBps: z.number().int().min(0).max(MAX_CARD_FEE_BPS, "The card fee can be at most 3%."),
       })
       .parse(req.body);
     if ((s.minCents === null) !== (s.maxCents === null)) throw new HttpError(400, "invalid_input", "Enter both the lowest and highest amount, or neither.");
@@ -97,10 +98,10 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       if (!amounts.length && s.minCents === null && !s.services) throw new HttpError(400, "invalid_input", "Choose at least one way to buy: set amounts, any amount, or services.");
     }
     await db.query(
-      `UPDATE businesses SET online_gifts_enabled = $2, online_gift_amounts = $3, online_gift_min_cents = $4, online_gift_max_cents = $5, online_gift_services = $6, card_fee_bps = $7 WHERE id = $1`,
-      [m.businessId, s.enabled, amounts, s.minCents, s.maxCents, s.services, s.feeBps],
+      `UPDATE businesses SET online_gifts_enabled = $2, online_gift_amounts = $3, online_gift_min_cents = $4, online_gift_max_cents = $5, online_gift_services = $6 WHERE id = $1`,
+      [m.businessId, s.enabled, amounts, s.minCents, s.maxCents, s.services],
     );
-    await recordAudit(db, { action: "online_gifts.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: s.enabled, feeBps: s.feeBps } });
+    await recordAudit(db, { action: "online_gifts.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: s.enabled } });
     return { ok: true };
   });
 
@@ -260,6 +261,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
 
   app.get<{ Params: { slug: string } }>("/api/gift/:slug", async (req) => {
     const b = await giftBusiness(req.params.slug);
+    const surcharge = await loadSurcharge(db, b.id);
     return {
       name: b.display_name || b.name,
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
@@ -275,7 +277,9 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       minCents: b.online_gift_min_cents,
       maxCents: b.online_gift_max_cents,
       services: (await giftServices(b)).map((s) => ({ id: s.id, name: s.name, priceCents: s.price_cents })),
-      feeBps: b.card_fee_bps,
+      /** The credit card surcharge charged today (0 before its start date), and the notice to show. */
+      feeBps: surcharge.bpsToday,
+      surchargeNotice: surcharge.notice,
       publishableKey: b.stripe_publishable_key,
       bookingPath: b.booking_enabled ? `/book/${req.params.slug}` : null,
     };
@@ -300,14 +304,10 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return { cents: c.amountCents, goodFor: "" };
   }
 
-  /** Stripe's form made a token for the card: what the card fee is for it (credit cards only). */
+  /** Stripe's form made a token for the card: the credit card surcharge for it, and the rate. */
   async function feeFor(b: Awaited<ReturnType<typeof giftBusiness>>, tokenId: string, amount: number) {
-    if (b.card_fee_bps === 0) return 0;
-    try {
-      return cardFeeCents(amount, b.card_fee_bps, await stripe.cardFunding(crypto.decrypt(b.stripe_secret_enc), tokenId));
-    } catch {
-      throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Please try again.");
-    }
+    const bps = (await loadSurcharge(db, b.id)).bpsToday;
+    return { bps, feeCents: await surchargeForCard(stripe, crypto.decrypt(b.stripe_secret_enc), tokenId, amount, bps) };
   }
   const token = z.string().regex(/^ctoken_[A-Za-z0-9]+$/);
 
@@ -315,8 +315,8 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     const b = await giftBusiness(req.params.slug);
     const q = z.object({ confirmationTokenId: token, choice }).parse(req.body);
     const value = await valueOf(b, q.choice);
-    const feeCents = await feeFor(b, q.confirmationTokenId, value.cents);
-    return { amountCents: value.cents, feeCents, totalCents: value.cents + feeCents, feeLabel: `Card fee (${feePercentText(b.card_fee_bps)}, credit cards)` };
+    const { bps, feeCents } = await feeFor(b, q.confirmationTokenId, value.cents);
+    return quoteView(value.cents, feeCents, bps);
   });
 
   app.post<{ Params: { slug: string } }>("/api/gift/:slug/buy", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -346,7 +346,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       throw new HttpError(400, "invalid_input", "Choose a delivery date from today to a year from now.");
     }
     const value = await valueOf(b, body.choice);
-    const feeCents = await feeFor(b, body.confirmationTokenId, value.cents);
+    const { bps: feeBps, feeCents } = await feeFor(b, body.confirmationTokenId, value.cents);
     const total = value.cents + feeCents;
     if (total !== body.expectedTotalCents) throw new HttpError(409, "total_changed", `The total is now ${formatCents(total)}. Check it and pay again.`);
 
@@ -362,8 +362,8 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       deliverOn: body.deliver === "recipient" && body.deliverOn > today ? body.deliverOn : "",
     };
     const orderId = (
-      await db.query<{ id: string }>("INSERT INTO online_gift_orders (business_id, amount_cents, fee_cents, details_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
-        b.id, value.cents, feeCents, crypto.encrypt(JSON.stringify(details)),
+      await db.query<{ id: string }>("INSERT INTO online_gift_orders (business_id, amount_cents, fee_cents, fee_bps, details_enc) VALUES ($1,$2,$3,$4,$5) RETURNING id", [
+        b.id, value.cents, feeCents, feeCents ? feeBps : 0, crypto.encrypt(JSON.stringify(details)),
       ])
     ).rows[0]!.id;
     const base = config.PUBLIC_URL ?? `${req.protocol}://${req.host}`;
@@ -382,10 +382,9 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       await db.query("UPDATE online_gift_orders SET status = 'failed' WHERE id = $1", [orderId]);
       await recordAudit(db, { action: "online_gift.pay", outcome: "failure", actorUserId: null, businessId: b.id, resourceType: "online_gift_order", resourceId: orderId, ip: req.ip });
       if (err instanceof StripeError && err.type === "card_error") throw new HttpError(402, "card_declined", err.message);
-      // Stripe wouldn't take the card fee on this card (its surcharge check): nothing was charged.
-      if (err instanceof StripeError && feeCents > 0 && err.status === 400 && /surcharg/i.test(err.message)) {
-        throw new HttpError(402, "surcharge_refused", "The card fee can't be added for this card, so it wasn't charged. Please try a debit card.");
-      }
+      // Stripe wouldn't take the surcharge on this card (its own check): nothing was charged.
+      const refused = surchargeRefused(err, feeCents);
+      if (refused) throw refused;
       throw new HttpError(502, "stripe_unavailable", "The payment didn't go through. Your card wasn't charged. Please try again.");
     }
     // A double click: Stripe answers with the first payment, so the first order is the one.
@@ -462,18 +461,19 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
       // Online sales have no cashier: they are recorded under the owner.
       const owner = (await c.query("SELECT user_id FROM memberships WHERE business_id = $1 AND role = 'owner' ORDER BY created_at LIMIT 1", [businessId])).rows[0].user_id as string;
       const saleDate = utcToZoned(Date.now(), b.timezone).date;
+      // The subtotal is the certificate; the surcharge is its own line on top (as at checkout).
       const total = o.amount_cents + o.fee_cents;
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`sales:${businessId}`]);
       const receipt = (await c.query<{ n: number }>("SELECT COALESCE(MAX(receipt_number), 0) + 1 AS n FROM sales WHERE business_id = $1", [businessId])).rows[0]!.n;
       const saleId = (
         await c.query<{ id: string }>(
           `INSERT INTO sales (business_id, receipt_number, sale_date, subtotal_cents, discount_cents, order_discount_cents, tax_rate_bps, tax_cents, tip_cents, total_cents, change_cents, created_by)
-           VALUES ($1,$2,$3,$4,0,0,0,0,0,$4,0,$5) RETURNING id`,
-          [businessId, receipt, saleDate, total, owner],
+           VALUES ($1,$2,$3,$4,0,0,0,0,0,$5,0,$6) RETURNING id`,
+          [businessId, receipt, saleDate, o.amount_cents, total, owner],
         )
       ).rows[0]!.id;
       await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,0,'gift',$3,$2,1,false)", [saleId, o.amount_cents, crypto.encrypt("Gift certificate (online)")]);
-      if (o.fee_cents) await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,1,'custom',$3,$2,1,false)", [saleId, o.fee_cents, crypto.encrypt("Card fee")]);
+      if (o.fee_cents) await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,1,'surcharge',$3,$2,1,false)", [saleId, o.fee_cents, crypto.encrypt(feeName(o.fee_bps))]);
       await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(intent.id)]);
       let code = "";
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -506,7 +506,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
 
   /** Emails the certificate now (unless a later day was chosen) and the buyer a receipt. */
   async function deliver(businessId: string, orderId: string, giftId: string) {
-    const o = (await db.query("SELECT amount_cents, fee_cents, details_enc FROM online_gift_orders WHERE id = $1", [orderId])).rows[0];
+    const o = (await db.query("SELECT amount_cents, fee_cents, fee_bps, details_enc FROM online_gift_orders WHERE id = $1", [orderId])).rows[0];
     const d = JSON.parse(crypto.decrypt(o.details_enc)) as OrderDetails;
     if (!d.deliverOn) await sendGiftEmail(db, crypto, giftId, { onlyIfNotDelivered: true }); // a failure is retried by the regular gift email job
     const mail = await mailSettings(db, crypto, businessId);
@@ -517,7 +517,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
     const lines = [
       `Thank you for your purchase from ${business}.`,
       `Gift certificate for ${d.recipientName}: ${formatCents(o.amount_cents)}`,
-      ...(o.fee_cents ? [`Card fee: ${formatCents(o.fee_cents)}`] : []),
+      ...(o.fee_cents ? [`${feeName(o.fee_bps)}: ${formatCents(o.fee_cents)}`] : []),
       `Total paid: ${formatCents(o.amount_cents + o.fee_cents)}`,
       when,
     ];

@@ -2,7 +2,7 @@
 
 New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
-## Where we are now (updated 2026-12-10)
+## Where we are now (updated 2026-12-11)
 - **Stage:** test phase. The app runs online only; the laptop install was removed from the files on 2026-12-10 (owner: "The laptop install is gone"). **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
@@ -22,12 +22,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Client privacy between providers, with sharing only on the client's OK.
   - Front desk role with a signed confidentiality agreement.
   - Merging duplicate client records.
-  - Gift certificates sold online, paid by card through Stripe, with an optional card fee for credit cards.
+  - Gift certificates sold online, paid by card through Stripe.
+  - Credit card surcharge (2026-12-11): one setting (More → Credit card surcharge, up to 3%) with a start date; added only to credit cards (not debit) paid by QR code at checkout, invoice pay links and online gift certificates; cards entered by hand are never surcharged. Customers are told in advance on the booking page, before paying (with a review of the total), in appointment confirmations and invoice emails, and on a printable sign. It shows as its own line ("Credit card surcharge (3%)") on the payment, the sale, the receipt and invoice, untaxed and outside discounts, and as "Credit card surcharges" income in the books.
   - Cancellation policy written once (from the fee settings plus the owner's words) and shown on the booking page (agreed to before booking), the change page, the business page, the website and appointment emails.
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
-- **Latest tests (2026-12-10, calendar sync):** typecheck clean; site 15, core 345, API 373, browser 174 of 174 passed.
+- **Latest tests (2026-12-11, credit card surcharge):** typecheck clean; site 15, core 347, API 376, browser BROWSER passed.
+- **Earlier tests (2026-12-10, calendar sync):** typecheck clean; site 15, core 345, API 373, browser 174 of 174 passed.
 - **Earlier tests (2026-12-10, one-button import):** typecheck clean; site 15, core 341, API 370, browser 172 of 172 passed.
 - **Earlier tests (2026-12-10, commitment rules and sign-up wording):** typecheck clean; site 15, core 321, API 349, browser 162 of 162 passed.
 - **Earlier tests (2026-12-09, cancellation policy, full price, pay before booking):** typecheck clean; site 15, core 320, API 346, browser 158 of 158 passed.
@@ -118,6 +120,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-11: Credit card surcharge (owner: "I did 1. You do 3 & 4")
+- The owner checked their state's rules (up to 3%, customers told in advance) and confirmed the surcharge notice with Stripe (recorded December 8, 2026). Answers: surcharge on QR code at checkout, invoice pay links and online gift certificates (not cards entered by hand); start on a set date (notices show now, charging starts on the date; the page suggests 30 days ahead for Visa/Mastercard); notices on the booking page, before paying, in emails and on a printable sign; wording "Credit card surcharge (3%)".
+- Built: `businesses.surcharge_starts_on` with the existing `card_fee_bps` as the one rate (migration 084; the online-gift fee setting moved to the new screen). Stripe tells us whether a card is credit; the fee goes to Stripe as `amount_details[surcharge]` (preview API version `2026-03-25.preview`) and a refused surcharge isn't charged. Paying shows a review (amount, surcharge, total) and the server refuses if the total changed. The surcharge is its own sale line kind (`surcharge`: no tax, no discount share, added after the tip), stored as `fee_cents` on card requests and invoice payments (refunds return it too), and counted as "Credit card surcharges" income on the P&L. Screens: Credit card surcharge settings with "Right now" status, a printable sign, notices on the pay, invoice, gift and booking pages, receipts and invoice views. HIPAA: Stripe gets amounts and ids only.
+- Tests: core (rate by date, notice wording, totals and books), API (QR, invoice and gift surcharges, debit without, wrong total refused, refunds, confirmation email notice), browser (settings, sign, gift buyer, QR checkout through to the receipt). Typecheck clean; site 15, core 347, API 376, browser BROWSER passed.
+- Owner's next steps: set the rate and the start date (January 7, 2027 suggested) at More → Credit card surcharge and print the sign. Real card payments still need the live Stripe keys.
+- Known gap: an invoice surcharge that is refunded drops out of the P&L entirely rather than being taken back on the refund date (the same as invoice payments today).
+
 ### 2026-12-10: Laptop install removed (owner: "The laptop install is gone. Remove it from the files")
 - Owner's answers: files, docs and app wording; keep past log entries (only "Where we are now" changed).
 - Deleted: the Windows `.bat` start/backup/update/password/phone files, the Mac `.command` start file, `scripts/local.sh`, `local.ps1`, `local.cmd`, the laptop `docker-compose.yml`, `docs/LOCAL_INSTALL.md`, the computer-install update check (`UPDATE_CHECK_URL`, `newerTaxTables`, `write-app-latest.ts`, the website's `app-latest.json`, "update ready" on the payroll screens).

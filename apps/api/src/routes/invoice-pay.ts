@@ -10,6 +10,7 @@ import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
+import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import { invoiceCore } from "./invoices.js";
 
 /**
@@ -60,7 +61,7 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
       return { status: "failed", message: intent.last_payment_error?.message ?? "The card wasn't charged. Please try again or use another card." };
     }
     const c = await db.connect();
-    let newPayment: { id: string; businessId: string; invoiceId: string; amount: number } | null = null;
+    let newPayment: { id: string; businessId: string; invoiceId: string; amount: number; fee: number } | null = null;
     try {
       await c.query("BEGIN");
       const a = (await c.query("SELECT * FROM invoice_card_attempts WHERE id = $1 FOR UPDATE", [attemptId])).rows[0];
@@ -69,12 +70,12 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
         const paidDate = utcToZoned(Date.now(), tz).date;
         const pid = (
           await c.query<{ id: string }>(
-            "INSERT INTO invoice_payments (invoice_id, business_id, paid_date, method, amount_cents, payment_intent_id) VALUES ($1,$2,$3,'card_online',$4,$5) RETURNING id",
-            [a.invoice_id, a.business_id, paidDate, a.amount_cents, intent.id],
+            "INSERT INTO invoice_payments (invoice_id, business_id, paid_date, method, amount_cents, payment_intent_id, fee_cents, fee_bps) VALUES ($1,$2,$3,'card_online',$4,$5,$6,$7) RETURNING id",
+            [a.invoice_id, a.business_id, paidDate, a.amount_cents, intent.id, a.fee_cents, a.fee_bps],
           )
         ).rows[0]!.id;
         await c.query("UPDATE invoice_card_attempts SET status = 'paid', payment_id = $2, finished_at = now() WHERE id = $1", [attemptId, pid]);
-        newPayment = { id: pid, businessId: a.business_id, invoiceId: a.invoice_id, amount: a.amount_cents };
+        newPayment = { id: pid, businessId: a.business_id, invoiceId: a.invoice_id, amount: a.amount_cents, fee: a.fee_cents };
       }
       await c.query("COMMIT");
     } catch (err) {
@@ -87,9 +88,9 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
     if (newPayment) {
       await recordAudit(db, {
         action: "invoice.card_payment", outcome: "success", actorUserId: null, businessId: newPayment.businessId, resourceType: "invoice", resourceId: newPayment.invoiceId,
-        metadata: { paymentId: newPayment.id, amountCents: newPayment.amount },
+        metadata: { paymentId: newPayment.id, amountCents: newPayment.amount, feeCents: newPayment.fee },
       });
-      await sendPaidEmail(db, crypto, newPayment.businessId, newPayment.invoiceId, newPayment.amount).catch(() => {});
+      await sendPaidEmail(db, crypto, newPayment.businessId, newPayment.invoiceId, newPayment.amount, newPayment.fee).catch(() => {});
     }
     const v = await invoiceCore(db, crypto).view({ businessId: a.business_id, userId: null }, a.invoice_id);
     return { status: "paid", balanceCents: v.balanceCents };
@@ -98,7 +99,7 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
 }
 
 /** A short thank-you to the address the invoice was emailed to: the amount and the invoice number only. */
-async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, invoiceId: string, amountCents: number) {
+async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, invoiceId: string, amountCents: number, feeCents = 0) {
   const settings = await mailSettings(db, crypto, businessId);
   if (!settings) return;
   const r = (await db.query("SELECT i.number, i.email_to_enc, c.email_enc FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1", [invoiceId])).rows[0];
@@ -109,7 +110,9 @@ async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, in
   const no = formatInvoiceNumber(r.number);
   const v = await invoiceCore(db, crypto).view({ businessId, userId: null }, invoiceId);
   const lines = [
-    `Thank you. ${business} received your card payment of ${formatCents(amountCents)} for invoice ${no}.`,
+    feeCents
+      ? `Thank you. ${business} received your card payment of ${formatCents(amountCents + feeCents)} for invoice ${no}: ${formatCents(amountCents)} toward the invoice and a credit card surcharge of ${formatCents(feeCents)}.`
+      : `Thank you. ${business} received your card payment of ${formatCents(amountCents)} for invoice ${no}.`,
     v.balanceCents > 0 ? `Still owed on this invoice: ${formatCents(v.balanceCents)}.` : "This invoice is paid in full.",
     ...(b.contact_phone ? [`Questions? ${ReachBy(b.phone_contact, b.contact_phone)}.`] : []),
   ];
@@ -144,6 +147,7 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
   app.get<{ Params: { token: string } }>("/api/pay/:token", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
     const r = await byToken(db, req.params.token);
     const balance = r.state === "sent" ? Math.max(0, r.total_cents - r.paid) : 0;
+    const surcharge = await loadSurcharge(db, r.business_id);
     return {
       business: r.display_name || r.name,
       palette: r.brand_color ? brandPalette(r.brand_color) : null,
@@ -157,17 +161,37 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       void: r.state === "void",
       cardsOn: cardsOn(r),
       publishableKey: cardsOn(r) ? r.stripe_publishable_key : null,
+      /** The credit card surcharge charged today (0 before its start date), and the notice to show. */
+      feeBps: surcharge.bpsToday,
+      surchargeNotice: surcharge.notice,
     };
   });
 
   const tokenId = z.string().regex(/^ctoken_[A-Za-z0-9_]+$/, "Enter your card details again.");
 
+  /** Once the card is entered: what it costs with this card (credit card surcharge), shown before Pay. */
+  app.post<{ Params: { token: string } }>("/api/pay/:token/quote", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
+    const body = z.object({ confirmationTokenId: tokenId }).parse(req.body);
+    const r = await byToken(db, req.params.token);
+    if (!cardsOn(r)) throw new HttpError(400, "cards_off", "This business isn't taking card payments online right now. Please contact them to pay.");
+    const balance = r.state === "sent" ? r.total_cents - r.paid : 0;
+    if (balance <= 0) throw new HttpError(409, "paid", r.state === "void" ? "This invoice was canceled, so nothing is owed." : "This invoice is already paid. Thank you!");
+    const bps = (await loadSurcharge(db, r.business_id)).bpsToday;
+    return quoteView(balance, await surchargeForCard(stripe, crypto.decrypt(r.stripe_secret_enc), body.confirmationTokenId, balance, bps), bps);
+  });
+
   app.post<{ Params: { token: string } }>("/api/pay/:token", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = z.object({ confirmationTokenId: tokenId, expectedCents: z.number().int().min(1) }).parse(req.body);
+    const body = z.object({ confirmationTokenId: tokenId, expectedCents: z.number().int().min(1), expectedTotalCents: z.number().int().min(1).optional() }).parse(req.body);
     const r = await byToken(db, req.params.token);
     if (!cardsOn(r)) throw new HttpError(400, "cards_off", "This business isn't taking card payments online right now. Please contact them to pay.");
     if (r.state === "void") throw new HttpError(409, "invoice_void", "This invoice was canceled, so nothing is owed.");
     const secret = crypto.decrypt(r.stripe_secret_enc);
+    // The credit card surcharge for this card, on what the client said they're paying (checked again below).
+    const feeBps = (await loadSurcharge(db, r.business_id)).bpsToday;
+    const feeCents = await surchargeForCard(stripe, secret, body.confirmationTokenId, body.expectedCents, feeBps);
+    if (feeCents > 0 && body.expectedTotalCents !== body.expectedCents + feeCents) {
+      throw new HttpError(409, "total_changed", `The total with this card is ${formatCents(body.expectedCents + feeCents)}. Check it and pay again.`);
+    }
 
     // A payment left waiting for the bank's check for over 15 minutes: finish it if it went through, otherwise let it go.
     for (const old of (await db.query("SELECT id, payment_intent_id FROM invoice_card_attempts WHERE invoice_id = $1 AND status = 'pending' AND created_at < now() - interval '15 minutes'", [r.id])).rows) {
@@ -188,7 +212,11 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       if (balance !== body.expectedCents) throw new HttpError(409, "amount_changed", `The amount owed is now ${formatCents(balance)}. Check it and pay again.`);
       const busy = (await c.query("SELECT 1 FROM invoice_card_attempts WHERE invoice_id = $1 AND status = 'pending'", [i.id])).rowCount;
       if (busy) throw new HttpError(409, "in_progress", "A card payment for this invoice is being finished. Wait a few minutes and reload this page.");
-      attemptId = (await c.query<{ id: string }>("INSERT INTO invoice_card_attempts (business_id, invoice_id, amount_cents) VALUES ($1,$2,$3) RETURNING id", [i.business_id, i.id, balance])).rows[0]!.id;
+      attemptId = (
+        await c.query<{ id: string }>("INSERT INTO invoice_card_attempts (business_id, invoice_id, amount_cents, fee_cents, fee_bps) VALUES ($1,$2,$3,$4,$5) RETURNING id", [
+          i.business_id, i.id, balance, feeCents, feeCents ? feeBps : 0,
+        ])
+      ).rows[0]!.id;
       await c.query("COMMIT");
     } catch (err) {
       await c.query("ROLLBACK").catch(() => {});
@@ -201,7 +229,8 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
     let intent: StripeIntent;
     try {
       intent = await stripe.charge(secret, {
-        amountCents: balance,
+        amountCents: balance + feeCents,
+        surchargeCents: feeCents,
         confirmationTokenId: body.confirmationTokenId,
         returnUrl: `${base}/pay/${encodeURIComponent(req.params.token)}?attempt=${attemptId}`,
         orderId: attemptId,
@@ -212,6 +241,8 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       await db.query("UPDATE invoice_card_attempts SET status = 'failed', finished_at = now() WHERE id = $1", [attemptId]);
       await recordAudit(db, { action: "invoice.card_payment", outcome: "failure", actorUserId: null, businessId: r.business_id, resourceType: "invoice", resourceId: r.id, ip: req.ip });
       if (err instanceof StripeError && err.type === "card_error") throw new HttpError(402, "card_declined", err.message);
+      const refused = surchargeRefused(err, feeCents);
+      if (refused) throw refused;
       throw new HttpError(502, "stripe_unavailable", "The payment didn't go through. Your card wasn't charged. Please try again.");
     }
     // A double click with the same card token: Stripe answers with the first payment, which another attempt already holds.
@@ -288,8 +319,9 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       if (refund.status === "failed" || refund.status === "canceled") throw new HttpError(400, "stripe_refused", "Stripe couldn't refund this card. Check the payment in your Stripe account.");
       await c.query("UPDATE invoice_payments SET removed_at = now(), stripe_refund_id = $2 WHERE id = $1", [p.id, refund.id]);
       await c.query("COMMIT");
-      await recordAudit(db, { action: "invoice.card_refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: invoiceId.data, ip: req.ip, metadata: { paymentId: p.id, amountCents: p.amount_cents } });
-      return { ok: true, refundedCents: p.amount_cents as number };
+      await recordAudit(db, { action: "invoice.card_refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: invoiceId.data, ip: req.ip, metadata: { paymentId: p.id, amountCents: p.amount_cents, feeCents: p.fee_cents } });
+      // Stripe gives back the whole card payment, surcharge included.
+      return { ok: true, refundedCents: (p.amount_cents + p.fee_cents) as number };
     } catch (err) {
       await c.query("ROLLBACK").catch(() => {});
       if (err instanceof HttpError && err.status !== 404) {

@@ -29,6 +29,8 @@ beforeAll(async () => {
       if (req.headers.authorization !== "Bearer sk_test_good") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
+      const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
       if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
         const form = new URLSearchParams(body);
         const key = req.headers["idempotency-key"] as string;
@@ -158,6 +160,56 @@ describe("card payments by QR code at checkout", () => {
     const audit = (await db.query("SELECT action, outcome, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'card_request.%' ORDER BY seq", [t.businessId])).rows;
     expect(audit.map((a) => `${a.action}:${a.outcome}`)).toEqual(["card_request.create:success", "card_request.paid:failure", "card_request.paid:success"]);
     expect(JSON.stringify(audit)).not.toMatch(/massage|ctoken/i);
+  });
+
+  it("adds the credit card surcharge from its start date, shown before paying, and puts it on the sale as its own line", async () => {
+    const t = await practice();
+    // Set, but not started: customers are told ahead; nothing is added yet.
+    expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: null })).json().message).toMatch(/date the surcharge starts/);
+    expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2099-01-07" })).statusCode).toBe(200);
+    const early = await t.qr(9000);
+    expect((await t.pub("GET", `/${early.token}`)).json()).toMatchObject({
+      feeBps: 0,
+      surchargeNotice: "Starting January 7, 2099, a 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash.",
+    });
+    expect((await t.pub("POST", `/${early.token}/quote`, { confirmationTokenId: "ctoken_credit_e" })).json()).toMatchObject({ feeCents: 0, totalCents: 9000 });
+
+    // Started: credit cards pay it; debit cards don't.
+    const set = await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2026-01-01" });
+    expect(set.json()).toMatchObject({ bps: 300, chargingNow: true, notice: "A 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash." });
+    const staff = await t.member("staff");
+    expect((await t.req("PUT", "/surcharge", { bps: 0, startsOn: null }, staff)).statusCode).toBe(403);
+    expect((await t.req("GET", "/surcharge", undefined, staff)).json()).toMatchObject({ bps: 300, chargingNow: true });
+    const { id, token } = await t.qr(9000);
+    expect((await t.pub("GET", `/${token}`)).json()).toMatchObject({ feeBps: 300 });
+    expect((await t.pub("POST", `/${token}/quote`, { confirmationTokenId: "ctoken_debit_s" })).json()).toEqual({ amountCents: 9000, feeCents: 0, totalCents: 9000, feeLabel: "Credit card surcharge (3%)" });
+    expect((await t.pub("POST", `/${token}/quote`, { confirmationTokenId: "ctoken_credit_s" })).json()).toEqual({ amountCents: 9000, feeCents: 270, totalCents: 9270, feeLabel: "Credit card surcharge (3%)" });
+    // Paying needs the total the client saw.
+    expect((await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_credit_s" })).json().message).toMatch(/total with this card is \$92\.70/);
+    const paid = await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_credit_s", expectedTotalCents: 9270 });
+    expect(paid.statusCode, paid.body).toBe(201);
+    const charge = charges.at(-1)!;
+    expect(charge.get("amount")).toBe("9270");
+    expect(charge.get("amount_details[surcharge][amount]")).toBe("270");
+    expect((await t.req("GET", `/card-requests/${id}`)).json()).toMatchObject({ status: "paid", amountCents: 9000, feeCents: 270, feeLabel: "Credit card surcharge (3%)" });
+
+    // Checkout: the card paid 92.70; the server adds the surcharge line (checkout can't type one in).
+    expect((await t.sale([{ method: "card_online", amountCents: 9000, cardRequestId: id }])).statusCode).toBe(400);
+    const typed = await t.req("POST", "/sales", { lines: [{ kind: "surcharge", name: "Credit card surcharge (3%)", unitCents: 270, quantity: 1, taxable: false }], payments: [{ method: "cash", amountCents: 270 }] });
+    expect(typed.statusCode).toBe(400);
+    const s = await t.sale([{ method: "card_online", amountCents: 9270, cardRequestId: id }]);
+    expect(s.statusCode, s.body).toBe(201);
+    const receipt = (await t.req("GET", `/sales/${s.json().id}`)).json();
+    expect(receipt).toMatchObject({ subtotalCents: 9000, taxCents: 0, totalCents: 9270 });
+    expect(receipt.lines.map((l: { kind: string; name: string; unitCents: number }) => [l.kind, l.name, l.unitCents])).toEqual([
+      ["custom", "60-minute massage", 9000],
+      ["surcharge", "Credit card surcharge (3%)", 270],
+    ]);
+    const pl = (await t.req("GET", `/reports/profit-loss?from=${today()}&to=${today()}`)).json();
+    const rows = pl.tables.flatMap((x: { rows: Array<{ cells: unknown[] }> }) => x.rows.map((r) => r.cells));
+    expect(rows).toContainEqual(["Credit card surcharges", 270]);
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'card_request.paid' AND outcome = 'success'", [t.businessId])).rows;
+    expect(audit.at(-1)!.metadata).toEqual({ amountCents: 9000, feeCents: 270 });
   });
 
   it("finishes after the bank's check (or in the background), and a payment left off a sale is refunded from checkout", async () => {

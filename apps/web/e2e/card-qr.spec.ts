@@ -122,3 +122,67 @@ test("card payments by QR code at checkout: the client pays on their phone, then
   await expect(page.getByRole("radio", { name: "Back to the card through Stripe (up to $70.00)" })).toBeVisible();
   expect(await sideways(page)).toBeLessThanOrEqual(0);
 });
+
+test("credit card surcharge at QR checkout: shown before paying, then its own line on the sale", async ({ page, browser }, info) => {
+  test.skip(!!process.env.E2E_BASE_URL, "needs the stand-in Stripe");
+  test.setTimeout(150_000);
+  await massagePractice(page);
+  const me = await (await page.request.get("/api/auth/me")).json();
+  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+  await db.connect();
+  await db.query("UPDATE businesses SET public_base_url = $2 WHERE id = $1", [me.businesses[0].id, new URL(page.url()).origin]);
+  await db.end();
+  await page.goto("/online-gifts");
+  await page.getByLabel("Publishable key").fill("pk_test_e2e123");
+  await page.getByLabel("Secret key").fill("sk_test_e2e");
+  await page.getByRole("button", { name: "Connect Stripe" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Stripe is connected." })).toBeVisible();
+
+  // From More: 3%, started already.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Credit card surcharge/ }).click();
+  await page.getByLabel("Surcharge on credit cards").selectOption({ label: "3% ($3.00 on $100)" });
+  await page.getByLabel("Starts on").fill("2026-01-01");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. The surcharge is added from today." })).toBeVisible();
+
+  await page.goto("/checkout");
+  await page.getByText("Add something else").click();
+  await page.getByLabel("Item name").fill("60-minute massage");
+  await page.getByLabel("Item price").fill("90");
+  await page.getByRole("button", { name: "Add item" }).click();
+  await page.getByRole("radio", { name: "Card (QR code)" }).check();
+  const made = page.waitForResponse((r) => r.url().endsWith("/card-requests") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Show the QR code for $90.00" }).click();
+  const url = (await (await made).json()).url as string;
+
+  // The client: told first, then the total for their card before Pay.
+  const phone = await browser.newContext({ ...info.project.use });
+  const client = await phone.newPage();
+  await client.route("https://js.stripe.com/v3/**", (r) => r.fulfill({ contentType: "application/javascript", body: FAKE_STRIPE_JS }));
+  await client.goto(new URL(url).pathname);
+  await expect(client.getByText("A 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash. You'll see the total before you pay.")).toBeVisible();
+  await client.getByLabel("Card number").fill("4242 4242 4242 4242");
+  await client.getByRole("button", { name: "Review" }).click();
+  const review = client.getByRole("region", { name: "Review and pay" });
+  await expect(review).toContainText("Amount for Healing Hands Massage$90.00");
+  await expect(review).toContainText("Credit card surcharge (3%)$2.70");
+  await expect(review).toContainText("Total$92.70");
+  await expectAccessible(client, "QR card review with surcharge");
+  await client.setViewportSize({ width: 320, height: 700 });
+  expect(await sideways(client)).toBeLessThanOrEqual(0);
+  await client.setViewportSize(info.project.use.viewport ?? { width: 412, height: 839 });
+  await review.getByRole("button", { name: "Pay $92.70" }).click();
+  await expect(client.getByText("$92.70 was paid by card. You can close this page.")).toBeVisible();
+  await phone.close();
+
+  // Checkout: the surcharge is its own line and in the total.
+  await expect(page.getByText("$92.70 paid by credit card, including the credit card surcharge (3%) of $2.70. Choose Complete sale.")).toBeVisible({ timeout: 15_000 });
+  const totals = page.getByRole("region", { name: "Totals" });
+  await expect(totals).toContainText("Credit card surcharge (3%)$2.70");
+  await expectAccessible(page, "checkout with surcharge");
+  await page.getByRole("button", { name: "Complete sale · $92.70" }).click();
+  await expect(page.getByText("Sale complete.")).toBeVisible();
+  await expect(page.getByText("Credit card surcharge (3%)").first()).toBeVisible();
+  await expectAccessible(page, "receipt with surcharge");
+});

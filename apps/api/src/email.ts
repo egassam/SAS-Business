@@ -113,7 +113,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[] },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -152,8 +152,12 @@ export function appointmentEmail(
   const policy = kind !== "cancelled" && v.policy?.length ? v.policy.join(" ") : "";
   const policyText = policy ? `\n\nCancellation policy: ${policy}` : "";
   const policyHtml = policy ? `<p><strong>Cancellation policy:</strong> ${esc(policy)}</p>` : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}<p>${esc(v.business)}</p>`;
+  // The credit card surcharge notice (told in advance, as card rules require), on booking confirmations.
+  const surcharge = kind === "confirmation" && v.surcharge ? v.surcharge : "";
+  const surchargeText = surcharge ? `\n\nPaying by card: ${surcharge}` : "";
+  const surchargeHtml = surcharge ? `<p><strong>Paying by card:</strong> ${esc(surcharge)}</p>` : "";
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}${surchargeText}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 

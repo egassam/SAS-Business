@@ -22,6 +22,8 @@ interface PageInfo {
   portalPath?: string | null;
   giftPath?: string | null;
   cancelPolicy?: string[];
+  /** The credit card surcharge notice, or null when there is none. */
+  surchargeNotice?: string | null;
   /** The business sends reminder texts to clients who tick the box. */
   textReminders?: boolean;
 }
@@ -223,6 +225,11 @@ export function BookingPage() {
               )}
               <p className="hint">Please do not include health details here. You can share those at your appointment.</p>
               <CancelPolicy lines={info.cancelPolicy} heading="h3" />
+              {info.surchargeNotice && (
+                <p className="hint" style={{ margin: 0 }}>
+                  <strong>Paying by card:</strong> {info.surchargeNotice}
+                </p>
+              )}
               <label className="choice">
                 <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                 <span>I agree to the cancellation policy.</span>

@@ -38,7 +38,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
 import { onlineOrderProblem } from "./online-gifts.js";
-import { useCardRequest } from "./card-requests.js";
+import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
 import type { StripeApi } from "../stripe.js";
 import { StripeError } from "../stripe.js";
 import { grantRewards, type GrantedReward } from "../rewards.js";
@@ -299,7 +299,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
     // Packages and gift certificates are prepaid; no-show and late-cancel fees are not sales of anything taxable.
     for (const l of b.lines) if (l.kind === "package" || l.kind === "gift" || l.kind === "fee") l.taxable = false;
-    const input = { lines: b.lines as SaleLine[], orderDiscountCents: b.orderDiscountCents ?? 0, tipCents: b.tipCents ?? 0, taxRateBps };
+    // A client who paid by QR with a credit card paid the surcharge too: it goes on the sale as its own line.
+    const surchargeLines = await cardSurchargeLines(db, m.businessId, cardIds);
+    const input = { lines: [...(b.lines as SaleLine[]), ...surchargeLines], orderDiscountCents: b.orderDiscountCents ?? 0, tipCents: b.tipCents ?? 0, taxRateBps };
     const problem = validateSale(input);
     if (problem) throw new HttpError(400, "invalid_input", problem);
     const totals = computeTotals(input);
@@ -420,6 +422,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
           [saleId, i, l.kind, crypto.encrypt(l.name), l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null],
         );
+      }
+      for (const [i, l] of surchargeLines.entries()) {
+        await client.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,$2,'surcharge',$3,$4,1,false)", [
+          saleId, b.lines.length + i, crypto.encrypt(l.name), l.unitCents,
+        ]);
       }
       for (const p of b.payments) {
         if (p.cardRequestId) await useCardRequest(client, { businessId: m.businessId, requestId: p.cardRequestId, saleId, amountCents: p.amountCents });

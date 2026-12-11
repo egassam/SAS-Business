@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { formatCents, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { SurchargeReview, type SurchargeQuote } from "../components/SurchargeReview";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
 import { ApiError } from "../lib/api";
@@ -18,6 +19,8 @@ export function PayInvoicePage() {
   const [cardReady, setCardReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [paid, setPaid] = useState<{ amountCents: number; balanceCents: number } | null>(null);
+  /** With a surcharge: the card's total, shown before Pay. */
+  const [quote, setQuote] = useState<(SurchargeQuote & { tokenId: string }) | null>(null);
   const stripeRef = useRef<{ stripe: StripeJs; elements: StripeElements } | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -72,7 +75,8 @@ export function PayInvoicePage() {
     if (paid) doneRef.current?.focus();
   }, [paid]);
 
-  async function pay(e: FormEvent) {
+  /** Card entered: with a surcharge, show the total for this card first; otherwise pay now. */
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (!inv) return;
     if (!cardReady) return setError("Enter your card details.");
@@ -85,16 +89,37 @@ export function PayInvoicePage() {
       if (submitted.error) throw new Error(submitted.error.message ?? "Check your card details.");
       const t = await s.stripe.createConfirmationToken({ elements: s.elements });
       if (!t.confirmationToken) throw new Error(t.error?.message ?? "Check your card details.");
-      let r: PayResult = await invoicePay.pay(token, { confirmationTokenId: t.confirmationToken.id, expectedCents: inv.balanceCents });
+      if (inv.feeBps > 0) {
+        setQuote({ tokenId: t.confirmationToken.id, ...(await invoicePay.quote(token, t.confirmationToken.id)) });
+        setBusy(false);
+        return;
+      }
+      await pay(t.confirmationToken.id, inv.balanceCents, inv.balanceCents);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The payment didn't go through. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  async function pay(tokenId: string, amountCents: number, totalCents: number) {
+    const s = stripeRef.current!;
+    setBusy(true);
+    setError(null);
+    try {
+      let r: PayResult = await invoicePay.pay(token, { confirmationTokenId: tokenId, expectedCents: amountCents, expectedTotalCents: totalCents });
       if (r.status === "action") {
         // The card's bank asks the client to confirm (3-D Secure), in Stripe's window.
         const next = await s.stripe.handleNextAction({ clientSecret: r.clientSecret });
         if (next.error) throw new Error(next.error.message ?? "Your bank didn't confirm the payment. Your card wasn't charged.");
         r = await invoicePay.finish(token, r.attemptId);
       }
-      if (r.status === "paid") setPaid({ amountCents: inv.balanceCents, balanceCents: r.balanceCents });
-      else setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Reload this page in a few minutes.");
+      if (r.status === "paid") setPaid({ amountCents: totalCents, balanceCents: r.balanceCents });
+      else {
+        setQuote(null);
+        setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Reload this page in a few minutes.");
+      }
     } catch (err) {
+      setQuote(null);
       setError(err instanceof Error ? err.message : "The payment didn't go through. Please try again.");
     } finally {
       setBusy(false);
@@ -139,21 +164,39 @@ export function PayInvoicePage() {
             </dl>
             {inv.void && <Alert kind="info">This invoice was canceled, so nothing is owed.</Alert>}
             {!inv.void && inv.balanceCents === 0 && <Alert kind="success">This invoice is paid. Thank you!</Alert>}
+            {!inv.void && inv.balanceCents > 0 && inv.cardsOn && inv.surchargeNotice && (
+              <p className="hint" style={{ margin: 0 }}>
+                {inv.surchargeNotice} You'll see the total before you pay.
+              </p>
+            )}
             {!inv.void && inv.balanceCents > 0 && !inv.cardsOn && (
               <Alert kind="info">{inv.business} isn't taking card payments online right now.{inv.phone ? ` ${ReachBy(inv.phoneVia, inv.phone)} to pay.` : " Please contact them to pay."}</Alert>
             )}
           </section>
 
           {!inv.void && inv.balanceCents > 0 && inv.cardsOn && (
-            <form className="card stack" onSubmit={pay} noValidate aria-labelledby="pay-card-title">
+            <form className="card stack" onSubmit={submit} noValidate aria-labelledby="pay-card-title">
               <h2 id="pay-card-title">Card</h2>
               <p className="hint">Paid securely through Stripe; your card number never reaches {inv.business}.</p>
-              <div ref={cardRef} />
+              <fieldset disabled={!!quote} style={{ border: 0, padding: 0, margin: 0 }}>
+                <div ref={cardRef} />
+              </fieldset>
               {error && <Alert kind="error">{error}</Alert>}
-              <button className="btn btn-block" type="submit" disabled={busy}>
-                {busy ? "Paying…" : `Pay ${formatCents(inv.balanceCents)}`}
-              </button>
+              {!quote && (
+                <button className="btn btn-block" type="submit" disabled={busy}>
+                  {busy ? (inv.feeBps > 0 ? "Checking…" : "Paying…") : inv.feeBps > 0 ? "Review" : `Pay ${formatCents(inv.balanceCents)}`}
+                </button>
+              )}
             </form>
+          )}
+          {quote && inv && (
+            <SurchargeReview
+              itemLabel={`Invoice ${inv.invoiceNumber}`}
+              quote={quote}
+              busy={busy}
+              onPay={() => pay(quote.tokenId, quote.amountCents, quote.totalCents)}
+              onBack={() => setQuote(null)}
+            />
           )}
           {inv.phone && <p className="hint">Questions about this invoice? {ReachBy(inv.phoneVia, inv.phone)}.</p>}
         </>

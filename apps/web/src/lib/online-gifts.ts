@@ -28,7 +28,9 @@ export interface GiftShop {
   minCents: number | null;
   maxCents: number | null;
   services: Array<{ id: string; name: string; priceCents: number }>;
+  /** The credit card surcharge charged today (0 before its start date), and the notice to show. */
   feeBps: number;
+  surchargeNotice: string | null;
   publishableKey: string;
   bookingPath: string | null;
 }
@@ -38,7 +40,7 @@ export type BuyResult = { status: "paid"; deliveredTo: string; deliverOn: string
 
 export const onlineGifts = {
   settings: (b: string) => api<OnlineGiftSettings>(`/api/businesses/${b}/online-gifts`),
-  save: (b: string, body: Omit<OnlineGiftSettings, "stripeConnected" | "publishableKey" | "pagePath" | "emailReady">) => api(`/api/businesses/${b}/online-gifts`, { method: "PUT", body }),
+  save: (b: string, body: Omit<OnlineGiftSettings, "stripeConnected" | "publishableKey" | "pagePath" | "emailReady" | "feeBps">) => api(`/api/businesses/${b}/online-gifts`, { method: "PUT", body }),
   connect: (b: string, body: { publishableKey: string; secretKey: string }) => api(`/api/businesses/${b}/stripe`, { method: "PUT", body }),
   disconnect: (b: string) => api(`/api/businesses/${b}/stripe`, { method: "DELETE" }),
   shop: (slug: string) => api<GiftShop>(`/api/gift/${slug}`),

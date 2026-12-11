@@ -60,7 +60,7 @@ window.Stripe = function () {
   };
 };`;
 
-test("sells a gift certificate online: Stripe settings, the buyer's page, the card fee for credit cards only", async ({ page, browser }, info) => {
+test("sells a gift certificate online: Stripe settings, the buyer's page, the credit card surcharge for credit cards only", async ({ page, browser }, info) => {
   test.skip(!!process.env.E2E_BASE_URL, "needs the stand-in Stripe and test mail server");
   test.setTimeout(150_000);
   await massagePractice(page);
@@ -99,13 +99,42 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await expect(page.getByText(/Connected in test mode/)).toBeVisible();
   await page.getByLabel("Set amounts in dollars").fill("50, 75, 100");
   await page.getByRole("checkbox", { name: "Also let buyers type any amount" }).check();
-  await page.getByLabel("Card fee paid by the buyer").selectOption({ label: "3% ($3.00 on $100)" });
-  await expect(page.getByLabel("Card fee paid by the buyer")).toHaveAccessibleDescription(/credit cards only, never debit cards/);
   await page.getByRole("checkbox", { name: "Sell gift certificates online" }).check();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved. Gift certificates are on sale online." })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(`/gift/${slug}$`) })).toBeVisible();
   await expectAccessible(page, "online gift settings, on sale");
+
+  // The credit card surcharge: one setting for the business, with a start date (owner, 2026-12-11).
+  await page.getByRole("link", { name: "Change it in Credit card surcharge" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Credit card surcharge" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "No surcharge is added." })).toBeVisible();
+  await page.getByLabel("Surcharge on credit cards").selectOption({ label: "3% ($3.00 on $100)" });
+  await expect(page.getByLabel("Starts on")).toHaveAccessibleDescription(/Visa and Mastercard need 30 days' notice/);
+  // First a date ahead: customers are told, nothing is added yet.
+  await page.getByLabel("Starts on").fill("2099-01-07");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. The surcharge starts Wednesday, January 7, 2099." })).toBeVisible();
+  await expect(page.getByText("Starting January 7, 2099, a 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash.")).toBeVisible();
+  await expectAccessible(page, "credit card surcharge settings");
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.setViewportSize(info.project.use.viewport ?? { width: 412, height: 839 });
+  await page.getByRole("link", { name: "Print the sign" }).click();
+  const sign = page.getByRole("region", { name: "Credit card surcharge" });
+  await expect(sign).toContainText("Healing Hands Massage");
+  await expect(sign).toContainText("Starting January 7, 2099, a 3% surcharge applies to credit card payments.");
+  await expect(page.getByRole("button", { name: "Print" })).toBeEnabled();
+  await expectAccessible(page, "surcharge sign");
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.setViewportSize(info.project.use.viewport ?? { width: 412, height: 839 });
+  // Then started: added from today.
+  await page.getByRole("link", { name: "Back to Credit card surcharge" }).click();
+  await page.getByLabel("Starts on").fill("2026-01-01");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. The surcharge is added from today." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "A 3% surcharge is added to credit card payments." })).toBeVisible();
 
   // A buyer, not signed in, on their own phone or computer.
   const buyerContext = await browser.newContext({ ...info.project.use });
@@ -114,7 +143,7 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await buyer.goto(`/book/${slug}`);
   await buyer.getByRole("link", { name: "Buy a gift certificate" }).click();
   await expect(buyer.getByRole("heading", { level: 1, name: "Gift certificates from Healing Hands Massage" })).toBeVisible();
-  await expect(buyer.getByText(/A 3% card fee is added for credit cards \(not debit cards\)/)).toBeVisible();
+  await expect(buyer.getByText(/A 3% surcharge applies to credit card payments\. There is no surcharge on debit cards or cash\. You'll see the total/)).toBeVisible();
   // The certificate is shown as the buyer fills it in.
   const preview = buyer.getByRole("region", { name: "How it will look" });
   await expect(preview).toContainText("$0.00");
@@ -143,7 +172,7 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await buyer.getByRole("button", { name: "Review" }).click();
   const review = buyer.getByRole("region", { name: "Review and pay" });
   await expect(review).toContainText("Gift certificate for Pat Morgan$100.00");
-  await expect(review).toContainText("Card fee (3%, credit cards)$3.00");
+  await expect(review).toContainText("Credit card surcharge (3%)$3.00");
   await expect(review).toContainText("Total$103.00");
   await expectAccessible(buyer, "gift review");
 
@@ -151,7 +180,7 @@ test("sells a gift certificate online: Stripe settings, the buyer's page, the ca
   await review.getByRole("button", { name: "Change something" }).click();
   await buyer.getByLabel("Card number").fill("4000 0566 5566 5556");
   await buyer.getByRole("button", { name: "Review" }).click();
-  await expect(review).not.toContainText("Card fee");
+  await expect(review).not.toContainText("surcharge");
   await expect(review).toContainText("Total$100.00");
   await review.getByRole("button", { name: "Change something" }).click();
 

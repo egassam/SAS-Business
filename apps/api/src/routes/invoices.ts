@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { loadSurcharge } from "../surcharge.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
@@ -181,7 +182,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
       lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
-      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
+      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, feeCents: p.fee_cents as number, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
       emails: emails.map((e) => ({ kind: (e.kind === "invoice_reminder" ? "reminder" : "invoice") as "invoice" | "reminder", status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
       emailTo: dec(i.email_to_enc),
       sentByEmail: i.sent_by_email as boolean,
@@ -480,7 +481,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     }
     const v = await view(m, id);
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [m.businessId, v.clientId, id])).rows[0]!.id;
-    const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl));
+    const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl), (await loadSurcharge(db, m.businessId)).notice);
     const pdf = await pdfOf(m.businessId, v);
     try {
       await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);

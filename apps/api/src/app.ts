@@ -20,6 +20,7 @@ import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerInvoicePay } from "./routes/invoice-pay.js";
 import { registerCardRequests } from "./routes/card-requests.js";
+import { registerSurcharge } from "./surcharge.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerData } from "./routes/data.js";
 import { registerEmergency } from "./routes/emergency.js";
@@ -750,6 +751,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerInvoices(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerCardRequests(app, { db, crypto, config, stripe });
+  await registerSurcharge(app, { db, crypto });
   await registerRooms(app, { db });
   await registerData(app, { db, crypto, config, stripe });
   await registerEmergency(app, { db, crypto, config });

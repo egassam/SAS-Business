@@ -34,6 +34,8 @@ beforeAll(async () => {
       if (req.headers.authorization !== "Bearer sk_test_good") return send(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
+      const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
       if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
         const form = new URLSearchParams(body);
         const key = req.headers["idempotency-key"] as string | undefined;
@@ -167,6 +169,40 @@ describe("paying invoices by card", () => {
     const audit = (await db.query("SELECT outcome, metadata FROM audit_events WHERE business_id = $1 AND action = 'invoice.card_payment' ORDER BY seq", [t.businessId])).rows;
     expect(audit.map((a) => a.outcome)).toEqual(["failure", "success"]);
     expect(JSON.stringify(audit)).not.toMatch(/Lakeside|massage|example/i);
+  });
+
+  it("adds the credit card surcharge on top: told in the email, shown before paying, income of its own", async () => {
+    const t = await practice();
+    expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2026-01-01" })).statusCode).toBe(200);
+    const id = await t.invoice(30000);
+    const mail = plain(inbox.filter((m) => m.to === t.email).at(-1)!.raw);
+    expect(mail).toContain("A 3% surcharge applies to credit card payments. There is no surcharge on debit cards or cash.");
+    const token = linkIn(mail)!;
+    expect((await t.pub("GET", `/${token}`)).json()).toMatchObject({ balanceCents: 30000, feeBps: 300, surchargeNotice: expect.stringMatching(/^A 3% surcharge/) });
+    expect((await t.pub("POST", `/${token}/quote`, { confirmationTokenId: "ctoken_debit_q" })).json()).toMatchObject({ amountCents: 30000, feeCents: 0, totalCents: 30000 });
+    expect((await t.pub("POST", `/${token}/quote`, { confirmationTokenId: "ctoken_credit_q" })).json()).toEqual({ amountCents: 30000, feeCents: 900, totalCents: 30900, feeLabel: "Credit card surcharge (3%)" });
+    expect((await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_credit_q", expectedCents: 30000 })).json().message).toMatch(/total with this card is \$309\.00/);
+    const paid = await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_credit_q", expectedCents: 30000, expectedTotalCents: 30900 });
+    expect(paid.statusCode, paid.body).toBe(201);
+    expect(paid.json()).toEqual({ status: "paid", balanceCents: 0 });
+    const charge = charges.find((c) => c.form.get("confirmation_token") === "ctoken_credit_q")!;
+    expect(charge.form.get("amount")).toBe("30900");
+    expect(charge.form.get("amount_details[surcharge][amount]")).toBe("900");
+    // The invoice gets 300.00; the 9.00 is surcharge income, and money in is the whole 309.00.
+    const v = (await t.req("GET", `/invoices/${id}`)).json();
+    expect(v.payments).toEqual([expect.objectContaining({ amountCents: 30000, feeCents: 900 })]);
+    await expect.poll(() => inbox.filter((m) => m.to === t.email && m.raw.includes("Payment received")).length).toBe(1);
+    expect(plain(inbox.find((m) => m.to === t.email && m.raw.includes("Payment received"))!.raw)).toContain("$309.00 for invoice");
+    const money = (await t.req("GET", `/reports/money-in-out?from=${today()}&to=${today()}`)).json();
+    expect(money.summary[0]).toMatchObject({ label: "Money in", cents: 30900 });
+    const pl = (await t.req("GET", `/reports/profit-loss?from=${today()}&to=${today()}`)).json();
+    const rows = pl.tables.flatMap((x: { rows: Array<{ cells: unknown[] }> }) => x.rows.map((r) => r.cells));
+    expect(rows).toContainEqual(["Credit card surcharges", 900]);
+    // A refund gives back the whole card payment, surcharge included.
+    const r = await t.req("POST", `/invoices/${id}/payments/${v.payments[0].id}/refund`);
+    expect(r.json()).toEqual({ ok: true, refundedCents: 30900 });
+    const after = (await t.req("GET", `/reports/profit-loss?from=${today()}&to=${today()}`)).json();
+    expect(after.tables.flatMap((x: { rows: Array<{ cells: unknown[] }> }) => x.rows.map((r) => r.cells[0]))).not.toContain("Credit card surcharges");
   });
 
   it("finishes after the bank's check, only one payment at a time, and the background check finishes one the client left", async () => {

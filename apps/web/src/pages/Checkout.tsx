@@ -237,9 +237,22 @@ export function Checkout() {
 
   const discountCents = parseDollars(discountText || "0") ?? 0;
   const tipCents = parseDollars(tipText || "0") ?? 0;
+  // A client who paid by QR with a credit card paid the surcharge on top: the server adds it to the sale as its own line.
+  const surchargeLines = payments.flatMap((p) =>
+    p.method === "card_online" && p.card?.status === "paid" && p.card.feeCents > 0
+      ? [{ kind: "surcharge" as const, name: p.card.feeLabel ?? "Credit card surcharge", unitCents: p.card.feeCents, quantity: 1, taxable: false }]
+      : [],
+  );
+  const surchargeKey = surchargeLines.map((l) => l.unitCents).join(",");
   const saleInput = useMemo(
-    () => ({ lines: lines.map(({ kind, name, unitCents, quantity, taxable }) => ({ kind, name, unitCents, quantity, taxable })), orderDiscountCents: discountCents, tipCents, taxRateBps: settings?.taxRateBps ?? 0 }),
-    [lines, discountCents, tipCents, settings],
+    () => ({
+      lines: [...lines.map(({ kind, name, unitCents, quantity, taxable }) => ({ kind, name, unitCents, quantity, taxable })), ...surchargeLines],
+      orderDiscountCents: discountCents,
+      tipCents,
+      taxRateBps: settings?.taxRateBps ?? 0,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lines, discountCents, tipCents, settings, surchargeKey],
   );
   const totals = computeTotals(saleInput);
   // Package sessions pay for the lines they cover; the rest is paid the usual ways.
@@ -252,8 +265,8 @@ export function Checkout() {
   const toPay = totals.totalCents - packagePaid - giftPaid;
   const moneyTenders = payments.map((p) => ({
     method: p.method,
-    // A card payment is for what the client paid on their phone.
-    amountCents: p.method === "card_online" && p.card?.status === "paid" ? p.card.amountCents : parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
+    // A card payment is for what the client paid on their phone (with any surcharge).
+    amountCents: p.method === "card_online" && p.card?.status === "paid" ? p.card.amountCents + p.card.feeCents : parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
     ...(p.method === "card_online" && p.card?.status === "paid" ? { cardRequestId: p.card.id } : {}),
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
@@ -584,6 +597,12 @@ export function Checkout() {
                 <dd>{formatCents(totals.tipCents)}</dd>
               </>
             )}
+            {surchargeLines.map((l, i) => (
+              <div key={i} style={{ display: "contents" }}>
+                <dt>{l.name}</dt>
+                <dd>{formatCents(l.unitCents)}</dd>
+              </div>
+            ))}
             <dt className="total">Total</dt>
             <dd className="total" aria-live="polite">
               {formatCents(totals.totalCents)}
@@ -652,7 +671,7 @@ export function Checkout() {
               cards={unusedCards.filter((c) => !payments.some((p) => p.card?.id === c.id))}
               onUse={(card) => {
                 const blank = payments.length === 1 && !payments[0]!.amountText && !payments[0]!.card;
-                const row = { key: ++seq, method: "card_online" as PaymentMethod, amountText: (card.amountCents / 100).toFixed(2), givenText: "", reference: "", card };
+                const row = { key: ++seq, method: "card_online" as PaymentMethod, amountText: ((card.amountCents + card.feeCents) / 100).toFixed(2), givenText: "", reference: "", card };
                 setPayments(blank && card.amountCents === toPay ? [{ ...row, amountText: "" }] : blank ? [row, { key: ++seq, method: "cash", amountText: "", givenText: "", reference: "" }] : [...payments, row]);
               }}
               onRefunded={loadUnusedCards}
@@ -790,7 +809,11 @@ function CardQr({ businessId, cents, card, label, onChange }: { businessId: stri
   if (card?.status === "paid") {
     return (
       <div role="status">
-        <Alert kind="success">{`${formatCents(card.amountCents)} paid by card${forWhat}. Choose Complete sale.`}</Alert>
+        <Alert kind="success">
+          {card.feeCents > 0
+            ? `${formatCents(card.amountCents + card.feeCents)} paid by credit card${forWhat}, including the ${(card.feeLabel ?? "credit card surcharge").replace(/^Credit/, "credit")} of ${formatCents(card.feeCents)}. Choose Complete sale.`
+            : `${formatCents(card.amountCents)} paid by card${forWhat}. Choose Complete sale.`}
+        </Alert>
       </div>
     );
   }
@@ -845,7 +868,7 @@ function UnusedCards({ businessId, cards, onUse, onRefunded }: { businessId: str
     setMessage(null);
     try {
       await pos.cancelCardRequest(businessId, c.id);
-      setMessage({ kind: "success", text: `${formatCents(c.amountCents)} was refunded to the client's card through Stripe.` });
+      setMessage({ kind: "success", text: `${formatCents(c.amountCents + c.feeCents)} was refunded to the client's card through Stripe.` });
       setConfirm(null);
       onRefunded();
     } catch (e) {
@@ -861,16 +884,16 @@ function UnusedCards({ businessId, cards, onUse, onRefunded }: { businessId: str
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       <ul className="visit-list">
         {cards.map((c) => {
-          const what = `${formatCents(c.amountCents)} from ${time(c.createdAt)}`;
+          const what = `${formatCents(c.amountCents + c.feeCents)} from ${time(c.createdAt)}`;
           return (
             <li key={c.id} className="stack">
               <span>
-                <strong>{formatCents(c.amountCents)}</strong> · {c.status === "paid" ? "paid by card" : "the client is paying"} · {time(c.createdAt)}
+                <strong>{formatCents(c.amountCents + c.feeCents)}</strong> · {c.status === "paid" ? "paid by card" : "the client is paying"} · {time(c.createdAt)}
               </span>
               {c.status === "paid" &&
                 (confirm === c.id ? (
                   <span className="row">
-                    <span>Give {formatCents(c.amountCents)} back to the client's card through Stripe?</span>
+                    <span>Give {formatCents(c.amountCents + c.feeCents)} back to the client's card through Stripe?</span>
                     <button type="button" className="btn btn-danger" onClick={() => refund(c)} disabled={busy}>
                       Yes, refund<span className="visually-hidden"> {what}</span>
                     </button>
