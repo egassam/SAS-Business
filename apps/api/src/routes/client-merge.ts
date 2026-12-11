@@ -23,6 +23,9 @@ export const MOVED_TABLES = [
   "invoices",
   "emergency_access",
   "waitlist_entries",
+  "member_accounts",
+  "membership_members",
+  "membership_checkins",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */

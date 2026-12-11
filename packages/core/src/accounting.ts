@@ -100,7 +100,7 @@ export function monthsIn(from: string, to: string): string[] {
 // ---- Sales -----------------------------------------------------------------------------
 
 export interface SaleLineFact {
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "surcharge";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;
@@ -124,6 +124,8 @@ export interface SaleParts {
   productsCents: number;
   /** No-show and late-cancel fees. */
   feesCents: number;
+  /** Membership dues and membership fees (sign-up, early cancel). */
+  membershipsCents: number;
   /** Credit card surcharges (never discounted or taxed). */
   surchargesCents: number;
   otherCents: number;
@@ -144,7 +146,7 @@ export interface SaleParts {
 /** Splits one sale into income, prepaid (owed) amounts, tax and tip. */
 export function saleParts(s: SaleFact): SaleParts {
   const p: SaleParts = {
-    servicesCents: 0, productsCents: 0, feesCents: 0, surchargesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
+    servicesCents: 0, productsCents: 0, feesCents: 0, membershipsCents: 0, surchargesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
     packagesCents: 0, giftsCents: 0, taxableCents: 0, nonTaxableCents: 0, taxCents: s.taxCents, tipCents: s.tipCents,
   };
   // Surcharges take no share of the discount and no tax (as at checkout).
@@ -168,6 +170,7 @@ export function saleParts(s: SaleFact): SaleParts {
       if (l.kind === "service") p.servicesCents += gross;
       else if (l.kind === "product") p.productsCents += gross;
       else if (l.kind === "fee") p.feesCents += gross;
+      else if (l.kind === "membership") p.membershipsCents += gross;
       else p.otherCents += gross;
       p.discountCents += l.discountCents;
       if (l.taxable) p.taxableCents += net;
@@ -175,7 +178,7 @@ export function saleParts(s: SaleFact): SaleParts {
     }
   });
   // (Discounts on packages and gift certificates are already netted out of what is owed for them.)
-  p.incomeCents = p.servicesCents + p.productsCents + p.feesCents + p.surchargesCents + p.otherCents - p.discountCents;
+  p.incomeCents = p.servicesCents + p.productsCents + p.feesCents + p.membershipsCents + p.surchargesCents + p.otherCents - p.discountCents;
   return p;
 }
 

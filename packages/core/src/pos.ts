@@ -31,7 +31,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 
 export interface SaleLine {
   /** "surcharge": the credit card surcharge, added by the app (never discounted or taxed). */
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "surcharge";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;

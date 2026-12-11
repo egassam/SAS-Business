@@ -34,6 +34,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 import { clientPrices, credit as creditApi, feeName, fees, gifts as giftsApi, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
+import { CHARGE_NAMES, memberships, type ClientMembership, type MemberDue } from "../lib/memberships";
 
 interface Line extends SaleLine {
   key: number;
@@ -42,6 +43,8 @@ interface Line extends SaleLine {
   productId?: string | null;
   packageTypeId?: string | null;
   visitOutcomeId?: string | null;
+  /** For a membership payment: the dues or fee it pays. */
+  membershipChargeId?: string | null;
   gift?: GiftDetails;
   /** Set when one session of this client package pays for this line. */
   coveredBy?: string | null;
@@ -89,6 +92,12 @@ function feeLine(f: OwedFee): Line {
   return { key: ++seq, kind: "fee", name: `${feeName(f.kind)} (${shortDate(f.date)})`, unitCents: f.cents, priceText: (f.cents / 100).toFixed(2), quantity: 1, taxable: false, visitOutcomeId: f.id };
 }
 
+/** A checkout line paying membership dues or a membership fee (taxed as the plan says; a discount can lower it). */
+function duesLine(d: MemberDue): Line {
+  const name = `${CHARGE_NAMES[d.kind]}: ${d.plan}${d.kind === "period" && d.periodStart ? ` (from ${shortDate(d.periodStart)})` : ""}`;
+  return { key: ++seq, kind: "membership", name, unitCents: d.cents, priceText: (d.cents / 100).toFixed(2), quantity: 1, taxable: d.taxable, membershipChargeId: d.id };
+}
+
 /** Checkout: what was bought, then how it was paid. Opened from a visit or on its own. */
 export function Checkout() {
   const { business } = useCurrentBusiness();
@@ -107,6 +116,9 @@ export function Checkout() {
   const [clientPackages, setClientPackages] = useState<ClientPackage[]>([]);
   const [owedFees, setOwedFees] = useState<OwedFee[]>([]);
   const feeParam = params.get("fee");
+  const chargeParam = params.get("charge");
+  const [member, setMember] = useState<ClientMembership | null>(null);
+  const [memberDiscountOn, setMemberDiscountOn] = useState(true);
   const [giftUses, setGiftUses] = useState<Array<{ code: string; amountCents: number }>>([]);
   const [giftCode, setGiftCode] = useState("");
   const [giftCheck, setGiftCheck] = useState<{ code: string; balanceCents: number; recipientName: string } | null>(null);
@@ -227,6 +239,25 @@ export function Checkout() {
       .catch(() => setOwedFees([]));
   }, [business, clientId, feeParam]);
 
+  // The client's membership: dues to add (one named in the address is added), and the member discount.
+  useEffect(() => {
+    if (!business || !clientId) return setMember(null);
+    memberships
+      .ofClient(business.id, clientId)
+      .then((r) => {
+        setMember(r);
+        setMemberDiscountOn(true);
+        // "all" adds every membership payment due (from the membership's Take payment button).
+        const named = r.dues.filter((d) => chargeParam === "all" || d.id === chargeParam);
+        if (named.length) setLines((ls) => [...ls, ...named.filter((d) => !ls.some((l) => l.membershipChargeId === d.id)).map(duesLine)]);
+      })
+      .catch(() => setMember(null));
+  }, [business, clientId, chargeParam]);
+  const discountPercent = memberDiscountOn ? (member?.membership?.discountPercent ?? 0) : 0;
+  /** The member discount on a line: services and products only, not ones a package session pays for. */
+  const memberOff = (l: Pick<Line, "kind" | "unitCents" | "quantity" | "coveredBy">) =>
+    discountPercent > 0 && (l.kind === "service" || l.kind === "product") && !l.coveredBy ? Math.floor((l.unitCents * l.quantity * discountPercent) / 100) : 0;
+
   useEffect(() => {
     if (!business || !clientId) return setClientPackages([]);
     packagesApi
@@ -246,13 +277,13 @@ export function Checkout() {
   const surchargeKey = surchargeLines.map((l) => l.unitCents).join(",");
   const saleInput = useMemo(
     () => ({
-      lines: [...lines.map(({ kind, name, unitCents, quantity, taxable }) => ({ kind, name, unitCents, quantity, taxable })), ...surchargeLines],
+      lines: [...lines.map((l) => ({ kind: l.kind, name: l.name, unitCents: l.unitCents, quantity: l.quantity, taxable: l.taxable, discountCents: memberOff(l) })), ...surchargeLines],
       orderDiscountCents: discountCents,
       tipCents,
       taxRateBps: settings?.taxRateBps ?? 0,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lines, discountCents, tipCents, settings, surchargeKey],
+    [lines, discountCents, tipCents, settings, surchargeKey, discountPercent],
   );
   const totals = computeTotals(saleInput);
   // Package sessions pay for the lines they cover; the rest is paid the usual ways.
@@ -344,9 +375,11 @@ export function Checkout() {
           clientId: clientId || null,
           appointmentId: visit ? visit.appointmentId : null,
           visitDate: visit ? visit.date : null,
-          lines: lines.map(({ kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId, visitOutcomeId, gift }) => ({
+          lines: lines.map((l) => ({ l, off: memberOff(l) })).map(({ l: { kind, name, unitCents, quantity, taxable, serviceId, productId, packageTypeId, visitOutcomeId, membershipChargeId, gift }, off }) => ({
             kind, name, unitCents, quantity, taxable, serviceId: serviceId ?? null, productId: productId ?? null, packageTypeId: packageTypeId ?? null,
+            ...(off ? { discountCents: off } : {}),
             ...(kind === "fee" ? { visitOutcomeId } : {}),
+            ...(kind === "membership" ? { membershipChargeId } : {}),
             ...(gift ? { gift: { ...gift, recipientEmail: gift.recipientEmail || undefined, message: gift.message || undefined } } : {}),
           })),
           orderDiscountCents: discountCents,
@@ -379,6 +412,40 @@ export function Checkout() {
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {member?.membership && (
+          <p className="hint" style={{ margin: 0 }}>
+            Member: {member.membership.planName} · {member.membership.statusLabel}
+          </p>
+        )}
+        {(member?.membership?.discountPercent ?? 0) > 0 && (
+          <label className="choice">
+            <input type="checkbox" checked={memberDiscountOn} onChange={(e) => setMemberDiscountOn(e.target.checked)} />
+            <span>
+              <strong>Member discount: {member!.membership!.discountPercent}% off services and products</strong>
+              <span className="hint">Taken off automatically while the membership is active.</span>
+            </span>
+          </label>
+        )}
+        {member?.dues.some((d) => !lines.some((l) => l.membershipChargeId === d.id)) && (
+          <div className="alert alert-caution stack">
+            <strong>Membership payments due</strong>
+            <ul className="visit-list">
+              {member.dues
+                .filter((d) => !lines.some((l) => l.membershipChargeId === d.id))
+                .map((d) => (
+                  <li key={d.id} className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      {CHARGE_NAMES[d.kind]}, due {shortDate(d.dueDate)}: {formatCents(d.cents)}
+                    </span>
+                    <button type="button" className="btn btn-secondary" onClick={() => setLines((ls) => [...ls, duesLine(d)])}>
+                      Add <span className="visually-hidden">{`${CHARGE_NAMES[d.kind].toLowerCase()} due ${shortDate(d.dueDate)}`}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
           </div>
         )}
 
@@ -431,11 +498,19 @@ export function Checkout() {
                     label={`Price for ${l.name}`}
                     inputMode="decimal"
                     value={l.priceText}
-                    readOnly={!!l.coveredBy || l.kind === "fee"}
-                    hint={l.kind === "fee" ? "The amount owed. To charge less, use a discount below." : l.ownPrice && !l.typed ? "This client's price." : undefined}
+                    readOnly={!!l.coveredBy || l.kind === "fee" || l.kind === "membership"}
+                    hint={
+                      l.kind === "fee" || l.kind === "membership"
+                        ? "The amount owed. To charge less, use a discount below."
+                        : memberOff(l) > 0
+                          ? `Member discount: −${formatCents(memberOff(l))}`
+                          : l.ownPrice && !l.typed
+                            ? "This client's price."
+                            : undefined
+                    }
                     onChange={(e) => updateLine(l.key, { priceText: e.target.value, unitCents: parseDollars(e.target.value) ?? l.unitCents, typed: true })}
                   />
-                  {l.kind !== "fee" && (
+                  {l.kind !== "fee" && l.kind !== "membership" && (
                   <div className="field">
                     <label htmlFor={`qty-${l.key}`}>Quantity</label>
                     <select id={`qty-${l.key}`} value={l.quantity} onChange={(e) => updateLine(l.key, { quantity: Number(e.target.value) })}>

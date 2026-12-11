@@ -47,6 +47,20 @@ export const APP_GUIDE: GuideSection[] = [
     text: `More, Waitlist. The owner turns it on and chooses how late an opening is still offered (for example up to 2 hours before). It uses the online booking page: clients tap Join the waitlist when no time works, and choose the days, mornings, afternoons or evenings, and who with (or anyone). Staff can also add one of their clients (Add a client to the waitlist). When a visit is cancelled or moved, by staff or by the client from their email link, everyone waiting who fits is emailed at once with a link; the first to book gets it, and the others are told it's taken and stay on the list. The booking has the usual checks and the cancellation policy, and an unpaid no-show or late-cancel charge stops it as on the booking page. Emails say only the business, the date and the time. Texts aren't sent yet (they need a texting provider with a BAA). Someone who books or taps Leave the waitlist comes off the list; Remove takes someone off by hand.`,
   },
   {
+    id: "memberships",
+    title: "Memberships (gyms and studios)",
+    paths: ["/memberships", "/memberships/plans", "/memberships/settings", "/memberships/new", "/memberships/:id", "/memberships/:id/cards"],
+    keywords: ["membership", "memberships", "member", "members", "gym", "dues", "monthly plan", "yearly plan", "family plan", "household", "freeze", "waiver", "sign-up fee", "contract", "past due", "member discount"],
+    text: `More, Memberships. The owner makes each plan (Plans): unlimited visits or a set number a month, billed monthly or yearly. Extras are off until the owner turns them on: a sign-up fee, a minimum term with an early-cancel fee, a member discount (percent off services and products, taken off automatically at checkout while the membership is active), sales tax, and who it covers (one person, extra household members at a set price each, or a family plan at one price for up to a number of people). Sign up a member: choose who pays, the plan, anyone else on it and the start date; the member reads the plan's terms and the membership agreement and waiver, ticks that they agree and types their name to sign. The waiver is a generic one to use as is, change or replace (Settings and waiver; have a lawyer look it over); members keep the version they signed. Dues are recorded by hand for now: each month's (or year's) payment is due on the same date, shows on the membership, the client page and checkout (Take payment), and is paid like any sale (cash, check, Venmo, card on your own reader). A payment not made on its day makes the member Past due; after the number of days the owner chooses, check-in says access has stopped until it's paid. Staff can waive a charge, add or remove household members, freeze (no billing or check-in; optional unfreeze date) and cancel (today or at the end of the time paid for; before a minimum term ends, the early-cancel fee is added unless waived). Member cards: each person gets their own QR code to print or show on a phone. Prices you change later don't change what current members pay. Automatic card billing, joining online and members cancelling online are coming next.`,
+  },
+  {
+    id: "check-in",
+    title: "Checking members in",
+    paths: ["/check-in"],
+    keywords: ["check in", "check-in", "checkin", "scan", "qr code", "member card", "front desk", "door", "visits this month"],
+    text: `More, Check in members (or Check in members on Memberships). Scan the member's QR code with a barcode scanner (it types the code in) or the phone's camera (Scan with the camera, on phones that support it), type the code, or search their name. It shows the member's plan, whether they can come in (Active or Past due within the owner's days) and their visits this month, and counts the visit. Frozen, ended, too late on a payment, or out of visits this month: it says why and doesn't count it; Let them in anyway counts it and records that staff chose to. Opening a door from the phone will come with smart lock support.`,
+  },
+  {
     id: "hipaa-setting",
     title: "Does HIPAA apply? (owner)",
     paths: ["/hipaa"],

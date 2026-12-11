@@ -45,6 +45,13 @@ import { WaitlistOfferPage } from "./pages/WaitlistOfferPage";
 import { Waitlist } from "./pages/Waitlist";
 import { Openings } from "./pages/Openings";
 import { Hipaa } from "./pages/Hipaa";
+import { Memberships } from "./pages/Memberships";
+import { MembershipPlans } from "./pages/MembershipPlans";
+import { MembershipSettings } from "./pages/MembershipSettings";
+import { MembershipSignUp } from "./pages/MembershipSignUp";
+import { MembershipDetail } from "./pages/MembershipDetail";
+import { MemberCards } from "./pages/MemberCards";
+import { CheckIn } from "./pages/CheckIn";
 import { BookingPage } from "./pages/BookingPage";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
@@ -321,6 +328,13 @@ export function App() {
         <Route path="/schedule/waitlist" element={<Waitlist />} />
         <Route path="/openings" element={<Openings />} />
         <Route path="/hipaa" element={<Hipaa />} />
+        <Route path="/memberships" element={<Memberships />} />
+        <Route path="/memberships/plans" element={<MembershipPlans />} />
+        <Route path="/memberships/settings" element={<MembershipSettings />} />
+        <Route path="/memberships/new" element={<MembershipSignUp />} />
+        <Route path="/memberships/:accountId" element={<MembershipDetail />} />
+        <Route path="/memberships/:accountId/cards" element={<MemberCards />} />
+        <Route path="/check-in" element={<CheckIn />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />

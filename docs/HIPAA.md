@@ -210,6 +210,17 @@ from `healthcare`). With No, everyone who takes bookings sees every waitlist ent
 for those who see the client). Nothing else changes with it: encryption, the audit log, provider privacy and email
 wording stay the same for every business (owner, 2026-12-11).
 
+Memberships (2026-12-11): membership tables are tied to clients (`member_accounts`, `membership_members`,
+`membership_charges`, `membership_checkins`). Where HIPAA applies, a membership is seen only by those who see its
+paying client (the client privacy rules; the front desk's limited view covers check-in); where it does not, by everyone
+who sells (`sales:write`; lists also `finance:read`). Plans, settings and the waiver are the owner's (`business:manage`).
+Check-in codes are stored encrypted with a keyed hash to find them (`code_enc`, `code_lookup`, redone by the data-key
+change); the name a member types to sign is encrypted (`signed_name_enc`); each waiver version is kept
+(`membership_waivers`) so the words each member signed are kept. Every read and change is audited (`membership.*`,
+ids only). Member cards carry the business name, the person's name and the code; no plan or health details. Dues paid
+at checkout are sale lines (kind `membership`, `membership_charge_id`), named by plan, encrypted like all item names.
+Merging clients moves memberships; export and closing include them.
+
 ## Front desk (schedules for everyone, limited details)
 
 A "Front desk" role (`front_desk`) is for someone who books, reminds and checks out for every provider. They

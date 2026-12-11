@@ -169,6 +169,7 @@ async function rekeyLookups(db: Db, crypto: FieldCrypto): Promise<number> {
     { table: "users", source: "email_enc", lookup: "email_lookup", where: "email_lookup NOT LIKE 'closed:%'" },
     { table: "team_invitations", source: "email_enc", lookup: "email_lookup", where: "true" },
     { table: "gift_certificates", source: "code_enc", lookup: "code_lookup", where: "true" },
+    { table: "membership_members", source: "code_enc", lookup: "code_lookup", where: "true" },
   ];
   let changed = 0;
   for (const t of targets) {

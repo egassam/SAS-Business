@@ -236,7 +236,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     lines: z
       .array(
         z.object({
-          kind: z.enum(["service", "product", "custom", "package", "gift", "fee"]),
+          kind: z.enum(["service", "product", "custom", "package", "gift", "fee", "membership"]),
           name: z.string().trim().min(1).max(120),
           unitCents: cents,
           quantity: z.number().int(),
@@ -247,6 +247,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           packageTypeId: z.uuid().nullable().optional(),
           /** For kind "fee": the no-show or late cancellation it pays. */
           visitOutcomeId: z.uuid().nullable().optional(),
+          /** For kind "membership": the membership dues or fee it pays. */
+          membershipChargeId: z.uuid().nullable().optional(),
           /** For kind "gift": who it is for, the message, the design and how to deliver it. */
           gift: z
             .object({
@@ -369,6 +371,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       if (l.quantity !== 1) throw new HttpError(400, "invalid_input", "Add each fee once.");
     }
     if (new Set(feeLines.map((l) => l.visitOutcomeId)).size !== feeLines.length) throw new HttpError(400, "invalid_input", "Add each fee once.");
+    // Membership dues and fees pay a charge of a membership this client pays for, once, in full (a discount is allowed).
+    const duesLines = b.lines.filter((l) => l.kind === "membership");
+    for (const l of duesLines) {
+      if (!l.membershipChargeId) throw new HttpError(400, "invalid_input", "Choose which membership payment this is.");
+      if (!clientId) throw new HttpError(400, "invalid_input", "Choose the member who is paying.");
+      if (l.quantity !== 1) throw new HttpError(400, "invalid_input", "Add each membership payment once.");
+    }
+    if (new Set(duesLines.map((l) => l.membershipChargeId)).size !== duesLines.length) throw new HttpError(400, "invalid_input", "Add each membership payment once.");
     for (const l of b.lines) {
       if (l.serviceId && !(await db.query("SELECT 1 FROM services WHERE id = $1 AND business_id = $2", [l.serviceId, m.businessId])).rowCount) {
         throw new HttpError(400, "invalid_input", "Unknown service.");
@@ -417,10 +427,26 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           if (l.unitCents !== o.fee_cents) throw new HttpError(400, "invalid_input", "The fee's amount does not match what is owed. Use a discount to charge less.");
           await client.query("UPDATE visit_outcomes SET fee_status = 'paid', fee_sale_id = $2, fee_closed_by = $3, fee_closed_at = now() WHERE id = $1", [l.visitOutcomeId, saleId, m.userId]);
         }
+        if (l.kind === "membership") {
+          // Lock the charge so two checkouts can never both pay it.
+          const ch = (
+            await client.query<{ client_id: string; cents: number; status: string; taxable: boolean }>(
+              `SELECT a.client_id, ch.cents, ch.status, ch.taxable FROM membership_charges ch JOIN member_accounts a ON a.id = ch.account_id
+                WHERE ch.id = $1 AND ch.business_id = $2 FOR UPDATE OF ch`,
+              [l.membershipChargeId, m.businessId],
+            )
+          ).rows[0];
+          if (!ch || ch.client_id !== clientId) throw new HttpError(400, "invalid_input", "That membership payment is not this client's.");
+          if (ch.status !== "due") throw new HttpError(409, "charge_not_due", ch.status === "paid" ? "That membership payment was already made." : "That membership payment is no longer due.");
+          if (l.unitCents !== ch.cents) throw new HttpError(400, "invalid_input", "The amount does not match what is due. Use a discount to charge less.");
+          if (l.taxable !== ch.taxable) throw new HttpError(400, "invalid_input", "Reload checkout: the membership's sales tax setting changed.");
+          await client.query("UPDATE membership_charges SET status = 'paid', sale_id = $2, closed_by = $3, closed_at = now() WHERE id = $1", [l.membershipChargeId, saleId, m.userId]);
+        }
         await client.query(
-          `INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable, discount_cents, service_id, product_id, visit_outcome_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [saleId, i, l.kind, crypto.encrypt(l.name), l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null],
+          `INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable, discount_cents, service_id, product_id, visit_outcome_id, membership_charge_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [saleId, i, l.kind, crypto.encrypt(l.name), l.unitCents, l.quantity, l.taxable, l.discountCents ?? 0, l.serviceId ?? null, l.productId ?? null, l.kind === "fee" ? l.visitOutcomeId : null,
+            l.kind === "membership" ? l.membershipChargeId : null],
         );
       }
       for (const [i, l] of surchargeLines.entries()) {

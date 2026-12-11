@@ -6,6 +6,7 @@ import { ClientContact } from "../components/ClientContact";
 import { ClientCredit } from "../components/ClientCredit";
 import { ClientPrices } from "../components/ClientPrices";
 import { ClientMerge } from "../components/ClientMerge";
+import { ClientMembership } from "../components/ClientMembership";
 import { Field } from "../components/Field";
 import { balancesChanged, feeName, fees as feesApi, packages as packagesApi, type ClientPackage, type PackageType } from "../lib/pos";
 import { Link, useNavigate, useParams } from "react-router";
@@ -208,6 +209,7 @@ export function ClientDetail() {
           </ul>
         )}
       </section>
+      {canSeeMoney && <ClientMembership key={version} businessId={business.id} clientId={client.id} canSell={business.permissions.includes("sales:write")} />}
       {canSeeMoney && <ClientCredit businessId={business.id} clientId={client.id} clientName={client.name} />}
       {canSeeMoney && <ClientPrices businessId={business.id} clientId={client.id} clientName={client.name} />}
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}

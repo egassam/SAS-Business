@@ -314,6 +314,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const products = sum(sales.map((s) => s.parts.productsCents));
     const other = sum(sales.map((s) => s.parts.otherCents));
     const fees = sum(sales.map((s) => s.parts.feesCents));
+    const memberships = sum(sales.map((s) => s.parts.membershipsCents ?? 0));
     const surcharges = sum(sales.map((s) => s.parts.surchargesCents)) + sum(f.invoiceSurcharges.filter((k) => keep(k.d)).map((k) => k.c));
     const discounts = sum(sales.map((s) => s.parts.discountCents));
     const refunded = sum(refunds.map((r) => r.parts.incomeCents));
@@ -327,7 +328,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const invoices = f.invoices.filter((v) => keep(v.d));
     const invoiced = sum(invoices.map((v) => v.sub));
     const rewards = sum(f.rewards.filter((r) => keep(r.d)).map((r) => r.c));
-    const income = services + products + fees + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced;
+    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -338,7 +339,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     }
     const expenseTotal = sum(expenses.map((e) => e.amountCents));
     return {
-      services, products, fees, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -373,6 +374,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         { cells: ["Services", p.services] },
         { cells: ["Products", p.products] },
         ...(p.fees ? [{ cells: ["No-show and late-cancel fees", p.fees] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.memberships ? [{ cells: ["Memberships", p.memberships] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.surcharges ? [{ cells: ["Credit card surcharges", p.surcharges] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.other ? [{ cells: ["Other items", p.other] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.invoiced ? [{ cells: ["Invoices", p.invoiced] as ReportTable["rows"][number]["cells"] }] : []),
@@ -520,7 +522,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     if (id === "sales-by-item") {
       const f = await facts(m.businessId, from, to);
       const items = new Map<string, { name: string; type: string; qty: number; gross: number; discount: number }>();
-      const typeName = { service: "Service", product: "Product", custom: "Other", package: "Package (prepaid)", gift: "Gift certificate (prepaid)", fee: "Fee", surcharge: "Credit card surcharge" } as const;
+      const typeName = { service: "Service", product: "Product", custom: "Other", package: "Package (prepaid)", gift: "Gift certificate (prepaid)", fee: "Fee", membership: "Membership", surcharge: "Credit card surcharge" } as const;
       let orderDiscount = 0;
       for (const s of f.sales) {
         orderDiscount += s.orderDiscountCents;

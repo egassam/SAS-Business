@@ -19,6 +19,9 @@ describe("app guide for the coach", () => {
     expect(searchGuide("How do I refund a sale?", "/")[0]?.id).toBe("checkout");
     expect(searchGuide("Can I send text message reminders?", "/")[0]?.id).toBe("email");
     expect(searchGuide("Can I submit insurance claims?", "/")[0]?.id).toBe("not-yet");
+    expect(searchGuide("How do I freeze a gym membership?", "/")[0]?.id).toBe("memberships");
+    expect(searchGuide("How do I scan a member's card to check in?", "/")[0]?.id).toBe("check-in");
+    expect(guideForPath("/memberships/:id")?.id).toBe("memberships");
   });
   it("puts every section into the text the AI gets", () => {
     const text = guideText();
