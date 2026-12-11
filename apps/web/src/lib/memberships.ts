@@ -193,7 +193,7 @@ export interface MemberView {
   planSummary: string;
   status: MemberStatus;
   statusLabel: string;
-  people: Array<{ name: string; code: string; qrSvg: string }>;
+  people: Array<{ id: string; name: string; code: string; qrSvg: string }>;
   dueCents: number;
   dueTaxCents: number;
   due: Array<{ name: string; dueDate: string; cents: number }>;
@@ -213,6 +213,8 @@ export interface MemberView {
   freezeFrom: string | null;
   freezeTo: string | null;
   freezeRequest: { from: string; until: string } | null;
+  /** "Open the door" from the phone (a Kisi lock), when the business has it on. */
+  door: { hoursToday: string } | null;
   cardPayments: boolean;
   publishableKey: string | null;
   feeBps: number;
@@ -226,6 +228,38 @@ export const memberPage = {
   finish: (token: string, paymentId: string) => api<PayDone>("/api/member/finish", { body: { token, paymentId } }),
   cancel: (token: string) => api<{ endsOn: string; earlyFeeCents: number }>("/api/member/cancel", { body: { token } }),
   freeze: (token: string, body: { from: string; until: string; reason: string }) => api("/api/member/freeze", { body: { token, ...body } }),
+  door: (token: string, body: { memberId: string; lat: number; lng: number; accuracy: number }) => api<{ ok: true; checkedIn: boolean }>("/api/member/door", { body: { token, ...body } }),
+};
+
+/** One day's door hours in minutes (close up to 1440), or null when closed; null for the week: any time. */
+export type DoorHours = Array<{ open: number; close: number } | null> | null;
+export interface DoorSettings {
+  connected: boolean;
+  lockId: string | null;
+  lockName: string | null;
+  lat: number | null;
+  lng: number | null;
+  radiusMeters: number;
+  hours: DoorHours;
+  membersOn: boolean;
+  needs: string[];
+  staffReady: boolean;
+}
+export interface KisiLock {
+  id: string;
+  name: string;
+}
+
+export const door = {
+  settings: (id: string) => api<DoorSettings>(`/api/businesses/${id}/door-settings`),
+  connect: (id: string, apiKey: string) => api<DoorSettings & { locks: KisiLock[] }>(`/api/businesses/${id}/door-settings/kisi`, { body: { apiKey } }),
+  disconnect: (id: string) => api<DoorSettings>(`/api/businesses/${id}/door-settings/kisi`, { method: "DELETE" }),
+  locks: (id: string) => api<{ locks: KisiLock[] }>(`/api/businesses/${id}/door-settings/locks`),
+  save: (id: string, body: { lockId: string | null; lockName: string | null; lat: number | null; lng: number | null; radiusMeters: number; hours: DoorHours; membersOn: boolean }) =>
+    api<DoorSettings>(`/api/businesses/${id}/door-settings`, { method: "PUT", body }),
+  test: (id: string) => api(`/api/businesses/${id}/door/test`, { method: "POST" }),
+  status: (id: string) => api<{ ready: boolean }>(`/api/businesses/${id}/door/status`),
+  open: (id: string, memberId: string) => api(`/api/businesses/${id}/door/open`, { body: { memberId } }),
 };
 
 export interface JoinPlan extends MembershipPlan { maxPeople: number }

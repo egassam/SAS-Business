@@ -39,3 +39,4 @@ export * from "./smart-import.js";
 export * from "./calendar-sync.js";
 export * from "./waitlist.js";
 export * from "./memberships.js";
+export * from "./door.js";

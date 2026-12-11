@@ -33,6 +33,8 @@ import { registerClientPrices } from "./routes/client-prices.js";
 import { registerClientCredit } from "./routes/client-credit.js";
 import { registerMemberships } from "./routes/memberships.js";
 import { registerMembershipBilling } from "./routes/membership-billing.js";
+import { registerDoor } from "./routes/door.js";
+import { kisiApi, type KisiApi } from "./kisi.js";
 import { registerBalances } from "./routes/balances.js";
 import { registerImports } from "./routes/imports.js";
 import { registerCalendarSync } from "./routes/calendar-sync.js";
@@ -92,6 +94,8 @@ export interface AppDeps {
   portalMailer?: PortalMailer;
   /** Stripe, for gift certificates sold online (tests pass a stand-in). */
   stripe?: StripeApi;
+  /** Kisi smart locks (tests pass a stand-in). */
+  kisi?: KisiApi;
 }
 
 const email = z.email().max(254);
@@ -108,7 +112,7 @@ export function coachScreen(path: string): string {
     .slice(0, 80) || "/";
 }
 
-export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE) }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE), kisi = kisiApi(config.KISI_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   // Item and package names stored before they were encrypted (migration 080).
   await encryptPlainNames(db, crypto);
@@ -780,7 +784,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClientPrices(app, { db });
   await registerClientCredit(app, { db, crypto });
   await registerMemberships(app, { db, crypto, publicUrl: config.PUBLIC_URL });
-  await registerMembershipBilling(app, { db, crypto, config, stripe });
+  await registerMembershipBilling(app, { db, crypto, config, stripe, kisi });
+  await registerDoor(app, { db, crypto, kisi });
   await registerBalances(app, { db, crypto });
   await registerImports(app, { db, crypto });
   await registerCalendarSync(app, { db, crypto, publicUrl: config.PUBLIC_URL });

@@ -5,7 +5,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { memberships, type CheckInResult } from "../lib/memberships";
+import { door, memberships, type CheckInResult } from "../lib/memberships";
 
 type Found = { memberId: string; accountId: string; clientId: string; name: string; planName: string };
 
@@ -17,7 +17,7 @@ const detectorClass = (): (new (o: { formats: string[] }) => Detector) | null =>
 /**
  * Check-in (owner, 2026-12-11): scan the member's QR code (with a scanner, which types it, or the phone's
  * camera) or search their name. Shows whether they may come in and counts the visit. Opening a door from
- * the phone comes later, once the business has a smart lock.
+ * the phone: staff can open it here for someone checked in, once the owner has set up the Kisi door.
  */
 export function CheckIn() {
   const { business } = useCurrentBusiness();
@@ -29,13 +29,34 @@ export function CheckIn() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [doorReady, setDoorReady] = useState(false);
+  const [doorMsg, setDoorMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (result) resultRef.current?.focus();
+    setDoorMsg(null);
   }, [result]);
+  useEffect(() => {
+    if (!business) return;
+    door.status(business.id).then((r) => setDoorReady(r.ready)).catch(() => setDoorReady(false));
+  }, [business]);
+
+  async function openDoor(memberId: string) {
+    if (!business) return;
+    setBusy(true);
+    setDoorMsg(null);
+    try {
+      await door.open(business.id, memberId);
+      setDoorMsg({ ok: true, text: "The door is open." });
+    } catch (err) {
+      setDoorMsg({ ok: false, text: err instanceof ApiError ? err.message : "The door didn't open. Try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Camera scanning: looks for a QR code a few times a second until one is found or scanning stops.
   useEffect(() => {
@@ -128,7 +149,13 @@ export function CheckIn() {
           {result.reason && <strong className="error-text">{result.reason}</strong>}
           {result.overridden && <span className="hint">Let in anyway (recorded).</span>}
           {result.pastDue && <span className="error-text">A payment is late. Take it at checkout.</span>}
+          {doorMsg && <strong className={doorMsg.ok ? undefined : "error-text"}>{doorMsg.text}</strong>}
           <div className="row">
+            {result.checkedIn && doorReady && (
+              <button type="button" className="btn" disabled={busy} onClick={() => openDoor(result.memberId)}>
+                Open the door
+              </button>
+            )}
             {!result.checkedIn && last && (
               <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => checkIn(last, true)}>
                 Let {result.name} in anyway

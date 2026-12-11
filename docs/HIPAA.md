@@ -296,3 +296,11 @@ or the fee (visit outcome id) they bill; what a line says stays encrypted as bef
 for <month>") is encrypted. The job runs with no user and audits `invoice.create` with ids, the month, a line count
 and the total only; the client setting audits `client.monthly_billing_view` and `client.monthly_billing_update` with
 ids and dates. Seeing or changing it needs the same access as invoices (client details plus finance).
+
+Opening the door with Kisi (2026-12-11). Kisi has no BAA with us, so it gets no client information: opening sends
+only the lock's id with the business's own Kisi API key (encrypted at rest, `kisi_api_key_enc`; redone by the data-key
+change). Kisi records the opening under the business's own Kisi account, not the member. A member's phone location is
+sent to our API, compared with the door's place and dropped: it is never stored, logged or audited. `door_opens` keeps
+ids only (membership, member, staff user), how and whether it opened. Audit: `membership.door_open` (ids, and a reason
+code when refused), `door.connect`, `door.disconnect`, `door.settings`, `door.test`. The member route is rate-limited
+and takes the member's private link token in the body, as the rest of the member page does.

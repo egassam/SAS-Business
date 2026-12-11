@@ -28,6 +28,8 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, membershipEmail, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
+import type { KisiApi } from "../kisi.js";
+import { doorCore } from "./door.js";
 import { StripeError, type StripeApi, type StripeIntent, type StripeSetupIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import {
@@ -344,8 +346,9 @@ function payError(err: unknown, feeCents: number): HttpError {
   return surchargeRefused(err, feeCents) ?? new HttpError(502, "stripe_unavailable", "The payment didn't go through. Your card wasn't charged. Please try again.");
 }
 
-export async function registerMembershipBilling(app: FastifyInstance, { db, crypto, config, stripe }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi }): Promise<void> {
+export async function registerMembershipBilling(app: FastifyInstance, { db, crypto, config, stripe, kisi }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; kisi: KisiApi }): Promise<void> {
   const book = membershipBook(db, crypto, stripe, config.PUBLIC_URL);
+  const door = doorCore(db, crypto, kisi);
   const returnBase = async (businessId: string) => (await publicBase(db, businessId, config.PUBLIC_URL)) ?? "https://localhost";
   const limit = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
@@ -513,8 +516,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const extra = (await db.query<{ card_label_enc: string | null; payment: string }>("SELECT card_label_enc, payment FROM member_accounts WHERE id = $1", [a.id])).rows[0]!;
     const status = await statusOf(db, a, today, b.member_grace_days);
     const people = (
-      await db.query<{ name_enc: string; code_enc: string }>(
-        "SELECT c.name_enc, mm.code_enc FROM membership_members mm JOIN clients c ON c.id = mm.client_id WHERE mm.account_id = $1 AND mm.removed_at IS NULL ORDER BY mm.added_at",
+      await db.query<{ id: string; name_enc: string; code_enc: string }>(
+        "SELECT mm.id, c.name_enc, mm.code_enc FROM membership_members mm JOIN clients c ON c.id = mm.client_id WHERE mm.account_id = $1 AND mm.removed_at IS NULL ORDER BY mm.added_at",
         [a.id],
       )
     ).rows;
@@ -539,7 +542,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
         people: await Promise.all(
           people.map(async (p) => {
             const code = crypto.decrypt(p.code_enc);
-            return { name: crypto.decrypt(p.name_enc), code, qrSvg: await QRCode.toString(code, { type: "svg", margin: 2 }) };
+            return { id: p.id, name: crypto.decrypt(p.name_enc), code, qrSvg: await QRCode.toString(code, { type: "svg", margin: 2 }) };
           }),
         ),
         dueCents: priced.amountCents,
@@ -561,6 +564,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
         freezeFrom: a.freeze_from,
         freezeTo: a.freeze_to,
         freezeRequest: request ? { from: request.from_date, until: request.until_date } : null,
+        /** "Open the door" (a Kisi lock), when the owner has it on for members. */
+        door: await door.memberDoor(businessId, today),
         cardPayments: b.stripe && !!b.stripe_publishable_key,
         publishableKey: b.stripe_publishable_key ?? null,
         feeBps: surcharge.bpsToday,
@@ -574,6 +579,20 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const { account, view } = await memberView(token);
     await recordAudit(db, { action: "membership.member_view", outcome: "success", actorUserId: null, businessId: account.business_id, resourceType: "membership", resourceId: account.id, ip: req.ip });
     return view;
+  });
+
+  /** Opens the door from the member's own phone, at the gym (the location is checked here and never kept). */
+  app.post("/api/member/door", limit(12), async (req) => {
+    const b = tokenBody
+      .extend({
+        memberId: z.uuid({ message: "Choose who is coming in." }),
+        lat: z.number().min(-90).max(90),
+        lng: z.number().min(-180).max(180),
+        accuracy: z.number().min(0).max(100_000),
+      })
+      .parse(req.body);
+    const a = await byToken(b.token);
+    return door.memberOpen(a, b.memberId, { lat: b.lat, lng: b.lng, accuracyMeters: b.accuracy }, req.ip);
   });
 
   /** What saving this card will charge now (what is due, plus the credit card surcharge for a credit card). */

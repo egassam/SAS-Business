@@ -116,6 +116,24 @@ createServer((req, res) => {
   });
 }).listen(3197, "127.0.0.1");
 
+// A stand-in for Kisi (smart locks): key "kisi_e2e_key_123" sees one door; each unlock is counted.
+let kisiUnlocks = 0;
+createServer((req, res) => {
+  const send = (status, json) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+  req.resume();
+  req.on("end", () => {
+    const url = new URL(req.url, "http://x");
+    if (req.method === "GET" && url.pathname === "/unlocks") return send(200, { count: kisiUnlocks });
+    if (req.headers.authorization !== "KISI-LOGIN kisi_e2e_key_123") return send(401, { message: "Unauthorized" });
+    if (req.method === "GET" && url.pathname === "/locks") return send(200, [{ id: 501, name: "Front door" }]);
+    if (req.method === "POST" && /^\/locks\/\w+\/unlock$/.test(url.pathname)) {
+      kisiUnlocks++;
+      return send(200, { message: "Unlocked!" });
+    }
+    send(404, { message: "Not found" });
+  });
+}).listen(3196, "127.0.0.1");
+
 const admin = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
 const name = "sas_business_e2e";
 const client = new pg.Client({ connectionString: admin });
@@ -128,7 +146,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", SMS_PROVIDER: "mock" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", SMS_PROVIDER: "mock" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

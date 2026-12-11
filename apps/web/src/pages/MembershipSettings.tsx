@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { MAX_GRACE_DAYS, WAIVER_MAX } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { DoorSettings } from "../components/DoorSettings";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
@@ -91,6 +92,8 @@ export function MembershipSettings() {
           </label>
         </section>
       )}
+
+      {owner && business && <DoorSettings businessId={business.id} />}
 
       <section className="card stack" aria-labelledby="ms-waiver">
         <h2 id="ms-waiver">Membership agreement and waiver</h2>
