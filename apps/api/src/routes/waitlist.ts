@@ -126,9 +126,13 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
   });
 
   // ---- Staff: the list, adding and removing -------------------------------------------------
-  /** SQL: entry `w` is visible to the user in parameter $n (see the note at the top). */
+  /**
+   * SQL: entry `w` is visible to the user in parameter $n (see the note at the top). Where the owner says HIPAA
+   * doesn't apply, everyone who takes bookings sees every entry (owner, 2026-12-11).
+   */
   const entryVisible = (n: number) =>
-    `((w.client_id IS NOT NULL AND EXISTS (SELECT 1 FROM clients c WHERE c.id = w.client_id AND ${visibleSql("c", n)}))
+    `(NOT EXISTS (SELECT 1 FROM businesses hb WHERE hb.id = w.business_id AND hb.hipaa)
+      OR (w.client_id IS NOT NULL AND EXISTS (SELECT 1 FROM clients c WHERE c.id = w.client_id AND ${visibleSql("c", n)}))
       OR (w.client_id IS NULL AND (w.staff_user_id IS NULL OR w.staff_user_id = $${n}
         OR EXISTS (SELECT 1 FROM memberships fm WHERE fm.business_id = w.business_id AND fm.user_id = $${n} AND fm.role = 'front_desk' AND fm.agreement_signed_at IS NOT NULL))))`;
 
@@ -139,7 +143,8 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       await db.query(
         `SELECT w.id, w.client_id, w.name_enc, w.email_enc, w.phone_enc, w.service_id, s.name AS service_name, w.staff_user_id, u.name_enc AS staff_name_enc,
                 w.from_date::text AS from_date, w.to_date::text AS to_date, w.times, w.source, w.status, w.created_at, c.name_enc AS client_name_enc, c.email_enc AS client_email_enc,
-                (SELECT count(*)::int FROM waitlist_offers o WHERE o.entry_id = w.id) AS offers
+                (SELECT count(*)::int FROM waitlist_offers o WHERE o.entry_id = w.id) AS offers,
+                (w.client_id IS NOT NULL AND EXISTS (SELECT 1 FROM clients vc WHERE vc.id = w.client_id AND ${visibleSql("vc", 2)})) AS client_visible
            FROM waitlist_entries w JOIN services s ON s.id = w.service_id LEFT JOIN users u ON u.id = w.staff_user_id LEFT JOIN clients c ON c.id = w.client_id
           WHERE w.business_id = $1 AND w.status = 'waiting' AND w.to_date >= $3 AND ${entryVisible(2)}
           ORDER BY w.from_date, w.created_at`,
@@ -151,6 +156,8 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       entries: rows.map((r) => ({
         id: r.id,
         clientId: r.client_id,
+        /** Whether this person may open the client's page (with HIPAA off, others' clients are listed by name only). */
+        clientVisible: r.client_visible,
         name: r.client_id ? dec(r.client_name_enc) : dec(r.name_enc),
         hasEmail: r.client_id ? !!r.client_email_enc : true,
         email: r.client_id ? null : dec(r.email_enc),

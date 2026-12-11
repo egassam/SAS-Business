@@ -227,7 +227,7 @@ export function Waitlist() {
           <ul className="visit-list">
             {entries.map((e) => (
               <li key={e.id} className="card stack" style={{ gap: "0.25rem" }}>
-                <strong>{e.clientId ? <Link to={`/clients/${e.clientId}`}>{e.name}</Link> : e.name}</strong>
+                <strong>{e.clientId && e.clientVisible ? <Link to={`/clients/${e.clientId}`}>{e.name}</Link> : e.name}</strong>
                 <span>
                   {e.serviceName} · {range(e)} · {describeWaitlistTimes(e.times)} · {e.staffName ? `with ${e.staffName}` : "anyone"}
                 </span>

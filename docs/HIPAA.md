@@ -204,6 +204,11 @@ asked for (everyone who takes bookings, when it asked for anyone) and the front 
 adds the client exactly as online booking does, with the same unpaid-fee rule. Offer emails carry only the business,
 date and time; links are tokens after "#" with only their SHA-256 stored (`waitlist_offers`). Audit events
 (`waitlist.*`) hold ids only. Openings posts and emails carry times and service names, never provider or client names.
+Whether HIPAA applies is the owner's answer (`businesses.hipaa`, More → HIPAA, owner only, audit `business.hipaa_update`;
+it starts from the business type: medical, massage and wellness Yes, others No; migration 086 set existing businesses
+from `healthcare`). With No, everyone who takes bookings sees every waitlist entry (a client's page still opens only
+for those who see the client). Nothing else changes with it: encryption, the audit log, provider privacy and email
+wording stay the same for every business (owner, 2026-12-11).
 
 ## Front desk (schedules for everyone, limited details)
 

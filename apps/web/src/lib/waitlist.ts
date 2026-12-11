@@ -3,6 +3,7 @@ import { api } from "./api";
 export interface WaitlistEntry {
   id: string;
   clientId: string | null;
+  clientVisible: boolean;
   name: string;
   hasEmail: boolean;
   email: string | null;

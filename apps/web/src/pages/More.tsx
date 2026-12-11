@@ -54,6 +54,9 @@ const PLAN = { to: "/plan", label: "Your plan", hint: "Your No SAS Business subs
 /** For the No SAS Business admin only. */
 const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Business's own Stripe account, prices, and every business's plan." };
 
+/** For the owner: whether HIPAA applies (starts from the business type). */
+const HIPAA = { to: "/hipaa", label: "HIPAA", hint: "Whether HIPAA applies to your business. It decides who sees the waitlist." };
+
 /** For the owner: download all the business's data. */
 const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
 
@@ -75,7 +78,7 @@ export function More() {
   const owner = perms.includes("business:manage");
   const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
   // Your data goes just before Account and security (the last item).
-  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" ? [PLAN] : []), YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
+  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
   // Emergency access goes just before Activity log.
   const activity = withData.findIndex((i) => i.to === "/activity");
   const withEmergency = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;

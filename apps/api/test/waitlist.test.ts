@@ -3,7 +3,7 @@ import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { H, setupApp, signUp, turnOnTwoStep } from "./helpers.js";
 
 const PUBLIC = "https://app.example.com";
 let app: FastifyInstance;
@@ -209,5 +209,56 @@ describe("last-minute openings", () => {
     const r = (await t.req("GET", `/openings?date=${d}`)).json();
     expect(r).toMatchObject({ date: d, bookingOff: false, bookingPath: `/book/${t.slug}` });
     expect(r.services).toEqual([{ id: t.svc, name: "60-minute massage", durationMinutes: 60, times: [540, 660] }]);
+  });
+});
+
+describe("whether HIPAA applies (owner's answer)", () => {
+  it("starts from the business type, and only the owner changes it", async () => {
+    const { cookie } = await signUp(app);
+    // Health businesses require two-step sign-in.
+    await turnOnTwoStep(app, cookie);
+    const make = async (templateId: string) =>
+      (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: `B ${templateId}`, templateId, timezone: "UTC" } })).json().id as string;
+    const get = async (id: string) => (await app.inject({ method: "GET", url: `/api/businesses/${id}`, headers: { cookie } })).json().hipaa;
+    const massage = await make("massage");
+    const salon = await make("salon");
+    expect(await get(massage)).toBe(true);
+    expect(await get(salon)).toBe(false);
+    expect((await app.inject({ method: "PUT", url: `/api/businesses/${massage}/hipaa`, headers: { ...H, cookie }, payload: { hipaa: false } })).json()).toEqual({ hipaa: false });
+    expect(await get(massage)).toBe(false);
+    // A team member can't change it.
+    const other = await signUp(app);
+    const otherId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: other.cookie } })).json().user.id;
+    await turnOnTwoStep(app, other.cookie);
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'admin')", [massage, otherId]);
+    expect((await app.inject({ method: "PUT", url: `/api/businesses/${massage}/hipaa`, headers: { ...H, cookie: other.cookie }, payload: { hipaa: true } })).statusCode).toBe(403);
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'business.hipaa_update'", [massage])).rows;
+    expect(audit).toEqual([{ metadata: { hipaa: false } }]);
+  });
+
+  it("with HIPAA on, another provider only sees waitlist entries for them or anyone; with it off, everyone who books sees all", async () => {
+    const t = await setup();
+    await t.req("PUT", "/hipaa", { hipaa: true });
+    // A second provider, with working hours.
+    const b = await signUp(app);
+    const bId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: b.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, bId]);
+    await t.req("PUT", `/staff/${bId}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 720 })) });
+    const asB = () => app.inject({ method: "GET", url: `${t.base}/waitlist`, headers: { cookie: b.cookie } });
+    // Asks for the owner by name; another asks for anyone; the owner's own client added by staff.
+    expect((await t.join(`forowner${uniq()}@example.com`, { staffId: t.ownerId, fromDate: plusDays(utcToday(), 20), toDate: plusDays(utcToday(), 20) })).statusCode).toBe(201);
+    await t.join(`anyone${uniq()}@example.com`, { fromDate: plusDays(utcToday(), 20), toDate: plusDays(utcToday(), 20) });
+    const clientId = (await t.req("POST", "/clients", { name: "Owner Client", email: `oc${uniq()}@example.com`, phone: "(555) 010-3333" })).json().id;
+    await t.req("POST", "/waitlist", { clientId, serviceId: t.svc, staffUserId: null, fromDate: plusDays(utcToday(), 20), toDate: plusDays(utcToday(), 20), times: [] });
+    expect((await t.req("GET", "/waitlist")).json().entries).toHaveLength(3);
+    const on = (await asB()).json().entries as Array<{ name: string; clientVisible: boolean }>;
+    expect(on.map((e) => e.name)).toEqual(["Wanda Waiting"]); // only the "anyone" entry
+
+    await t.req("PUT", "/hipaa", { hipaa: false });
+    const off = (await asB()).json().entries as Array<{ name: string; clientId: string | null; clientVisible: boolean }>;
+    expect(off).toHaveLength(3);
+    // The owner's client is listed by name, but their client page stays closed to B.
+    expect(off.find((e) => e.clientId === clientId)).toMatchObject({ name: "Owner Client", clientVisible: false });
+    expect((await app.inject({ method: "GET", url: `${t.base}/clients/${clientId}`, headers: { cookie: b.cookie } })).statusCode).toBe(404);
   });
 });

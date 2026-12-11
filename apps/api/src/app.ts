@@ -554,7 +554,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          "INSERT INTO businesses (name, template_id, healthcare, modules, timezone, state) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+          "INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state) VALUES ($1,$2,$3,$3,$4,$5,$6) RETURNING id",
           [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null],
         )
       ).rows[0]!.id;
@@ -586,7 +586,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -598,6 +598,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       /** Two-letter state, or null until chosen. */
       state: b.state as string | null,
       accountingBasis: b.accounting_basis as "cash" | "accrual",
+      /** Whether HIPAA applies (the owner's answer). */
+      hipaa: b.hipaa as boolean,
       /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
       plan: await planOf(db, b.id).then((p) => ({ status: p.status, ...p.access })),
       branding: {
@@ -607,6 +609,18 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         logoUrl: b.logo_mime ? `/api/businesses/${b.id}/logo?v=${b.logo_version}` : null,
       },
     };
+  });
+
+  /**
+   * Whether HIPAA applies to the business (owner only, 2026-12-11). Where it doesn't, waitlist entries are seen by
+   * everyone who takes bookings; every other protection stays on.
+   */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/hipaa", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { hipaa } = z.object({ hipaa: z.boolean() }).parse(req.body);
+    await db.query("UPDATE businesses SET hipaa = $2 WHERE id = $1", [m.businessId, hipaa]);
+    await recordAudit(db, { action: "business.hipaa_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { hipaa } });
+    return { hipaa };
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/modules", async (req) => {

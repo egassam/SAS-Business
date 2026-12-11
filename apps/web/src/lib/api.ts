@@ -86,6 +86,8 @@ export interface BusinessDetail extends BusinessSummary {
   /** Two-letter state, or null until chosen. */
   state: string | null;
   accountingBasis: "cash" | "accrual";
+  /** Whether HIPAA applies (the owner's answer; starts from the business type). */
+  hipaa: boolean;
   branding: Branding;
   /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
   plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };

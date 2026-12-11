@@ -44,6 +44,7 @@ import { VisitPage } from "./pages/VisitPage";
 import { WaitlistOfferPage } from "./pages/WaitlistOfferPage";
 import { Waitlist } from "./pages/Waitlist";
 import { Openings } from "./pages/Openings";
+import { Hipaa } from "./pages/Hipaa";
 import { BookingPage } from "./pages/BookingPage";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
@@ -319,6 +320,7 @@ export function App() {
         <Route path="/appearance" element={<Appearance />} />
         <Route path="/schedule/waitlist" element={<Waitlist />} />
         <Route path="/openings" element={<Openings />} />
+        <Route path="/hipaa" element={<Hipaa />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />
