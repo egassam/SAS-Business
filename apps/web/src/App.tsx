@@ -70,6 +70,7 @@ import { More } from "./pages/More";
 import { Plan } from "./pages/Plan";
 import { PlatformAdmin } from "./pages/PlatformAdmin";
 import { InstallApp } from "./pages/InstallApp";
+import { Appearance } from "./pages/Appearance";
 import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
 import { PackagesReport } from "./pages/PackagesReport";
@@ -303,6 +304,7 @@ export function App() {
         <Route path="/plan" element={<Plan />} />
         <Route path="/admin" element={<PlatformAdmin />} />
         <Route path="/install" element={<InstallApp />} />
+        <Route path="/appearance" element={<Appearance />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />

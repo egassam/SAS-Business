@@ -30,6 +30,7 @@ const ITEMS = [
   { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
   { to: "/branding", label: "Branding", hint: "Your logo, name, color and state." },
   { to: "/activity", label: "Activity log", hint: "Who did what, and when." },
+  { to: "/appearance", label: "Light or dark", hint: "Light, dark, or match your phone. Each person chooses on their own phone." },
   { to: "/install", label: "Install on your phone", hint: "Put No SAS Business on your home screen, like an app." },
   { to: "/account", label: "Account and security", hint: "Your profile and two-step sign-in." },
 ];

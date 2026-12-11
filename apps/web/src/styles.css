@@ -36,6 +36,10 @@
   line-height: 1.5;
 }
 
+/* Chosen in More → Light or dark: native controls and scrollbars follow it too. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0b1220;
