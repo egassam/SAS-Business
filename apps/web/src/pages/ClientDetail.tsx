@@ -5,6 +5,7 @@ import { ClientExtras } from "../components/ClientExtras";
 import { ClientContact } from "../components/ClientContact";
 import { ClientCredit } from "../components/ClientCredit";
 import { ClientPrices } from "../components/ClientPrices";
+import { ClientMonthlyBilling } from "../components/ClientMonthlyBilling";
 import { ClientMerge } from "../components/ClientMerge";
 import { ClientMembership } from "../components/ClientMembership";
 import { Field } from "../components/Field";
@@ -185,7 +186,7 @@ export function ClientDetail() {
               <li key={f.id} className="row" style={{ justifyContent: "space-between" }}>
                 <span>
                   {feeName(f.kind)}, {shortDate(f.date)}: {formatCents(f.cents)}{" "}
-                  <span className={f.status === "owed" ? "badge badge-warn" : "badge"}>{f.status === "owed" ? "Owed" : f.status === "paid" ? "Paid" : "Waived"}</span>
+                  <span className={f.status === "owed" ? "badge badge-warn" : "badge"}>{f.status === "owed" ? "Owed" : f.status === "paid" ? "Paid" : f.status === "invoiced" ? "On an invoice" : "Waived"}</span>
                 </span>
                 {f.status === "owed" && business.permissions.includes("sales:write") && (
                   <span className="row">
@@ -212,6 +213,9 @@ export function ClientDetail() {
       {canSeeMoney && <ClientMembership key={version} businessId={business.id} clientId={client.id} canSell={business.permissions.includes("sales:write")} />}
       {canSeeMoney && <ClientCredit businessId={business.id} clientId={client.id} clientName={client.name} />}
       {canSeeMoney && <ClientPrices businessId={business.id} clientId={client.id} clientName={client.name} />}
+      {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
+        <ClientMonthlyBilling businessId={business.id} clientId={client.id} clientName={client.name} canChange={business.permissions.includes("finance:write")} />
+      )}
       {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
       {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
         <section className="card stack" aria-labelledby="client-invoices-title">

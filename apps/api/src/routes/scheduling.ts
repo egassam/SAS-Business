@@ -595,6 +595,27 @@ export async function registerScheduling(
         )
       ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, feeCents: r.fee_cents, feeStatus: r.fee_status }]),
     );
+    // Monthly billing: whether each visit is waiting for the month's invoice, on one, or paid there.
+    const billed = new Map<string, { invoiceId: string; paid: boolean }>();
+    const monthly = new Map<string, string>();
+    {
+      const ids = [...new Set(visits.filter((v) => !v.busy).map((v) => v.appointmentId))];
+      if (ids.length) {
+        for (const r of (
+          await db.query<{ appointment_id: string; visit_date: string; invoice_id: string; paid: boolean }>(
+            `SELECT l.appointment_id, l.visit_date, i.id AS invoice_id,
+                    (i.state = 'sent' AND COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0) >= i.total_cents) AS paid
+               FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+              WHERE i.business_id = $1 AND i.state <> 'void' AND l.appointment_id = ANY($2) AND l.visit_date BETWEEN $3 AND $4`,
+            [m.businessId, ids, from, to],
+          )
+        ).rows) billed.set(`${r.appointment_id}:${r.visit_date}`, { invoiceId: r.invoice_id, paid: r.paid });
+        const cids = [...new Set(visits.filter((v) => !v.busy).map((v) => v.clientId))];
+        for (const r of (
+          await db.query<{ id: string; since: string }>("SELECT id, bill_monthly_since AS since FROM clients WHERE business_id = $1 AND id = ANY($2) AND bill_monthly", [m.businessId, cids])
+        ).rows) monthly.set(r.id, r.since);
+      }
+    }
     // Intake forms: upcoming visits for clients without a consent form, or whose health history
     // is missing or out of date by the visit (dates only; nothing is decrypted).
     const clientIds = [...new Set(visits.filter((v) => !v.busy).map((v) => v.clientId))];
@@ -609,7 +630,7 @@ export async function registerScheduling(
     }
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
     const today = utcToZoned(Date.now(), tz).date;
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean }>) {
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null }>) {
       v.formsNeeded =
         v.date >= today && (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date));
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
@@ -618,6 +639,13 @@ export async function registerScheduling(
       v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
       v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
+      const onInvoice = billed.get(`${v.appointmentId}:${v.date}`);
+      const since = monthly.get(v.clientId);
+      v.billing = onInvoice
+        ? { status: onInvoice.paid ? "paid" : "invoiced", invoiceId: onInvoice.invoiceId }
+        : !v.saleId && !v.noShow && since !== undefined && v.date >= since
+          ? { status: "monthly", invoiceId: null }
+          : null;
       if (v.busy) {
         // Nothing about another provider's client: not their forms, notes, payment or attendance.
         v.formsNeeded = false;
@@ -625,6 +653,7 @@ export async function registerScheduling(
         v.noShowFee = null;
         v.note = null;
         v.saleId = null;
+        v.billing = null;
       }
     }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
@@ -849,8 +878,8 @@ export async function registerScheduling(
           `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by, fee_cents, fee_status)
            VALUES ($1,$2,$3,$4,'late_cancel',$5,$6,CASE WHEN $6 > 0 THEN 'owed' ELSE 'none' END)
            ON CONFLICT (appointment_id, visit_date) DO UPDATE SET kind = 'late_cancel', created_by = EXCLUDED.created_by, created_at = now(),
-             fee_cents = CASE WHEN visit_outcomes.fee_status = 'paid' THEN visit_outcomes.fee_cents ELSE EXCLUDED.fee_cents END,
-             fee_status = CASE WHEN visit_outcomes.fee_status = 'paid' THEN 'paid' ELSE EXCLUDED.fee_status END`,
+             fee_cents = CASE WHEN visit_outcomes.fee_status IN ('paid','invoiced') THEN visit_outcomes.fee_cents ELSE EXCLUDED.fee_cents END,
+             fee_status = CASE WHEN visit_outcomes.fee_status IN ('paid','invoiced') THEN visit_outcomes.fee_status ELSE EXCLUDED.fee_status END`,
           [m.businessId, row.id, row.client_id, day, m.userId, lateFee],
         );
       }
@@ -884,6 +913,7 @@ export async function registerScheduling(
       // A paid fee stays on record: refund the sale first if the client should not have paid.
       const o = (await db.query<{ fee_status: string }>("SELECT fee_status FROM visit_outcomes WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'no_show'", [row.id, day])).rows[0];
       if (o?.fee_status === "paid") throw new HttpError(409, "fee_paid", "The no-show fee was already paid. Refund it at checkout first, then take the mark off.");
+      if (o?.fee_status === "invoiced") throw new HttpError(409, "fee_invoiced", "The no-show fee is on an invoice. Take it off the invoice (or void the invoice) first, then take the mark off.");
       await db.query("DELETE FROM visit_outcomes WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'no_show'", [row.id, day]);
     }
     await recordAudit(db, { action: noShow ? "appointment.no_show" : "appointment.no_show_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { date: day, feeCents: fee } });

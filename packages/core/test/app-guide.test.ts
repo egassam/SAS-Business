@@ -20,6 +20,7 @@ describe("app guide for the coach", () => {
     expect(searchGuide("Can I send text message reminders?", "/")[0]?.id).toBe("email");
     expect(searchGuide("Can I submit insurance claims?", "/")[0]?.id).toBe("not-yet");
     expect(searchGuide("How do I freeze a gym membership?", "/")[0]?.id).toBe("memberships");
+    expect(searchGuide("How do I bill a client once a month instead of at each visit?", "/")[0]?.id).toBe("invoices");
     expect(searchGuide("How do I scan a member's card to check in?", "/")[0]?.id).toBe("check-in");
     expect(guideForPath("/memberships/:id")?.id).toBe("memberships");
     expect(searchGuide("How do members join online and pay automatically?", "/")[0]?.id).toBe("memberships");

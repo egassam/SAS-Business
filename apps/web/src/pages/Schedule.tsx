@@ -298,6 +298,9 @@ export function Schedule() {
         {v.noShow && <> · <strong>No-show</strong></>}
         {v.formsNeeded && <> · <span aria-hidden="true">📋 </span>Forms needed</>}
         {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
+        {!v.saleId && v.billing?.status === "paid" && <> · <span aria-hidden="true">✅ </span>Paid</>}
+        {!v.saleId && v.billing?.status === "invoiced" && <> · <span aria-hidden="true">🧾 </span>Invoiced</>}
+        {!v.saleId && v.billing?.status === "monthly" && <> · <span aria-hidden="true">🗓️ </span>Bill monthly</>}
         {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
       </span>
     </>
@@ -475,7 +478,7 @@ export function Schedule() {
                             <div className={`cal-event is-busy${v.durationMinutes < 50 ? " is-short" : ""}`}>{busyLabel(v)}</div>
                           )
                         ) : (
-                          <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
+                          <button className={`cal-event tone-${colorFor(v)}${v.durationMinutes < 50 ? " is-short" : ""}${v.saleId || v.billing?.status === "paid" ? " is-paid" : ""}${v.duringTimeOff ? " is-warn" : ""}`} onClick={(e) => openVisit(v, e.currentTarget)}>
                             {eventLabel(v)}
                           </button>
                         )}
@@ -728,6 +731,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           <strong>No-show</strong> on {shortDate(visit.date)}.
           {visit.noShowFee?.feeStatus === "paid" && <> {formatCents(visit.noShowFee.feeCents)} fee paid.</>}
           {visit.noShowFee?.feeStatus === "waived" && <> Fee waived.</>}
+          {visit.noShowFee?.feeStatus === "invoiced" && <> {formatCents(visit.noShowFee.feeCents)} fee on an invoice.</>}
         </p>
       )}
       {visit.noShowFee?.feeStatus === "owed" && (
@@ -801,6 +805,28 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         <Link className="btn btn-secondary" to={`/sales/${visit.saleId}`}>
           View receipt
         </Link>
+      ) : visit.billing ? (
+        <div className="stack">
+          <p style={{ margin: 0 }}>
+            {visit.billing.status === "monthly"
+              ? "Billed monthly: this visit goes on next month's invoice. No checkout needed."
+              : visit.billing.status === "invoiced"
+                ? "On an invoice, waiting for payment."
+                : "Paid on an invoice."}
+          </p>
+          <div className="row">
+            {visit.billing.invoiceId && (
+              <Link className="btn btn-secondary" to={`/invoices/${visit.billing.invoiceId}`}>
+                View invoice
+              </Link>
+            )}
+            {visit.billing.status === "monthly" && (
+              <Link className="btn btn-secondary" to={`/checkout?appointmentId=${visit.appointmentId}&date=${visit.date}`}>
+                Check out anyway
+              </Link>
+            )}
+          </div>
+        </div>
       ) : (
         <Link className="btn" to={`/checkout?appointmentId=${visit.appointmentId}&date=${visit.date}`}>
           Check out

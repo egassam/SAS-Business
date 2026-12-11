@@ -35,6 +35,24 @@ import { invoicePdf } from "../invoice-pdf.js";
 import { sendReminder } from "../invoice-jobs.js";
 import { invoicePayLink } from "./invoice-pay.js";
 
+/**
+ * Keeps no-show and late-cancel fees in step with invoices: a fee on an invoice that
+ * stands is "invoiced" (collected there, not at checkout); taken off, or the invoice
+ * voided or deleted, it is owed again.
+ */
+export async function syncInvoicedFees(q: Pick<PoolClient, "query">, businessId: string): Promise<void> {
+  await q.query(
+    `UPDATE visit_outcomes o SET fee_status = 'owed' WHERE o.business_id = $1 AND o.fee_status = 'invoiced'
+        AND NOT EXISTS (SELECT 1 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE l.visit_outcome_id = o.id AND i.state <> 'void')`,
+    [businessId],
+  );
+  await q.query(
+    `UPDATE visit_outcomes o SET fee_status = 'invoiced' WHERE o.business_id = $1 AND o.fee_status = 'owed'
+        AND EXISTS (SELECT 1 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE l.visit_outcome_id = o.id AND i.state <> 'void')`,
+    [businessId],
+  );
+}
+
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const uuidParam = (v: string) => {
   const r = z.uuid().safeParse(v);
@@ -51,6 +69,10 @@ const lineBody = z.object({
   unitCents: z.number().int().min(0).max(100_000_000),
   taxable: z.boolean().default(false),
   privateNote: z.string().trim().max(1000).default(""),
+  /** The visit this line bills (monthly billing), or the no-show or late-cancel fee. */
+  appointmentId: z.uuid().nullable().optional(),
+  visitDate: date.nullable().optional(),
+  visitOutcomeId: z.uuid().nullable().optional(),
 });
 const invoiceBody = z.object({
   clientId: z.uuid({ message: "Choose who the invoice is for." }),
@@ -107,7 +129,36 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     ).rows[0]!;
   }
 
-  async function checkLines(businessId: string, lines: z.infer<typeof lineBody>[]) {
+  async function checkLines(businessId: string, lines: z.infer<typeof lineBody>[], clientId?: string, invoiceId?: string) {
+    // A line for a visit or a fee belongs to this client, and is on no other invoice that stands.
+    for (const l of lines) {
+      if (!l.appointmentId !== !l.visitDate) throw new HttpError(400, "invalid_input", "A visit line needs its visit and its date.");
+    }
+    const visits = lines.filter((l) => l.appointmentId && l.visitDate);
+    const fees = lines.filter((l) => l.visitOutcomeId);
+    if (visits.length || fees.length) {
+      if (!clientId) throw new HttpError(400, "invalid_input", "Choose who the invoice is for.");
+      const apptIds = [...new Set(visits.map((l) => l.appointmentId!))];
+      if (apptIds.length) {
+        const n = (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM appointments WHERE business_id = $1 AND client_id = $2 AND id = ANY($3)", [businessId, clientId, apptIds])).rows[0]!.n;
+        if (n !== apptIds.length) throw new HttpError(400, "invalid_input", "One of the visits is not this client's. Take that line off, or choose the right client.");
+      }
+      const feeIds = [...new Set(fees.map((l) => l.visitOutcomeId!))];
+      if (feeIds.length) {
+        const n = (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM visit_outcomes WHERE business_id = $1 AND client_id = $2 AND id = ANY($3) AND fee_status IN ('owed','invoiced')", [businessId, clientId, feeIds])).rows[0]!.n;
+        if (n !== feeIds.length) throw new HttpError(400, "invalid_input", "One of the fees is no longer owed, or is not this client's. Take that line off.");
+      }
+      const taken = (
+        await db.query<{ number: number | null }>(
+          `SELECT i.number FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+            WHERE i.business_id = $1 AND i.state <> 'void' AND i.id <> $2
+              AND ((l.appointment_id, l.visit_date) IN (SELECT * FROM unnest($3::uuid[], $4::text[])) OR l.visit_outcome_id = ANY($5))
+            LIMIT 1`,
+          [businessId, invoiceId ?? "00000000-0000-0000-0000-000000000000", visits.map((l) => l.appointmentId!), visits.map((l) => l.visitDate!), feeIds],
+        )
+      ).rows[0];
+      if (taken) throw new HttpError(409, "visit_invoiced", `One of these visits or fees is already on ${taken.number ? formatInvoiceNumber(taken.number) : "a draft invoice"}. Take that line off here, or off the other invoice first.`);
+    }
     const ids = [...new Set(lines.map((l) => l.serviceId).filter((v): v is string => Boolean(v)))];
     if (ids.length) {
       const found = (await db.query("SELECT COUNT(*)::int AS n FROM services WHERE business_id = $1 AND id = ANY($2)", [businessId, ids])).rows[0]!.n;
@@ -124,10 +175,11 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     await q.query("DELETE FROM invoice_lines WHERE invoice_id = $1", [invoiceId]);
     for (const [i, l] of lines.entries()) {
       await q.query(
-        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable, service_id, service_date, private_note_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable, l.serviceId ?? null, l.serviceDate ?? null, enc(l.privateNote ?? "")],
+        "INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable, service_id, service_date, private_note_enc, appointment_id, visit_date, visit_outcome_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+        [invoiceId, i, crypto.encrypt(l.description), l.quantityHundredths, l.unitCents, t.lineCents[i], l.taxable, l.serviceId ?? null, l.serviceDate ?? null, enc(l.privateNote ?? ""), l.appointmentId ?? null, l.appointmentId ? (l.visitDate ?? null) : null, l.visitOutcomeId ?? null],
       );
     }
+    await syncInvoicedFees(q, (await q.query<{ business_id: string }>("SELECT business_id FROM invoices WHERE id = $1", [invoiceId])).rows[0]!.business_id);
     await q.query("UPDATE invoices SET subtotal_cents = $2, taxable_cents = $3, tax_cents = $4, total_cents = $5, tax_rate_bps = $6, updated_at = now() WHERE id = $1", [
       invoiceId, t.subtotalCents, t.taxableCents, t.taxCents, t.totalCents, taxRateBps,
     ]);
@@ -181,7 +233,11 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       opening: i.opening as boolean,
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
-      lines: lines.map((l) => ({ serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc) })),
+      lines: lines.map((l) => ({
+        serviceDate: l.service_date as string | null, serviceId: l.service_id as string | null, description: crypto.decrypt(l.description_enc), quantityHundredths: l.quantity_hundredths, unitCents: l.unit_cents, amountCents: l.amount_cents, taxable: l.taxable, privateNote: dec(l.private_note_enc),
+        appointmentId: l.appointment_id as string | null, visitDate: l.visit_date as string | null, visitOutcomeId: l.visit_outcome_id as string | null,
+      })),
+      billingMonth: i.billing_month as string | null,
       payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, feeCents: p.fee_cents as number, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
       emails: emails.map((e) => ({ kind: (e.kind === "invoice_reminder" ? "reminder" : "invoice") as "invoice" | "reminder", status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
       emailTo: dec(i.email_to_enc),
@@ -360,7 +416,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const m = await member(req, req.params.id, "write");
     const b = invoiceBody.parse(req.body);
     await requireFullClient(db, m, b.clientId);
-    await checkLines(m.businessId, b.lines);
+    await checkLines(m.businessId, b.lines, b.clientId);
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;
     const id = await tx(async (q) => {
       const id = (
@@ -383,7 +439,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const id = uuidParam(req.params.invoiceId);
     const b = invoiceBody.parse(req.body);
     await requireFullClient(db, m, b.clientId);
-    await checkLines(m.businessId, b.lines);
+    await checkLines(m.businessId, b.lines, b.clientId, id);
     const rate = (await settingsRow(m.businessId)).tax_rate_bps as number;
     await tx(async (q) => {
       const i = await load(q, m, id, true);
@@ -405,7 +461,10 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const id = uuidParam(req.params.invoiceId);
     const i = await load(db, m, id);
     if (i.state !== "draft") throw new HttpError(409, "invoice_sent", "Only drafts can be deleted. Void a sent invoice instead.");
-    await db.query("DELETE FROM invoices WHERE id = $1 AND state = 'draft'", [id]);
+    await tx(async (q) => {
+      await q.query("DELETE FROM invoices WHERE id = $1 AND state = 'draft'", [id]);
+      await syncInvoicedFees(q, m.businessId);
+    });
     await recordAudit(db, { action: "invoice.delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip });
     return { ok: true };
   });
@@ -507,6 +566,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       if (i.state === "void") return;
       if (i.paid_cents > 0) throw new HttpError(409, "invoice_paid", "This invoice has payments. Remove them first (for example, if you gave the money back), then void it.");
       await q.query("UPDATE invoices SET state = 'void', voided_at = now(), voided_date = $2, updated_at = now() WHERE id = $1", [id, t]);
+      await syncInvoicedFees(q, m.businessId);
     });
     await recordAudit(db, { action: "invoice.void", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip });
     return { ok: true };

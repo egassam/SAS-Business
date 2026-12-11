@@ -289,3 +289,10 @@ is hidden from server logs; each read is audited (counts only); it stops working
 the business, loses the role, makes a new address or stops syncing. Coming in, a person's own calendar
 address is stored encrypted and read only from Google, iCloud and Outlook over HTTPS; event titles are
 stored encrypted and shown only to that person (others see "Busy").
+
+Monthly billing (2026-12-11). A client billed monthly has a yes/no and two dates on their record (`bill_monthly`,
+`bill_monthly_since`, `bill_monthly_done`): no health details. Invoice lines point to the visit (appointment id and date)
+or the fee (visit outcome id) they bill; what a line says stays encrypted as before. The monthly draft's note ("Services
+for <month>") is encrypted. The job runs with no user and audits `invoice.create` with ids, the month, a line count
+and the total only; the client setting audits `client.monthly_billing_view` and `client.monthly_billing_update` with
+ids and dates. Seeing or changing it needs the same access as invoices (client details plus finance).

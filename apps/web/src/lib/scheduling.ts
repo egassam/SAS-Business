@@ -23,7 +23,9 @@ export interface Visit {
   /** Another provider's visit: time only, no client details. */
   busy?: boolean;
   /** The no-show's fee, when one was charged. */
-  noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" } | null;
+  noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" | "invoiced" } | null;
+  /** A client billed monthly: waiting for the month's invoice, on one, or paid there. */
+  billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null;
   servicePriceCents?: number;
   serviceTaxable?: boolean;
   /** The room it's in (null: none, or booked before the business added rooms). */

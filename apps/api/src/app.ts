@@ -18,6 +18,7 @@ import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
 import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerInvoices } from "./routes/invoices.js";
+import { registerMonthlyBilling } from "./routes/monthly-billing.js";
 import { registerInvoicePay } from "./routes/invoice-pay.js";
 import { registerCardRequests } from "./routes/card-requests.js";
 import { registerSurcharge } from "./surcharge.js";
@@ -765,6 +766,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerAccounting(app, { db, crypto });
   await registerAccountingExtras(app, { db, crypto });
   await registerInvoices(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  await registerMonthlyBilling(app, { db, crypto });
   await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerCardRequests(app, { db, crypto, config, stripe });
   await registerSurcharge(app, { db, crypto });

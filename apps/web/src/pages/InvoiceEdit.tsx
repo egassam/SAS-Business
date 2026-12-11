@@ -23,6 +23,8 @@ interface LineDraft {
   rate: string;
   taxable: boolean;
   note: string;
+  /** The visit or fee this line bills (monthly billing), kept as it was. */
+  link?: { appointmentId: string | null; visitDate: string | null; visitOutcomeId: string | null };
 }
 
 let nextKey = 1;
@@ -69,7 +71,7 @@ export function InvoiceEdit() {
           setBillTo(inv.billTo);
           setNote(inv.note);
           setNumber(inv.number);
-          setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable, note: l.privateNote ?? "" })));
+          setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable, note: l.privateNote ?? "", link: { appointmentId: l.appointmentId ?? null, visitDate: l.visitDate ?? null, visitOutcomeId: l.visitOutcomeId ?? null } })));
         } else {
           setTermsDays(s.termsDays);
         }
@@ -105,7 +107,7 @@ export function InvoiceEdit() {
   const parsed = lines.map((l) => ({
     serviceDate: l.date || null,
     serviceId: isService(l) ? l.service : null,
-    description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable, privateNote: l.note.trim() }));
+    description: isService(l) ? serviceName(l.service) : l.description.trim(), quantityHundredths: parseQuantity(l.quantity) ?? 0, unitCents: parseDollars(l.rate) ?? 0, taxable: l.taxable, privateNote: l.note.trim(), ...(l.link ?? {}) }));
   const totals = invoiceTotals(parsed, taxRateBps);
   /** Choosing a service fills in its price (this client's own price if they have one) and whether it is taxed; both can be changed. */
   const chooseService = (l: LineDraft, value: string) => {

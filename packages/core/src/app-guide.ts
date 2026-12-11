@@ -162,8 +162,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "invoices",
     title: "Invoices",
     paths: ["/invoices", "/invoices/new", "/invoices/:invoiceId", "/invoices/unpaid"],
-    keywords: ["invoice", "invoices", "bill", "billing", "owe", "overdue", "unpaid", "repeat invoice", "pay link", "record payment", "aging"],
-    text: `Invoices, New invoice: bill to a client or organization, dates, lines for what you're charging, and a message. Send it by email (needs Email and reminders set up), print it, or copy the pay link to text it. On an invoice: Record a payment (check, transfer, Zelle, Venmo, Cash App, cash, card) for part or all, copy it for next time, or make it repeat (weekly, every 2 weeks, monthly, as drafts or emailed). Overdue reminders can go out automatically. Unpaid by age shows who still owes you. Invoice settings hold your business details, how to pay, and the next number.`,
+    keywords: ["invoice", "invoices", "bill", "billing", "owe", "overdue", "unpaid", "repeat invoice", "pay link", "record payment", "aging", "monthly billing", "bill monthly", "invoice monthly", "monthly invoice", "once a month", "every month"],
+    text: `Invoices, New invoice: bill to a client or organization, dates, lines for what you're charging, and a message. Send it by email (needs Email and reminders set up), print it, or copy the pay link to text it. On an invoice: Record a payment (check, transfer, Zelle, Venmo, Cash App, cash, card) for part or all, copy it for next time, or make it repeat (weekly, every 2 weeks, monthly, as drafts or emailed). Overdue reminders can go out automatically. Unpaid by age shows who still owes you. Invoice settings hold your business details, how to pay, and the next number. Monthly billing: on a client's page, under Monthly billing, tick Bill monthly; their visits then show "Bill monthly" on the schedule instead of needing checkout, and on the 1st a draft invoice lists last month's visits (one line each, at their price) and any no-show fees for you to review and send. Make the invoice now does it at once. Visits then show Invoiced, and Paid once the invoice is paid.`,
   },
   {
     id: "accounting",

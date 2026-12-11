@@ -16,6 +16,7 @@ import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
+import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
@@ -77,6 +78,7 @@ export function startJobs(opts: {
   let running = false;
   let lastUpkeep = 0;
   let lastMembershipRun = 0;
+  let lastMonthlyBillingRun = 0;
   let lastRenewalRun = 0;
   const tick = async () => {
     if (running) return;
@@ -144,6 +146,12 @@ export function startJobs(opts: {
         // No SAS Business subscriptions, read again from Stripe once a day each.
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
+      }
+      // Clients billed monthly: last month's draft invoice, on or after the 1st (looked at every 15 minutes).
+      if (Date.now() - lastMonthlyBillingRun > 15 * 60 * 1000) {
+        lastMonthlyBillingRun = Date.now();
+        const mb = await runMonthlyBilling(db, crypto);
+        if (mb.made) log.info({ made: mb.made }, "monthly billing drafts made");
       }
       const cal = await refreshDueCalendars(db, crypto);
       if (cal.ok || cal.failed) log.info({ ok: cal.ok, failed: cal.failed }, "calendars read for busy times");

@@ -33,6 +33,10 @@ export interface InvoiceLine {
   taxable: boolean;
   /** Only for the business; never printed or emailed. */
   privateNote?: string;
+  /** The visit this line bills (monthly billing), or the no-show or late-cancel fee. */
+  appointmentId?: string | null;
+  visitDate?: string | null;
+  visitOutcomeId?: string | null;
 }
 
 export interface Invoice {
@@ -147,4 +151,26 @@ export const invoices = {
   stopRepeat: (id: string, invoiceId: string) => api(`${b(id)}/invoices/${invoiceId}/repeat`, { method: "DELETE" }),
   repeats: (id: string) => api<{ repeats: RepeatRow[] }>(`${b(id)}/invoice-repeats`),
   aging: (id: string) => api<Aging>(`${b(id)}/invoices/aging`),
+};
+
+/** A client billed once a month by invoice instead of at each visit. */
+export interface MonthlyBilling {
+  on: boolean;
+  /** The first visit date billed this way. */
+  since: string | null;
+  waitingVisits: number;
+  waitingFees: number;
+  /** Before tax. */
+  waitingCents: number;
+  /** When the next month's draft is made (the 1st). */
+  nextDraftDate: string;
+  /** Drafts with visits on them, waiting to be sent. */
+  drafts: Array<{ id: string; totalCents: number; billingMonth: string | null }>;
+  today: string;
+}
+
+export const monthlyBilling = {
+  get: (id: string, clientId: string) => api<MonthlyBilling>(`${b(id)}/clients/${clientId}/monthly-billing`),
+  set: (id: string, clientId: string, body: { on: boolean; since?: string }) => api<MonthlyBilling>(`${b(id)}/clients/${clientId}/monthly-billing`, { method: "PUT", body }),
+  invoiceNow: (id: string, clientId: string) => api<{ id: string }>(`${b(id)}/clients/${clientId}/monthly-billing/invoice`, { method: "POST" }),
 };
