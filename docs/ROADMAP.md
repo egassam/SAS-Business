@@ -32,7 +32,8 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Does HIPAA apply? (2026-12-11): More → HIPAA, owner only, with a warning when switching to No. Starts from the business type (medical, massage, wellness: Yes; others: No; existing businesses kept Yes where they were health businesses). With No, everyone who takes bookings sees every waitlist entry; every other protection stays on.
   - Last-minute openings (2026-12-11): Marketing → Last-minute openings, or Post openings on the Schedule's day view (today or tomorrow): open times by service, made into a social post (design studio) or an email campaign draft to clients who get marketing emails, with a Book now link; no provider names.
   - Light or dark (2026-12-11): More → Light or dark: Match my phone (the default), Light or Dark. Saved on each phone or computer only, so each person chooses their own; it also covers the booking, intake and payment pages opened on that device (customers' own phones still follow their phone).
-- **Latest tests (2026-12-11, waitlist and last-minute openings):** typecheck clean; site 15, core 351, API 383, browser 182 of 182 passed.
+- **Latest tests (2026-12-11, HIPAA setting):** typecheck clean; site 15, core 351, API 385, browser 184 of 184 passed.
+- **Earlier tests (2026-12-11, waitlist and last-minute openings):** typecheck clean; site 15, core 351, API 383, browser 182 of 182 passed.
 - **Earlier tests (2026-12-11, light or dark):** typecheck clean; site 15, core 347, API 376, browser 178 of 178 passed.
 - **Earlier tests (2026-12-11, credit card surcharge):** typecheck clean; site 15, core 347, API 376, browser 175 of 176 passed in the full run; the one that timed out (phone: a client books online, waiting for a time slot under load) passed 8 of 8 on its own.
 - **Earlier tests (2026-12-10, calendar sync):** typecheck clean; site 15, core 345, API 373, browser 174 of 174 passed.
