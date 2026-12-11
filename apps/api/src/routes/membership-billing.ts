@@ -69,7 +69,7 @@ export type Done =
   | { status: "action"; paymentId: string; clientSecret: string; setup: boolean }
   | { status: "failed"; message: string };
 
-const CHARGE_NAME: Record<string, string> = { period: "Membership dues", signup: "Membership sign-up fee", early_cancel: "Membership early-cancel fee" };
+const CHARGE_NAME: Record<string, string> = { period: "Membership dues", signup: "Membership sign-up fee", early_cancel: "Membership early-cancel fee", class_fee: "Class late-cancel or no-show fee" };
 const LINK_TOKEN = z.string().regex(/^[A-Za-z0-9_-]{32,64}$/, "This link is not complete. Open it again from your email or the QR code.");
 const ctoken = z.string().regex(/^ctoken_[A-Za-z0-9]+$/);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");

@@ -19,6 +19,8 @@ export interface MembershipPlan {
   active: boolean;
   /** Offered on the public Join page. */
   online: boolean;
+  /** Group classes: not included, included, or included with each class using a visit. */
+  classes: "none" | "free" | "visit";
   summary: string;
   terms: string[];
 }
@@ -52,7 +54,7 @@ export interface MembershipRow {
 
 export interface MembershipCharge {
   id: string;
-  kind: "period" | "signup" | "early_cancel";
+  kind: "period" | "signup" | "early_cancel" | "class_fee";
   periodStart: string | null;
   periodEnd: string | null;
   dueDate: string;
@@ -137,7 +139,7 @@ export interface CheckInResult {
   pastDue?: boolean;
 }
 
-export const CHARGE_NAMES: Record<MembershipCharge["kind"], string> = { period: "Membership dues", signup: "Sign-up fee", early_cancel: "Early-cancel fee" };
+export const CHARGE_NAMES: Record<MembershipCharge["kind"], string> = { period: "Membership dues", signup: "Sign-up fee", early_cancel: "Early-cancel fee", class_fee: "Class late-cancel or no-show fee" };
 
 const b = (id: string) => `/api/businesses/${id}`;
 export const memberships = {

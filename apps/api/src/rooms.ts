@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { findConflicts, fromDay, toDay, type Recurrence, type Schedule } from "@sas/core";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
 import { HttpError } from "./auth.js";
+import { classBlocks } from "./class-times.js";
 import type { Db } from "./db.js";
 
 type Q = Pick<Db, "query"> | PoolClient;
@@ -25,13 +26,20 @@ export async function roomsForService(q: Q, businessId: string, serviceId: strin
 /** Every visit and series in these rooms that may land on or after the day before `fromDate`. */
 async function roomBookings(q: Q, businessId: string, roomIds: string[], fromDate: string, excludeId?: string) {
   if (!roomIds.length) return [];
-  return (
+  const fromDate1 = fromDay(toDay(fromDate) - 1);
+  // Group classes in these rooms count as booked too (owner, 2026-12-11: a room is never double-booked).
+  const classes = (await classBlocks(q, businessId, fromDate1, { roomIds })).map((blk) => ({
+    id: blk.id, room_id: blk.roomId!, start_date: blk.schedule.startDate, start_minute: blk.schedule.startMinute, duration_minutes: blk.schedule.durationMinutes,
+    recurrence: blk.schedule.recurrence, skip_dates: blk.schedule.skipDates ?? [],
+  }));
+  const appointments = (
     await q.query<{ id: string; room_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }>(
       `SELECT id, room_id, start_date, start_minute, duration_minutes, recurrence, skip_dates FROM appointments
         WHERE business_id = $1 AND room_id = ANY($2) AND cancelled_at IS NULL AND ($3::uuid IS NULL OR id <> $3) AND ${mayOccurOnOrAfter("", 4)}`,
-      [businessId, roomIds, excludeId ?? null, fromDay(toDay(fromDate) - 1)],
+      [businessId, roomIds, excludeId ?? null, fromDate1],
     )
   ).rows;
+  return [...appointments, ...classes];
 }
 
 const toSchedule = (r: { start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[] }): Schedule => ({

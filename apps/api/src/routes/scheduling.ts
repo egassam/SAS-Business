@@ -33,6 +33,7 @@ import type { Db } from "../db.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { canSeeClient, grantProvider, requireClient, visibleClientIds, visibleSql } from "../client-access.js";
 import { assignRoom } from "../rooms.js";
+import { classBlocks, dayBefore } from "../class-times.js";
 import { owesFee } from "../owed-fees.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
@@ -160,6 +161,12 @@ export async function conflictsFor(
         with: row.staff_user_id === staffUserId ? "staff" : "client",
         appointmentId: row.id,
       });
+    }
+  }
+  // Group classes the staff member teaches (owner, 2026-12-11: an instructor is never double-booked).
+  for (const blk of await classBlocks(client, businessId, dayBefore(candidate.startDate), { staffUserId })) {
+    for (const c of findConflicts(candidate, blk.schedule, 3)) {
+      reports.push({ date: c.date, time: formatMinute(candidate.startMinute), with: "staff", appointmentId: blk.id });
     }
   }
   return reports.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);

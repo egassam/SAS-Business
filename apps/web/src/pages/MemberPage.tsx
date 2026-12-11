@@ -1,4 +1,5 @@
 import { MemberDoor } from "../components/MemberDoor";
+import { MemberClasses } from "../components/MemberClasses";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -187,6 +188,8 @@ export function MemberPage() {
       </section>
 
       <MemberDoor token={token} view={v} />
+
+      <MemberClasses token={token} view={v} />
 
       <section className="stack" aria-labelledby="mp-cards">
         <h2 id="mp-cards">Check-in {v.people.length === 1 ? "code" : "codes"}</h2>

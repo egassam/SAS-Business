@@ -5,7 +5,7 @@ import { loadStripe, type StripeElements, type StripeJs } from "./stripe-js";
  * Stripe's card form for saving a card for later charges (memberships): with an amount, the first
  * payment is charged and the card kept; with none, the card is only saved. Card numbers go to Stripe only.
  */
-export function useStripeCard(publishableKey: string | null | undefined, amountCents: number | null) {
+export function useStripeCard(publishableKey: string | null | undefined, amountCents: number | null, save = true) {
   const ref = useRef<HTMLDivElement>(null);
   const stripeRef = useRef<{ stripe: StripeJs; elements: StripeElements } | null>(null);
   const [ready, setReady] = useState(false);
@@ -21,7 +21,7 @@ export function useStripeCard(publishableKey: string | null | undefined, amountC
         if (!current) return;
         const elements = stripe.elements(
           mode === "payment"
-            ? { mode: "payment", amount: amountCents, currency: "usd", setupFutureUsage: "off_session", paymentMethodCreation: "manual", paymentMethodTypes: ["card"] }
+            ? { mode: "payment", amount: amountCents, currency: "usd", ...(save ? { setupFutureUsage: "off_session" as const } : {}), paymentMethodCreation: "manual", paymentMethodTypes: ["card"] }
             : { mode: "setup", currency: "usd", setupFutureUsage: "off_session", paymentMethodCreation: "manual", paymentMethodTypes: ["card"] },
         );
         // Link (Stripe's saved checkout) is off, so the form asks only for the card, country and ZIP.

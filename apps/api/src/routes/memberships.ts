@@ -74,12 +74,14 @@ const planBody = z.object({
   active: z.boolean().default(true),
   /** Offered on the public Join page (owner, 2026-12-11). */
   online: z.boolean().default(false),
+  /** Group classes: not included, included, or included with each class using a visit. */
+  classes: z.enum(["none", "free", "visit"]).default("none"),
 });
 
 export interface PlanRow {
   id: string; name: string; access: "unlimited" | "visits"; visits_per_month: number | null; period: MembershipPeriod; price_cents: number;
   signup_fee_cents: number; min_term_months: number; early_cancel_fee_cents: number; discount_percent: number; family: PlanFamily;
-  addon_cents: number; max_people: number; taxable: boolean; active: boolean; online: boolean;
+  addon_cents: number; max_people: number; taxable: boolean; active: boolean; online: boolean; classes: "none" | "free" | "visit";
 }
 
 export const planOut = (p: PlanRow) => {
@@ -91,7 +93,7 @@ export function planInput(p: PlanRow) {
   return {
     name: p.name, access: p.access, visitsPerMonth: p.visits_per_month, period: p.period, priceCents: p.price_cents, signupFeeCents: p.signup_fee_cents,
     minTermMonths: p.min_term_months, earlyCancelFeeCents: p.early_cancel_fee_cents, discountPercent: p.discount_percent, family: p.family,
-    addonCents: p.addon_cents, maxPeople: p.max_people, taxable: p.taxable,
+    addonCents: p.addon_cents, maxPeople: p.max_people, taxable: p.taxable, classes: p.classes,
   };
 }
 
@@ -345,10 +347,10 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto, pu
     const id = (
       await db.query<{ id: string }>(
         `INSERT INTO membership_plans (business_id, name, access, visits_per_month, period, price_cents, signup_fee_cents, min_term_months, early_cancel_fee_cents,
-           discount_percent, family, addon_cents, max_people, taxable, active, online)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+           discount_percent, family, addon_cents, max_people, taxable, active, online, classes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
         [m.businessId, b.name, b.access, b.access === "visits" ? b.visitsPerMonth : null, b.period, b.priceCents, b.signupFeeCents, b.minTermMonths, b.earlyCancelFeeCents,
-          b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online],
+          b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online, b.classes],
       )
     ).rows[0]!.id;
     await recordAudit(db, { action: "membership_plan.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership_plan", resourceId: id, ip: req.ip });
@@ -364,10 +366,10 @@ export async function registerMemberships(app: FastifyInstance, { db, crypto, pu
     if (!z.uuid().safeParse(req.params.planId).success) throw new HttpError(404, "not_found");
     const r = await db.query(
       `UPDATE membership_plans SET name = $3, access = $4, visits_per_month = $5, period = $6, price_cents = $7, signup_fee_cents = $8, min_term_months = $9,
-         early_cancel_fee_cents = $10, discount_percent = $11, family = $12, addon_cents = $13, max_people = $14, taxable = $15, active = $16, online = $17
+         early_cancel_fee_cents = $10, discount_percent = $11, family = $12, addon_cents = $13, max_people = $14, taxable = $15, active = $16, online = $17, classes = $18
        WHERE id = $1 AND business_id = $2`,
       [req.params.planId, m.businessId, b.name, b.access, b.access === "visits" ? b.visitsPerMonth : null, b.period, b.priceCents, b.signupFeeCents, b.minTermMonths,
-        b.earlyCancelFeeCents, b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online],
+        b.earlyCancelFeeCents, b.discountPercent, b.family, b.family === "addon" ? b.addonCents : 0, planMaxPeople(b), b.taxable, b.active, b.online, b.classes],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "membership_plan.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "membership_plan", resourceId: req.params.planId, ip: req.ip });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MEMBERSHIP_PERIODS, PLAN_ACCESS, PLAN_FAMILY, MAX_HOUSEHOLD, describePlan, formatCents, parseDollars, planTerms, validatePlan, type PlanFamily } from "@sas/core";
+import { MEMBERSHIP_PERIODS, PLAN_ACCESS, PLAN_FAMILY, PLAN_CLASSES, MAX_HOUSEHOLD, describePlan, formatCents, parseDollars, planTerms, validatePlan, type PlanFamily } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -27,11 +27,12 @@ interface Form {
   taxable: boolean;
   active: boolean;
   online: boolean;
+  classes: PlanBody["classes"];
 }
 
 const EMPTY: Form = {
   name: "", access: "unlimited", visitsPerMonth: "8", period: "month", price: "", signupOn: false, signupFee: "", termOn: false, minTermMonths: "12", earlyFee: "",
-  discountOn: false, discountPercent: "10", family: "none", addon: "", maxPeople: "4", taxable: false, active: true, online: false,
+  discountOn: false, discountPercent: "10", family: "none", addon: "", maxPeople: "4", taxable: false, active: true, online: false, classes: "none",
 };
 
 const dollars = (c: number) => (c ? (c / 100).toFixed(2) : "");
@@ -41,7 +42,7 @@ function fromPlan(p: MembershipPlan): Form {
     name: p.name, access: p.access, visitsPerMonth: String(p.visitsPerMonth ?? 8), period: p.period, price: dollars(p.priceCents) || "0.00",
     signupOn: p.signupFeeCents > 0, signupFee: dollars(p.signupFeeCents), termOn: p.minTermMonths > 0, minTermMonths: String(p.minTermMonths || 12),
     earlyFee: dollars(p.earlyCancelFeeCents), discountOn: p.discountPercent > 0, discountPercent: String(p.discountPercent || 10), family: p.family,
-    addon: dollars(p.addonCents), maxPeople: String(p.maxPeople > 1 ? p.maxPeople : 4), taxable: p.taxable, active: p.active, online: p.online,
+    addon: dollars(p.addonCents), maxPeople: String(p.maxPeople > 1 ? p.maxPeople : 4), taxable: p.taxable, active: p.active, online: p.online, classes: p.classes,
   };
 }
 
@@ -64,7 +65,7 @@ function toBody(f: Form): { body: PlanBody } | { problem: string } {
     name: f.name.trim(), access: f.access, visitsPerMonth: f.access === "visits" ? Number(f.visitsPerMonth) || null : null, period: f.period, priceCents: price,
     signupFeeCents: signup, minTermMonths: f.termOn ? Number(f.minTermMonths) || 0 : 0, earlyCancelFeeCents: early,
     discountPercent: f.discountOn ? Number(f.discountPercent) || 0 : 0, family: f.family, addonCents: addon, maxPeople: f.family === "none" ? 1 : Number(f.maxPeople) || 0,
-    taxable: f.taxable, active: f.active, online: f.online,
+    taxable: f.taxable, active: f.active, online: f.online, classes: f.classes,
   };
   const problem = validatePlan(body);
   return problem ? { problem } : { body };
@@ -158,6 +159,20 @@ export function MembershipPlans() {
           {form.access === "visits" && (
             <Field label="Visits a month" type="number" inputMode="numeric" min={1} max={100} value={form.visitsPerMonth} onChange={(e) => set({ visitsPerMonth: e.target.value })} hint="For each person on the membership. Counted by calendar month." />
           )}
+          <fieldset className="stack" style={{ gap: "0.5rem" }}>
+            <legend className="legend">Group classes</legend>
+            <div className="choice-list">
+              {PLAN_CLASSES.map((x) => (
+                <label key={x.id} className="choice">
+                  <input type="radio" name="plan-classes" checked={form.classes === x.id} onChange={() => set({ classes: x.id })} />
+                  <span>
+                    <strong>{x.label}</strong>
+                    {x.id === "visit" && form.access === "unlimited" && <span className="hint">With unlimited visits, classes never run out.</span>}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="field">
             <label htmlFor="plan-period">Billed</label>
             <select id="plan-period" value={form.period} onChange={(e) => set({ period: e.target.value as Form["period"] })}>

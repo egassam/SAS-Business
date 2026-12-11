@@ -58,6 +58,8 @@ export interface PlanInput {
   /** For "addon" and "flat": the most people, the payer included. */
   maxPeople: number;
   taxable: boolean;
+  /** Group classes (owner, 2026-12-11): not included, included, or included with each class using a visit. */
+  classes?: "none" | "free" | "visit";
 }
 
 /** What is wrong with a plan, or null. */
@@ -96,6 +98,8 @@ export function planTerms(p: PlanInput, people = 1): string[] {
   const per = MEMBERSHIP_PERIODS.find((x) => x.id === p.period)!.per;
   const out = [`${formatCents(periodCents(p, people))} ${per}${p.taxable ? ", plus sales tax" : ""}, due on the same date each ${p.period}.`];
   out.push(p.access === "unlimited" ? "Unlimited visits." : `${p.visitsPerMonth} visit${p.visitsPerMonth === 1 ? "" : "s"} a month for each person.`);
+  if (p.classes === "free") out.push("Group classes included.");
+  else if (p.classes === "visit") out.push(p.access === "unlimited" ? "Group classes included." : "Group classes included; each class uses one visit.");
   if (p.signupFeeCents > 0) out.push(`A one-time sign-up fee of ${formatCents(p.signupFeeCents)}.`);
   if (p.minTermMonths > 0) {
     out.push(

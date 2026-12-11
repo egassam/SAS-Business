@@ -437,3 +437,41 @@ export function membershipEmail(
   const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}<p><a href="${esc(v.link)}">${esc(button)}</a></p><p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
+
+/**
+ * Group class emails (owner, 2026-12-11): booked, a waitlist spot came through, and cancelled by the gym.
+ * `className` is left out (null) where HIPAA applies, so the email never says what kind of class it is.
+ */
+export function classEmail(
+  kind: "booked" | "spot" | "cancelled",
+  v: { name: string; business: string; className: string | null; date: string; minute: number; link?: string | null; refundCents?: number; paidAtDesk?: boolean },
+) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const what = v.className ? `${v.className} class` : "class";
+  const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
+  let subject: string;
+  const lines: string[] = [];
+  switch (kind) {
+    case "booked":
+      subject = `You're booked: ${longDate(v.date)}`;
+      lines.push(`You're booked for the ${what} at ${v.business} on ${when}.`);
+      if (v.paidAtDesk) lines.push("Please pay the drop-in price at the front desk when you arrive.");
+      break;
+    case "spot":
+      subject = `A spot opened up: ${longDate(v.date)}`;
+      lines.push(`Good news: a spot opened up in the ${what} at ${v.business} on ${when}, and it's yours. You're booked.`);
+      if (v.paidAtDesk) lines.push("Please pay the drop-in price at the front desk when you arrive.");
+      lines.push("Can't make it after all? Please cancel so the next person can have the spot.");
+      break;
+    case "cancelled":
+      subject = `Class cancelled: ${longDate(v.date)}`;
+      lines.push(`We're sorry: ${v.business} had to cancel the ${what} on ${when}.`);
+      if (v.refundCents) lines.push(`Your payment of ${formatCents(v.refundCents)} is being refunded to your card. It can take 5 to 10 days to show up.`);
+      else lines.push("Nothing was used up or charged for it.");
+      break;
+  }
+  const button = kind === "cancelled" ? "See other classes" : "See or cancel my booking";
+  const text = `Hi ${first},\n\n${lines.join("\n\n")}${v.link ? `\n\n${button}:\n${v.link}` : ""}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${v.link ? `<p><a href="${esc(v.link)}">${esc(button)}</a></p>` : ""}<p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}

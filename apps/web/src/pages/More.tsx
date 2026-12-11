@@ -17,6 +17,7 @@ const ITEMS = [
   { to: "/services", label: "Services", hint: "What clients can book, how long it takes, and its price." },
   { to: "/payments", label: "Payments, packages and products", hint: "Venmo, Cash App, sales tax, packages and products you sell." },
   { to: "/memberships", label: "Memberships", hint: "Gym and studio memberships: plans, sign-ups with a waiver, dues, freezing, and checking members in." },
+  { to: "/classes", label: "Group classes", hint: "A weekly class schedule with instructors and rooms, member and drop-in booking, waitlists and check-in." },
   { to: "/check-in", label: "Check in members", hint: "Scan a member's card or search their name. Shows if they can come in and counts the visit." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },
   { to: "/online-gifts", label: "Sell gift certificates online", hint: "Your own page where anyone can buy one and pay by card (Stripe)." },

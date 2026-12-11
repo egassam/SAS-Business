@@ -94,6 +94,11 @@ import { QuickSale } from "./pages/QuickSale";
 import { Receipt } from "./pages/Receipt";
 import { Sales } from "./pages/Sales";
 import { Schedule } from "./pages/Schedule";
+import { Classes } from "./pages/Classes";
+import { ClassSetup } from "./pages/ClassSetup";
+import { ClassRoster } from "./pages/ClassRoster";
+import { ClassBookPage } from "./pages/ClassBookPage";
+import { ClassBookingPage } from "./pages/ClassBookingPage";
 import { Services } from "./pages/Services";
 import { Register } from "./pages/Register";
 import { Setup } from "./pages/Setup";
@@ -218,6 +223,16 @@ export function App() {
       <Layout showNav={false}>
         {location.pathname === "/privacy" ? <Privacy /> : <SmsTerms />}
       </Layout>
+    );
+  }
+
+  // Booking a group class online as a drop-in, and a drop-in's own booking link: no sign-in, no app menus.
+  if (location.pathname.startsWith("/book-class/") || location.pathname === "/class-booking") {
+    return (
+      <Routes>
+        <Route path="/book-class/:slug" element={<ClassBookPage />} />
+        <Route path="/class-booking" element={<ClassBookingPage />} />
+      </Routes>
     );
   }
 
@@ -349,6 +364,9 @@ export function App() {
         <Route path="/schedule/waitlist" element={<Waitlist />} />
         <Route path="/openings" element={<Openings />} />
         <Route path="/hipaa" element={<Hipaa />} />
+        <Route path="/classes" element={<Classes />} />
+        <Route path="/classes/setup" element={<ClassSetup />} />
+        <Route path="/classes/:classId/:date" element={<ClassRoster />} />
         <Route path="/memberships" element={<Memberships />} />
         <Route path="/memberships/join-link" element={<MembershipJoinLink />} />
         <Route path="/memberships/plans" element={<MembershipPlans />} />

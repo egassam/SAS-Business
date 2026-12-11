@@ -32,6 +32,7 @@ import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
 import { grantProvider, visibleSql } from "../client-access.js";
 import { assignRoom, roomCalendars } from "../rooms.js";
+import { classBlocks } from "../class-times.js";
 import { registerWaitlist, type NotifyOpening } from "./waitlist.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -317,6 +318,8 @@ export function registerBooking(
         [b.id, staff.id, fromDay(toDay(day) - 1), day],
       )
     ).rows) booked.push({ startDate: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes, recurrence: null });
+    // Group classes this person teaches are never offered for online booking.
+    for (const blk of await classBlocks(db, b.id, fromDay(toDay(day) - 1), { staffUserId: staff.id })) booked.push(blk.schedule);
     return openSlots({ date: day, durationMinutes: duration, hours: staff.hours, booked, timeOff, bufferMinutes: b.booking_buffer_minutes, earliestMinute });
   }
 

@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useParams, useSearchParams } from "react-router";
+import { formatCents, formatMinute } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { BrandTheme } from "../components/BrandTheme";
+import { Field } from "../components/Field";
+import { PoweredBy } from "../components/SasLogo";
+import { SurchargeReview } from "../components/SurchargeReview";
+import { ApiError } from "../lib/api";
+import { publicClasses, type DropinDone, type PublicClasses } from "../lib/classes";
+import { longDate } from "../lib/dates";
+import { useStripeCard } from "../lib/use-stripe-card";
+
+type Session = PublicClasses["sessions"][number];
+
+/**
+ * The public class page (owner, 2026-12-11): drop-ins see the schedule and book, paying the drop-in price by
+ * card (the business's Stripe) or at the desk. A full class takes a waitlist. Members are pointed to their
+ * own membership page. No sign-in.
+ */
+export function ClassBookPage() {
+  const { slug = "" } = useParams();
+  const [search] = useSearchParams();
+  const [page, setPage] = useState<PublicClasses | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pick, setPick] = useState<Session | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [waitlist, setWaitlist] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState<{ tokenId: string; amountCents: number; feeCents: number; totalCents: number; feeLabel: string } | null>(null);
+  const [done, setDone] = useState<Extract<DropinDone, { status: "booked" | "waitlist" }> | null>(null);
+  const formRef = useRef<HTMLHeadingElement>(null);
+  const doneRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const byCard = !!page?.cardPayments && !!pick && pick.priceCents > 0 && pick.spotsLeft > 0;
+  const card = useStripeCard(byCard ? page?.publishableKey : null, byCard ? pick!.priceCents : null, false);
+
+  useEffect(() => {
+    document.title = "Classes";
+    publicClasses
+      .view(slug)
+      .then((r) => {
+        setPage(r);
+        document.title = `Classes at ${r.name}`;
+      })
+      .catch((e) => setLoadError(e instanceof ApiError ? e.message : "This class page isn't available."));
+  }, [slug]);
+
+  // Coming back from a bank's check that opened another page: finish the booking.
+  const returning = search.get("booking");
+  useEffect(() => {
+    if (!returning || !/^[0-9a-f-]{36}$/.test(returning)) return;
+    publicClasses
+      .finish(slug, returning)
+      .then((r) => (r.status === "booked" || r.status === "waitlist" ? setDone(r) : setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Please check your email in a few minutes.")))
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the payment."));
+  }, [slug, returning]);
+
+  useEffect(() => {
+    if (pick) formRef.current?.focus();
+  }, [pick]);
+  useEffect(() => {
+    if (done) doneRef.current?.focus();
+  }, [done]);
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
+  if (loadError) {
+    return (
+      <main className="booking stack" id="main">
+        <h1>Classes</h1>
+        <Alert kind="error">{loadError}</Alert>
+      </main>
+    );
+  }
+  if (!page) {
+    return (
+      <main className="booking stack" id="main">
+        <p role="status">Loading…</p>
+      </main>
+    );
+  }
+
+  const days = [...new Set(page.sessions.map((s) => s.date))];
+
+  async function finish(r: DropinDone) {
+    if (r.status === "action") {
+      try {
+        await card.confirm(r.clientSecret);
+        return finish(await publicClasses.finish(slug, r.bookingId));
+      } catch (e) {
+        return setError(e instanceof Error ? e.message : "Your bank didn't confirm it. Your card wasn't charged.");
+      }
+    }
+    if (r.status === "failed") return setError(r.message);
+    setDone(r);
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!pick) return;
+    setError(null);
+    if (name.trim().length < 2) return setError("Enter your name.");
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter your email, so we can send your booking.");
+    setBusy(true);
+    try {
+      if (byCard) {
+        const tokenId = await card.token();
+        const q = await publicClasses.quote(slug, pick.classId, tokenId);
+        if (q.feeCents > 0) {
+          setQuote({ tokenId, ...q });
+          return;
+        }
+        await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, confirmationTokenId: tokenId }));
+      } else {
+        await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, waitlist }));
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "full") {
+        setWaitlist(true);
+        setError("This class just filled up. You can join the waitlist instead.");
+      } else setError(err instanceof Error ? err.message : "Couldn't book it. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function payWithFee() {
+    if (!pick || !quote) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, confirmationTokenId: quote.tokenId }));
+      setQuote(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't book it. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="booking stack" id="main">
+      <BrandTheme palette={page.palette} />
+      <header className="booking-head">
+        {page.logoUrl && <img src={page.logoUrl} alt="" className="business-logo" />}
+        <h1>Classes at {page.name}</h1>
+      </header>
+      <div ref={errorRef} tabIndex={-1}>
+        {error && <Alert kind="error">{error}</Alert>}
+      </div>
+
+      {done ? (
+        <section className="card stack" aria-labelledby="cb-done">
+          <h2 id="cb-done" ref={doneRef} tabIndex={-1}>
+            {done.status === "waitlist" ? "You're on the waitlist" : "You're booked"}
+          </h2>
+          <p>
+            {done.status === "waitlist"
+              ? "If a spot opens up, it's yours: we'll email you."
+              : `See you there.${done.payAtDesk ? " Please pay the drop-in price at the front desk when you arrive." : ""} A confirmation is on its way to your email.`}
+          </p>
+          {done.link && (
+            <p>
+              <a href={done.link}>See or cancel your booking</a>
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setDone(null);
+              setPick(null);
+              setWaitlist(false);
+              publicClasses.view(slug).then(setPage).catch(() => {});
+            }}
+          >
+            Book another class
+          </button>
+        </section>
+      ) : pick ? (
+        quote ? (
+          <SurchargeReview itemLabel={`${pick.name} drop-in`} quote={quote} busy={busy} onPay={payWithFee} onBack={() => setQuote(null)} />
+        ) : (
+          <form className="card stack" onSubmit={submit} noValidate aria-labelledby="cb-form">
+            <h2 id="cb-form" ref={formRef} tabIndex={-1}>
+              {pick.name}, {longDate(pick.date)} at {formatMinute(pick.startMinute)}
+            </h2>
+            <p className="hint">
+              {pick.durationMinutes} min{pick.instructor ? ` with ${pick.instructor}` : ""} · {pick.priceCents > 0 ? `Drop-in ${formatCents(pick.priceCents)}` : "Free"}
+              {waitlist || pick.spotsLeft === 0 ? " · Waitlist" : ""}
+            </p>
+            {pick.description && <p>{pick.description}</p>}
+            <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+            <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} />
+            <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            {byCard && !waitlist && (
+              <div className="stack" style={{ gap: "0.5rem" }}>
+                <h3>Card</h3>
+                {page.surchargeNotice && <p className="hint">{page.surchargeNotice}</p>}
+                {card.error && <Alert kind="error">{card.error}</Alert>}
+                <div ref={card.ref} />
+              </div>
+            )}
+            {!byCard && pick.priceCents > 0 && pick.spotsLeft > 0 && <p className="hint">Pay at the front desk when you arrive.</p>}
+            {(waitlist || pick.spotsLeft === 0) && <p className="hint">Nothing is charged now. If a spot opens, it's yours and you pay at the desk.</p>}
+            {page.cancelHours > 0 && <p className="hint">Cancel at least {page.cancelHours} hour{page.cancelHours === 1 ? "" : "s"} before class from the link in your email{byCard ? " for a full refund" : ""}.</p>}
+            <div className="row">
+              <button type="submit" className="btn" disabled={busy || (byCard && !waitlist && !card.ready)}>
+                {waitlist || pick.spotsLeft === 0 ? "Join the waitlist" : byCard ? `Pay ${formatCents(pick.priceCents)} and book` : "Book"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setPick(null);
+                  setWaitlist(false);
+                  setError(null);
+                }}
+              >
+                Choose another class
+              </button>
+            </div>
+          </form>
+        )
+      ) : (
+        <>
+          <p>
+            Members: book from your membership page (the link in your welcome email, or ask the front desk). Not a member yet? <a href={page.joinPath}>See memberships</a>.
+          </p>
+          {days.length === 0 && <p className="muted">No classes coming up.</p>}
+          {days.map((d) => (
+            <section key={d} className="stack" aria-labelledby={`cb-${d}`}>
+              <h2 id={`cb-${d}`}>{longDate(d)}</h2>
+              <ul className="plain-list stack" aria-label={`Classes on ${longDate(d)}`}>
+                {page.sessions
+                  .filter((s) => s.date === d)
+                  .map((s) => (
+                    <li key={`${s.classId}-${s.date}`} className="card stack" style={{ gap: "0.25rem" }}>
+                      <strong>
+                        {s.time} {s.name}
+                      </strong>
+                      <span className="hint">
+                        {s.durationMinutes} min{s.instructor ? ` with ${s.instructor}` : ""} · {s.priceCents > 0 ? formatCents(s.priceCents) : "Free"} ·{" "}
+                        {s.spotsLeft > 0 ? `${s.spotsLeft} spot${s.spotsLeft === 1 ? "" : "s"} left` : "Full"}
+                      </span>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className={s.spotsLeft > 0 ? "btn" : "btn btn-secondary"}
+                          onClick={() => {
+                            setPick(s);
+                            setWaitlist(s.spotsLeft === 0);
+                            setError(null);
+                          }}
+                        >
+                          {s.spotsLeft > 0 ? "Book" : "Join the waitlist"}
+                          <span className="visually-hidden">
+                            {" "}
+                            {s.name} on {longDate(s.date)} at {s.time}
+                          </span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            </section>
+          ))}
+        </>
+      )}
+      <PoweredBy />
+    </main>
+  );
+}
