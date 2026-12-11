@@ -441,6 +441,7 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 /* ---- Public booking page ---- */
 .booking { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 2rem; min-height: 100dvh; }
 .booking-head { display: grid; justify-items: center; gap: 0.5rem; text-align: center; padding-top: 0.5rem; }
+.booking-head h1 { overflow-wrap: anywhere; }
 .day-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
 .time-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
 .link-button { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; font: inherit; cursor: pointer; min-height: 24px; }
