@@ -38,33 +38,30 @@ test("schedule: client page, call/text/email, no-shows, late cancellations and h
   await bookAppointment(page, { client: "Jamie Rivera", date: PAST, time: "10:00", weekly: true, service: "60-minute massage" });
   await expect(page.getByRole("status").filter({ hasText: "Appointment booked." })).toBeVisible();
 
-  // Quick links: every other part of the app is one tap from the schedule.
+  // Quick links: only the two ways to sell and gift certificates, in one slim row (owner, 2026-12-11).
   const quick = page.getByRole("navigation", { name: "Quick links" });
   await expect(quick).toBeVisible();
-  for (const name of ["Quick sale", "New sale", "Sales", "Clients", "Accounting", "Add expense", "Gift certificates", "Packages", "Hours and time off", "Online booking", "Email reminders", "Everything else"]) {
-    await expect(quick.getByRole("link", { name, exact: true })).toBeVisible();
-  }
+  await expect(quick.getByRole("link")).toHaveText(["Quick sale", "New sale", "Gift certificates"].map((t) => new RegExp(t)));
+  const rowTops = await quick.getByRole("link").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(new Set(rowTops).size).toBe(1);
   await expectAccessible(page, "schedule with quick links");
   await noHorizontalScroll(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await noHorizontalScroll(page);
+  await page.setViewportSize(test.info().project.use.viewport ?? { width: 412, height: 839 });
   if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${test.info().project.name}-quick-links.png`, fullPage: true });
-  await quick.getByRole("link", { name: "Accounting", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Accounting" })).toBeVisible();
-  await page.goBack();
   await quick.getByRole("link", { name: "Quick sale", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Quick sale" })).toBeVisible();
   await page.goBack();
-  // Hiding them is remembered on this device.
-  await page.getByText("Quick links", { exact: true }).click();
-  await expect(quick).toBeHidden();
-  await page.reload();
-  await expect(page.getByRole("button", { name: /Jamie Rivera/ })).toBeVisible(); // loaded
-  await expect(page.getByRole("navigation", { name: "Quick links" })).toBeHidden();
-  await page.getByText("Quick links", { exact: true }).click();
-  await expect(quick).toBeVisible();
+  await quick.getByRole("link", { name: "Gift certificates", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Gift certificates/ })).toBeVisible();
+  await page.goBack();
 
-  // Hours and time off are one tap from the schedule.
-  await quick.getByRole("link", { name: "Hours and time off" }).click();
+  // Hours and time off are in More.
+  await page.goto("/more");
+  await page.getByRole("link", { name: /Working hours and time off/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Working hours and time off" })).toBeVisible();
+  await page.goto("/schedule");
 
   // The visit shows the client's page link and call, text and email buttons.
   let dialog = await openVisit(page, PAST);

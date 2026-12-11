@@ -669,11 +669,9 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 }
 
 /* Quick links at the top of the schedule: small tiles that wrap, never scroll sideways. */
-.quick-links { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 0.25rem 0.75rem; }
-.quick-links > summary { min-height: var(--tap); display: flex; align-items: center; font-weight: 600; cursor: pointer; }
-.quick-links ul { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 5.5rem), 1fr)); }
-@media (min-width: 48rem) { .quick-links ul { grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); } }
-.quick-links a { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 0.15rem; font-size: 0.85rem; min-height: var(--tap); padding: 0.35rem 0.25rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--primary); font-weight: 600; text-decoration: none; line-height: 1.2; overflow-wrap: anywhere; }
+.quick-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 48rem) { .quick-links ul { grid-template-columns: repeat(3, minmax(0, 11rem)); } }
+.quick-links a { display: flex; justify-content: center; align-items: center; text-align: center; gap: 0.35rem; font-size: 0.9rem; min-height: var(--tap); padding: 0.3rem 0.4rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--primary); font-weight: 600; text-decoration: none; line-height: 1.2; overflow-wrap: anywhere; }
 .quick-links a:hover { background: var(--surface-2); text-decoration: underline; }
 
 /* Intake forms */
