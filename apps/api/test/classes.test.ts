@@ -241,7 +241,8 @@ describe("group classes: members", () => {
     expect((await t.req("PUT", "/classes/settings", { cancelHours: 72, lateAction: "fee", lateFeeCents: 1000, daysAhead: 14, maxBooked: 0, online: false })).statusCode).toBe(200);
     const visits = await t.plan({ access: "visits", visitsPerMonth: 8, classes: "visit" });
     const m = await t.member(visits, "Kim Fox");
-    const bk = (await t.pub("/member/classes/book", { token: m.token, memberId: m.memberId, classId: id, date: t.day })).json();
+    // Tomorrow's class is always within 72 hours, whatever the time of day.
+    const bk = (await t.pub("/member/classes/book", { token: m.token, memberId: m.memberId, classId: id, date: plusDays(today(), 1) })).json();
     const tooLate = await t.pub("/member/classes/cancel", { token: m.token, bookingId: bk.id });
     expect(tooLate.statusCode).toBe(409);
     expect(tooLate.json().message).toMatch(/less than 72 hours/);
@@ -359,5 +360,30 @@ describe("group classes: drop-ins and the gym cancelling", () => {
     expect((await t.req("DELETE", `/classes/${id}`)).statusCode).toBe(409);
     const audit = (await db.query("SELECT metadata::text AS m FROM audit_events WHERE business_id = $1 AND action LIKE 'class.%'", [t.businessId])).rows.map((r) => r.m ?? "").join(" ");
     expect(audit).not.toContain("Bo Grant");
+  });
+});
+
+describe("group classes: merging client records", () => {
+  it("moves class bookings to the kept client; when both were booked into the same date, the kept booking stays", async () => {
+    const t = await setup();
+    const id = await t.makeClass({ capacity: 5 });
+    const keep = await t.client("Lee Park");
+    const dup = await t.client("Lee Park");
+    const book = async (clientId: string, date: string) => {
+      const r = await t.req("POST", `/class-sessions/${id}/${date}/bookings`, { clientId, asDropin: true });
+      expect(r.statusCode, r.body).toBe(201);
+      return r.json().id as string;
+    };
+    const both = plusDays(today(), 2);
+    const kept = await book(keep, both);
+    const clash = await book(dup, both);
+    const onlyDup = await book(dup, plusDays(today(), 4));
+    const r = await t.req("POST", `/clients/${keep}/merge`, { duplicateId: dup });
+    expect(r.statusCode, r.body).toBe(200);
+    const rows = (await db.query<{ id: string; client_id: string; status: string }>("SELECT id, client_id, status FROM class_bookings WHERE id = ANY($1)", [[kept, clash, onlyDup]])).rows;
+    const by = Object.fromEntries(rows.map((x) => [x.id, x]));
+    expect(by[kept]).toMatchObject({ client_id: keep, status: "booked" });
+    expect(by[clash]).toMatchObject({ client_id: keep, status: "cancelled" });
+    expect(by[onlyDup]).toMatchObject({ client_id: keep, status: "booked" });
   });
 });

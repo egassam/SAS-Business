@@ -107,6 +107,14 @@ export function Memberships() {
             Join page and QR sign
           </Link>
         )}
+        <Link className="btn btn-secondary" to="/classes">
+          Group classes
+        </Link>
+        {["owner", "admin", "manager"].includes(business?.role ?? "") && (
+          <Link className="btn btn-secondary" to="/member-reports">
+            Member reports
+          </Link>
+        )}
       </div>
       {note && <Alert kind="success">{note}</Alert>}
 

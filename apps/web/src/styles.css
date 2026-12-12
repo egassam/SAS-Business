@@ -812,3 +812,11 @@ a.cal-event.is-busy.is-short { display: flex; }
 @media print { .member-card { break-inside: avoid; border-color: #000; } .waiver-text { max-height: none; overflow: visible; } }
 .join-sign svg { width: 16rem; }
 .join-sign h2 { margin: 0; color: #111; }
+
+/* Member reports: headline numbers in a wrapping row, and the busy-hours heat map table. */
+.stat-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.stat-row .stat { flex: 1 1 7rem; display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; overflow-wrap: anywhere; }
+.stat-value { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.busy-table th, .busy-table td { padding: 0.4rem 0.35rem; }
+.busy-table td { border: 2px solid var(--bg); }
+.report-table.busy-table .num { text-align: center; }

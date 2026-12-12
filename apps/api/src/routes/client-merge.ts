@@ -26,6 +26,7 @@ export const MOVED_TABLES = [
   "member_accounts",
   "membership_members",
   "membership_checkins",
+  "class_bookings",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */
@@ -80,6 +81,13 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
 
       // Lets signed notes, intake forms and credit entries move to the kept client, and nothing else (migration 061).
       await client.query("SELECT set_config('sas.merging_client', $1, true)", [duplicateId]);
+      // Both booked into the same class date: the kept client's booking stays, the duplicate's is cancelled.
+      await client.query(
+        `UPDATE class_bookings d SET status = 'cancelled', changed_at = now(), changed_by = $3
+          WHERE d.client_id = $2 AND d.status IN ('paying','booked','waitlist','attended')
+            AND EXISTS (SELECT 1 FROM class_bookings k WHERE k.client_id = $1 AND k.session_id = d.session_id AND k.status IN ('paying','booked','waitlist','attended'))`,
+        [keepId, duplicateId, m.userId],
+      );
       for (const table of MOVED_TABLES) {
         const r = await client.query(`UPDATE ${table} SET client_id = $1 WHERE client_id = $2`, [keepId, duplicateId]);
         if (r.rowCount) moved[table] = r.rowCount;
