@@ -20,6 +20,7 @@ import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
+import { syncAllSoftware } from "./software-sync.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -146,6 +147,9 @@ export function startJobs(opts: {
         // No SAS Business subscriptions, read again from Stripe once a day each.
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
+        // Software companies' own Stripe accounts, read again every 6 hours each.
+        const sw = await syncAllSoftware(db, crypto, stripe);
+        if (sw.synced || sw.failed) log.info({ synced: sw.synced, failed: sw.failed }, "software subscriptions read from Stripe");
       }
       // Clients billed monthly: last month's draft invoice, on or after the 1st (looked at every 15 minutes).
       if (Date.now() - lastMonthlyBillingRun > 15 * 60 * 1000) {

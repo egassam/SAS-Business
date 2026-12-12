@@ -88,6 +88,14 @@ export const TEMPLATES: BusinessTemplate[] = [
     healthcare: false,
   },
   {
+    id: "software",
+    name: "Software company",
+    description: "Apps and online software sold by subscription through Stripe.",
+    defaultModules: ["software", "accounting", "marketing"],
+    vocabulary: base,
+    healthcare: false,
+  },
+  {
     id: "other",
     name: "Other business",
     description: "Start with everything and turn off what you do not need.",

@@ -9,4 +9,5 @@ export const MODULE_ICONS: Record<ModuleId, string> = {
   pos: "🧾",
   retention: "💬",
   accounting: "📊",
+  software: "💻",
 };

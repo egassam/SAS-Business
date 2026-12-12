@@ -27,6 +27,7 @@ import {
   type SaleFact,
   type SaleParts,
 } from "@sas/core";
+import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -301,7 +302,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const invoiceSurcharges = (
       await db.query("SELECT paid_date AS d, fee_cents AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND fee_cents > 0 AND paid_date BETWEEN $2 AND $3", [businessId, from, to])
     ).rows as Array<{ d: string; c: number }>;
-    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges };
+    // Software subscriptions read from Stripe (the software company module), on the business's basis.
+    const software = await softwareBooks(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");
+    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -328,7 +331,10 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const invoices = f.invoices.filter((v) => keep(v.d));
     const invoiced = sum(invoices.map((v) => v.sub));
     const rewards = sum(f.rewards.filter((r) => keep(r.d)).map((r) => r.c));
-    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced;
+    const software = sum(f.software.income.filter((k) => keep(k.d)).map((k) => k.c));
+    const softwareRefunded = sum(f.software.refunds.filter((k) => keep(k.d)).map((k) => k.c));
+    const softwareFees = sum(f.software.fees.filter((k) => keep(k.d)).map((k) => k.c));
+    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -337,10 +343,16 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       c.cents += e.amountCents;
       byCategory.set(e.category, c);
     }
-    const expenseTotal = sum(expenses.map((e) => e.amountCents));
+    // Stripe's fees on software subscriptions are bank and card fees.
+    if (softwareFees) {
+      const c = byCategory.get("bank_fees") ?? { count: 0, cents: 0 };
+      c.cents += softwareFees;
+      byCategory.set("bank_fees", c);
+    }
+    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees;
     return {
-      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, income, byCategory, expenseTotal, profit: income - expenseTotal,
-      tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)),
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)) + sum(f.software.tax.filter((k) => keep(k.d)).map((k) => k.c)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
       invoiceTax: sum(invoices.map((v) => v.tax)),
@@ -378,6 +390,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.surcharges ? [{ cells: ["Credit card surcharges", p.surcharges] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.other ? [{ cells: ["Other items", p.other] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.invoiced ? [{ cells: ["Invoices", p.invoiced] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.software ? [{ cells: ["Software subscriptions", p.software] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.softwareRefunded ? [{ cells: ["Software subscription refunds", -p.softwareRefunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
@@ -415,6 +429,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
           { cells: ["Tips (belong to the person who earned them)", p.tips] },
           { cells: ["Packages sold (owed to clients until used)", p.packagesSold] },
           { cells: ["Gift certificates sold (owed until used)", p.giftsSold] },
+          ...(f.software.paidAheadCents ? [{ cells: ["Software subscriptions paid ahead (owed until earned)", f.software.paidAheadCents] as ReportTable["rows"][number]["cells"] }] : []),
         ]),
       ];
       doc.notes = [
@@ -428,6 +443,13 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
               "Selling a package is money owed to the client (a short-term liability) until its sessions are used. A gift certificate is owed (a long-term liability) until it is used; what is left on one when it expires counts as income then.",
             ]),
         "Change cash or accrual under Accounting, Settings. Ask your tax preparer which one you file with.",
+        ...(p.software || p.softwareFees
+          ? [
+              p.basis === "cash"
+                ? "Software subscriptions come from your Stripe account and count on the day they're paid, before the sales tax Stripe collected. Stripe's fees are under Bank and card fees."
+                : "Software subscriptions come from your Stripe account, before the sales tax Stripe collected. A monthly payment counts on the day it's paid; a yearly one is spread evenly over its 12 months. Stripe's fees are under Bank and card fees.",
+            ]
+          : []),
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),
         ...(mileage.deductionCents ? ["The mileage deduction is not money spent, so it does not change the profit above. It lowers taxable profit; ask your tax preparer."] : []),
       ];

@@ -96,6 +96,7 @@ import { Sales } from "./pages/Sales";
 import { Schedule } from "./pages/Schedule";
 import { Classes } from "./pages/Classes";
 import { MemberReports } from "./pages/MemberReports";
+import { Software } from "./pages/Software";
 import { ClassSetup } from "./pages/ClassSetup";
 import { ClassRoster } from "./pages/ClassRoster";
 import { ClassBookPage } from "./pages/ClassBookPage";
@@ -367,6 +368,7 @@ export function App() {
         <Route path="/hipaa" element={<Hipaa />} />
         <Route path="/classes" element={<Classes />} />
         <Route path="/member-reports" element={<MemberReports />} />
+        <Route path="/software" element={<Software />} />
         <Route path="/classes/setup" element={<ClassSetup />} />
         <Route path="/classes/:classId/:date" element={<ClassRoster />} />
         <Route path="/memberships" element={<Memberships />} />

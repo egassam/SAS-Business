@@ -7,7 +7,8 @@ export type ModuleId =
   | "marketing"
   | "pos"
   | "retention"
-  | "accounting";
+  | "accounting"
+  | "software";
 
 export type ModuleStatus = "planned" | "in-development" | "available";
 
@@ -55,6 +56,13 @@ export const MODULES: Record<ModuleId, ModuleDefinition> = {
     summary: "Income, expenses, invoices and financial reports.",
     status: "in-development",
     handlesPhi: true,
+  },
+  software: {
+    id: "software",
+    name: "Software subscriptions",
+    summary: "Subscribers, recurring income and sales by state from your Stripe account, with the books kept for you.",
+    status: "in-development",
+    handlesPhi: false,
   },
 };
 

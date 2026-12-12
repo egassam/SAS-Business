@@ -53,6 +53,36 @@ createServer((req, res) => {
   );
 }).listen(3198, "127.0.0.1");
 
+// A software company's Stripe account, for the Software subscriptions screen (fake companies and people).
+const swDay = 86400;
+const swAgo = (n) => Math.floor(Date.now() / 1000) - n * swDay;
+const swPrice = (amount, interval) => ({ id: `price_${interval}_${amount}`, unit_amount: amount, product: "prod_app", recurring: { interval, interval_count: 1 } });
+const swInvoice = (id, customer, sub, status, cents, created, days, state) => ({
+  id, customer, status, created, subtotal: cents, total: cents, total_excluding_tax: cents, amount_paid: status === "paid" ? cents : 0, total_taxes: [], attempted: true,
+  status_transitions: { paid_at: status === "paid" ? created : null }, parent: { subscription_details: { subscription: sub } },
+  lines: { data: [{ period: { start: created, end: created + days * swDay } }] }, customer_address: { country: "US", state },
+});
+const SOFTWARE = {
+  "/v1/products": () => [{ id: "prod_app", name: "Studio App" }],
+  "/v1/customers": () => [
+    { id: "cus_sw_1", name: "Riverside Yoga", email: "hello@riverside.example", created: swAgo(120), address: { country: "US", state: "KS" } },
+    { id: "cus_sw_2", name: "Lone Star Fitness", email: "team@lonestar.example", created: swAgo(60), address: { country: "US", state: "TX" } },
+    { id: "cus_sw_3", name: "Bay Pilates", email: "bay@pilates.example", created: swAgo(10), address: { country: "US", state: "CA" } },
+  ],
+  "/v1/subscriptions": () => [
+    { id: "sub_sw_1", customer: "cus_sw_1", status: "active", created: swAgo(120), start_date: swAgo(120), trial_end: null, ended_at: null, cancel_at_period_end: false, items: { data: [{ quantity: 1, price: swPrice(4900, "month"), current_period_end: swAgo(-20) }] } },
+    { id: "sub_sw_2", customer: "cus_sw_2", status: "past_due", created: swAgo(60), start_date: swAgo(60), trial_end: null, ended_at: null, cancel_at_period_end: false, items: { data: [{ quantity: 1, price: swPrice(58800, "year"), current_period_end: swAgo(-300) }] } },
+    { id: "sub_sw_3", customer: "cus_sw_3", status: "trialing", created: swAgo(10), start_date: swAgo(10), trial_end: swAgo(-20), ended_at: null, cancel_at_period_end: false, items: { data: [{ quantity: 1, price: swPrice(4900, "month"), current_period_end: swAgo(-20) }] } },
+  ],
+  "/v1/invoices": () => [
+    swInvoice("in_sw_1", "cus_sw_1", "sub_sw_1", "paid", 4900, swAgo(5), 30, "KS"),
+    swInvoice("in_sw_2", "cus_sw_1", "sub_sw_1", "paid", 4900, swAgo(35), 30, "KS"),
+    swInvoice("in_sw_3", "cus_sw_2", "sub_sw_2", "paid", 58800, swAgo(60), 365, "TX"),
+    swInvoice("in_sw_4", "cus_sw_2", "sub_sw_2", "open", 4900, swAgo(2), 30, "TX"),
+  ],
+  "/v1/balance_transactions": () => [{ id: "txn_sw_1", type: "charge", amount: 4900, fee: 172, created: swAgo(5), reporting_category: "charge" }],
+};
+
 // A stand-in for Stripe's API (fake keys and cards only). Card type comes from the fake token's name.
 const intents = new Map();
 const byKey = new Map();
@@ -112,6 +142,8 @@ createServer((req, res) => {
       if (pi.status === "requires_action") pi.status = "succeeded"; // the buyer passed the bank's check
       return send(200, pi);
     }
+    // Software companies: a fake company's subscribers (fake businesses and people), read only.
+    if (req.method === "GET" && SOFTWARE[url.pathname]) return send(200, { data: SOFTWARE[url.pathname](), has_more: false });
     send(404, { error: { type: "invalid_request_error", message: "No such object" } });
   });
 }).listen(3197, "127.0.0.1");

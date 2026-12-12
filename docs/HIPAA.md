@@ -263,6 +263,12 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.
 - The business's own tax rates (`payroll_own_rates`) are business settings (state, name like "Philadelphia wage tax", rate, wage limit), not encrypted and holding no employee data; owners and the accountant edit them (`payroll:taxes`), audited with the rate id, state and kind only. Which picked rates apply to a person is kept in their encrypted state form.
 
+## Software subscriptions (software company module, 2026-12-12)
+- Not health information: a software company's own subscribers (businesses and the people who pay), read from the company's own Stripe account. The module is off for health businesses unless turned on (`handlesPhi: false`), but customer identifiers are still protected the same way.
+- Customer names and emails are FieldCrypto (`software_customers.name_enc`, `email_enc`); Stripe ids, amounts, dates, statuses and the billing state are kept as they are. The Stripe key is the business's existing encrypted key (`stripe_secret_enc`).
+- Owner and bookkeeper only (`software:read`). Every read is audited (`software.view` with the report name and a count; `software.sync` with object counts; `software.export` with the list and row count), never a name, email or amount.
+- Look only: the app only reads from Stripe (GET requests). Sync errors are kept in plain words chosen by the app, never Stripe's raw message (which can carry ids or keys).
+
 ## Text reminders (2026-12-10)
 - Vendor: AWS End User Messaging SMS, under the AWS BAA. One shared toll-free number for the app.
 - What a text says: the business's name, the date and time, a change link or the business's phone, and the opt-out words. No client name, service or health details (`reminderText` in `packages/core/src/text-reminders.ts`).

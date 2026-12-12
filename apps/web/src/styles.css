@@ -820,3 +820,11 @@ a.cal-event.is-busy.is-short { display: flex; }
 .busy-table th, .busy-table td { padding: 0.4rem 0.35rem; }
 .busy-table td { border: 2px solid var(--bg); }
 .report-table.busy-table .num { text-align: center; }
+
+/* Software subscriptions: one card per customer, facts in a grid that is one column on a phone. */
+.software-customer { overflow-wrap: anywhere; }
+.software-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: 0.5rem 1rem; margin: 0; }
+.software-facts dt { font-size: 0.875rem; color: var(--muted, inherit); }
+.software-facts dd { margin: 0; }
+/* A long word in a page title (like "subscriptions" at 200% text on a 320px phone) wraps instead of running off the screen. */
+h1 { overflow-wrap: break-word; }

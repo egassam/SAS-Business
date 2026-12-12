@@ -9,7 +9,7 @@ import { useSession } from "../lib/session";
 
 /** Tools that have screens today, and where their button goes. The rest say "Soon". */
 /** Short names, so every tool fits in one row across, even on a phone. */
-const SHORT_NAMES: Record<string, string> = { scheduling: "Schedule", retention: "Retention", pos: "Sales", accounting: "Accounting", marketing: "Marketing" };
+const SHORT_NAMES: Record<string, string> = { scheduling: "Schedule", retention: "Retention", pos: "Sales", accounting: "Accounting", marketing: "Marketing", software: "Software" };
 
 const OPEN_LINKS: Partial<Record<ModuleId, { to: string }>> = {
   scheduling: { to: "/schedule" },
@@ -17,6 +17,7 @@ const OPEN_LINKS: Partial<Record<ModuleId, { to: string }>> = {
   pos: { to: "/sales" },
   accounting: { to: "/accounting" },
   marketing: { to: "/marketing" },
+  software: { to: "/software" },
 };
 
 export function Dashboard() {

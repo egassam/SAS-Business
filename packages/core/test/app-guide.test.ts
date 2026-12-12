@@ -26,6 +26,8 @@ describe("app guide for the coach", () => {
     expect(guideForPath("/memberships/:id")?.id).toBe("memberships");
     expect(searchGuide("How do members join online and pay automatically?", "/")[0]?.id).toBe("memberships");
     expect(guideForPath("/memberships/join-link")?.id).toBe("memberships");
+    expect(searchGuide("What is my MRR and churn for my software subscribers?", "/")[0]?.id).toBe("software");
+    expect(guideForPath("/software")?.id).toBe("software");
   });
   it("puts every section into the text the AI gets", () => {
     const text = guideText();

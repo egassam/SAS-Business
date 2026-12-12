@@ -37,6 +37,7 @@ import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerDoor } from "./routes/door.js";
 import { registerClasses } from "./routes/classes.js";
 import { registerMemberReports } from "./routes/member-reports.js";
+import { registerSoftware } from "./routes/software.js";
 import { kisiApi, type KisiApi } from "./kisi.js";
 import { registerBalances } from "./routes/balances.js";
 import { registerImports } from "./routes/imports.js";
@@ -764,6 +765,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE, textingAvailable: config.SMS_PROVIDER !== "off" });
   await registerClientMerge(app, { db });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
+  await registerSoftware(app, { db, crypto, stripe });
   await registerSubscriptions(app, { db, crypto, config, stripe });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });

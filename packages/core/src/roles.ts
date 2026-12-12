@@ -22,13 +22,15 @@ export type Permission =
   /** Payroll: employees' Social Security numbers, pay and tax details. */
   | "payroll:manage"
   /** Review and approve the payroll tax tables (no employee records). For the owner and their accountant (bookkeeper). */
-  | "payroll:taxes";
+  | "payroll:taxes"
+  /** Software company module: subscribers, customer accounts and their payments. For the owner and their bookkeeper. */
+  | "software:read";
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   owner: [
     "business:manage", "members:manage", "audit:read", "phi:read", "phi:write",
     "schedule:read", "schedule:write", "sales:write", "finance:read", "finance:write",
-    "marketing:write", "ai:use", "notes:write", "payroll:manage", "payroll:taxes",
+    "marketing:write", "ai:use", "notes:write", "payroll:manage", "payroll:taxes", "software:read",
   ],
   admin: [
     "members:manage", "audit:read", "phi:read", "phi:write", "schedule:read",
@@ -40,7 +42,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
   // Staff add and edit their own clients (each provider sees only their own clients, see client_access).
   staff: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use", "notes:write"],
-  bookkeeper: ["finance:read", "finance:write", "ai:use", "payroll:taxes"],
+  bookkeeper: ["finance:read", "finance:write", "ai:use", "payroll:taxes", "software:read"],
   // Front desk: books, reminds and checks out for every provider. After signing the
   // confidentiality agreement they see every client's name and contact, never notes or forms.
   front_desk: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use"],

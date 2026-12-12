@@ -75,6 +75,13 @@ export const APP_GUIDE: GuideSection[] = [
     text: `Memberships, Member reports (also on Group classes). For the owner, admins and managers. Members and dues: memberships now (active, past due, frozen) and what's owed, and for each of the last 12 months the members gained and lost, members at the month's end, dues collected and failed card payments. Busy hours: check-ins by hour and day over the last 30, 90, 180 or 365 days (darker is busier; class check-ins count at the class's start). Classes: by class and by instructor, classes held, how many came, the average, the fill rate, no-shows, late cancels and people still on the waitlist when class started. Members to check on: members who can come in but haven't for 7 to 90 days (the owner can make a choice the usual), longest away first, with a link to each client. Each report has Download spreadsheet (CSV); downloads are recorded in the activity log.`,
   },
   {
+    id: "software",
+    title: "Software subscriptions (software companies)",
+    paths: ["/software"],
+    keywords: ["software", "saas", "subscriber", "subscribers", "mrr", "recurring revenue", "recurring income", "arr", "churn rate", "trial", "free trial", "stripe subscriptions", "nexus", "sales by state", "economic nexus", "software company"],
+    text: `More, Software subscriptions (on when the business type is Software company, or turned on under Modules). For the owner and the bookkeeper. The owner connects the Stripe account the subscriptions are billed through (Publishable and Secret key, or a restricted key with Read access to customers, subscriptions, invoices, products and balance); the first time, all of Stripe's history is read in, then it's read again every 6 hours, or tap Read Stripe now. Look only: refunds, cancellations and plan changes are made in Stripe. Your numbers: recurring income a month and a year, paying subscribers, free trials, failed cards, and each of the last 12 months (recurring income, paying, trials started, new paying, cancelled, churn). Customer accounts: each customer's plan, price, status, what they've paid, last payment and failed payments, with a search. Sales by state: sales to each state this year and in the last 12 months against the state's threshold for sellers from elsewhere, with a warning at 80%; your own state is marked. The books are kept automatically: paid subscriptions are income in Profit and loss (before the sales tax Stripe collected; on accrual a yearly plan is spread over its 12 months and the rest shows as paid ahead), Stripe refunds come off, and Stripe's fees are under Bank and card fees. Each list has Download spreadsheet (CSV).`,
+  },
+  {
     id: "hipaa-setting",
     title: "Does HIPAA apply? (owner)",
     paths: ["/hipaa"],

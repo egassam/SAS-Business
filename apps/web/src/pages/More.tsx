@@ -51,6 +51,9 @@ const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and con
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
 const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hint: "Look over and approve the tax tables the business's payroll uses." };
 
+/** For a software company's owner and bookkeeper, when the tool is on. */
+const SOFTWARE = { to: "/software", label: "Software subscriptions", hint: "Subscribers, recurring income, customer accounts and sales by state from your Stripe account." };
+
 /** For owners and admins: the No SAS Business subscription. */
 const PLAN = { to: "/plan", label: "Your plan", hint: "Your No SAS Business subscription: free trial, price, card and invoices." };
 
@@ -79,7 +82,8 @@ export function More() {
   const perms = business?.permissions ?? [];
   const base = !PAYROLL_LINKS ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
   const owner = perms.includes("business:manage");
-  const withEarly = early && owner ? [...base.slice(0, 4), EARLY_LIST, ...base.slice(4)] : base;
+  const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...base] : base;
+  const withEarly = early && owner ? [...withSoftware.slice(0, 4), EARLY_LIST, ...withSoftware.slice(4)] : withSoftware;
   // Your data goes just before Account and security (the last item).
   const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
   // Emergency access goes just before Activity log.
