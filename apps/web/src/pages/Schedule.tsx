@@ -5,6 +5,7 @@ import { formatCents, formatMinute, zonedToUtc, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
+import { ClientVisitSearch } from "../components/ClientVisitSearch";
 import { PageTitle } from "../components/PageTitle";
 import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
@@ -94,6 +95,8 @@ export function Schedule() {
   const viewParam = params.get("view");
   const view: View = viewParam === "week" || viewParam === "month" ? viewParam : "day";
   const [visits, setVisits] = useState<Visit[] | null>(null);
+  /** The dates the visits shown were loaded for ("from:to"). */
+  const [loadedRange, setLoadedRange] = useState("");
   const [personal, setPersonal] = useState<BusyTime[]>([]);
   const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
@@ -123,6 +126,7 @@ export function Schedule() {
       .then((r) => {
         if (!current) return;
         setVisits(r.visits);
+        setLoadedRange(`${from}:${to}`);
         setTimeOff(r.timeOff ?? []);
         setPersonal(r.busyTimes ?? []);
         setError(null);
@@ -161,6 +165,21 @@ export function Schedule() {
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
   }, [open]);
+  // Opened from a client's visit list: ?open=<appointment> opens that visit once the day has loaded.
+  const openParam = params.get("open");
+  useEffect(() => {
+    if (!openParam || !visits || loadedRange !== `${from}:${to}`) return;
+    const v = visits.find((x) => x.appointmentId === openParam && x.date === date);
+    if (v) {
+      opener.current = null;
+      setOpen(v);
+    }
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      next.delete("open");
+      return next;
+    }, { replace: true });
+  }, [openParam, visits, loadedRange, from, to, date, setParams]);
 
   if (!business) return <p role="status">Loading…</p>;
   const staffName = (id: string) => staff.find((s) => s.id === id)?.name ?? "A staff member";
@@ -311,6 +330,7 @@ export function Schedule() {
       <PageTitle>Schedule</PageTitle>
       <AgreementPrompt />
       <QuickLinks permissions={business.permissions} />
+      {business.permissions.includes("phi:read") && <ClientVisitSearch businessId={business.id} />}
 
       <div className="cal-toolbar">
         <div className="cal-nav" role="group" aria-label="Choose dates">

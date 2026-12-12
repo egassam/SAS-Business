@@ -35,6 +35,24 @@ export interface Visit {
   personal?: { title: string | null };
 }
 
+/** One of a client's visits, for the client's visit list. */
+export interface ClientVisit {
+  appointmentId: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  staffUserId: string;
+  serviceName: string | null;
+  status: "booked" | "past" | "checked_out" | "no_show" | "late_cancel" | "cancelled" | "skipped";
+  repeats: string;
+}
+export interface ClientVisits {
+  today: string;
+  upcoming: ClientVisit[];
+  past: ClientVisit[];
+  more: boolean;
+}
+
 export interface BusyTime {
   id: string;
   userId: string;
@@ -87,6 +105,7 @@ export interface ConflictInfo {
 export const scheduling = {
   visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>; busyTimes?: BusyTime[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
   clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
+  clientVisits: (b: string, clientId: string) => api<ClientVisits>(`/api/businesses/${b}/clients/${clientId}/visits`),
   services: (b: string) => api<{ services: Service[]; teamSpecialties?: string[] }>(`/api/businesses/${b}/services`),
   staff: (b: string) => api<{ staff: StaffMember[] }>(`/api/businesses/${b}/staff`),
 };

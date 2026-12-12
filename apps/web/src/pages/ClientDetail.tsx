@@ -1,3 +1,4 @@
+import { ClientVisits } from "../components/ClientVisits";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
 import { ClientBalance } from "../components/ClientBalance";
@@ -164,6 +165,14 @@ export function ClientDetail() {
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}
       <ClientSharing businessId={business.id} clientId={client.id} clientName={client.name} />
+      {business.permissions.includes("schedule:read") && (
+        <section className="card stack" aria-labelledby="client-visits-title">
+          <h2 id="client-visits-title" style={{ margin: 0 }}>
+            Visits
+          </h2>
+          <ClientVisits key={version} businessId={business.id} clientId={client.id} clientName={client.name} />
+        </section>
+      )}
       <section className="stack" aria-labelledby="attendance-title">
         <h2 id="attendance-title">No-shows and late cancellations</h2>
         {client.noShows.length === 0 && client.lateCancels.length === 0 ? (

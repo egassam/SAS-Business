@@ -23,6 +23,7 @@ import { registerInvoicePay } from "./routes/invoice-pay.js";
 import { registerCardRequests } from "./routes/card-requests.js";
 import { registerSurcharge } from "./surcharge.js";
 import { registerRooms } from "./routes/rooms.js";
+import { registerClientVisits } from "./routes/client-visits.js";
 import { registerData } from "./routes/data.js";
 import { registerEmergency } from "./routes/emergency.js";
 import { registerPayroll } from "./routes/payroll.js";
@@ -777,6 +778,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerCardRequests(app, { db, crypto, config, stripe });
   await registerSurcharge(app, { db, crypto });
   await registerRooms(app, { db });
+  await registerClientVisits(app, { db });
   await registerData(app, { db, crypto, config, stripe });
   await registerEmergency(app, { db, crypto, config });
   await registerPayroll(app, { db, crypto });

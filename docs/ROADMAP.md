@@ -136,6 +136,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-12: Find a client's visits on the Schedule (owner: "In scheduled I need a search for client so I can see all appointments of a particular client")
+- Owner's answers: a list of their visits; upcoming and past, with cancelled and no-shows marked; same access as the schedule; also on the client's page.
+- API `GET /clients/:clientId/visits` (`routes/client-visits.ts`, `schedule:read` and the client must be visible to the user, else 404): upcoming (a repeating series listed up to a year ahead) and past, each Booked, Past, Checked out, No-show, Late cancel, Cancelled (a single visit) or "Cancelled or moved" (a date taken out of a series; the app doesn't record which). A whole removed series isn't listed. Up to 300 per list. Audited as `client.visits_view` with the client id and a count.
+- Web: Schedule → **Find a client's visits** (name or phone; the client list loads only when opened); `components/ClientVisits.tsx` shared with the client page's new **Visits** section (the 10 most recent past visits, then "Show all"). Each visit opens on its day in the visit dialog (`/schedule?date=…&open=<appointment>`, which waits for that day to load, then drops `open` from the address).
+- Tests: API `client-visits.test.ts` (3), browser `client-visits.spec.ts` (phone and desktop, axe light and dark, 320px and 200% text).
+
 ### 2026-12-12: Payroll, your own state and local rates (owner: "What if ... businesses input their own tax rates", then "Let's do a mix")
 - Owner's answers: a percent per place; overrides for state and local only (federal, Social Security, Medicare stay automatic); owners and bookkeepers edit (`payroll:taxes`); build and keep payroll hidden.
 - Core `payroll-own-rates.ts`: `OwnTaxRate` (state, kind `income` or `other`, label, rate in parts per million so four decimals of a percent, optional yearly wage limit, everyone or picked). An income rate replaces the app's whole state calculation (income tax and its other state and local amounts) and needs no tax table approval or date rules; other rates are added on top. `withholdingWithOwnRates`, `stateReadyFor`, `statesNeedingTables`, `stateDetailsProblem`, `ownStateDateProblem`, `parsePercentPpm`. `StateW4` gained `ownTaxes`, `ownExtraCents`, `ownExempt` (kept inside the encrypted state form).
