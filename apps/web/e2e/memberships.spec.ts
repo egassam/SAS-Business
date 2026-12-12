@@ -76,7 +76,8 @@ test("memberships: the owner makes a plan, signs a member up with the waiver, ta
   await page.getByRole("link", { name: "Member cards" }).click();
   await expect(page.getByRole("list", { name: "Member cards" }).getByRole("listitem")).toHaveCount(2);
   await expectAccessible(page, "member cards");
-  const code = (await page.locator(".member-card code").first().textContent())!;
+  // The two cards can come in either order: take Jamie's.
+  const code = (await page.getByRole("list", { name: "Member cards" }).getByRole("listitem").filter({ hasText: "Jamie Rivera" }).locator("code").first().textContent())!;
 
   // Check-in by code, then by name.
   await page.goto("/check-in");
