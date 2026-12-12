@@ -1,4 +1,4 @@
-import type { FederalW4, StateW4, PayFrequency, PayKind, PayRates, PayWork, Paycheck, PayrollState } from "@sas/core";
+import type { FederalW4, OwnTaxRate, StateW4, PayFrequency, PayKind, PayRates, PayWork, Paycheck, PayrollState } from "@sas/core";
 import { api } from "./api";
 
 export interface PayrollSettings {
@@ -49,6 +49,15 @@ export interface PayrollOverview {
   runs: PayRunSummary[];
   years: number[];
   stateList: PayrollState[];
+  /** States where the business entered its own income tax rate. */
+  ownIncomeStates: string[];
+}
+export interface OwnRates {
+  rates: OwnTaxRate[];
+  /** Every state, whether the app calculates it, and what it does there. */
+  states: { code: string; name: string; ready: boolean; note: string }[];
+  /** States the business's current employees work in. */
+  workStates: string[];
 }
 export interface PayrollPerson {
   id?: string;
@@ -151,6 +160,10 @@ export const payroll = {
   taxTables: (b: string) => api<TaxTables>(`${base(b)}/tax-tables`),
   approveTaxTable: (b: string, id: string, revision: number) => api(`${base(b)}/tax-tables/${id}/approve`, { body: { revision } }),
   keepTaxTable: (b: string, id: string) => api(`${base(b)}/tax-tables/${id}/keep`, { body: {} }),
+  ownRates: (b: string) => api<OwnRates>(`${base(b)}/own-rates`),
+  addOwnRate: (b: string, r: Omit<OwnTaxRate, "id">) => api<{ id: string }>(`${base(b)}/own-rates`, { body: r }),
+  saveOwnRate: (b: string, id: string, r: Omit<OwnTaxRate, "id">) => api(`${base(b)}/own-rates/${id}`, { method: "PUT", body: r }),
+  removeOwnRate: (b: string, id: string) => api(`${base(b)}/own-rates/${id}`, { method: "DELETE" }),
 };
 
 /** Tables that a business still has to approve (needed, and not approved at their current revision). */

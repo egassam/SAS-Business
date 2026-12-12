@@ -36,8 +36,13 @@ export interface StateW4 {
   localExtraCents: number;
   /** NJ-W4 line 3: a rate table the employee chose ("A" to "E"), or "" to go by filing status. */
   rateTable: string;
+  /** The business's own "only people I pick" rates that apply to this person (ids from payroll-own-rates.ts). */
+  ownTaxes: string[];
+  /** Where the business entered its own state income tax rate: extra withholding each paycheck, and exempt. */
+  ownExtraCents: number;
+  ownExempt: boolean;
 }
-export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowances3: 0, allowances4: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "" };
+export const NO_STATE_W4: StateW4 = { onFile: false, status: "", allowances: 0, allowances2: 0, allowances3: 0, allowances4: 0, allowanceCents: 0, percentBps: 0, extraCents: 0, exempt: false, locality: "", localExtraCents: 0, rateTable: "", ownTaxes: [], ownExtraCents: 0, ownExempt: false };
 
 /** Something else the state (or a city) takes out of pay besides state income tax. */
 export interface StateDeduction {

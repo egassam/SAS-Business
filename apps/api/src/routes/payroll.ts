@@ -16,14 +16,14 @@ import {
   paycheck,
   payrollReadyProblem,
   NO_STATE_W4,
-  stateDateProblem,
   numbersYearFor,
-  stateW4Problem,
-  stateWithholding,
+  ownStateDateProblem,
+  stateDetailsProblem,
+  stateReadyFor,
+  withholdingWithOwnRates,
   type StateW4,
   type StateDeduction,
   stateDeductionsTotal,
-  payrollState,
   w4Problem,
   type FederalW4,
   type PayFrequency,
@@ -36,7 +36,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { inTransaction } from "./scheduling.js";
-import { requireTaxApproval, taxApprovals } from "./payroll-taxes.js";
+import { ownRates, requireTaxApproval, taxApprovals } from "./payroll-taxes.js";
 
 type Q = Pick<Db, "query"> | PoolClient;
 
@@ -81,6 +81,10 @@ const stateW4Schema = z.object({
   locality: z.string().max(20).regex(/^[a-z0-9_]*$/).default(""),
   localExtraCents: cents.default(0),
   rateTable: z.enum(["", "A", "B", "C", "D", "E"]).default(""),
+  /** The business's own rates picked for this person (checked against the business's rates by stateDetailsProblem). */
+  ownTaxes: z.array(z.uuid()).max(50).default([]),
+  ownExtraCents: cents.default(0),
+  ownExempt: z.boolean().default(false),
 });
 
 const personBody = z.object({
@@ -179,7 +183,6 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     if (!r) throw new HttpError(404, "not_found");
     return r;
   }
-  const isReady = (code: string) => payrollState(code)?.status === "ready";
 
   /** Visits, service sales and tips for someone who uses the app, from checkouts in the period. */
   async function workFromSales(q: Q, businessId: string, userId: string | null, from: string, to: string): Promise<Pick<PayWork, "services" | "serviceSalesCents" | "tipsCents">> {
@@ -200,7 +203,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
   /** Works out one person's paycheck for a run. */
   async function compute(q: Q, r: RunRow, p: PersonRow, work: PayWork): Promise<Paycheck> {
     const fy = federalYear(Number(r.pay_date.slice(0, 4)));
-    if (!fy) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [], isReady)!);
+    if (!fy) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [], () => true)!);
     const ytd = Number(
       (
         await q.query<{ t: string }>(
@@ -216,8 +219,9 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     let stateDeductions: StateDeduction[] = [];
     if (p.kind === "employee") {
       const numbersYear = numbersYearFor(p.work_state, Number(r.pay_date.slice(0, 4)), await taxApprovals(q, r.business_id)) ?? undefined;
-      const st = stateWithholding({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, numbersYear, frequency: r.frequency, wagesCents: e.grossCents, ytdWagesCents: ytd, federalW4: w4Of(p), stateW4: stateW4Of(p) });
-      if (st === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], isReady)!);
+      const rates = await ownRates(q, r.business_id);
+      const st = withholdingWithOwnRates({ code: p.work_state, payDate: r.pay_date, periodStart: r.period_start, numbersYear, frequency: r.frequency, wagesCents: e.grossCents, ytdWagesCents: ytd, federalW4: w4Of(p), stateW4: stateW4Of(p) }, rates);
+      if (st === null) throw new HttpError(409, "payroll_not_ready", payrollReadyProblem(r.pay_date, [p.work_state], (c) => stateReadyFor(c, rates))!);
       if (st.problem !== undefined) throw new HttpError(409, "payroll_not_ready", st.problem);
       state = st.cents;
       stateDeductions = st.deductions ?? [];
@@ -292,13 +296,14 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
   // ---- Overview ----
   app.get<{ Params: { id: string } }>("/api/businesses/:id/payroll", async (req) => {
     const m = await member(req, req.params.id);
+    const rates = await ownRates(db, m.businessId);
     const people = (await db.query<PersonRow>("SELECT * FROM payroll_people WHERE business_id = $1", [m.businessId])).rows
       .map((p) => ({
         id: p.id,
         name: dec(p.name_enc),
         kind: p.kind,
         workState: p.work_state,
-        ready: isReady(p.work_state),
+        ready: stateReadyFor(p.work_state, rates),
         active: !p.end_date,
         userId: p.user_id,
         tinLast4: dec(p.tin_last4_enc),
@@ -313,7 +318,16 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       )
     ).rows.map((r) => ({ id: r.id, periodStart: r.period_start, periodEnd: r.period_end, payDate: r.pay_date, status: r.status, grossCents: r.gross, netCents: r.net, people: r.people }));
     await recordAudit(db, { action: "payroll.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
-    return { settings: await settingsOf(db, m.businessId), states: await stateAccounts(db, m.businessId), people, runs, years: PAYROLL_YEARS, stateList: PAYROLL_STATES };
+    return {
+      settings: await settingsOf(db, m.businessId),
+      states: await stateAccounts(db, m.businessId),
+      people,
+      runs,
+      years: PAYROLL_YEARS,
+      stateList: PAYROLL_STATES,
+      /** States where the business entered its own income tax rate (payroll runs there even if the app doesn't calculate it). */
+      ownIncomeStates: [...new Set(rates.filter((x) => x.kind === "income").map((x) => x.state))],
+    };
   });
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/payroll/settings", async (req) => {
@@ -388,7 +402,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
     }
     if (b.endDate && b.hireDate && b.endDate < b.hireDate) throw new HttpError(400, "invalid_input", "The last day can't be before the first day.");
     const stateW4 = b.kind === "employee" ? (b.stateW4 ?? NO_STATE_W4) : null;
-    const stateProblem = stateW4 && stateW4Problem(b.workState, stateW4);
+    const stateProblem = stateW4 && stateDetailsProblem(b.workState, stateW4, await ownRates(db, businessId));
     if (stateProblem) throw new HttpError(400, "invalid_input", stateProblem);
     const values = [
       b.kind, crypto.encrypt(b.name), b.email ? crypto.encrypt(b.email) : null, b.address ? crypto.encrypt(b.address) : null, b.workState, b.userId,
@@ -475,9 +489,10 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       throw new HttpError(409, "payroll_needs_ein", "Paying employees needs an EIN: the IRS doesn't accept a Social Security number on Form 941 or W-2s. Apply free at irs.gov (it takes about 10 minutes), then enter it under Your business. Contractors can still be paid with your Social Security number.");
     }
     const approvals = await taxApprovals(db, m.businessId);
+    const rates = await ownRates(db, m.businessId);
     const payYear = Number(b.payDate.slice(0, 4));
-    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), isReady, (code, d) =>
-      stateDateProblem(code, d, numbersYearFor(code, payYear, approvals) ?? undefined),
+    const problem = payrollReadyProblem(b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state), (c) => stateReadyFor(c, rates), (code, d) =>
+      ownStateDateProblem(code, d, rates, numbersYearFor(code, payYear, approvals) ?? undefined),
     );
     if (problem) throw new HttpError(409, "payroll_not_ready", problem);
     await requireTaxApproval(db, m.businessId, b.payDate, people.filter((p) => p.kind === "employee").map((p) => p.work_state));

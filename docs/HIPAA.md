@@ -261,6 +261,7 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - Every view and change of a person or pay run is audited with ids only; no names, numbers or amounts in audit metadata.
 - Payroll holds no client health information; pay runs read only counts and totals from checkouts (services, sales, tips) for the linked team member.
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.
+- The business's own tax rates (`payroll_own_rates`) are business settings (state, name like "Philadelphia wage tax", rate, wage limit), not encrypted and holding no employee data; owners and the accountant edit them (`payroll:taxes`), audited with the rate id, state and kind only. Which picked rates apply to a person is kept in their encrypted state form.
 
 ## Text reminders (2026-12-10)
 - Vendor: AWS End User Messaging SMS, under the AWS BAA. One shared toll-free number for the app.

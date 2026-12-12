@@ -54,8 +54,8 @@ export function Payroll() {
       {data && (
         <>
           <p className="hint" style={{ margin: 0 }}>
-            Federal taxes for {data.years.join(", ")} are built in. State income tax is being added state by state; the list of states shows which are ready. Have your accountant check your
-            first pay run.
+            Federal taxes for {data.years.join(", ")} are built in. State income tax is built in for the states marked ready; for any other state, or a city tax, enter your own rate under Tax tables.
+            Have your accountant check your first pay run.
           </p>
           {taxes && <TaxTablesCard taxes={taxes} />}
 
@@ -119,7 +119,7 @@ export function Payroll() {
                           </strong>
                           <span className="hint">
                             {p.kind === "employee" ? "Employee" : "Contractor"} · {p.workState} · {payText(p.pay)}
-                            {p.kind === "employee" && !p.ready && p.active && ` · ${stateName(p.workState)} isn't ready yet`}
+                            {p.kind === "employee" && !p.ready && p.active && ` · ${stateName(p.workState)} needs your own rate (Tax tables)`}
                           </span>
                         </Link>
                       </li>
@@ -369,7 +369,7 @@ function TaxTablesCard({ taxes }: { taxes: TaxTables }) {
         {waiting.length
           ? `Approve before your next pay run: ${waiting.map((t) => t.name).join(", ")}.`
           : "The tax tables your payroll uses are approved."}{" "}
-        You or your accountant look over each version, where it came from, and its worked examples.
+        You or your accountant look over each version, where it came from, and its worked examples. You can also enter your own state and local rates there.
       </p>
       {taxes.nextYear && (
         <p className="hint" style={{ margin: 0 }}>
@@ -378,7 +378,7 @@ function TaxTablesCard({ taxes }: { taxes: TaxTables }) {
       )}
       <div>
         <Link className={waiting.length ? "btn" : "btn btn-secondary"} to="/payroll/tax-tables">
-          {waiting.length ? "Look over and approve" : "See tax tables"}
+          {waiting.length ? "Look over and approve" : "Tax tables and your rates"}
         </Link>
       </div>
     </section>

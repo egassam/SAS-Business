@@ -305,3 +305,76 @@ test("payroll: a sole owner (DBA) uses their Social Security number to pay contr
   await page.getByRole("button", { name: "Save business details" }).click();
   await expect(page.getByText("Owner's Social Security number •••-••-8901")).toBeVisible();
 });
+
+test("payroll: your own rates make a state the app doesn't calculate payable, with a city tax picked per person", async ({ page }) => {
+  test.setTimeout(90_000);
+  await massagePractice(page);
+  await page.goto("/payroll");
+  await page.getByLabel("Legal business name").fill("Healing Hands LLC");
+  await page.getByLabel("EIN", { exact: true }).fill("12-3456789");
+  await page.getByLabel("Business address").fill("1 Main St, Philadelphia, PA 19107");
+  await page.getByRole("button", { name: "Save business details" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Payroll details saved." })).toBeVisible();
+
+  // Pennsylvania isn't calculated by the app: the person page says what to do.
+  await page.getByRole("link", { name: "Add a person" }).click();
+  await page.getByLabel("Legal name").fill("Casey Fox");
+  await page.getByLabel("Social Security number", { exact: true }).fill("123-45-6789");
+  await page.getByLabel("Hourly rate ($)").fill("20");
+  await page.getByLabel("State they work in").selectOption("PA");
+  await expect(page.getByLabel("State they work in")).toHaveAccessibleDescription(/enter your own Pennsylvania income tax rate/i);
+  await page.getByRole("button", { name: "Add to payroll" }).click();
+  await expect(page.getByRole("link", { name: /Casey Fox.*Pennsylvania needs your own rate/ })).toBeVisible();
+
+  // Rates are entered on the Tax tables page.
+  await page.goto("/payroll/tax-tables");
+  const rates = page.getByRole("region", { name: "Your own rates" });
+  await expect(rates.getByText(/doesn't calculate Pennsylvania yet/)).toBeVisible();
+  await rates.getByRole("button", { name: "Add a rate" }).click();
+  const form = rates.getByRole("form", { name: "Add a rate" });
+  await expect(form.getByLabel("State", { exact: true })).toHaveValue("PA");
+  await form.getByLabel("Rate (%)").fill("30");
+  await check(page, "payroll own rate form");
+  await form.getByRole("button", { name: "Add rate" }).click();
+  await expect(form.getByRole("alert")).toContainText("0 to 20");
+  await form.getByLabel("Rate (%)").fill("3.07");
+  await form.getByRole("button", { name: "Add rate" }).click();
+  await expect(rates.getByRole("status").filter({ hasText: "Pennsylvania income tax added: 3.07%." })).toBeVisible();
+
+  await rates.getByRole("button", { name: "Add a rate" }).click();
+  await form.getByRole("radio", { name: /Another tax, like a city's/ }).check();
+  await form.getByLabel("What it's called").fill("Philadelphia wage tax");
+  await form.getByLabel("Rate (%)").fill("3.74");
+  await form.getByRole("button", { name: "Add rate" }).click();
+  await expect(rates.getByRole("status").filter({ hasText: "Philadelphia wage tax added: 3.74%." })).toBeVisible();
+  await expect(rates.getByText(/3\.74% · only people you pick/)).toBeVisible();
+  await check(page, "payroll own rates");
+
+  // Removing asks first.
+  await rates.getByRole("button", { name: "Remove Philadelphia wage tax" }).click();
+  await rates.getByRole("button", { name: "Keep it" }).click();
+  await expect(rates.getByRole("button", { name: "Remove Philadelphia wage tax" })).toBeVisible();
+
+  // No sideways scrolling at 320px wide, or with 200% text.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 320, height: 700 });
+  await noHorizontalScroll(page);
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await noHorizontalScroll(page);
+  await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+  await page.setViewportSize(size);
+
+  // On the person: their extra amount and the city tax.
+  await page.goto("/payroll");
+  await page.getByRole("link", { name: /Casey Fox/ }).click();
+  await expect(page.getByLabel("State they work in")).toHaveAccessibleDescription(/Your own Pennsylvania income tax rate \(3\.07%\)/);
+  const own = page.getByRole("region", { name: "Pennsylvania withholding" });
+  await own.getByLabel("Extra Pennsylvania withholding ($ per paycheck)").fill("5");
+  await page.getByRole("region", { name: "Your other Pennsylvania rates" }).getByRole("checkbox", { name: /Philadelphia wage tax/ }).check();
+  await check(page, "payroll person own rates");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /Philadelphia wage tax/ })).toBeChecked();
+  await expect(page.getByLabel("Extra Pennsylvania withholding ($ per paycheck)")).toHaveValue("5.00");
+});

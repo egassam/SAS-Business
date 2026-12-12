@@ -285,4 +285,86 @@ describe("payroll", () => {
     expect((await t.req("PUT", "/payroll/settings", { ...settings, taxIdKind: "ein" })).statusCode).toBe(200);
     expect((await t.req("GET", "/payroll")).json().settings).toMatchObject({ taxIdKind: "ein", ein: "12-3456789", taxIdMasked: "" });
   });
+  it("the business's own rates: a state income rate makes payroll possible in a state the app doesn't calculate, and city taxes go on people picked", async () => {
+    const t = await setup();
+    const acct = await signUp(app);
+    const acctId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: acct.cookie } })).json().user.id as string;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'bookkeeper')", [t.businessId, acctId]);
+    const acctReq = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
+      app.inject({ method, url: `/api/businesses/${t.businessId}${url}`, headers: method === "GET" ? { cookie: acct.cookie } : { ...H, cookie: acct.cookie }, ...(payload ? { payload } : {}) });
+    await t.req("PUT", "/payroll/settings", settings);
+    await t.req("POST", "/payroll/tax-tables/US-2026/approve", { revision: 1 });
+    const casey = (await t.req("POST", "/payroll/people", employee({ name: "Casey Fox", workState: "PA", hourlyCents: 2000 }))).json().id as string;
+    const runBody = { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" };
+    const blocked = await t.req("POST", "/payroll/runs", runBody);
+    expect(blocked.json().message).toMatch(/Your own rates/);
+
+    // Staff can't see or change rates; the owner's accountant can.
+    expect((await t.staffReq("GET", "/payroll/own-rates")).statusCode).toBe(403);
+    expect((await t.staffReq("POST", "/payroll/own-rates", { state: "PA", kind: "income", ratePpm: 30700 })).statusCode).toBe(403);
+    const view = (await acctReq("GET", "/payroll/own-rates")).json();
+    expect(view.rates).toEqual([]);
+    expect(view.workStates).toEqual(["PA"]);
+    expect(view.states.find((s: { code: string }) => s.code === "PA").ready).toBe(false);
+    expect(JSON.stringify(view)).not.toMatch(/Casey|6789/);
+
+    expect((await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "income", ratePpm: 300000 })).statusCode).toBe(400);
+    const pa = (await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "income", label: "ignored", ratePpm: 30700 })).json().id as string;
+    expect((await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "income", ratePpm: 30000 })).json().message).toMatch(/already an income tax rate/);
+    expect((await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "other", label: "", ratePpm: 37400 })).json().message).toMatch(/what it's called/);
+    const phl = (await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "other", label: "Philadelphia wage tax", ratePpm: 37400, everyone: false })).json().id as string;
+    const lst = (await acctReq("POST", "/payroll/own-rates", { state: "PA", kind: "other", label: "Local services tax", ratePpm: 10000, wageBaseCents: 500000, everyone: true })).json().id as string;
+    const rates = (await t.req("GET", "/payroll/own-rates")).json().rates;
+    expect(rates.find((r: { id: string }) => r.id === pa)).toMatchObject({ label: "Pennsylvania income tax", everyone: true });
+
+    // Picks only take this business's rates for the person's state.
+    expect((await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "PA", hourlyCents: 2000, stateW4: { onFile: false, ownTaxes: [lst] } }))).statusCode).toBe(400);
+    expect(
+      (await t.req("PUT", `/payroll/people/${casey}`, employee({ name: "Casey Fox", tin: "", workState: "PA", hourlyCents: 2000, stateW4: { onFile: false, ownTaxes: [phl], ownExtraCents: 500 } }))).statusCode,
+    ).toBe(200);
+    expect((await t.req("GET", "/payroll")).json().people[0].ready).toBe(true);
+
+    // PA needs no tax table approval: the business's own rate is used.
+    const runId = (await t.req("POST", "/payroll/runs", runBody)).json().id as string;
+    const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${casey}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    const c = run.lines[0].check;
+    // $800: 3.07% is $24.56, plus $5 extra; Philadelphia 3.74% is $29.92; local services 1% is $8.00.
+    expect(c.grossCents).toBe(80000);
+    expect(c.stateIncomeTaxCents).toBe(2956);
+    expect(c.stateDeductions).toEqual([
+      { label: "Local services tax", cents: 800 },
+      { label: "Philadelphia wage tax", cents: 2992 },
+    ]);
+
+    // Changing and removing rates.
+    expect((await acctReq("PUT", `/payroll/own-rates/${pa}`, { state: "PA", kind: "income", ratePpm: 31000 })).statusCode).toBe(200);
+    expect((await acctReq("PUT", `/payroll/own-rates/00000000-0000-4000-8000-000000000000`, { state: "PA", kind: "income", ratePpm: 31000 })).statusCode).toBe(404);
+    expect((await acctReq("DELETE", `/payroll/own-rates/${pa}`)).statusCode).toBe(200);
+    expect((await t.req("PUT", `/payroll/runs/${runId}/lines/${casey}`, { hours: 40, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).statusCode).toBe(409);
+
+    // Another business's rates are out of reach.
+    const other = await setup();
+    expect((await other.req("DELETE", `/payroll/own-rates/${phl}`)).statusCode).toBe(404);
+
+    const audit = (await db.query("SELECT action, resource_id, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'payroll.own_rate%' ORDER BY seq", [t.businessId])).rows;
+    expect(audit.map((a) => a.action)).toEqual([
+      "payroll.own_rates_view", "payroll.own_rate_create", "payroll.own_rate_create", "payroll.own_rate_create", "payroll.own_rates_view", "payroll.own_rate_update", "payroll.own_rate_delete",
+    ]);
+    expect(audit[1]).toMatchObject({ resource_id: pa, metadata: { state: "PA", kind: "income" } });
+  });
+
+  it("the business's own income rate replaces the app's calculation in a state it calculates, and needs no tax table approval there", async () => {
+    const t = await setup();
+    await t.req("PUT", "/payroll/settings", settings);
+    await t.req("POST", "/payroll/tax-tables/US-2026/approve", { revision: 1 });
+    const kim = (await t.req("POST", "/payroll/people", employee({ name: "Kim Park", workState: "IL", hourlyCents: 2500 }))).json().id as string;
+    const runBody = { periodStart: "2026-12-07", periodEnd: "2026-12-13", payDate: "2026-12-18" };
+    expect((await t.req("POST", "/payroll/runs", runBody)).json().error).toBe("payroll_tax_tables");
+    await t.req("POST", "/payroll/own-rates", { state: "IL", kind: "income", ratePpm: 50000 });
+    expect((await t.req("GET", "/payroll/tax-tables")).json().tables.filter((x: { needed: boolean }) => x.needed).map((x: { id: string }) => x.id)).toEqual(["US-2026"]);
+    const runId = (await t.req("POST", "/payroll/runs", runBody)).json().id as string;
+    const run = (await t.req("PUT", `/payroll/runs/${runId}/lines/${kim}`, { hours: 10, overtimeHours: 0, services: 0, serviceSalesCents: 0, tipsCents: 0, bonusCents: 0 })).json();
+    // $250 at 5% is $12.50.
+    expect(run.lines[0].check.stateIncomeTaxCents).toBe(1250);
+  });
 });

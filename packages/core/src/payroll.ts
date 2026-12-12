@@ -369,7 +369,7 @@ export function payrollReadyProblem(payDate: string, workStates: string[], isRea
   const year = Number(payDate.slice(0, 4));
   if (!federalYear(year)) return `The ${year} federal tax tables aren't in the app yet (the IRS publishes them each December). Payroll for ${year} pay dates opens once they are added.`;
   const notReady = [...new Set(workStates)].filter((s) => !isReady(s));
-  if (notReady.length) return `Payroll isn't ready yet for people who work in ${notReady.join(", ")}. Their state's withholding is still being added.`;
+  if (notReady.length) return `Payroll isn't ready yet for people who work in ${notReady.join(", ")}. The app doesn't calculate that state yet: enter your own state income tax rate under Payroll → Tax tables → Your own rates.`;
   for (const s of new Set(workStates)) {
     const p = dateProblem(s, payDate);
     if (p) return p;

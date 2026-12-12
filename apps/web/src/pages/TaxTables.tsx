@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { OwnRates } from "../components/OwnRates";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -72,6 +73,7 @@ export function TaxTables() {
               </div>
             </details>
           )}
+          <OwnRates businessId={business.id} />
         </>
       )}
     </div>

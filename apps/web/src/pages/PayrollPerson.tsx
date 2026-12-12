@@ -1,6 +1,24 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { AZ_PERCENTS, DEFAULT_W4, FILING_STATUSES, FILING_STATUS_LABELS, NO_STATE_W4, PAYROLL_STATES, STATE_FORMS, parseDollars, type FederalW4, type FilingStatus, type PayKind, type StateW4 } from "@sas/core";
+import {
+  AZ_PERCENTS,
+  DEFAULT_W4,
+  FILING_STATUSES,
+  FILING_STATUS_LABELS,
+  NO_STATE_W4,
+  PAYROLL_STATES,
+  STATE_FORMS,
+  formatCents,
+  ownIncomeRate,
+  ownRateText,
+  parseDollars,
+  pickableRates,
+  type FederalW4,
+  type FilingStatus,
+  type OwnTaxRate,
+  type PayKind,
+  type StateW4,
+} from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -26,7 +44,24 @@ interface Form {
   commission: string;
   tipsThroughPayroll: boolean;
   w4: { form: "2020" | "2019"; filingStatus: FilingStatus; multipleJobs: boolean; exempt: boolean; dependents: string; otherIncome: string; deductions: string; extra: string; allowances: string };
-  st: { onFile: boolean; status: string; allowances: string; allowances2: string; allowances3: string; allowances4: string; allowanceAmount: string; percentBps: string; extra: string; exempt: boolean; locality: string; localExtra: string; rateTable: string };
+  st: {
+    onFile: boolean;
+    status: string;
+    allowances: string;
+    allowances2: string;
+    allowances3: string;
+    allowances4: string;
+    allowanceAmount: string;
+    percentBps: string;
+    extra: string;
+    exempt: boolean;
+    locality: string;
+    localExtra: string;
+    rateTable: string;
+    ownTaxes: string[];
+    ownExtra: string;
+    ownExempt: boolean;
+  };
   hireDate: string;
   endDate: string;
 }
@@ -45,6 +80,9 @@ const stForm = (w: StateW4): Form["st"] => ({
   locality: w.locality ?? "",
   localExtra: dollars(w.localExtraCents ?? 0),
   rateTable: w.rateTable ?? "",
+  ownTaxes: w.ownTaxes ?? [],
+  ownExtra: dollars(w.ownExtraCents ?? 0),
+  ownExempt: w.ownExempt ?? false,
 });
 
 const w4Form = (w: FederalW4): Form["w4"] => ({
@@ -87,6 +125,7 @@ export function PayrollPerson() {
   const [f, setF] = useState<Form | null>(isNew ? EMPTY : null);
   const [tinMasked, setTinMasked] = useState("");
   const [members, setMembers] = useState<TeamMember[]>([]);
+  const [rates, setRates] = useState<OwnTaxRate[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,6 +139,10 @@ export function PayrollPerson() {
       .list(businessId)
       .then((t) => current && setMembers(t.members))
       .catch(() => current && setMembers([]));
+    payroll
+      .ownRates(businessId)
+      .then((r) => current && setRates(r.rates))
+      .catch(() => current && setRates([]));
     if (isNew) return;
     payroll
       .person(businessId, personId)
@@ -164,6 +207,7 @@ export function PayrollPerson() {
       const stateW4: StateW4 =
         f.kind === "employee" && sf?.form && f.st.onFile
           ? {
+              ...NO_STATE_W4,
               onFile: true,
               status: sf.statuses.length ? f.st.status : "",
               allowances: whole("allowances", f.st.allowances),
@@ -181,6 +225,14 @@ export function PayrollPerson() {
           : f.kind === "employee" && sf?.localities && f.st.locality
             ? { ...NO_STATE_W4, locality: f.st.locality }
             : NO_STATE_W4;
+      const pickable = new Set(pickableRates(f.workState, rates).map((r) => r.id));
+      const ownIncome = ownIncomeRate(f.workState, rates);
+      const withOwn: StateW4 = {
+        ...stateW4,
+        ownTaxes: f.kind === "employee" ? f.st.ownTaxes.filter((id) => pickable.has(id)) : [],
+        ownExtraCents: f.kind === "employee" && ownIncome && !f.st.ownExempt ? money(`extra state withholding`, f.st.ownExtra) : 0,
+        ownExempt: f.kind === "employee" && !!ownIncome && f.st.ownExempt,
+      };
       body = {
         kind: f.kind,
         name: f.name.trim(),
@@ -205,7 +257,7 @@ export function PayrollPerson() {
           extraCents: money("extra withholding", f.w4.extra),
           allowances: f.w4.form === "2019" ? allowances : 0,
         },
-        stateW4,
+        stateW4: withOwn,
         hireDate: f.hireDate || null,
         endDate: f.endDate || null,
       };
@@ -235,6 +287,8 @@ export function PayrollPerson() {
   }
 
   const state = f?.workState ? PAYROLL_STATES.find((s) => s.code === f.workState) : null;
+  const ownIncome = state ? ownIncomeRate(state.code, rates) : null;
+  const stateRates = state ? rates.filter((r) => r.state === state.code && r.kind === "other") : [];
   return (
     <div className="stack">
       <Link to="/payroll">← Payroll</Link>
@@ -279,7 +333,13 @@ export function PayrollPerson() {
               <label htmlFor="pp-state">State they work in</label>
               {state && (
                 <span id="pp-state-hint" className="hint">
-                  {f.kind === "employee" ? state.note : "Nothing is withheld for contractors, in any state."}
+                  {f.kind !== "employee"
+                    ? "Nothing is withheld for contractors, in any state."
+                    : ownIncome
+                      ? `Your own ${state.name} income tax rate (${ownRateText(ownIncome.ratePpm)}) is used, in place of the app's calculation for ${state.name}.`
+                      : state.status === "ready"
+                        ? state.note
+                        : `The app doesn't calculate ${state.name} yet. Enter your own ${state.name} income tax rate under Payroll → Tax tables to pay employees here.`}
                 </span>
               )}
               <select id="pp-state" aria-describedby={state ? "pp-state-hint" : undefined} value={f.workState} onChange={(e) => set({ workState: e.target.value, st: stForm(NO_STATE_W4) })}>
@@ -287,7 +347,7 @@ export function PayrollPerson() {
                 {PAYROLL_STATES.map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.name}
-                    {s.status === "ready" ? "" : " (coming soon for employees)"}
+                    {s.status === "ready" || ownIncomeRate(s.code, rates) ? "" : " (needs your own rate for employees)"}
                   </option>
                 ))}
               </select>
@@ -395,7 +455,9 @@ export function PayrollPerson() {
             </section>
           )}
 
-          {f.kind === "employee" && state && STATE_FORMS[state.code] && <StateFormSection name={state.name} code={state.code} st={f.st} setSt={setSt} />}
+          {f.kind === "employee" && state && ownIncome && <OwnIncomeSection name={state.name} rate={ownIncome} st={f.st} setSt={setSt} />}
+          {f.kind === "employee" && state && !ownIncome && STATE_FORMS[state.code] && <StateFormSection name={state.name} code={state.code} st={f.st} setSt={setSt} />}
+          {f.kind === "employee" && state && stateRates.length > 0 && <OwnRatesSection name={state.name} rates={stateRates} st={f.st} setSt={setSt} />}
 
           <div>
             <button className="btn btn-block" type="submit" disabled={busy}>
@@ -405,6 +467,65 @@ export function PayrollPerson() {
         </form>
       )}
     </div>
+  );
+}
+
+/** Where the business entered its own state income tax rate: the employee's extra amount and exempt. */
+function OwnIncomeSection({ name, rate, st, setSt }: { name: string; rate: OwnTaxRate; st: Form["st"]; setSt: (p: Partial<Form["st"]>) => void }) {
+  return (
+    <section className="card stack" aria-labelledby="pp-own-income">
+      <h2 id="pp-own-income">{name} withholding</h2>
+      <p style={{ margin: 0 }}>
+        Your own rate: {ownRateText(rate.ratePpm)} of each paycheck. Change it under Payroll → Tax tables.
+      </p>
+      <label className="choice">
+        <input type="checkbox" checked={st.ownExempt} onChange={() => setSt({ ownExempt: !st.ownExempt })} />
+        <span>
+          <strong>No {name} income tax for them</strong>
+          <span className="hint">Only if they've given you a state form saying they're exempt. Check with them each year that it still applies.</span>
+        </span>
+      </label>
+      {!st.ownExempt && <Field label={`Extra ${name} withholding ($ per paycheck)`} inputMode="decimal" value={st.ownExtra} onChange={(e) => setSt({ ownExtra: e.target.value })} hint="Added to your rate, if they asked for more to be taken out." />}
+    </section>
+  );
+}
+
+/** The business's other rates in this state: those taken from everyone, and those picked per person. */
+function OwnRatesSection({ name, rates, st, setSt }: { name: string; rates: OwnTaxRate[]; st: Form["st"]; setSt: (p: Partial<Form["st"]>) => void }) {
+  const everyone = rates.filter((r) => r.everyone);
+  const pickable = rates.filter((r) => !r.everyone);
+  const detail = (r: OwnTaxRate) => `${ownRateText(r.ratePpm)} of pay${r.wageBaseCents ? `, on the first ${formatCents(r.wageBaseCents)} a year` : ""}`;
+  const toggle = (id: string) => setSt({ ownTaxes: st.ownTaxes.includes(id) ? st.ownTaxes.filter((x) => x !== id) : [...st.ownTaxes, id] });
+  return (
+    <section className="card stack" aria-labelledby="pp-own-rates">
+      <h2 id="pp-own-rates">Your other {name} rates</h2>
+      {everyone.length > 0 && (
+        <div>
+          <p style={{ margin: 0 }}>Taken from everyone who works in {name}:</p>
+          <ul style={{ margin: 0 }}>
+            {everyone.map((r) => (
+              <li key={r.id}>
+                {r.label}: {detail(r)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {pickable.length > 0 && (
+        <fieldset className="stack">
+          <legend className="legend">Also take out of their pay</legend>
+          {pickable.map((r) => (
+            <label className="choice" key={r.id}>
+              <input type="checkbox" checked={st.ownTaxes.includes(r.id)} onChange={() => toggle(r.id)} />
+              <span>
+                <strong>{r.label}</strong>
+                <span className="hint">{detail(r)}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </section>
   );
 }
 
