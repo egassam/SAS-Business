@@ -7,7 +7,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { shortDate } from "../lib/dates";
+import { dayIn, shortDate } from "../lib/dates";
 import { ROLE_LABELS, ROLE_SHORT, joinLink, team, type TeamInvite, type TeamMember, type TeamRole } from "../lib/team";
 
 type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" } | { kind: "front_desk" };
@@ -232,7 +232,7 @@ export function Team() {
                       <strong>{who}</strong>
                       <br />
                       <span className="hint">
-                        {i.specialty ? specialtyTitle(i.specialty) : ROLE_SHORT[i.role]} · {i.email} · until {shortDate(i.expiresAt.slice(0, 10))}
+                        {i.specialty ? specialtyTitle(i.specialty) : ROLE_SHORT[i.role]} · {i.email} · until {shortDate(dayIn(i.expiresAt, business?.timezone))}
                       </span>
                     </span>
                     <button
@@ -249,7 +249,7 @@ export function Team() {
                   {i.signUpStartedAt && (
                     <div className="stack">
                       <p style={{ margin: 0 }}>
-                        They started making an account on {shortDate(i.signUpStartedAt.slice(0, 10))} but didn't finish joining. If they're stuck, remove the unfinished sign-up and they
+                        They started making an account on {shortDate(dayIn(i.signUpStartedAt, business?.timezone))} but didn't finish joining. If they're stuck, remove the unfinished sign-up and they
                         can start again from the same invitation link.
                       </p>
                       {confirmUnfinished === i.id ? (
@@ -303,7 +303,7 @@ export function Team() {
                     <br />
                     <span className="hint">
                       {[m.specialty ? specialtyTitle(m.specialty) : null, ROLE_SHORT[m.role], m.email].filter(Boolean).join(" · ")}
-                      {m.role === "front_desk" && (m.agreementSignedAt ? ` · Agreement signed ${shortDate(m.agreementSignedAt.slice(0, 10))}` : " · Agreement not signed yet")}
+                      {m.role === "front_desk" && (m.agreementSignedAt ? ` · Agreement signed ${shortDate(dayIn(m.agreementSignedAt, business?.timezone))}` : " · Agreement not signed yet")}
                     </span>
                   </span>
                   <span className="row">

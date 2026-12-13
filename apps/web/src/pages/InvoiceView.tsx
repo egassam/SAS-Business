@@ -7,7 +7,7 @@ import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { longDate, shortDate } from "../lib/dates";
+import { dayIn, longDate, shortDate } from "../lib/dates";
 import { invoices, type Invoice } from "../lib/invoices";
 import { StatusBadge, invoiceTitle } from "./Invoices";
 
@@ -175,7 +175,7 @@ function InvoicePage() {
         <p className="row">
           <StatusBadge status={inv.status} daysOverdue={inv.daysOverdue} />
           {inv.state === "sent" && <span>{inv.balanceCents > 0 ? `${formatCents(inv.balanceCents)} still owed` : "Paid in full"}</span>}
-          {lastEmail && <span className="hint">{lastEmail.status === "sent" ? `Emailed ${shortDate(lastEmail.at.slice(0, 10))}` : lastEmail.status === "failed" ? "The last email did not go out" : ""}</span>}
+          {lastEmail && <span className="hint">{lastEmail.status === "sent" ? `Emailed ${shortDate(dayIn(lastEmail.at, business?.timezone))}` : lastEmail.status === "failed" ? "The last email did not go out" : ""}</span>}
         </p>
         <div ref={messageRef} tabIndex={-1}>
           {message && <Alert kind={message.kind}>{message.text}</Alert>}

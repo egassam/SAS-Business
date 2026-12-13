@@ -2,7 +2,7 @@
 
 New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
-## Where we are now (updated 2026-12-13)
+## Where we are now (updated 2026-12-13, evening)
 - **Stage:** test phase. The app runs online only; the laptop install was removed from the files on 2026-12-10 (owner: "The laptop install is gone"). **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
   - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
@@ -28,6 +28,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
+  - Dates shown in the business's own time zone, not a day ahead in the evening (2026-12-13).
   - Software company module (2026-12-12): a "Software company" business type and the Software subscriptions tool (More, owner and bookkeeper). Connects the company's own Stripe account and reads all of its history, then every 6 hours (look only). Numbers (recurring income a month and a year, paying subscribers, trials, failed cards, 12 months of sign-ups, cancellations and churn), customer accounts with search, sales by state against each state's threshold (warning at 80%), CSV downloads. Books kept automatically: subscription income in Profit and loss (yearly plans spread over 12 months on accrual, paid ahead shown), Stripe refunds off, Stripe fees under Bank and card fees.
   - Find a client's visits (2026-12-12): Schedule → Find a client's visits (name or phone) lists their upcoming and past visits (Booked, Checked out, No-show, Late cancel, Cancelled, "Cancelled or moved"); each opens on its day. The client page has the same Visits list.
   - Payroll, your own rates (2026-12-12; payroll still hidden): Tax tables → Your own rates: a state income tax rate (replaces the app's calculation for that state, or makes an uncalculated state payable) and other state or city rates (everyone in the state, or people picked on their payroll page). Federal, Social Security and Medicare stay automatic.
@@ -144,6 +145,20 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-13: Dates a day ahead in the evening, fixed (owner, screenshot of INV-0002: "I emailed this invoice earlier tonight. Do you see a problem?", then "Yes, fix all of them")
+- The problem: the invoice said "Emailed Sun, Dec 13" for an email sent Saturday night, Dec 12. The app cut saved moments (kept in UTC) to their UTC day, which is a day ahead after 6 PM in Kansas.
+- Fixed: a new `dayIn(iso, timeZone)` in `apps/web/src/lib/dates.ts` gives the day in the business's own time zone. It is now used everywhere a saved moment was shown as a date:
+  - invoice Emailed date
+  - team invites (until), unfinished sign-ups, front desk agreement signed
+  - intake links (works until), consent to share date
+  - campaigns (started, sent) on the list and in the editor
+  - design last changed
+  - plan dates (trial end, paid through, set to end, first-year price until)
+  - No SAS Business admin (joined, first-year price until), early list CSV and its file name
+- The data export's file name and README date now use the business's own date too.
+- Tests: RESULTS_PLACEHOLDER
+- Next: unchanged (see Next session).
+
 ### 2026-12-12: Software company module (owner: "Is there no way to make it auto?" then "Can build a software company module that would fit NoSASBusiness?")
 - Owner's answers: covers automatic books, subscriber numbers, customer accounts and sales tax by state; for **any software company** (a business type anyone can pick), from its own Stripe account; the owner and the bookkeeper see it; **all past history** is read in; on accrual a **yearly plan is spread over 12 months**; **look only** (refunds, cancels and plan changes are made in Stripe).
 - Core `software.ts`: a month's recurring income from any price and interval; `incomeSchedule` (cash: the day paid; accrual: a period of a month or less the day paid, longer periods one part a month from the period start, the last part takes the leftover cents) and `deferredOn`; `softwareMonths` (recurring income, paying subscribers, on a trial, trials started, new paying, cancelled, churn = cancellations / paying at the start of the month; unfinished sign-ups and trials that never paid don't count); `NEXUS_RULES` (each state's economic nexus threshold, checked 2026-12-12; "or" and "and" rules; no-sales-tax states) and `nexusStatus` (home state, under, near at 80%, over). New module `software` ("Software subscriptions"), business type `software` ("Software company": software, accounting, marketing on; not health care), permission `software:read` (owner, bookkeeper). App guide entry.

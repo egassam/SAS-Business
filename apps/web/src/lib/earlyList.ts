@@ -1,3 +1,4 @@
+import { dayIn } from "./dates";
 import { api } from "./api";
 
 export interface EarlySignup {
@@ -23,5 +24,5 @@ export function signupsToCsv(rows: EarlySignup[]): string {
     const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
     return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
-  return ["Name,Email,Kind of business,Joined", ...rows.map((r) => [r.name, r.email, r.businessType, r.joinedAt.slice(0, 10)].map(cell).join(","))].join("\r\n") + "\r\n";
+  return ["Name,Email,Kind of business,Joined", ...rows.map((r) => [r.name, r.email, r.businessType, dayIn(r.joinedAt)].map(cell).join(","))].join("\r\n") + "\r\n";
 }

@@ -5,7 +5,7 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { longDate } from "../lib/dates";
+import { dayIn, longDate } from "../lib/dates";
 import { plan, type PlanInfo } from "../lib/plan";
 
 /** The business's No SAS Business subscription: trial, price, subscribing, and Stripe's billing page. */
@@ -70,7 +70,8 @@ export function Plan() {
 
   if (!business) return <p role="status">Loading…</p>;
   const a = p?.access;
-  const day = (v: string) => longDate(v.slice(0, 10));
+  // Plain dates show as they are; saved moments show as the day they fall on here.
+  const day = (v: string) => longDate(v.length === 10 ? v : dayIn(v, business?.timezone));
   const onIntro = p?.term === "intro" && !!p.introEndsAt;
   const chosen: PlanTerm = term ?? (p?.introAvailable ? "intro" : "monthly");
   const status = !p
@@ -86,10 +87,10 @@ export function Plan() {
         : p.status === "past_due"
           ? a?.readOnly ? "The last payment didn't go through, so the business is read-only. Update your card to keep going." : `The last payment didn't go through. Update your card within ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"}, or the business becomes read-only.`
           : p.status === "canceled"
-            ? a?.readOnly ? "Your plan was canceled, so the business is read-only. Subscribe again any time." : `Your plan was canceled. It keeps working until ${p.periodEnd ? longDate(p.periodEnd.slice(0, 10)) : "the end of the month"}.`
+            ? a?.readOnly ? "Your plan was canceled, so the business is read-only. Subscribe again any time." : `Your plan was canceled. It keeps working until ${p.periodEnd ? day(p.periodEnd) : "the end of the month"}.`
             : a?.readOnly
               ? "Your free trial has ended, so the business is read-only. You can still see and download everything. Subscribe to keep adding and changing things."
-              : `Free trial: ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"} left (until ${longDate(p.trialEndsAt.slice(0, 10))}).`;
+              : `Free trial: ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"} left (until ${longDate(dayIn(p.trialEndsAt, business?.timezone))}).`;
   const canSubscribe = p && p.status !== "comped" && (!p.subscribed || p.status === "canceled");
   const shown = p ? (canSubscribe ? p.choices[chosen] : p.price) : null;
 

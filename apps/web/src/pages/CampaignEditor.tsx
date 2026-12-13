@@ -8,7 +8,7 @@ import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { campaigns as api, type Campaign, type CampaignInput } from "../lib/campaigns";
-import { shortDate } from "../lib/dates";
+import { dayIn, shortDate } from "../lib/dates";
 import { useSession } from "../lib/session";
 import { STATE_LABELS } from "./Campaigns";
 
@@ -200,7 +200,7 @@ function CampaignPage() {
       {!draft && c && (
         <section className="card stack" aria-labelledby="campaign-status-title">
           <h2 id="campaign-status-title">
-            {STATE_LABELS[c.state]} <span className="hint">· {shortDate((c.startedAt ?? c.createdAt).slice(0, 10))}</span>
+            {STATE_LABELS[c.state]} <span className="hint">· {shortDate(dayIn(c.startedAt ?? c.createdAt, business?.timezone))}</span>
           </h2>
           <dl className="summary-cards">
             <div className="summary-card">

@@ -7,7 +7,7 @@ import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { campaigns as api, type Campaign } from "../lib/campaigns";
-import { shortDate } from "../lib/dates";
+import { dayIn, shortDate } from "../lib/dates";
 
 export const STATE_LABELS: Record<Campaign["state"], string> = { draft: "Draft", sending: "Sending", sent: "Sent", cancelled: "Stopped" };
 
@@ -93,7 +93,7 @@ export function Campaigns() {
                     <span className="badge">{STATE_LABELS[c.state]}</span>
                   </span>
                   <span className="hint">
-                    {c.state === "draft" ? `Started ${shortDate(c.createdAt.slice(0, 10))}` : `${c.counts.sent} sent${c.counts.waiting ? `, ${c.counts.waiting} to go` : ""}${c.counts.failed ? `, ${c.counts.failed} didn't go through` : ""} · ${shortDate((c.startedAt ?? c.createdAt).slice(0, 10))}`}
+                    {c.state === "draft" ? `Started ${shortDate(dayIn(c.createdAt, business?.timezone))}` : `${c.counts.sent} sent${c.counts.waiting ? `, ${c.counts.waiting} to go` : ""}${c.counts.failed ? `, ${c.counts.failed} didn't go through` : ""} · ${shortDate(dayIn(c.startedAt ?? c.createdAt, business?.timezone))}`}
                   </span>
                 </Link>
               </li>

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { INTAKE_KINDS, INTAKE_LABELS, type IntakeKind } from "@sas/core";
 import { ApiError } from "../lib/api";
-import { longDate, shortDate } from "../lib/dates";
+import { dayIn, longDate, shortDate } from "../lib/dates";
+import { useCurrentBusiness } from "../lib/business";
 import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
 import { Alert } from "./Alert";
 
 /** Intake forms on a client's page: status, things to check before treatment, and ways to fill them in. */
 export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { businessId: string; clientId: string; hasEmail: boolean; canTake: boolean }) {
+  const { business } = useCurrentBusiness();
   const [summary, setSummary] = useState<IntakeSummary | null>(null);
   const [kinds, setKinds] = useState<IntakeKind[]>([]);
   const [link, setLink] = useState<{ id: string; url: string; expiresAt: string } | null>(null);
@@ -127,7 +129,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           </p>
           {link && (
             <div className="stack">
-              <label htmlFor="intake-link">Link for the client (works once, until {shortDate(link.expiresAt.slice(0, 10))})</label>
+              <label htmlFor="intake-link">Link for the client (works once, until {shortDate(dayIn(link.expiresAt, business?.timezone))})</label>
               <input id="intake-link" readOnly value={link.url} onFocus={(e) => e.target.select()} />
               <button className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={copy}>
                 Copy link
@@ -146,7 +148,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
             {summary.openLinks.map((l) => (
               <li key={l.id} className="row" style={{ justifyContent: "space-between" }}>
                 <span>
-                  {l.kinds.map((k) => INTAKE_LABELS[k]).join(" and ")}, works until {shortDate(l.expiresAt.slice(0, 10))}
+                  {l.kinds.map((k) => INTAKE_LABELS[k]).join(" and ")}, works until {shortDate(dayIn(l.expiresAt, business?.timezone))}
                 </span>
                 {canTake && (
                   <button className="btn btn-secondary" onClick={() => stop(l.id)}>

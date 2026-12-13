@@ -4,7 +4,7 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
-import { shortDate } from "../lib/dates";
+import { dayIn, shortDate } from "../lib/dates";
 import { plan, type AdminView } from "../lib/plan";
 
 const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
@@ -116,8 +116,8 @@ export function PlatformAdmin() {
                       ? ""
                       : b.status === "none"
                         ? ` · will pay ${formatCents(b.monthlyCents)} a month, or less on the first-year price`
-                        : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(b.introEndsAt.slice(0, 10))})` : ""}`}
-                    {` · joined ${shortDate(b.createdAt.slice(0, 10))}`}
+                        : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(dayIn(b.introEndsAt))})` : ""}`}
+                    {` · joined ${shortDate(dayIn(b.createdAt))}`}
                   </p>
                 </li>
               ))}

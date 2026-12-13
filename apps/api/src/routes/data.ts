@@ -35,13 +35,14 @@ export async function registerData(app: FastifyInstance, deps: { db: Db; crypto:
     const audit = (outcome: "success" | "denied" | "failure", metadata: Record<string, string | number>) =>
       recordAudit(db, { action: "business.export", outcome, actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, metadata });
     await confirmItsYou(m.userId, body, (reason) => audit("denied", { reason }));
-    const b = (await db.query("SELECT name, display_name FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
-    const { stream, done } = exportBusiness(db, crypto, m.businessId, b.display_name || b.name);
+    const b = (await db.query("SELECT name, display_name, timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+    // Today in the business's own time zone, not UTC (a day ahead in the evening).
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: b.timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const { stream, done } = exportBusiness(db, crypto, m.businessId, b.display_name || b.name, day);
     done.then(
       (counts) => audit("success", { ...counts }),
       (err) => audit("failure", { error: (err as Error)?.name ?? "Error" }),
     ).catch(() => {});
-    const day = new Date().toISOString().slice(0, 10);
     return reply
       .header("content-type", "application/zip")
       .header("content-disposition", `attachment; filename="business-data-${day}.zip"`)

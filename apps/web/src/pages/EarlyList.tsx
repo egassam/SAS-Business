@@ -1,3 +1,4 @@
+import { dayIn } from "../lib/dates";
 import { useCallback, useEffect, useState } from "react";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -64,7 +65,7 @@ export function EarlyList() {
     const blob = new Blob([signupsToCsv(rows)], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `early-list-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `early-list-${dayIn(new Date().toISOString())}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();

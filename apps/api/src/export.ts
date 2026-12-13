@@ -145,7 +145,7 @@ const FILE_NAME: Record<string, string> = { audit_events: "activity_log", busine
  * Streams the ZIP. Returns the stream at once; `done` resolves with the counts once
  * everything is written (or rejects, and the stream is destroyed).
  */
-export function exportBusiness(db: Db, crypto: FieldCrypto, businessId: string, businessName: string): { stream: PassThrough; done: Promise<ExportCounts> } {
+export function exportBusiness(db: Db, crypto: FieldCrypto, businessId: string, businessName: string, day = new Date().toISOString().slice(0, 10)): { stream: PassThrough; done: Promise<ExportCounts> } {
   const out = new PassThrough();
   const zip = new Zip((err, chunk, final) => {
     if (err) return out.destroy(err);
@@ -164,7 +164,7 @@ export function exportBusiness(db: Db, crypto: FieldCrypto, businessId: string, 
     const client = await db.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-      addFile("README.txt", text(README(businessName, new Date().toISOString().slice(0, 10))));
+      addFile("README.txt", text(README(businessName, day)));
       for (const plan of await exportPlan(client)) {
         const name = FILE_NAME[plan.table] ?? plan.table;
         const header = plan.columns.map((c) => (c.name.endsWith("_enc") ? c.name.slice(0, -4) : c.name));

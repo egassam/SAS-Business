@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { getSpecialty } from "@sas/core";
 import { api, ApiError } from "../lib/api";
-import { longDate } from "../lib/dates";
+import { dayIn, longDate } from "../lib/dates";
+import { useCurrentBusiness } from "../lib/business";
 import { Alert } from "./Alert";
 
 interface Sharing {
@@ -18,6 +19,7 @@ interface Sharing {
  * client agrees on their consent form).
  */
 export function ClientSharing({ businessId, clientId, clientName }: { businessId: string; clientId: string; clientName: string }) {
+  const { business } = useCurrentBusiness();
   const [data, setData] = useState<Sharing | null>(null);
   const [editing, setEditing] = useState(false);
   const [shareAll, setShareAll] = useState(false);
@@ -72,7 +74,7 @@ export function ClientSharing({ businessId, clientId, clientName }: { businessId
         <li>
           <strong>Shared with:</strong>{" "}
           {data.shareAll
-            ? `everyone here${data.shareAllSource === "consent_form" ? ` (${first} agreed on their consent form${data.shareAllAt ? `, ${longDate(data.shareAllAt.slice(0, 10))}` : ""})` : ""}`
+            ? `everyone here${data.shareAllSource === "consent_form" ? ` (${first} agreed on their consent form${data.shareAllAt ? `, ${longDate(dayIn(data.shareAllAt, business?.timezone))}` : ""})` : ""}`
             : sharedWith.map(who).join(", ") || "nobody else"}
         </li>
       </ul>

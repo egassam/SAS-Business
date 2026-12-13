@@ -5,7 +5,7 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { shortDate } from "../lib/dates";
+import { dayIn, shortDate } from "../lib/dates";
 import { designs as api, type Design } from "../lib/designs";
 
 /** The design studio: start a new design from a kind, or open a saved one. */
@@ -87,7 +87,7 @@ export function Designs() {
                       <strong>{name}</strong>
                       <br />
                       <span className="hint">
-                        {designKind(d.kind).label} · {designFormat(d.format).label} · {shortDate(d.updatedAt.slice(0, 10))}
+                        {designKind(d.kind).label} · {designFormat(d.format).label} · {shortDate(dayIn(d.updatedAt, business?.timezone))}
                       </span>
                     </span>
                     <span className="row">

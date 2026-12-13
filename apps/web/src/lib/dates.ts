@@ -16,6 +16,11 @@ export function todayIn(timeZone: string | undefined): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }
 
+/** The calendar day (YYYY-MM-DD) a saved moment fell on in the business's time zone (the device's when none is given). A plain .slice(0, 10) gives the UTC day, a day ahead in the evening. */
+export function dayIn(iso: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
 export function longDate(date: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 }
