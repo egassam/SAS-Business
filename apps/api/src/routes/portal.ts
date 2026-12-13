@@ -12,6 +12,8 @@ import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { formsNeeded } from "../intake-links.js";
 import { newVisitToken, visitStartsAt } from "../visit-links.js";
+import type { StripeApi } from "../stripe.js";
+import { portalOwed, registerPortalExtras } from "./portal-pay.js";
 
 /**
  * The client portal. A business's clients sign in with a 6-digit code emailed to the
@@ -32,12 +34,13 @@ const CODE_RESEND_SECONDS = 30;
 const IDLE_MINUTES = 30;
 const MAX_HOURS = 8;
 
-export type PortalMailer = (to: string, business: { id: string; name: string }, code: string) => Promise<void>;
+/** Emails a 6-digit code: to sign in, or (purpose "email_change") to confirm a new email address. */
+export type PortalMailer = (to: string, business: { id: string; name: string }, code: string, purpose?: "sign_in" | "email_change") => Promise<void>;
 
 const slugParam = z.object({ slug: z.string().min(1).max(60) });
 const emailBody = z.object({ email: z.email("Enter your email address, like name@example.com.").max(254) });
 
-interface PortalBusiness {
+export interface PortalBusiness {
   id: string;
   name: string;
   timezone: string;
@@ -50,7 +53,7 @@ interface PortalBusiness {
   logo_version: number;
 }
 
-interface PortalClient {
+export interface PortalClient {
   id: string;
   name: string;
   phone: string;
@@ -59,17 +62,18 @@ interface PortalClient {
   marketingEmails: boolean;
 }
 
-export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; mailer?: PortalMailer }): void {
+export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; mailer?: PortalMailer }): void {
   const { db, crypto, config } = deps;
 
   const mailer: PortalMailer =
     deps.mailer ??
-    (async (to, business, code) => {
+    (async (to, business, code, purpose = "sign_in") => {
       const settings = (await mailSettings(db, crypto, business.id)) ?? systemMailSettings(config);
-      if (!settings) throw new HttpError(503, "email_not_set_up", "Sign-in codes can't be emailed yet. Please contact the business.");
-      const text = `${code} is your code to sign in to ${business.name}'s client portal. It works for ${CODE_MINUTES} minutes.\n\nIf you didn't ask for it, you can ignore this email.`;
-      const html = `<p><strong style="font-size:1.4em;letter-spacing:0.1em">${code}</strong></p><p>Your code to sign in to ${escapeHtml(business.name)}'s client portal. It works for ${CODE_MINUTES} minutes.</p><p>If you didn't ask for it, you can ignore this email.</p>`;
-      await sendMail(settings, to, `${code} is your sign-in code`, text, html);
+      if (!settings) throw new HttpError(503, "email_not_set_up", "Codes can't be emailed yet. Please contact the business.");
+      const what = purpose === "email_change" ? `to confirm this as your new email address at ${business.name}` : `to sign in to ${business.name}'s client portal`;
+      const text = `${code} is your code ${what}. It works for ${CODE_MINUTES} minutes.\n\nIf you didn't ask for it, you can ignore this email.`;
+      const html = `<p><strong style="font-size:1.4em;letter-spacing:0.1em">${code}</strong></p><p>Your code ${escapeHtml(what)}. It works for ${CODE_MINUTES} minutes.</p><p>If you didn't ask for it, you can ignore this email.</p>`;
+      await sendMail(settings, to, purpose === "email_change" ? `${code} is your code to confirm your email` : `${code} is your sign-in code`, text, html);
     });
 
   const emailHash = (businessId: string, email: string) => crypto.lookup(`portal-email:${businessId}:${email.trim().toLowerCase()}`);
@@ -273,8 +277,10 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       )
     ).rows;
 
+    const owed = await portalOwed(db, b.id, s.clients);
     await recordAudit(db, { action: "portal.view", outcome: "success", businessId: b.id, resourceType: "client", resourceId: ids[0]!, ip: req.ip, metadata: { clients: ids.length } });
     return {
+      owed,
       business: b.name,
       phone: b.contact_phone ?? "",
       phoneVia: b.phone_contact,
@@ -355,6 +361,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     });
     return { ok: true };
   });
+
+  registerPortalExtras(app, { db, crypto, config, stripe: deps.stripe, mailer, business, session, clientsFor, emailHash });
 }
 
 function escapeHtml(s: string): string {

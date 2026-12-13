@@ -1,3 +1,4 @@
+import { portalUrl } from "./portal-link.js";
 import { randomUUID } from "node:crypto";
 import { loadSurcharge } from "./surcharge.js";
 import { invoicePayLink } from "./routes/invoice-pay.js";
@@ -71,7 +72,7 @@ export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; 
   const v = await core.view(job, id);
   const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [s.business_id, v.clientId, id])).rows[0]!.id;
   try {
-    const msg = invoiceEmail({ ...core.clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, s.business_id, id, publicUrl), (await loadSurcharge(db, s.business_id)).notice);
+    const msg = invoiceEmail({ ...core.clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, s.business_id, id, publicUrl), (await loadSurcharge(db, s.business_id)).notice, await portalUrl(db, s.business_id, publicUrl).catch(() => null));
     await sendMail(settings, to, msg.subject, msg.text, msg.html, [{ filename: core.pdfName({ number }), content: await core.pdfOf(s.business_id, v), contentType: "application/pdf" }]);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     await db.query("UPDATE invoices SET sent_by_email = true, email_to_enc = $2 WHERE id = $1", [id, s.email_to_enc]);
@@ -180,7 +181,7 @@ export async function sendReminder(
   ).rows[0];
   if (!claim) return "skipped";
   try {
-    const msg = invoiceEmail(core.clientCopy(v), { daysPastDue: v.daysOverdue }, await invoicePayLink(db, crypto, businessId, invoiceId, opts.publicUrl), (await loadSurcharge(db, businessId)).notice);
+    const msg = invoiceEmail(core.clientCopy(v), { daysPastDue: v.daysOverdue }, await invoicePayLink(db, crypto, businessId, invoiceId, opts.publicUrl), (await loadSurcharge(db, businessId)).notice, await portalUrl(db, businessId, opts.publicUrl).catch(() => null));
     await sendMail(settings, to, msg.subject, msg.text, msg.html, [{ filename: core.pdfName(v), content: await core.pdfOf(businessId, v), contentType: "application/pdf" }]);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
     await recordAudit(db, { action: "invoice.reminder", outcome: "success", actorUserId: opts.actorUserId ?? null, businessId, resourceType: "invoice", resourceId: invoiceId, ip: opts.ip, metadata: { step: opts.step ?? "now", daysPastDue: v.daysOverdue } });

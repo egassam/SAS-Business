@@ -5,6 +5,7 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { mailErrorText, mailSettings, sendMail } from "./email.js";
 import { takeLease } from "./jobs.js";
+import { portalUrl } from "./portal-link.js";
 import { loadHistories } from "./retention-data.js";
 
 /** Emails go out in the business's daytime only. */
@@ -37,7 +38,7 @@ export async function autoEmailSettings(db: Pick<Db, "query">, crypto: FieldCryp
  * client gets each email once per occasion (claimed before sending); a failure is tried
  * up to 3 times. No health details are in any email.
  */
-export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now(), limit = 40): Promise<{ sent: number; failed: number }> {
+export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now(), limit = 40, publicUrl?: string): Promise<{ sent: number; failed: number }> {
   const holder = `auto-emails:${randomUUID()}`;
   if (!(await takeLease(db, holder, 300, "auto-email-sender"))) return { sent: 0, failed: 0 };
   let sent = 0;
@@ -70,6 +71,8 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
         if (!clients.length) continue;
         const histories = await loadHistories(db, b.id, b.timezone, local.date, clients);
         const address = crypto.decrypt(b.marketing_address_enc!);
+        // The first-visit thank-you links the client portal when it is on (owner, 2026-12-13).
+        const portalLink = on.some((s) => s.kind === "first_visit") ? await portalUrl(db, b.id, publicUrl).catch(() => null) : null;
         for (const c of clients) {
           for (const s of on) {
             if (sent + failed >= limit) break;
@@ -94,6 +97,7 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
               const msg = campaignEmail(
                 { business: b.display_name || b.name, brandColor: b.brand_color, subject: s.subject, body: s.body, buttonText: s.buttonText, buttonUrl: s.buttonUrl, address, replyTo: settings.fromAddress },
                 crypto.decrypt(c.name_enc),
+                s.kind === "first_visit" ? portalLink : null,
               );
               await sendMail(settings, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(settings.fromAddress));
               await db.query("UPDATE auto_email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);

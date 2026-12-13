@@ -4,6 +4,7 @@ import { formatCents, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { SurchargeReview, type SurchargeQuote } from "../components/SurchargeReview";
 import { BrandTheme } from "../components/BrandTheme";
+import { PortalReturn } from "../components/PortalReturn";
 import { PoweredBy } from "../components/SasLogo";
 import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
@@ -147,6 +148,7 @@ export function PayInvoicePage() {
             {paid.balanceCents > 0 ? `Still owed: ${formatCents(paid.balanceCents)}.` : "It's paid in full."} A receipt is on its way by email.
           </p>
           {inv.phone && <p>Questions? {ReachBy(inv.phoneVia, inv.phone)}.</p>}
+          <PortalReturn />
         </section>
       ) : (
         <>
@@ -199,6 +201,7 @@ export function PayInvoicePage() {
             />
           )}
           {inv.phone && <p className="hint">Questions about this invoice? {ReachBy(inv.phoneVia, inv.phone)}.</p>}
+          <PortalReturn />
         </>
       )}
       <PoweredBy />

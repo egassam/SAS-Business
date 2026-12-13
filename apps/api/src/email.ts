@@ -8,6 +8,7 @@ import { cancelPolicyFor } from "./cancel-policy.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
 import { recordAudit } from "./audit.js";
 import { OptedOutError, textErrorText, type SmsSender } from "./sms.js";
+import { portalHtml, portalText, portalUrl } from "./portal-link.js";
 
 /**
  * Sends email through the business's own mailbox (SMTP). Messages carry only
@@ -113,7 +114,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -156,8 +157,11 @@ export function appointmentEmail(
   const surcharge = kind === "confirmation" && v.surcharge ? v.surcharge : "";
   const surchargeText = surcharge ? `\n\nPaying by card: ${surcharge}` : "";
   const surchargeHtml = surcharge ? `<p><strong>Paying by card:</strong> ${esc(surcharge)}</p>` : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}${surchargeText}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}<p>${esc(v.business)}</p>`;
+  // The business's client portal (owner, 2026-12-13), when it is on.
+  const portal = v.portalLink ? `\n\n${portalText(v.portalLink)}` : "";
+  const portalPart = v.portalLink ? portalHtml(v.portalLink, esc) : "";
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 
@@ -264,6 +268,7 @@ export async function sendDueReminders(
     const textOn = !!sms && b.text_on;
     if (!settings && !textOn) continue;
     const policy = settings ? await cancelPolicyFor(db, b.id) : [];
+    const portalLink = settings ? await portalUrl(db, b.id, opts.publicUrl).catch(() => null) : null;
     const today = toDay(utcToZoned(now, b.timezone).date);
     const appts = (
       await db.query<{
@@ -338,6 +343,7 @@ export async function sendDueReminders(
               phoneVia: b.phone_contact,
               canReply: acceptsReplies(settings),
               policy,
+              portalLink,
             });
             await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
             await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [emailRow.id]);

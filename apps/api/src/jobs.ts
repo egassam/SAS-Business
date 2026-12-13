@@ -15,6 +15,7 @@ import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
+import { checkWaitingPortalFeePayments } from "./routes/portal-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
@@ -118,7 +119,7 @@ export function startJobs(opts: {
       if (r.texts && (r.texts.sent || r.texts.failed)) log.info({ sent: r.texts.sent, failed: r.texts.failed }, "text reminders");
       const c = await sendCampaignBatch(db, crypto);
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
-      const a = await sendAutoEmails(db, crypto);
+      const a = await sendAutoEmails(db, crypto, Date.now(), 40, publicUrl);
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
       const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
@@ -132,8 +133,10 @@ export function startJobs(opts: {
       if (stripe) {
         const o = await checkWaitingGiftOrders(db, crypto, stripe);
         if (o.paid || o.failed) log.info({ paid: o.paid, closed: o.failed }, "online gift certificate orders checked");
-        const ip = await checkWaitingInvoicePayments(db, crypto, stripe);
+        const ip = await checkWaitingInvoicePayments(db, crypto, stripe, publicUrl);
         if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
+        const pf = await checkWaitingPortalFeePayments(db, crypto, stripe, publicUrl);
+        if (pf.paid || pf.failed) log.info({ paid: pf.paid, closed: pf.failed }, "portal fee card payments checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
         const mw = await checkWaitingMembershipPayments(db, crypto, stripe, publicUrl);

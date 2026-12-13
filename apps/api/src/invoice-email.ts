@@ -1,5 +1,6 @@
 import { INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatInvoiceNumber, formatQuantity, type InvoicePaymentMethod, ReachBy } from "@sas/core";
 import { longDate } from "./email.js";
+import { portalHtml, portalText } from "./portal-link.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const shortDate = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -32,7 +33,7 @@ export interface InvoiceEmailData {
  * The invoice as an email to the client it is billed to: everything on the printed
  * invoice. The wording comes from the business; nothing about health is added.
  */
-export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: number }, payUrl?: string | null, surchargeNotice?: string | null): { subject: string; text: string; html: string } {
+export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: number }, payUrl?: string | null, surchargeNotice?: string | null, portalLink?: string | null): { subject: string; text: string; html: string } {
   const pay = payUrl && v.balanceCents > 0 ? payUrl : null;
   // Told in advance, with the card link (card rules): the credit card surcharge, if the business adds one.
   const surcharge = pay && surchargeNotice ? surchargeNotice : null;
@@ -71,6 +72,7 @@ export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: numb
     ...(v.howToPay ? ["", "How to pay:", v.howToPay] : []),
     ...(v.footer ? ["", v.footer] : []),
     ...(v.phone ? ["", `Questions? ${ReachBy(v.phoneVia, v.phone)}.`] : []),
+    ...(portalLink ? ["", portalText(portalLink)] : []),
   ]
     .filter((l) => l !== undefined)
     .join("\n");
@@ -102,6 +104,7 @@ ${v.note ? `<p style="margin:16px 0">${lines(v.note)}</p>` : ""}
 ${v.howToPay ? `<h3 style="font-size:1rem;margin:16px 0 4px">How to pay</h3><p style="margin:0">${lines(v.howToPay)}</p>` : ""}
 ${v.footer ? `<p style="margin:16px 0;color:#4b5563">${lines(v.footer)}</p>` : ""}
 ${v.phone ? `<p style="margin:16px 0;color:#4b5563">Questions? ${esc(ReachBy(v.phoneVia, v.phone))}.</p>` : ""}
+${portalLink ? portalHtml(portalLink, esc) : ""}
 </div>`;
   return { subject, text, html };
 }

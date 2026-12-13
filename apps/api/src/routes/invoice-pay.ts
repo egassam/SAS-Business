@@ -9,6 +9,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
+import { portalHtml, portalText, portalUrl } from "../portal-link.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import { invoiceCore } from "./invoices.js";
@@ -24,34 +25,42 @@ type Q = { query: Db["query"] };
 
 /** The pay link for an invoice, or null when card payments are off or nothing is owed. Makes the link on first use. */
 export async function invoicePayLink(db: Db, crypto: FieldCrypto, businessId: string, invoiceId: string, publicUrl?: string): Promise<string | null> {
+  if (!(await invoicePayable(db, businessId, invoiceId))) return null;
+  const base = await publicBase(db, businessId, publicUrl);
+  if (!base) return null;
+  return `${base}/pay/${await invoicePayToken(db, crypto, invoiceId)}`;
+}
+
+/** Whether a client can pay this invoice by card now: card payments on, Stripe connected, sent and something owed. */
+export async function invoicePayable(db: Pick<Db, "query">, businessId: string, invoiceId: string): Promise<boolean> {
   const b = (await db.query("SELECT invoice_card_payments, stripe_secret_enc, stripe_publishable_key FROM businesses WHERE id = $1", [businessId])).rows[0];
-  if (!b?.invoice_card_payments || !b.stripe_secret_enc || !b.stripe_publishable_key) return null;
+  if (!b?.invoice_card_payments || !b.stripe_secret_enc || !b.stripe_publishable_key) return false;
   const i = (
     await db.query(
-      `SELECT state, total_cents, pay_token_enc,
+      `SELECT state, total_cents,
               COALESCE((SELECT SUM(amount_cents) FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.removed_at IS NULL), 0)::int AS paid
          FROM invoices WHERE id = $1 AND business_id = $2`,
       [invoiceId, businessId],
     )
   ).rows[0];
-  if (!i || i.state !== "sent" || i.total_cents - i.paid <= 0) return null;
-  const base = await publicBase(db, businessId, publicUrl);
-  if (!base) return null;
-  let token = i.pay_token_enc ? crypto.decrypt(i.pay_token_enc) : null;
-  if (!token) {
-    const fresh = randomBytes(24).toString("base64url");
-    const set = await db.query("UPDATE invoices SET pay_token_enc = $2, pay_token_lookup = $3 WHERE id = $1 AND pay_token_lookup IS NULL RETURNING id", [
-      invoiceId, crypto.encrypt(fresh), crypto.lookup(fresh),
-    ]);
-    token = set.rowCount ? fresh : crypto.decrypt((await db.query("SELECT pay_token_enc FROM invoices WHERE id = $1", [invoiceId])).rows[0].pay_token_enc);
-  }
-  return `${base}/pay/${token}`;
+  return !!i && i.state === "sent" && i.total_cents - i.paid > 0;
+}
+
+/** The invoice's private pay-link token, made on first use. */
+export async function invoicePayToken(db: Pick<Db, "query">, crypto: FieldCrypto, invoiceId: string): Promise<string> {
+  const i = (await db.query("SELECT pay_token_enc FROM invoices WHERE id = $1", [invoiceId])).rows[0];
+  if (i?.pay_token_enc) return crypto.decrypt(i.pay_token_enc);
+  const fresh = randomBytes(24).toString("base64url");
+  const set = await db.query("UPDATE invoices SET pay_token_enc = $2, pay_token_lookup = $3 WHERE id = $1 AND pay_token_lookup IS NULL RETURNING id", [
+    invoiceId, crypto.encrypt(fresh), crypto.lookup(fresh),
+  ]);
+  return set.rowCount ? fresh : crypto.decrypt((await db.query("SELECT pay_token_enc FROM invoices WHERE id = $1", [invoiceId])).rows[0].pay_token_enc);
 }
 
 type Settled = { status: "paid"; balanceCents: number } | { status: "action"; attemptId: string; clientSecret: string } | { status: "failed"; message: string };
 
 /** Records a succeeded card payment on its invoice, exactly once (by Stripe's payment id). */
-export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
+export function invoiceCardBook(db: Db, crypto: FieldCrypto, publicUrl?: string) {
   async function settle(attemptId: string, intent: StripeIntent): Promise<Settled> {
     if (intent.status === "requires_action" && intent.client_secret) return { status: "action", attemptId, clientSecret: intent.client_secret };
     if (intent.status !== "succeeded") {
@@ -90,7 +99,7 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
         action: "invoice.card_payment", outcome: "success", actorUserId: null, businessId: newPayment.businessId, resourceType: "invoice", resourceId: newPayment.invoiceId,
         metadata: { paymentId: newPayment.id, amountCents: newPayment.amount, feeCents: newPayment.fee },
       });
-      await sendPaidEmail(db, crypto, newPayment.businessId, newPayment.invoiceId, newPayment.amount, newPayment.fee).catch(() => {});
+      await sendPaidEmail(db, crypto, newPayment.businessId, newPayment.invoiceId, newPayment.amount, newPayment.fee, publicUrl).catch(() => {});
     }
     const v = await invoiceCore(db, crypto).view({ businessId: a.business_id, userId: null }, a.invoice_id);
     return { status: "paid", balanceCents: v.balanceCents };
@@ -99,7 +108,7 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto) {
 }
 
 /** A short thank-you to the address the invoice was emailed to: the amount and the invoice number only. */
-async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, invoiceId: string, amountCents: number, feeCents = 0) {
+async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, invoiceId: string, amountCents: number, feeCents = 0, publicUrl?: string) {
   const settings = await mailSettings(db, crypto, businessId);
   if (!settings) return;
   const r = (await db.query("SELECT i.number, i.email_to_enc, c.email_enc FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $1", [invoiceId])).rows[0];
@@ -117,11 +126,15 @@ async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, in
     ...(b.contact_phone ? [`Questions? ${ReachBy(b.phone_contact, b.contact_phone)}.`] : []),
   ];
   const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-  await sendMail(settings, to, `Payment received: invoice ${no} from ${business}`, lines.join("\n\n"), `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>`);
+  const portal = await portalUrl(db, businessId, publicUrl).catch(() => null);
+  await sendMail(
+    settings, to, `Payment received: invoice ${no} from ${business}`, [...lines, ...(portal ? [portalText(portal)] : [])].join("\n\n"),
+    `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${portal ? portalHtml(portal, esc) : ""}</div>`,
+  );
 }
 
 export async function registerInvoicePay(app: FastifyInstance, { db, crypto, config, stripe }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi }): Promise<void> {
-  const book = invoiceCardBook(db, crypto);
+  const book = invoiceCardBook(db, crypto, config.PUBLIC_URL);
   const core = invoiceCore(db, crypto);
 
   /** The invoice behind a pay link, with its business. Not found for a wrong link or when card payments are off. */
@@ -335,8 +348,8 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
 }
 
 /** The background check: finishes card payments whose client left during the bank's check. */
-export async function checkWaitingInvoicePayments(db: Db, crypto: FieldCrypto, stripe: StripeApi): Promise<{ paid: number; failed: number }> {
-  const book = invoiceCardBook(db, crypto);
+export async function checkWaitingInvoicePayments(db: Db, crypto: FieldCrypto, stripe: StripeApi, publicUrl?: string): Promise<{ paid: number; failed: number }> {
+  const book = invoiceCardBook(db, crypto, publicUrl);
   const waiting = (
     await db.query(
       `SELECT a.id, a.payment_intent_id, a.created_at < now() - interval '1 day' AS old, b.stripe_secret_enc

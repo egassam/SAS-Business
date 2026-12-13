@@ -1,3 +1,4 @@
+import { portalHtml, portalText } from "./portal-link.js";
 import { randomUUID } from "node:crypto";
 import { personalize, redactPhi } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
@@ -22,12 +23,12 @@ export interface CampaignContent {
  * One person's copy of a campaign email: their first name filled in, the business's
  * mailing address, and how to stop these emails (reply "unsubscribe").
  */
-export function campaignEmail(c: CampaignContent, name: string): { subject: string; text: string; html: string } {
+export function campaignEmail(c: CampaignContent, name: string, portalLink?: string | null): { subject: string; text: string; html: string } {
   const p = (s: string) => personalize(s, { name, business: c.business });
   const subject = p(c.subject);
   const body = p(c.body);
   const stop = `You're getting this because you're a customer of ${c.business}. Don't want these emails? Reply with the word "unsubscribe" and we'll take you off the list.`;
-  const text = [body, ...(c.buttonText && c.buttonUrl ? ["", `${p(c.buttonText)}: ${c.buttonUrl}`] : []), "", c.business, c.address, "", stop].join("\n");
+  const text = [body, ...(c.buttonText && c.buttonUrl ? ["", `${p(c.buttonText)}: ${c.buttonUrl}`] : []), ...(portalLink ? ["", portalText(portalLink)] : []), "", c.business, c.address, "", stop].join("\n");
   const color = c.brandColor && /^#[0-9a-f]{6}$/i.test(c.brandColor) ? c.brandColor : "#1d4ed8";
   const paras = body
     .split(/\n{2,}/)
@@ -38,6 +39,7 @@ export function campaignEmail(c: CampaignContent, name: string): { subject: stri
 <div style="padding:20px;border:1px solid #e5e7eb;border-top:0;border-radius:0 0 8px 8px">
 ${paras}
 ${c.buttonText && c.buttonUrl ? `<p style="margin:8px 0 16px"><a href="${esc(c.buttonUrl)}" style="display:inline-block;background:${color};color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:24px">${esc(p(c.buttonText))}</a></p>` : ""}
+${portalLink ? portalHtml(portalLink, esc) : ""}
 </div>
 <p style="color:#4b5563;font-size:13px;line-height:1.5;margin:16px 4px">${esc(c.business)}${c.address ? `<br>${esc(c.address).replace(/\n/g, "<br>")}` : ""}</p>
 <p style="color:#4b5563;font-size:13px;line-height:1.5;margin:0 4px 16px">${esc(stop)}</p>

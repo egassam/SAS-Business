@@ -810,7 +810,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     onTeamChange: (businessId) => void syncPlan(db, crypto, stripe, businessId).catch((err) => app.log.error({ err: { name: (err as Error).name } }, "plan user count not updated")),
   });
   await registerSharing(app, { db, crypto });
-  registerPortal(app, { db, crypto, config, mailer: portalMailer });
+  registerPortal(app, { db, crypto, config, stripe, mailer: portalMailer });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

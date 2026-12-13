@@ -1,3 +1,4 @@
+import { portalUrl } from "../portal-link.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { loadSurcharge } from "../surcharge.js";
 import type { PoolClient } from "pg";
@@ -540,7 +541,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     }
     const v = await view(m, id);
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, invoice_id, status, attempts) VALUES ($1,'invoice',$2,$3,'sending',1) RETURNING id", [m.businessId, v.clientId, id])).rows[0]!.id;
-    const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl), (await loadSurcharge(db, m.businessId)).notice);
+    const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl), (await loadSurcharge(db, m.businessId)).notice, await portalUrl(db, m.businessId, publicUrl).catch(() => null));
     const pdf = await pdfOf(m.businessId, v);
     try {
       await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);

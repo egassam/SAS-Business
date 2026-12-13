@@ -4,6 +4,7 @@ import { formatCents, formatMinute, reachBy, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
+import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../components/PortalExtras";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { longDate, shortDate } from "../lib/dates";
@@ -44,6 +45,7 @@ interface Me {
   past: Visit[];
   forms: Array<{ clientId: string; clientName: string; kinds: string[] }>;
   receipts: Array<{ id: string; number: number; date: string; totalCents: number; refundedCents: number; items: string[]; clientName: string }>;
+  owed: Owed;
 }
 
 const FORM_NAMES: Record<string, string> = { health_history: "Health history", consent: "Consent" };
@@ -173,7 +175,7 @@ function SignIn({ slug, info, notice, onSignedIn }: { slug: string; info: Portal
       {error && <Alert kind="error">{error}</Alert>}
       {!sentTo ? (
         <form className="stack" onSubmit={sendCode} noValidate>
-          <p>See your appointments, fill in forms and choose which emails you get. Use the email address {info.business} has for you.</p>
+          <p>See your appointments and receipts, pay what you owe, fill in forms and choose which emails you get. Use the email address {info.business} has for you.</p>
           <Field label="Email" type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={emailError} />
           <button className="btn btn-block" type="submit" disabled={busy}>
             {busy ? "Sending…" : "Email me a code"}
@@ -214,11 +216,36 @@ function SignIn({ slug, info, notice, onSignedIn }: { slug: string; info: Portal
 function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => Promise<void>; signedOut: (err: unknown) => boolean; onSignOut: () => void }) {
   const { slug, info, me } = props;
   const [error, setError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const several = me.clients.length > 1;
   const firstNames = me.clients.map((c) => c.name.split(" ")[0]).join(" and ");
+  const contact = info.phone ? reachBy(info.phoneVia, info.phone) : "contact us";
 
-  useEffect(() => headingRef.current?.focus(), []);
+  useEffect(() => {
+    if (!receipt) headingRef.current?.focus();
+  }, [receipt]);
+
+  // Back from a bank's check that opened another page: finish the fee payment.
+  useEffect(() => {
+    const attempt = new URLSearchParams(window.location.search).get("feePayment");
+    if (!attempt || !/^[0-9a-f-]{36}$/.test(attempt)) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    api<{ status: string; receiptId?: string; message?: string }>(`/api/portal/${slug}/fees/${attempt}/finish`, { body: {} })
+      .then(async (r) => {
+        if (r.status === "paid") {
+          setFinishing("Thank you! Your payment went through. A receipt is on its way by email.");
+          await props.reload();
+        } else setError(r.message ?? "The payment isn't finished yet. Reload this page in a few minutes.");
+      })
+      .catch((err) => {
+        if (!props.signedOut(err)) setError(err instanceof ApiError ? err.message : "Couldn't finish the payment.");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug]);
+
+  if (receipt) return <PortalReceipt slug={slug} receiptId={receipt} onBack={() => setReceipt(null)} signedOut={props.signedOut} />;
 
   async function go(path: string, body: object, page: "visit" | "intake") {
     setError(null);
@@ -255,6 +282,9 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         </button>
       </div>
       {error && <Alert kind="error">{error}</Alert>}
+      {finishing && <Alert kind="success">{finishing}</Alert>}
+
+      <OwedSection slug={slug} owed={me.owed} several={several} contact={contact} signedOut={props.signedOut} reload={props.reload} onReceipt={setReceipt} returnKey={PORTAL_RETURN_KEY} />
 
       <section className="card stack" aria-labelledby="upcoming-title">
         <h2 id="upcoming-title">Upcoming appointments</h2>
@@ -302,6 +332,8 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         </section>
       )}
 
+      <EmailChange slug={slug} email={me.clients[0]!.email} several={several} signedOut={props.signedOut} onChanged={props.reload} />
+
       {me.clients.map((c) => (
         <ContactCard key={c.id} slug={slug} client={c} several={several} signedOut={props.signedOut} onSaved={props.reload} />
       ))}
@@ -328,16 +360,21 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         ) : (
           <ul className="visit-list">
             {me.receipts.map((r) => (
-              <li key={r.id}>
-                <strong style={{ display: "block" }}>
-                  {shortDate(r.date)} · {formatCents(r.totalCents)}
-                  {r.refundedCents > 0 && ` (${formatCents(r.refundedCents)} refunded)`}
-                </strong>
-                <span className="hint" style={{ display: "block" }}>
-                  Receipt #{r.number}
-                  {r.items.length > 0 && `: ${r.items.join(", ")}`}
-                  {several && ` · ${r.clientName}`}
-                </span>
+              <li key={r.id} className="stack">
+                <div>
+                  <strong style={{ display: "block" }}>
+                    {shortDate(r.date)} · {formatCents(r.totalCents)}
+                    {r.refundedCents > 0 && ` (${formatCents(r.refundedCents)} refunded)`}
+                  </strong>
+                  <span className="hint" style={{ display: "block", overflowWrap: "anywhere" }}>
+                    Receipt #{r.number}
+                    {r.items.length > 0 && `: ${r.items.join(", ")}`}
+                    {several && ` · ${r.clientName}`}
+                  </span>
+                </div>
+                <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={() => setReceipt(r.id)}>
+                  View, print or email<span className="visually-hidden">{` receipt number ${r.number}`}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -371,9 +408,6 @@ function ContactCard(props: { slug: string; client: PortalClient; several: boole
     <form className="card stack" onSubmit={save} noValidate aria-labelledby={titleId}>
       <h2 id={titleId}>{props.several ? `${client.name}: contact and emails` : "Your contact details and emails"}</h2>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
-      <p className="hint" style={{ overflowWrap: "anywhere" }}>
-        Email: {client.email}. To change it, please contact us.
-      </p>
       <Field label={props.several ? `${client.name}'s phone` : "Phone"} type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
       <label className="choice">
         <input type="checkbox" checked={reminders} onChange={(e) => setReminders(e.target.checked)} />

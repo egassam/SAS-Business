@@ -107,7 +107,7 @@ client cancel or move that one visit, up to 24 hours before it (owner's rule, `C
 ## Client portal
 
 Clients sign in at `/portal/<booking page name>` (off until the owner turns it on in Online booking)
-to see their own appointments, receipts and forms due, and to choose their emails.
+to see their own appointments, receipts and forms due, pay what they owe, and to choose their emails.
 - Sign-in is a 6-digit code emailed to the address the business has on file: it works once, for 10
   minutes, 5 tries, a new one after 30 seconds. The answer is the same whether or not the email is on
   file. Only keyed hashes of the email and the code are stored (`portal_codes`); the email holds the
@@ -121,10 +121,22 @@ to see their own appointments, receipts and forms due, and to choose their email
   contact choices. Never SOAP notes, form answers or anyone else. Everyone sharing one email address
   (for example a parent and child) is shown together; that address's owner already gets their emails.
 - Changing or cancelling goes through the same private visit link as in emails (24-hour rule); forms
-  through a one-day forms link. Clients can change their phone number and email choices, not their
-  email address (that stays with the business).
+  through a one-day forms link. Clients can change their phone number and email choices.
+- Part 2 (2026-12-13). **Paying:** unpaid invoices (incl. QuickBooks carried-over balances) open the
+  invoice's own pay page; no-show and late-cancel fees are paid in the portal through the business's
+  own Stripe account. Stripe gets amounts and our attempt id only (`portal_fee_payments`); the sale is
+  recorded once, after Stripe says it succeeded; if staff changed the charges meanwhile, the card is
+  refunded in full. **Receipts:** only the session's own clients' sales; PDF download (no-store) or
+  emailed to the client's own address on file. **Email change:** a code to the new address (keyed
+  hashes only; the new address is encrypted until confirmed, `portal_email_changes`); a new address
+  already on file for someone else is refused; everyone on the page moves together; other sign-ins
+  with the old address end, and the old address is told (masked new address, no details).
+- Portal links in confirmation, reminder, invoice, receipt and first-visit thank-you emails name the
+  business only (`/portal/<booking page name>`), never the client.
 - Audited with ids only: `portal.code_sent`, `portal.login` (success and failure), `portal.view`,
-  `portal.contact_update`, `visit_link.create` and `intake.request` (source `portal`). Public
+  `portal.contact_update`, `portal.invoice_pay_link`, `portal.fee_payment`, `portal.receipt_view`,
+  `portal.receipt_download`, `portal.receipt_email`, `portal.email_code`, `portal.email_change`
+  (never an address), `visit_link.create` and `intake.request` (source `portal`). Public
   endpoints are rate-limited. Hash columns are never in "Download all data".
 
 ## Intake forms
