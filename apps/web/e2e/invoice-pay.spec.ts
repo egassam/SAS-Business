@@ -90,6 +90,7 @@ test("invoices paid by card: the emailed link, the client's pay page, and a refu
   await page.goto("/invoices");
   await page.getByRole("heading", { name: "Invoice settings" }).click();
   await expect(page.getByRole("checkbox", { name: /Pay by card/ })).toBeChecked();
+  await expect(page.getByText(/No card fee is added to invoices\./)).toBeVisible();
   await expectAccessible(page, "invoice settings with pay by card");
 
   const billing = `billing.${info.project.name}.${uid()}@lakeside.example`;

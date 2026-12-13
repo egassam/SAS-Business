@@ -146,6 +146,11 @@ test("credit card surcharge at QR checkout: shown before paying, then its own li
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved. The surcharge is added from today." })).toBeVisible();
 
+  // Invoice settings tell the owner the surcharge covers invoice card payments too.
+  await page.goto("/invoices");
+  await page.getByRole("heading", { name: "Invoice settings" }).click();
+  await expect(page.getByText(/Your 3% credit card surcharge is added to card payments on invoices\. There is none on debit cards\./)).toBeVisible();
+
   await page.goto("/checkout");
   await page.getByText("Add something else").click();
   await page.getByLabel("Item name").fill("60-minute massage");

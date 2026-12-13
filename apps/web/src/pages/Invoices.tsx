@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { surcharge, type SurchargeSettings } from "../lib/surcharge";
 import { Link, useSearchParams } from "react-router";
 import { INVOICE_REMINDER_DAY_CHOICES, INVOICE_REPEAT_LABELS, INVOICE_STATUS_LABELS, INVOICE_TERMS, MAX_INVOICE_REMINDER_STEPS, formatCents, formatInvoiceNumber } from "@sas/core";
 import { Alert } from "../components/Alert";
@@ -196,8 +197,17 @@ function Repeats({ businessId }: { businessId: string }) {
   );
 }
 
+/** What the card link adds, from the credit card surcharge settings (which cover invoices too). */
+function invoiceFeeText(fee: SurchargeSettings | null): string {
+  if (!fee || !fee.bps || !fee.startsOn) return "No card fee is added to invoices. To add one, see More, then Credit card surcharge.";
+  const rate = `${fee.bps / 100}%`;
+  const start = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${fee.startsOn}T00:00:00Z`));
+  return `${fee.chargingNow ? `Your ${rate}` : `Starting ${start}, your ${rate}`} credit card surcharge is added to card payments on invoices. There is none on debit cards. The client sees the total before paying. To change it, see More, then Credit card surcharge.`;
+}
+
 function SettingsForm({ businessId }: { businessId: string }) {
   const [s, setS] = useState<InvoiceSettings | null>(null);
+  const [fee, setFee] = useState<SurchargeSettings | null>(null);
   const [next, setNext] = useState("");
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
@@ -209,6 +219,7 @@ function SettingsForm({ businessId }: { businessId: string }) {
         setNext(String(v.nextNumber));
       })
       .catch(() => setS(null));
+    surcharge.load(businessId).then(setFee).catch(() => setFee(null));
   }, [businessId]);
   if (!s) return null;
 
@@ -265,7 +276,7 @@ function SettingsForm({ businessId }: { businessId: string }) {
           </label>
           <p className="hint" id="inv-card-hint" style={{ margin: 0 }}>
             {s.stripeConnected
-              ? "Clients pay what they owe on a secure page through your Stripe account, and the payment is recorded on the invoice. No card fee is added to invoices."
+              ? `Clients pay what they owe on a secure page through your Stripe account, and the payment is recorded on the invoice. ${invoiceFeeText(fee)}`
               : "Connect Stripe first (More, then Sell gift certificates online)."}
           </p>
         </fieldset>

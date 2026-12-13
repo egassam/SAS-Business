@@ -28,6 +28,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificate expiration by the business's state (built in: Kansas 5 years, New York 9, Massachusetts 7, North Dakota 6, never in states that forbid it; the date printed on each); each business's state; cash or accrual reports.
   - No SAS Business subscriptions: 30-day trial, then $49 a month for the first year with a 1-year commitment (no cancelling or closing before it ends) or $59 a month with none; +$20 per user group (5-10, then each 5 more) and per extra location; read-only when unpaid; reminder 30 days before the first-year price ends; the terms on Your plan, Stripe's payment page, a confirmation email and a public terms page (/terms). BCS Wellness is never billed. Tested end to end in No SAS Business's Stripe sandbox (2026-12-10).
   - Switching between businesses by tapping the business name at the top.
+  - Invoice settings say correctly whether the credit card surcharge applies to invoice card payments (2026-12-13).
   - Dates shown in the business's own time zone, not a day ahead in the evening (2026-12-13).
   - Software company module (2026-12-12): a "Software company" business type and the Software subscriptions tool (More, owner and bookkeeper). Connects the company's own Stripe account and reads all of its history, then every 6 hours (look only). Numbers (recurring income a month and a year, paying subscribers, trials, failed cards, 12 months of sign-ups, cancellations and churn), customer accounts with search, sales by state against each state's threshold (warning at 80%), CSV downloads. Books kept automatically: subscription income in Profit and loss (yearly plans spread over 12 months on accrual, paid ahead shown), Stripe refunds off, Stripe fees under Bank and card fees.
   - Find a client's visits (2026-12-12): Schedule → Find a client's visits (name or phone) lists their upcoming and past visits (Booked, Checked out, No-show, Late cancel, Cancelled, "Cancelled or moved"); each opens on its day. The client page has the same Visits list.
@@ -145,6 +146,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 6. **AWS production setup** (owner approval) and the HIPAA go-live checklist: step-by-step plan in `docs/AWS_SETUP.md` (lean start, about $40–50/month).
 
 ## Session log
+### 2026-12-13: Invoice settings line about card fees corrected (owner: "I was just told that they paid this invoice but I'm not seeing it", then "Yes, fix the settings line")
+- The payment question: read-only look at the app's logs on AWS. INV-0002 was emailed at 6:42:00 PM Kansas time, and its pay page was opened 25 seconds later from another connection. No payment was ever tried, and the logs show no errors. Stripe is connected with live keys, and the owner confirmed the card form shows on the pay page. So it is not an app problem: the client didn't press Pay. The owner is asking the client how they paid.
+- What was wrong: Invoice settings said "No card fee is added to invoices," but the credit card surcharge (3% from 2027-01-07) does apply to invoice card links. The pay page was already right.
+- Fixed: the Pay by card hint now reads the surcharge settings. It shows "Starting <date>, your <rate>% credit card surcharge is added to card payments on invoices. There is none on debit cards…" or "Your <rate>%…" once it has started, or "No card fee is added to invoices" when there is none. Each version says where to change it (More, then Credit card surcharge). Browser checks were added to `card-qr.spec.ts` and `invoice-pay.spec.ts`.
+- Tests: RESULTS_PLACEHOLDER
+- Next: unchanged (see Next session).
+
 ### 2026-12-13: Dates a day ahead in the evening, fixed (owner, screenshot of INV-0002: "I emailed this invoice earlier tonight. Do you see a problem?", then "Yes, fix all of them")
 - The problem: the invoice said "Emailed Sun, Dec 13" for an email sent Saturday night, Dec 12. The app cut saved moments (kept in UTC) to their UTC day, which is a day ahead after 6 PM in Kansas.
 - Fixed: a new `dayIn(iso, timeZone)` in `apps/web/src/lib/dates.ts` gives the day in the business's own time zone. It is now used everywhere a saved moment was shown as a date:
