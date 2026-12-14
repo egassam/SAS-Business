@@ -28,6 +28,9 @@ export function lastCode(to: string, purpose?: string): string {
   return hit.code;
 }
 
+/** Password reset links and "changed" notices "emailed" during tests, newest last. */
+export const accountMails: Array<{ to: string; kind: "reset" | "changed"; link?: string }> = [];
+
 /** Client portal sign-in codes "emailed" during tests. */
 export const portalCodes: Array<{ to: string; code: string; businessId: string }> = [];
 export function lastPortalCode(to: string): string {
@@ -52,6 +55,7 @@ export async function setupApp(env: Record<string, string> = {}): Promise<{ app:
   const ai = new RecordingAi();
   const app = await buildApp({ config, db, ai, codeMailer: async (_userId, to, code, purpose) => void sentCodes.push({ to, code, purpose }),
     portalMailer: async (to, business, code) => void portalCodes.push({ to, code, businessId: business.id }),
+    accountMailer: async (_userId, to, kind, link) => void accountMails.push({ to, kind, link }),
   });
   return { app, db, ai, crypto: new FieldCrypto(config.DATA_KEY) };
 }

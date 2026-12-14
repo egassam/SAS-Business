@@ -18,6 +18,7 @@ import { registerGifts } from "./routes/gifts.js";
 import { registerIntake } from "./routes/intake.js";
 import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerPortalInvites } from "./routes/portal-invite.js";
+import { defaultAccountMailer, registerPasswordForgot, type AccountMailer } from "./routes/password-forgot.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerMonthlyBilling } from "./routes/monthly-billing.js";
 import { registerInvoicePay } from "./routes/invoice-pay.js";
@@ -97,6 +98,8 @@ export interface AppDeps {
   codeMailer?: CodeMailer;
   /** Sends client portal sign-in codes (tests record them instead). */
   portalMailer?: PortalMailer;
+  /** Sends password reset links and "password changed" notices (tests record them). */
+  accountMailer?: AccountMailer;
   /** Stripe, for gift certificates sold online (tests pass a stand-in). */
   stripe?: StripeApi;
   /** Kisi smart locks (tests pass a stand-in). */
@@ -117,7 +120,7 @@ export function coachScreen(path: string): string {
     .slice(0, 80) || "/";
 }
 
-export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, stripe = stripeApi(config.STRIPE_API_BASE), kisi = kisiApi(config.KISI_API_BASE) }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, accountMailer, stripe = stripeApi(config.STRIPE_API_BASE), kisi = kisiApi(config.KISI_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   // Item and package names stored before they were encrypted (migration 080).
   await encryptPlainNames(db, crypto);
@@ -813,6 +816,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerSharing(app, { db, crypto });
   registerPortal(app, { db, crypto, config, stripe, mailer: portalMailer });
   registerPortalInvites(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  registerPasswordForgot(app, { db, crypto, config, mailer: accountMailer ?? defaultAccountMailer(db, crypto, config) });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 
   // ---- AI coach -----------------------------------------------------------

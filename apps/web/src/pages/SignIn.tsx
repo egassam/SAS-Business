@@ -78,6 +78,9 @@ export function SignIn() {
           </button>
         )}
         <p>
+          <Link to="/forgot-password">Forgot password?</Link>
+        </p>
+        <p>
           New to No SAS Business? <Link to="/register">Create an account</Link>
         </p>
       </form>

@@ -65,6 +65,7 @@ import { CardPayPage } from "./pages/CardPayPage";
 import { OnlineGiftSettings } from "./pages/OnlineGiftSettings";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
+import { ForgotPassword, ResetPassword } from "./pages/ForgotPassword";
 import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
@@ -255,6 +256,17 @@ export function App() {
     );
   }
 
+  // The emailed "choose a new password" link: works signed in or out (the reset signs everyone out).
+  if (location.pathname === "/reset-password") {
+    return (
+      <Layout showNav={false}>
+        <Routes>
+          <Route path="/reset-password" element={<ResetPassword />} />
+        </Routes>
+      </Layout>
+    );
+  }
+
   // Locked (after inactivity, or "Lock"): only the lock screen, no menus or data.
   if (locked) {
     return (
@@ -269,6 +281,7 @@ export function App() {
       <Layout>
         <Routes>
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="*" element={<SignIn />} />
         </Routes>
       </Layout>

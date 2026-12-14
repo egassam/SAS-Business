@@ -212,7 +212,7 @@ export const APP_GUIDE: GuideSection[] = [
     title: "Signing in, two-step codes and security",
     paths: ["/account", "/account/two-step"],
     keywords: ["sign in", "login", "log in", "password", "forgot", "code", "two-step", "verification", "locked", "pin", "device", "remember", "security"],
-    text: `Health-care businesses require two-step sign-in: after your password, a 6-digit code is emailed to you (it works once, for 10 minutes). Tick remember this device to skip codes there for 30 days. No code? Check spam, wait a minute and ask for a new one, and make sure it's the email on your account. Account and security has your profile, password, signed-in devices (sign out the others) and two-step sign-in. After a few wrong passwords the account locks for a while. The app locks after 15 minutes idle; your PIN or password opens it again.`,
+    text: `Health-care businesses require two-step sign-in: after your password, a 6-digit code is emailed to you (it works once, for 10 minutes). Tick remember this device to skip codes there for 30 days. No code? Check spam, wait a minute and ask for a new one, and make sure it's the email on your account. Account and security has your profile, password, signed-in devices (sign out the others) and two-step sign-in. After a few wrong passwords the account locks for a while. Forgot your password? Choose Forgot password? on the sign-in screen: a link is emailed (it works once, for 1 hour); the new password signs you out everywhere, and the two-step code is asked at your next sign-in. The app locks after 15 minutes idle; your PIN or password opens it again.`,
   },
   {
     id: "business-setup",

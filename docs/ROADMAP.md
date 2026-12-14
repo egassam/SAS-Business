@@ -5,7 +5,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ## Where we are now (updated 2026-12-14, client portal invitations)
 - **Stage:** test phase. The app runs online only; the laptop install was removed from the files on 2026-12-10 (owner: "The laptop install is gone"). **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
-  - Foundation: accounts, two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
+  - Foundation: accounts, forgot password (2026-12-14: emailed link, once, 1 hour; signs out everywhere; two-step still asked), two-step sign-in, PIN lock, encryption, audit log (checked daily, with alerts), signed-in devices, download all data, closing a business or an account, emergency (break-glass) access, changing the data key, AI coach.
   - Branding.
   - Services: pick from suggested services for the exact business type and the specialties on the team, or make your own.
   - Scheduling: repeating visits that never run out, double-booking checks (with skip-the-clashing-dates for repeating bookings), a pinned date bar and swiping between days, weeks and months, working hours and time off, calendar view, treatment rooms (no two visits in one room at once).
@@ -159,6 +159,11 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 7. **When asked:** marketing extras (posting straight to social, promo tracking, AI writer/pictures), ads part 2 (needs Meta and Google developer approval), points-style loyalty card, payroll (on hold).
 
 ## Session log
+### 2026-12-14: Forgot password (overnight batch a; owner's answers under Next)
+- API: migration 096 `password_resets` (SHA-256 of the token only). `routes/password-forgot.ts`: `POST /api/auth/forgot` (same answer whether or not the email has an account; one email a minute; a newer link replaces an older one; sent from the install's sender, else the person's business mailbox, like sign-in codes; links use PUBLIC_URL online, so a forged Host can't redirect them) and `POST /api/auth/reset` (12-128 characters; the link works once, for 1 hour; clears a lockout; ends every session; forgets remembered devices so the two-step code is asked next time; never signs anyone in; emails "Your password was changed"). Audit: `user.password_reset_requested`, `user.password_reset` (by: email), ids only.
+- Web: "Forgot password?" on the sign-in screen (`/forgot-password`); `/reset-password#<token>` to choose the new password twice (the token is taken out of the address bar; works signed in or out). docs/HIPAA.md updated. The old "Reset a password on the app's computer" (2026-12-03) stays for the owner.
+- Tests: API `password-forgot.test.ts` (2: the whole flow with two-step on a remembered device, once-only, notice, audit without the email; unknown email answered the same and not emailed, one a minute, expiry, replaced link). Browser `forgot-password.spec.ts` (phone and desktop, axe light and dark).
+
 ### 2026-12-14: Phone tab bar stays at the bottom (owner, with a phone screenshot: "Those bottom links do not stay at the bottom they scroll up and down"; then "I'm in an android and it scrolls. It should stay put")
 - Cause (likely; not reproducible in the Pixel emulator): the phone layout sized the app with `height: 100dvh`. On the owner's Android phone that height came out wrong (a browser or installed app that doesn't size `dvh` correctly, or one that keeps the shorter height after the keyboard closes), so the whole page, tab bar included, scrolled with blank space below.
 - Fix: on phones the shell is pinned to the screen edges (`position: fixed; inset: 0`) and the page can't bounce-scroll (`overscroll-behavior: none`); only the content area above the tab bar scrolls, as before.
@@ -751,7 +756,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ### 2026-12-03: Reset a password on the app's computer (owner: the invited team member's account belonged to a business she made by signing up on the regular page, and "It doesn't give you a reset password option")
 - Her account can join through the invitation link once she can sign in, so no deletion is needed; what was missing was a way to set a new password.
 - **Reset a password (Windows).bat** (or `pnpm --filter @sas/api reset-password`): asks for the email and the new password twice (12+ characters), sets it, signs the account out everywhere, clears a lockout and the PIN, and audits `user.password_reset` with the user id only. Works only on the computer running the app. Documented in `docs/LOCAL_INSTALL.md`.
-- Next for this: a "Forgot password?" link that emails a reset link (needs a system mailbox, not a business's own).
+- ~~Next for this: a "Forgot password?" link~~ built 2026-12-14.
 - Tests: API `password-reset.test.ts` (new password works and the old one does not, signed out, lockout cleared, audit without the email; short password and unknown email refused); CLI checked by hand (unknown email, passwords that differ).
 - Full run: typecheck clean; site 15, core 259, API 257, browser 98, all passing.
 
