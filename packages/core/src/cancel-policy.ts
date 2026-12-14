@@ -18,8 +18,6 @@ export interface CancelPolicyInput {
   noShowFullPrice?: boolean;
   /** The owner's own words, added after the standard lines (optional). */
   note?: string | null;
-  /** Some services take a deposit when booked online (owner, 2026-12-14). */
-  deposits?: boolean;
 }
 
 /** The longest note the owner can add, in characters. */
@@ -39,9 +37,6 @@ export function cancelPolicyLines(p: CancelPolicyInput): string[] {
   else if (p.noShowFeeCents > 0) lines.push(`Missing your appointment without notice has a ${formatCents(p.noShowFeeCents)} fee.`);
   if (p.lateFullPrice || p.lateFeeCents > 0 || p.noShowFullPrice || p.noShowFeeCents > 0) {
     lines.push("An unpaid cancellation or no-show charge must be paid before you can book again.");
-  }
-  if (p.deposits) {
-    lines.push(`Some services need a deposit when you book online. It comes off the price at your visit. It is refunded to your card if you cancel with more than ${late} notice, and kept for a later cancellation or a no-show.`);
   }
   lines.push(`You can cancel or change online, with the link in your confirmation email, until ${hours(CLIENT_CHANGE_HOURS)} before your appointment. After that, you must contact us.`);
   const note = p.note?.trim();

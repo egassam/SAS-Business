@@ -104,20 +104,6 @@ client cancel or move that one visit, up to 24 hours before it (owner's rule, `C
 - Links are only put in emails when the app has an address clients can open (the hosted address, or
   in development one learned from staff).
 
-## Deposits for online booking (2026-12-14)
-
-A service can ask for a deposit (dollar amount or percent of the price) when it is booked online.
-- Paid through the business's own Stripe account; Stripe gets the amount, our deposit id and the
-  card form's token only (no client name, email, phone, service or visit). Card details never touch
-  our server.
-- While the client's bank check is pending, the booking details (name, email, phone) wait encrypted
-  in `booking_deposits.booking_enc` and are cleared once the booking is finished.
-- The client's refund email names the business, date, time and amount only.
-- Refunds go back to the card through Stripe; owners and admins can refund by hand; staff who can see
-  the client see the deposit's status on the visit. Audited `deposit.paid` and `deposit.refund`
-  (ids and amounts only); a kept deposit shows in the visit's cancel or no-show audit event.
-- Unpaid deposits (bank check never finished) are released after 30 minutes and the visit cancelled.
-
 ## Client portal
 
 Clients sign in at `/portal/<booking page name>` (off until the owner turns it on in Online booking)
@@ -152,6 +138,13 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   card surcharge goes back in proportion; once all of it is back the fees are marked waived. The
   client is emailed the updated receipt at their address on file. Audited `portal.fee_refund`
   (amounts only).
+- Online booking deposits (2026-12-14). Paid by card on the business's own Stripe account when a
+  client books online: Stripe gets an amount and our deposit id only (`booking_deposits`), no name,
+  service or time. The money is recorded as the client's account credit (method `card_online`);
+  refunds (cancelled in time) and the "Kept deposit" receipt (late cancellation or no-show) use the
+  same ledger. Audited with ids and amounts only (`booking.deposit_paid`, and the cancel and no-show
+  events' `depositKeptCents` / `depositRefundedCents`). A refused booking (a fee owed) answers with
+  the same fields as a booking and charges nothing.
 - Invitations (2026-12-14). **Testing** (`businesses.portal_testing`): only an email address whose
   client was sent an invitation can get a code or keep a session (others get the same answer as an
   unknown email), and the portal link is left out of every other email and off the booking and

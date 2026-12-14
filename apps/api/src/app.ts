@@ -19,7 +19,6 @@ import { registerIntake } from "./routes/intake.js";
 import { registerPortal, type PortalMailer } from "./routes/portal.js";
 import { registerPortalInvites } from "./routes/portal-invite.js";
 import { registerPortalRefunds } from "./routes/portal-refund.js";
-import { registerDeposits } from "./deposits.js";
 import { defaultAccountMailer, registerPasswordForgot, type AccountMailer } from "./routes/password-forgot.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerMonthlyBilling } from "./routes/monthly-billing.js";
@@ -819,7 +818,6 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerPortal(app, { db, crypto, config, stripe, mailer: portalMailer });
   registerPortalInvites(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   registerPortalRefunds(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
-  registerDeposits(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   registerPasswordForgot(app, { db, crypto, config, mailer: accountMailer ?? defaultAccountMailer(db, crypto, config) });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 

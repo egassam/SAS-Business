@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { isSlug } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { DepositSettings } from "../components/DepositSettings";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
@@ -170,6 +171,8 @@ export function BookingSettings() {
           Save online booking
         </button>
       </form>
+
+      <DepositSettings key={bookable.join()} businessId={business.id} bookable={bookable} />
 
       {savedMode !== "off" && isSlug(s.slug) && (
         <section className="card stack" aria-labelledby="portal-link-title">

@@ -106,7 +106,6 @@ export function Services() {
                 {s.durationMinutes} minutes · {s.priceCents ? formatCents(s.priceCents) : "no price set"}
                 {s.taxable ? " · taxable" : ""}
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
-                {s.depositCents ? ` · ${formatCents(s.depositCents)} deposit online` : s.depositPct ? ` · ${s.depositPct}% deposit online` : ""}
               </p>
             </div>
             {canManage && (
@@ -175,15 +174,11 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
   const [specialty, setSpecialty] = useState(service.specialty ?? "");
-  const [depositKind, setDepositKind] = useState<"none" | "amount" | "percent">(service.depositCents ? "amount" : service.depositPct ? "percent" : "none");
-  const [depositAmount, setDepositAmount] = useState(service.depositCents ? (service.depositCents / 100).toFixed(2) : "");
-  const [depositPct, setDepositPct] = useState(service.depositPct ? String(service.depositPct) : "");
   const [error, setError] = useState<string | null>(null);
-  const [depositError, setDepositError] = useState<string | null>(null);
   if (!open) {
     return (
       <button className="btn btn-secondary" onClick={() => setOpen(true)}>
-        Change price, deposit or who does it<span className="visually-hidden"> for {service.name}</span>
+        Change price or who does it<span className="visually-hidden"> for {service.name}</span>
       </button>
     );
   }
@@ -191,23 +186,10 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
     e.preventDefault();
     const priceCents = parseDollars(price);
     if (priceCents === null) return setError("Enter a price, like 90 or 90.00.");
-    setError(null);
-    setDepositError(null);
-    let deposit: { kind: "none" } | { kind: "amount"; cents: number } | { kind: "percent"; pct: number } = { kind: "none" };
-    if (depositKind === "amount") {
-      const cents = parseDollars(depositAmount);
-      if (cents === null || cents < 100) return setDepositError("Enter the deposit, like 20 or 20.00.");
-      if (cents > priceCents) return setDepositError("The deposit can't be more than the price.");
-      deposit = { kind: "amount", cents };
-    } else if (depositKind === "percent") {
-      const pct = Number(depositPct);
-      if (!/^\d{1,3}$/.test(depositPct.trim()) || pct < 1 || pct > 100) return setDepositError("Enter a percent from 1 to 100.");
-      deposit = { kind: "percent", pct };
-    }
     try {
       await api(`/api/businesses/${businessId}/services/${service.id}`, {
         method: "PUT",
-        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, deposit },
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null },
       });
       setOpen(false);
       onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
@@ -236,20 +218,6 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
           ))}
         </select>
       </div>
-      <fieldset className="stack">
-        <legend className="legend">Deposit when booking online</legend>
-        <p className="hint" id={`dep-${service.id}-hint`} style={{ margin: 0 }}>
-          Paid by card when a client books online (needs Stripe connected). It comes off the price at checkout, is refunded if they cancel in time, and is kept for a late cancellation or a no-show.
-        </p>
-        {(["none", "amount", "percent"] as const).map((k) => (
-          <label key={k} className="choice">
-            <input type="radio" name={`dep-${service.id}`} checked={depositKind === k} onChange={() => setDepositKind(k)} aria-describedby={`dep-${service.id}-hint`} />
-            <span>{k === "none" ? "No deposit" : k === "amount" ? "A dollar amount" : "A percent of the price"}</span>
-          </label>
-        ))}
-        {depositKind === "amount" && <Field label="Deposit in dollars" inputMode="decimal" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} error={depositError ?? undefined} />}
-        {depositKind === "percent" && <Field label="Deposit as a percent of the price" inputMode="numeric" value={depositPct} onChange={(e) => setDepositPct(e.target.value)} error={depositError ?? undefined} />}
-      </fieldset>
       <div className="row">
         <button className="btn" type="submit">
           Save

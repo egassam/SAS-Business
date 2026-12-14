@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CLIENT_CHANGE_HOURS, clientMayChange, depositCents, depositRefundable, groupTimes, firstFreeRoom, openSlots, roomNameProblem, slugify, isSlug, timesWithARoom } from "../src/booking.js";
+import { CLIENT_CHANGE_HOURS, clientMayChange, firstFreeRoom, openSlots, roomNameProblem, slugify, isSlug, timesWithARoom } from "../src/booking.js";
 import type { Schedule } from "../src/recurrence.js";
-import { timeOfDay } from "../src/waitlist.js";
 
 const TUE = "2026-12-01";
 const nineToFive = [{ weekday: 2 as const, startMinute: 540, endMinute: 1020 }];
@@ -104,32 +103,5 @@ describe("rooms", () => {
     expect(roomNameProblem(" ")).toBe("Enter a name for the room.");
     expect(roomNameProblem("x".repeat(41))).toMatch(/40 characters/);
     expect(roomNameProblem("Couples room")).toBeNull();
-  });
-});
-
-describe("deposits and time groups (2026-12-14)", () => {
-  it("a deposit is a set amount or a percent of the price, never more than the price", () => {
-    expect(depositCents({ priceCents: 8000 })).toBe(0);
-    expect(depositCents({ priceCents: 8000, depositCents: 2000 })).toBe(2000);
-    expect(depositCents({ priceCents: 1500, depositCents: 2000 })).toBe(1500);
-    expect(depositCents({ priceCents: 8550, depositPct: 25 })).toBe(2138);
-    expect(depositCents({ priceCents: 0, depositPct: 50 })).toBe(0);
-  });
-  it("a deposit is refunded only with more notice than the late-cancel window", () => {
-    const start = Date.UTC(2026, 11, 20, 15);
-    expect(depositRefundable(start, start - 25 * 3_600_000, 24)).toBe(true);
-    expect(depositRefundable(start, start - 24 * 3_600_000, 24)).toBe(false);
-    expect(depositRefundable(start, start - 60_000, 0)).toBe(true);
-  });
-  it("times group under Morning (before 12), Afternoon (12 to 5) and Evening (5 and after)", () => {
-    expect(timeOfDay(719)).toBe("morning");
-    expect(timeOfDay(720)).toBe("afternoon");
-    expect(timeOfDay(1019)).toBe("afternoon");
-    expect(timeOfDay(1020)).toBe("evening");
-    expect(groupTimes([540, 600, 1080])).toEqual([
-      { id: "morning", label: "Morning", times: [540, 600] },
-      { id: "evening", label: "Evening", times: [1080] },
-    ]);
-    expect(groupTimes([])).toEqual([]);
   });
 });

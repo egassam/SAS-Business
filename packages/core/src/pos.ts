@@ -5,7 +5,7 @@
 
 import { reachBy } from "./phone-contact.js";
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online", "deposit"] as const;
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 /**
@@ -27,12 +27,11 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   gift: "Gift certificate",
   credit: "Account credit",
   card_online: "Card online (Stripe)",
-  deposit: "Deposit paid online",
 };
 
 export interface SaleLine {
-  /** "surcharge": the credit card surcharge, added by the app (never discounted or taxed). "deposit": paid when booking online, owed to the client until used or kept. */
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge" | "deposit";
+  /** "surcharge": the credit card surcharge, added by the app (never discounted or taxed). */
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;

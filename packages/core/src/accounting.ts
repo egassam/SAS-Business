@@ -100,7 +100,7 @@ export function monthsIn(from: string, to: string): string[] {
 // ---- Sales -----------------------------------------------------------------------------
 
 export interface SaleLineFact {
-  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge" | "deposit";
+  kind: "service" | "product" | "custom" | "package" | "gift" | "fee" | "membership" | "surcharge";
   name: string;
   unitCents: number;
   quantity: number;
@@ -136,8 +136,6 @@ export interface SaleParts {
   /** Packages and gift certificates sold: owed to clients, not income. */
   packagesCents: number;
   giftsCents: number;
-  /** Deposits paid when booking online: owed to clients until used at checkout or kept. */
-  depositsCents: number;
   /** Earned items that were taxed (after discounts), and items that were not. */
   taxableCents: number;
   nonTaxableCents: number;
@@ -149,7 +147,7 @@ export interface SaleParts {
 export function saleParts(s: SaleFact): SaleParts {
   const p: SaleParts = {
     servicesCents: 0, productsCents: 0, feesCents: 0, membershipsCents: 0, surchargesCents: 0, otherCents: 0, discountCents: s.orderDiscountCents, incomeCents: 0,
-    packagesCents: 0, giftsCents: 0, depositsCents: 0, taxableCents: 0, nonTaxableCents: 0, taxCents: s.taxCents, tipCents: s.tipCents,
+    packagesCents: 0, giftsCents: 0, taxableCents: 0, nonTaxableCents: 0, taxCents: s.taxCents, tipCents: s.tipCents,
   };
   // Surcharges take no share of the discount and no tax (as at checkout).
   const lines = s.lines.filter((l) => l.kind !== "surcharge");
@@ -168,7 +166,6 @@ export function saleParts(s: SaleFact): SaleParts {
     const net = nets[i]! - share;
     if (l.kind === "package") p.packagesCents += net;
     else if (l.kind === "gift") p.giftsCents += net;
-    else if (l.kind === "deposit") p.depositsCents += net;
     else {
       if (l.kind === "service") p.servicesCents += gross;
       else if (l.kind === "product") p.productsCents += gross;
@@ -201,7 +198,7 @@ export function refundParts(parts: SaleParts, totalCents: number, amountCents: n
   const share = (x: number) => Math.floor((amountCents * x) / totalCents);
   const taxCents = share(parts.taxCents);
   const tipCents = share(parts.tipCents);
-  const prepaidCents = share(parts.packagesCents + parts.giftsCents + (parts.depositsCents ?? 0));
+  const prepaidCents = share(parts.packagesCents + parts.giftsCents);
   return { incomeCents: amountCents - taxCents - tipCents - prepaidCents, prepaidCents, taxCents, tipCents };
 }
 

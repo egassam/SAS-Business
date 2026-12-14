@@ -185,28 +185,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         active: z.boolean().default(true),
         /** Who does it: a specialty, or null for anyone. Left out: unchanged. */
         specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
-        /** The deposit paid when booking online (owner, 2026-12-14): none, a dollar amount or a percent of the price. Left out: unchanged. */
-        deposit: z
-          .discriminatedUnion("kind", [
-            z.object({ kind: z.literal("none") }),
-            z.object({ kind: z.literal("amount"), cents: z.number().int().min(100, "A deposit is at least $1.00.").max(10_000_000) }),
-            z.object({ kind: z.literal("percent"), pct: z.number().int().min(1, "Enter a percent from 1 to 100.").max(100, "Enter a percent from 1 to 100.") }),
-          ])
-          .optional(),
       })
       .parse(req.body);
-    if (b.deposit?.kind === "amount" && b.deposit.cents > b.priceCents) throw new HttpError(400, "invalid_input", "The deposit can't be more than the price.");
     const r = await db.query(
       `UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7,
          specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END WHERE id = $2 AND business_id = $1`,
       [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
-    if (b.deposit) {
-      await db.query("UPDATE services SET deposit_cents = $3, deposit_pct = $4 WHERE id = $2 AND business_id = $1", [
-        m.businessId, req.params.serviceId, b.deposit.kind === "amount" ? b.deposit.cents : null, b.deposit.kind === "percent" ? b.deposit.pct : null,
-      ]);
-    }
     await recordAudit(db, { action: "service.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: req.params.serviceId, ip: req.ip });
     return { ok: true };
   });
@@ -299,8 +285,6 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           giftCode: z.string().max(40).optional(),
           /** For method "card_online": the QR code payment the client made on their phone. */
           cardRequestId: z.uuid().optional(),
-          /** For method "deposit": the deposit paid when the visit was booked online (taken off the price). */
-          depositId: z.uuid().optional(),
         }),
       )
       .max(10),
@@ -315,11 +299,6 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     if (b.payments.some((p) => (p.method === "card_online") !== !!p.cardRequestId)) throw new HttpError(400, "invalid_input", "Choose how the client paid.");
     const cardIds = b.payments.flatMap((p) => (p.cardRequestId ? [p.cardRequestId] : []));
     if (new Set(cardIds).size !== cardIds.length) throw new HttpError(400, "invalid_input", "Use each card payment once.");
-    // A deposit pays only toward the visit it was paid for, in full, once.
-    const depositPays = b.payments.filter((p) => p.method === "deposit");
-    if (b.payments.some((p) => (p.method === "deposit") !== !!p.depositId)) throw new HttpError(400, "invalid_input", "Choose how the client paid.");
-    if (depositPays.length > 1) throw new HttpError(400, "invalid_input", "Use the deposit once.");
-    if (depositPays.length && !b.appointmentId) throw new HttpError(400, "invalid_input", "A deposit pays only toward the visit it was paid for.");
     const taxRateBps = (await db.query<{ tax_rate_bps: number }>("SELECT tax_rate_bps FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.tax_rate_bps;
     // Packages and gift certificates are prepaid; no-show and late-cancel fees are not sales of anything taxable.
     for (const l of b.lines) if (l.kind === "package" || l.kind === "gift" || l.kind === "fee") l.taxable = false;
@@ -476,26 +455,21 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           saleId, b.lines.length + i, crypto.encrypt(l.name), l.unitCents,
         ]);
       }
-      for (const p of depositPays) {
-        const d = (
-          await client.query<{ status: string; amount_cents: number; appointment_id: string; visit_date: string }>(
-            "SELECT status, amount_cents, appointment_id, visit_date FROM booking_deposits WHERE id = $1 AND business_id = $2 FOR UPDATE",
-            [p.depositId, m.businessId],
-          )
-        ).rows[0];
-        if (!d || d.appointment_id !== b.appointmentId || d.visit_date !== b.visitDate) throw new HttpError(400, "invalid_input", "That deposit was paid for another visit.");
-        if (d.status !== "held") throw new HttpError(409, "deposit_not_held", d.status === "used" ? "That deposit was already used." : "That deposit is no longer held.");
-        if (p.amountCents !== d.amount_cents) throw new HttpError(400, "invalid_input", `The deposit is ${formatCents(d.amount_cents)}. It is used in full: add other items, or refund the deposit from the visit and take payment another way.`);
-        await client.query("UPDATE booking_deposits SET status = 'used', used_sale_id = $2, closed_at = now() WHERE id = $1", [p.depositId, saleId]);
-      }
       for (const p of b.payments) {
         if (p.cardRequestId) await useCardRequest(client, { businessId: m.businessId, requestId: p.cardRequestId, saleId, amountCents: p.amountCents });
-        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc, client_package_id, card_request_id, booking_deposit_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", [
-          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null, p.cardRequestId ?? null, p.depositId ?? null,
+        await client.query("INSERT INTO sale_payments (sale_id, method, amount_cents, tendered_cents, reference_enc, client_package_id, card_request_id) VALUES ($1,$2,$3,$4,$5,$6,$7)", [
+          saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null, p.cardRequestId ?? null,
         ]);
       }
       // Account credit used: spent from the client's balance (refused if they don't have enough).
       if (creditCents) await useCredit(client, { businessId: m.businessId, clientId: clientId!, amountCents: creditCents, date: saleDate, userId: m.userId, saleId });
+      // The visit's online deposit (on account credit) was used for it.
+      if (creditCents && b.appointmentId) {
+        await client.query(
+          "UPDATE booking_deposits SET status = 'applied', sale_id = $3, settled_cents = amount_cents, settled_at = now() WHERE appointment_id = $1 AND visit_date = $2 AND status = 'paid'",
+          [b.appointmentId, b.visitDate, saleId],
+        );
+      }
       // Packages sold: each becomes the client's prepaid balance (a liability).
       for (const l of packageLines) {
         const t = types.get(l.packageTypeId!)!;
@@ -685,11 +659,6 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "sell");
     const b = z.object({ method, amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
     const saleId = z.uuid().parse(req.params.saleId);
-    // Deposits paid when booking online go back to the card from the visit (owners and admins), never by hand.
-    if (b.method === "deposit") throw new HttpError(400, "invalid_input", "Choose how the money goes back to the client.");
-    if ((await db.query("SELECT 1 FROM booking_deposits WHERE sale_id = $1 AND business_id = $2", [saleId, m.businessId])).rowCount) {
-      throw new HttpError(400, "invalid_input", "This is a deposit paid when booking online. Refund it from the visit on the schedule, which sends it back to the card through Stripe.");
-    }
     // A card paid by QR code goes back to the card through Stripe (owners and admins).
     if (b.method === "card_online" && (await cardRefundable(db, saleId)).length) return refundCard(req, m, saleId, b, reply);
     // A gift certificate bought online goes back through Stripe with "Refund this order".

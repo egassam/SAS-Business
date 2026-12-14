@@ -22,6 +22,8 @@ export interface Visit {
   formsNeeded?: boolean;
   /** Another provider's visit: time only, no client details. */
   busy?: boolean;
+  /** The online booking deposit: on account (paid), used at checkout (applied), kept or refunded (cents: what was kept or refunded). */
+  deposit?: { cents: number; status: "paid" | "applied" | "kept" | "refunded" } | null;
   /** The no-show's fee, when one was charged. */
   noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" | "invoiced" } | null;
   /** A client billed monthly: waiting for the month's invoice, on one, or paid there. */
@@ -80,9 +82,8 @@ export interface Service {
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];
-  /** The deposit paid when booking online: a dollar amount or a percent of the price (one or neither). */
-  depositCents?: number | null;
-  depositPct?: number | null;
+  /** A deposit for online booking: a dollar amount (cents) or a percent of the price. */
+  deposit?: { kind: "amount" | "percent"; value: number } | null;
 }
 
 export interface Room {
@@ -104,21 +105,6 @@ export interface ConflictInfo {
   time: string;
   with: "staff" | "client";
 }
-
-/** A deposit paid by card when the visit was booked online (owner, 2026-12-14). */
-export interface VisitDeposit {
-  id: string;
-  cents: number;
-  feeCents: number;
-  status: "pending" | "held" | "used" | "kept" | "refunded";
-  keptKind: "no_show" | "late_cancel" | null;
-}
-
-export const deposits = {
-  ofVisit: (b: string, appointmentId: string, date: string) =>
-    api<{ deposit: VisitDeposit | null; canRefund: boolean }>(`/api/businesses/${b}/appointments/${appointmentId}/deposit?date=${date}`),
-  refund: (b: string, depositId: string) => api<{ refundedCents: number }>(`/api/businesses/${b}/deposits/${depositId}/refund`, { body: {} }),
-};
 
 export const scheduling = {
   visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>; busyTimes?: BusyTime[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),

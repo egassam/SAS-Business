@@ -16,7 +16,7 @@ import {
   type Schedule,
   clientMayChange,
   occurrenceDays,
-  timesWithARoom, reachBy, depositCents, depositRefundable, formatCents } from "@sas/core";
+  timesWithARoom, reachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -26,11 +26,6 @@ import { owesFee } from "../owed-fees.js";
 import { portalUrl } from "../portal-link.js";
 import { loadSurcharge } from "../surcharge.js";
 import { acceptsReplies, appointmentEmail, bookingNotMadeEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
-import { bookedEmails, type BookedEmails } from "../booked-emails.js";
-import { chargeDeposit, keepDeposit, liveDeposit, moveDeposit, refundCancelledDeposits, serviceDeposit, settleDeposit, takesCards, type DepositCtx, type DepositResult, type PendingBooking } from "../deposits.js";
-import { publicBase } from "../intake-links.js";
-import type { StripeApi } from "../stripe.js";
-import { quoteView, surchargeForCard } from "../surcharge.js";
 import { changeLinkPossible, emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
 import type * as S from "./scheduling.js";
@@ -40,9 +35,11 @@ import { grantProvider, visibleSql } from "../client-access.js";
 import { assignRoom, roomCalendars } from "../rooms.js";
 import { classBlocks } from "../class-times.js";
 import { registerWaitlist, type NotifyOpening } from "./waitlist.js";
+import { depositCents, keepDeposit, moveDeposit, recordDepositPaid, refundDeposit } from "../deposits.js";
+import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
+import { publicBase } from "../intake-links.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const ctoken = z.string().regex(/^ctoken_[A-Za-z0-9_]+$/, "Enter your card details again.");
 
 type CreateAppointment = (
   m: { businessId: string; userId: string },
@@ -56,6 +53,7 @@ export function registerBooking(
   deps: {
     db: Db;
     crypto: FieldCrypto;
+    stripe: StripeApi;
     createAppointment: CreateAppointment;
     conflictsFor: typeof S.conflictsFor;
     conflictError: typeof S.conflictError;
@@ -65,12 +63,9 @@ export function registerBooking(
     bookingLimit?: number;
     /** Text reminders are set up for the app (SMS_PROVIDER). */
     textingAvailable?: boolean;
-    /** The business's own Stripe, for deposits when booking online. */
-    stripe: StripeApi;
   },
 ): NotifyOpening {
-  const { db, crypto, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5, textingAvailable = false, stripe } = deps;
-  const depositCtx: DepositCtx = { db, crypto, stripe, publicUrl };
+  const { db, crypto, stripe, createAppointment, conflictsFor, conflictError, availabilityProblem, inTransaction, publicUrl, bookingLimit = 5, textingAvailable = false } = deps;
 
   // ---- Owner settings ------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
@@ -148,7 +143,7 @@ export function registerBooking(
     ip: string,
     visitDate: string,
     startMinute: number,
-  ): Promise<{ refused: { ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean }; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }> {
+  ): Promise<{ refused: { status: "booked"; ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean; depositCents: number }; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }> {
     const body = { ...who, date: visitDate, startMinute };
     // Find the client by email or phone, or add them.
     const email = body.email.trim().toLowerCase();
@@ -185,7 +180,8 @@ export function registerBooking(
         }
       }
       const changeByLink = !!mail && (await changeLinkPossible(db, { businessId: b.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }));
-      return { refused: { ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink } };
+      // The same fields as a booking (no deposit is charged, so none is shown).
+      return { refused: { status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink, depositCents: 0 } };
     }
     let clientId: string;
     if (existing) {
@@ -207,13 +203,63 @@ export function registerBooking(
     return { clientId, existing: !!existing, byEmail: !!byEmail };
   }
 
-  const sendBookedEmails: BookedEmails = (b, v) => bookedEmails({ db, crypto, publicUrl }, b, v);
+  /**
+   * After a booking (online, or an opening from the waitlist): the notice to the business's own mailbox and the
+   * client's confirmation. Best effort; the booking stands either way.
+   */
+  async function sendBookedEmails(
+    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string },
+    v: { kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; name: string; email: string; staffName: string; formsOk: boolean },
+  ): Promise<{ emailed: boolean; changeByLink: boolean }> {
+    const body = { date: v.date, startMinute: v.startMinute, name: v.name };
+    const result = { id: v.appointmentId };
+    const { clientId, email } = v;
+    // Confirmation email (best effort; the booking stands either way).
+    let emailed = false;
+    let changeByLink = false;
+    const mail = await mailSettings(db, crypto, b.id);
+    if (mail) {
+      // Tell the business (its own mailbox): the date, time and who it's with, no client name.
+      const notice = businessNoticeEmail({ kind: v.kind, staffName: v.staffName, date: body.date, minute: body.startMinute });
+      const noticeLog = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'business_notice',$2,$3,$4,'sending',1) RETURNING id", [
+          b.id, clientId, result.id, body.date,
+        ])
+      ).rows[0]!.id;
+      try {
+        await sendMail(mail, mail.fromAddress, notice.subject, notice.text, notice.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [noticeLog]);
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [noticeLog]);
+      }
+      const log = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,'confirmation',$2,$3,$4,'sending',1) RETURNING id", [
+          b.id, clientId, result.id, body.date,
+        ])
+      ).rows[0]!.id;
+      // The forms link when the client still needs forms. Its address never comes from this public request.
+      // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
+      const formsLink = !v.formsOk ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
+      const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
+      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
+      try {
+        await sendMail(mail, email, msg.subject, msg.text, msg.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+        emailed = true;
+        changeByLink = changeLink !== null;
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'confirmation could not be sent' WHERE id = $1", [log]);
+      }
+    }
+    return { emailed, changeByLink };
+  }
 
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders, stripe_secret_enc, stripe_publishable_key,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders,
+                stripe_secret_enc, stripe_publishable_key, (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL) AS takes_cards,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled,
                 (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
@@ -293,8 +339,9 @@ export function registerBooking(
 
   app.get<{ Params: { slug: string } }>("/api/book/:slug", async (req) => {
     const b = await bookingBusiness(req.params.slug);
-    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_cents, deposit_pct FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
-    const cards = takesCards(b);
+    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
+    // Deposits only when the business takes cards online (Stripe connected).
+    const deposit = (s: { price_cents: number; deposit_kind: string | null; deposit_value: number | null }) => (b.takes_cards ? depositCents(s) : 0);
     const staff = await bookableStaff(b.id);
     return {
       name: b.display_name || b.name,
@@ -304,10 +351,9 @@ export function registerBooking(
       phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       daysAhead: b.booking_days_ahead,
-      // The deposit paid by card when booking (only when the business takes cards online).
-      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: cards ? depositCents({ priceCents: s.price_cents, depositCents: s.deposit_cents, depositPct: s.deposit_pct }) : 0 })),
-      /** Stripe's publishable key, for the card form when a service takes a deposit. */
-      publishableKey: cards && services.some((s) => s.deposit_cents || s.deposit_pct) ? b.stripe_publishable_key : null,
+      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: deposit(s) })),
+      /** Stripe's public key, for the card form, when a service takes a deposit. */
+      publishableKey: services.some((s) => deposit(s) > 0) ? b.stripe_publishable_key : null,
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
       // In testing (only invited clients) the booking page doesn't link to the portal.
       portalPath: b.portal_enabled && !b.portal_testing ? `/portal/${req.params.slug}` : null,
@@ -355,37 +401,6 @@ export function registerBooking(
     return { date: q.date, times: timesWithARoom([...times].sort((x, y) => x - y), rooms, q.date, svc.duration_minutes) };
   });
 
-  /** The deposit with the credit card surcharge for the card typed in (shown before paying). */
-  app.post<{ Params: { slug: string } }>("/api/book/:slug/deposit-quote", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
-    const b = await bookingBusiness(req.params.slug);
-    const q = z.object({ serviceId: z.uuid(), confirmationTokenId: ctoken }).parse(req.body);
-    const dep = takesCards(b) ? await serviceDeposit(db, b.id, q.serviceId) : 0;
-    if (!dep) throw new HttpError(400, "no_deposit", "This service doesn't need a deposit.");
-    const bps = (await loadSurcharge(db, b.id)).bpsToday;
-    return quoteView(dep, await surchargeForCard(stripe, crypto.decrypt(b.stripe_secret_enc), q.confirmationTokenId, dep, bps), bps);
-  });
-
-  /** After the bank's check (3-D Secure) on a deposit: finishes the booking from Stripe's answer. */
-  app.post<{ Params: { slug: string } }>("/api/book/:slug/finish", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
-    const b = await bookingBusiness(req.params.slug);
-    const q = z.object({ depositId: z.uuid() }).parse(req.body);
-    const d = (await db.query<{ id: string; payment_intent_id: string | null; status: string; amount_cents: number; visit_date: string; appointment_id: string }>(
-      "SELECT id, payment_intent_id, status, amount_cents, visit_date, appointment_id FROM booking_deposits WHERE id = $1 AND business_id = $2", [q.depositId, b.id])).rows[0];
-    if (!d?.payment_intent_id || !b.stripe_secret_enc) throw new HttpError(404, "not_found");
-    const r = await depositAnswer(d.status === "pending" ? await settleDeposit(depositCtx, d.id, await stripe.intent(crypto.decrypt(b.stripe_secret_enc), d.payment_intent_id)) : d.status === "held" ? { status: "held", depositId: d.id, cents: d.amount_cents } : { status: "failed", message: "This booking didn't go through. Please book again." });
-    return r;
-  });
-
-  /** What the page shows after a deposit: booked (with the date and time), the bank's check, or a refusal. */
-  async function depositAnswer(r: DepositResult) {
-    if (r.status !== "held") return r;
-    const v = (await db.query<{ business_id: string; visit_date: string; start_minute: number; timezone: string }>(
-      "SELECT d.business_id, d.visit_date, a.start_minute, b.timezone FROM booking_deposits d JOIN appointments a ON a.id = d.appointment_id JOIN businesses b ON b.id = d.business_id WHERE d.id = $1", [r.depositId])).rows[0]!;
-    const emailed = !!(await mailSettings(db, crypto, v.business_id));
-    const changeByLink = emailed && (await changeLinkPossible(db, { businessId: v.business_id, visitDate: v.visit_date, startMinute: v.start_minute, timezone: v.timezone, publicUrl }));
-    return { ok: true, status: "booked" as const, date: v.visit_date, startMinute: v.start_minute, emailed, changeByLink, depositCents: r.cents };
-  }
-
   app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {
     const b = await bookingBusiness(req.params.slug);
     const body = z
@@ -405,16 +420,15 @@ export function registerBooking(
         agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }),
         /** The client ticked "Text me appointment reminders" (consent, kept with when and how). */
         textOk: z.boolean().optional(),
-        /** The card for the service's deposit (Stripe's confirmation token), when it takes one. */
-        confirmationTokenId: ctoken.optional(),
+        /** The card for the deposit (Stripe's confirmation token), when the service takes one. */
+        confirmationTokenId: z.string().regex(/^ctoken_\w{1,200}$/).optional(),
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
-    const svc = (await db.query("SELECT id, duration_minutes, specialty FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
+    const svc = (await db.query("SELECT id, duration_minutes, specialty, price_cents, deposit_kind, deposit_value FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
     if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
-    // A deposit is paid by card when the service takes one and the business takes cards online.
-    const dep = takesCards(b) ? await serviceDeposit(db, b.id, svc.id) : 0;
-    if (dep && !body.confirmationTokenId) throw new HttpError(400, "deposit_card", "Enter your card to pay the deposit.");
+    const depositDue = b.takes_cards ? depositCents(svc) : 0;
+    if (depositDue > 0 && !body.confirmationTokenId) throw new HttpError(400, "invalid_input", "Enter your card to pay the deposit.");
 
     // Recheck the time is still open (someone may have just taken it), then pick who is free
     // (only people of the service's specialty).
@@ -450,36 +464,98 @@ export function registerBooking(
       }
       throw err;
     }
-    if (dep) {
-      const bps = (await loadSurcharge(db, b.id)).bpsToday;
-      const secret = crypto.decrypt(b.stripe_secret_enc);
-      let feeCents = 0;
-      try {
-        feeCents = await surchargeForCard(stripe, secret, body.confirmationTokenId!, dep, bps);
-      } catch (err) {
-        await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [result.id]);
-        throw err;
-      }
-      const pending: PendingBooking = { name: body.name, email, staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", formsOk: !(existing && !byEmail), existing, ad: body.ad };
-      const depositId = (
-        await db.query<{ id: string }>(
-          "INSERT INTO booking_deposits (business_id, appointment_id, visit_date, client_id, amount_cents, fee_bps, fee_cents, booking_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-          [b.id, result.id, body.date, clientId, dep, feeCents ? bps : 0, feeCents, crypto.encrypt(JSON.stringify(pending))],
-        )
-      ).rows[0]!.id;
-      const returnUrl = `${(await publicBase(db, b.id, publicUrl)) ?? ""}/book/${req.params.slug}?deposit=${depositId}`;
-      const r = await chargeDeposit(depositCtx, depositId, { secret, confirmationTokenId: body.confirmationTokenId!, returnUrl });
-      return reply.status(201).send(await depositAnswer(r));
-    }
     await recordAdBooking(db, b.id, body.ad, result.id, !existing).catch(() => undefined);
     // Kept as proof the client agreed to the cancellation policy (ids only).
     await recordAudit(db, { action: "booking.policy_agreed", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "appointment", resourceId: result.id, ip: req.ip, metadata: { clientId } });
 
+    const formsOk = !(existing && !byEmail);
+    if (depositDue > 0) {
+      // The time is held while the card is charged; let go after 30 minutes unpaid (background jobs).
+      const depositId = (
+        await db.query<{ id: string }>(
+          "INSERT INTO booking_deposits (business_id, client_id, appointment_id, visit_date, amount_cents, forms_ok) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+          [b.id, clientId, result.id, body.date, depositDue, formsOk],
+        )
+      ).rows[0]!.id;
+      let intent: StripeIntent;
+      try {
+        intent = await stripe.charge(crypto.decrypt(b.stripe_secret_enc), {
+          amountCents: depositDue, confirmationTokenId: body.confirmationTokenId!, orderId: depositId, idempotencyKey: `deposit-${depositId}`,
+          returnUrl: `${(await publicBase(db, b.id, publicUrl)) ?? ""}/book/${req.params.slug}?deposit=${depositId}`,
+        });
+      } catch (err) {
+        await letGo(depositId);
+        if (err instanceof StripeError && err.type === "card_error") return reply.status(201).send({ status: "failed", message: err.message || "The card was declined. Nothing was charged." });
+        throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Nothing was charged. Please try again.");
+      }
+      await db.query("UPDATE booking_deposits SET payment_intent_id = $2 WHERE id = $1", [depositId, intent.id]);
+      return reply.status(201).send(await settleDeposit(depositId, intent, { name: body.name, email }));
+    }
     const { emailed, changeByLink } = await sendBookedEmails(b, {
       kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, name: body.name, email,
-      staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", formsOk: !(existing && !byEmail),
+      staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", formsOk,
     });
-    return reply.status(201).send({ ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink });
+    return reply.status(201).send({ status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0 });
+  });
+
+  /** A deposit that wasn't paid: the held time is let go. */
+  async function letGo(depositId: string) {
+    const d = (await db.query<{ appointment_id: string }>("UPDATE booking_deposits SET status = 'failed', settled_at = now() WHERE id = $1 AND status = 'paying' RETURNING appointment_id", [depositId])).rows[0];
+    if (d) await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1 AND cancelled_at IS NULL AND recurrence IS NULL", [d.appointment_id]);
+  }
+
+  type Booked =
+    | { status: "booked"; ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean; depositCents: number }
+    | { status: "action"; depositId: string; clientSecret: string }
+    | { status: "failed"; message: string };
+
+  /** Finishes a booking from Stripe's answer for its deposit: on the client's account, then the emails. */
+  async function settleDeposit(depositId: string, intent: StripeIntent, contact?: { name: string; email: string }): Promise<Booked> {
+    if (intent.status === "requires_action" || intent.status === "processing") return { status: "action", depositId, clientSecret: intent.client_secret ?? "" };
+    if (intent.status !== "succeeded") {
+      await letGo(depositId);
+      return { status: "failed", message: intent.last_payment_error?.message ?? "The card didn't go through. Nothing was charged, and the time wasn't booked." };
+    }
+    const d = (
+      await db.query(
+        `SELECT d.id, d.business_id, d.client_id, d.appointment_id, d.visit_date, d.amount_cents, d.forms_ok, a.start_minute, a.staff_user_id, b.timezone
+           FROM booking_deposits d JOIN appointments a ON a.id = d.appointment_id JOIN businesses b ON b.id = d.business_id WHERE d.id = $1`,
+        [depositId],
+      )
+    ).rows[0];
+    const today = utcToZoned(Date.now(), d.timezone).date;
+    const r = await recordDepositPaid(db, depositId, intent, today);
+    if (r === "cancelled") {
+      // The hold ran out while the bank checked: the money goes straight back.
+      await refundDeposit(db, crypto, stripe, { appointmentId: d.appointment_id, visitDate: d.visit_date, userId: null, today });
+      return { status: "failed", message: "The time was let go while your bank checked the card, so the deposit is being refunded. Please book again." };
+    }
+    await recordAudit(db, { action: "booking.deposit_paid", outcome: "success", actorUserId: null, businessId: d.business_id, resourceType: "appointment", resourceId: d.appointment_id, metadata: { depositId, amountCents: d.amount_cents } });
+    let emailed = false;
+    let changeByLink = false;
+    if (r === "paid") {
+      const biz = (await db.query("SELECT id, name, display_name, timezone, contact_phone, phone_contact FROM businesses WHERE id = $1", [d.business_id])).rows[0];
+      const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [d.client_id])).rows[0]!;
+      const staffName = (await bookableStaff(d.business_id)).find((s) => s.id === d.staff_user_id)?.name ?? "your team";
+      // The address typed on the page; after the bank's check, the one on file.
+      const to = contact ?? (client.email_enc ? { name: crypto.decrypt(client.name_enc), email: crypto.decrypt(client.email_enc) } : null);
+      if (to) {
+        ({ emailed, changeByLink } = await sendBookedEmails(biz, {
+          kind: "booked", clientId: d.client_id, appointmentId: d.appointment_id, date: d.visit_date, startMinute: d.start_minute,
+          name: to.name, email: to.email, staffName, formsOk: d.forms_ok,
+        }));
+      }
+    }
+    return { status: "booked", ok: true, date: d.visit_date, startMinute: d.start_minute, emailed, changeByLink, depositCents: d.amount_cents };
+  }
+
+  /** After the bank's check (3-D Secure): finishes the booking from Stripe's answer. */
+  app.post<{ Params: { slug: string } }>("/api/book/:slug/deposit/finish", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const b = await bookingBusiness(req.params.slug);
+    const { depositId } = z.object({ depositId: z.uuid() }).parse(req.body);
+    const d = (await db.query<{ payment_intent_id: string | null }>("SELECT payment_intent_id FROM booking_deposits WHERE id = $1 AND business_id = $2", [depositId, b.id])).rows[0];
+    if (!d?.payment_intent_id || !b.stripe_secret_enc) throw new HttpError(404, "not_found");
+    return settleDeposit(depositId, await stripe.intent(crypto.decrypt(b.stripe_secret_enc), d.payment_intent_id));
   });
 
   // ---- Clients cancel or reschedule one visit from the link in their email -------------------
@@ -539,7 +615,7 @@ export function registerBooking(
   }
 
   /** Emails the client and the business after a change (best effort; the change stands either way). */
-  async function sendChangeEmails(v: OpenVisit, change: { kind: "cancelled"; deposit?: string | null } | { kind: "moved"; appointmentId: string; date: string; minute: number }) {
+  async function sendChangeEmails(v: OpenVisit, change: { kind: "cancelled" } | { kind: "moved"; appointmentId: string; date: string; minute: number }) {
     const mail = await mailSettings(db, crypto, v.business.id);
     if (!mail) return;
     const business = v.business.display_name || v.business.name;
@@ -561,7 +637,7 @@ export function registerBooking(
       const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone, phoneVia: v.business.phone_contact, canReply: acceptsReplies(mail as MailSettings) };
       const msg =
         change.kind === "cancelled"
-          ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute, deposit: change.deposit ?? null })
+          ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
           : appointmentEmail("moved", {
               ...base,
               portalLink: await portalUrl(db, v.business.id, publicUrl).catch(() => null),
@@ -615,39 +691,38 @@ export function registerBooking(
   app.post("/api/visit/cancel", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
     const v = await openVisit(tokenBody.parse(req.body).token);
     if (!clientMayChange(v.startsAt, Date.now())) throw tooLate(v);
-    // A deposit is refunded when cancelled with more notice than the late-cancel window, else kept (owner, 2026-12-14).
-    const late = (await db.query<{ h: number }>("SELECT late_cancel_hours AS h FROM businesses WHERE id = $1", [v.business.id])).rows[0]!.h;
-    const inTime = depositRefundable(v.startsAt, Date.now(), late);
-    const deposit = await liveDeposit(db, v.appointment.id, v.date);
+    const today = utcToZoned(Date.now(), v.business.timezone).date;
+    // Only a visit with an online deposit counts the policy's window here (a fee stays the business's call).
+    const hours = (await db.query<{ h: number }>("SELECT late_cancel_hours AS h FROM businesses WHERE id = $1", [v.business.id])).rows[0]!.h;
+    const hasDeposit = (await db.query("SELECT 1 FROM booking_deposits WHERE appointment_id = $1 AND visit_date = $2 AND status = 'paid'", [v.appointment.id, v.date])).rowCount! > 0;
+    const late = hasDeposit && v.startsAt - Date.now() < hours * 3_600_000;
     let kept = 0;
     await inTransaction(db, async (c) => {
       const used = await c.query("UPDATE visit_links SET used_at = now() WHERE id = $1 AND used_at IS NULL", [v.linkId]);
       if (!used.rowCount) throw gone();
-      if (deposit && !inTime) kept = await keepDeposit(c, v.appointment.id, v.date, "late_cancel", utcToZoned(Date.now(), v.business.timezone).date);
       // Only this visit: a repeating series keeps going (stopping it stays with the business).
       if (v.appointment.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [v.appointment.id, v.date]);
       else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [v.appointment.id]);
+      // An online deposit is kept inside the cancellation policy's window (recorded as a late
+      // cancellation, by the owner's rules); before it, it goes back to the card below.
+      if (late) {
+        const owner = (await c.query<{ user_id: string }>("SELECT user_id FROM memberships WHERE business_id = $1 AND role = 'owner' ORDER BY created_at LIMIT 1", [v.business.id])).rows[0]!.user_id;
+        await c.query(
+          `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by, fee_cents, fee_status)
+           VALUES ($1,$2,$3,$4,'late_cancel',$5,0,'none') ON CONFLICT (appointment_id, visit_date) DO NOTHING`,
+          [v.business.id, v.appointment.id, v.appointment.client_id, v.date, owner],
+        );
+        kept = await keepDeposit(c, crypto, { businessId: v.business.id, appointmentId: v.appointment.id, visitDate: v.date, userId: owner, today, reason: "late_cancel" });
+      }
     });
+    const refunded = late ? 0 : await refundDeposit(db, crypto, stripe, { appointmentId: v.appointment.id, visitDate: v.date, userId: null, today });
     await recordAudit(db, {
       action: "appointment.client_cancel", outcome: "success", actorUserId: null, businessId: v.business.id, resourceType: "appointment", resourceId: v.appointment.id, ip: req.ip,
-      metadata: { date: v.date, source: "email_link" },
+      metadata: { date: v.date, source: "email_link", depositKeptCents: kept, depositRefundedCents: refunded ?? 0 },
     });
-    let refunded = 0;
-    if (deposit && inTime) {
-      await refundCancelledDeposits(depositCtx, v.business.id, { by: null, notify: false, ip: req.ip }).catch(() => 0);
-      const st = (await db.query<{ status: string }>("SELECT status FROM booking_deposits WHERE id = $1", [deposit.id])).rows[0]?.status;
-      if (st === "refunded") refunded = deposit.amount_cents;
-    }
-    const depositLine = deposit
-      ? kept
-        ? `Your deposit of ${formatCents(kept)} was kept, as the cancellation policy says for cancellations this close to the appointment.`
-        : refunded
-          ? `Your deposit of ${formatCents(refunded)} was refunded to your card. It can take 5 to 10 days to show on your statement.`
-          : null
-      : null;
-    await sendChangeEmails(v, { kind: "cancelled", deposit: depositLine });
+    await sendChangeEmails(v, { kind: "cancelled" });
     await notifyOpening({ businessId: v.business.id, staffUserId: v.staff.id, date: v.date, startMinute: v.appointment.start_minute, durationMinutes: v.appointment.duration_minutes }).catch(() => 0);
-    return { ok: true, date: v.date, startMinute: v.appointment.start_minute, depositKeptCents: kept, depositRefundedCents: refunded };
+    return { ok: true, date: v.date, startMinute: v.appointment.start_minute, depositKeptCents: kept, depositRefundedCents: refunded ?? 0 };
   });
 
   app.post("/api/visit/move", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
@@ -679,7 +754,6 @@ export function registerBooking(
             [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId],
           )
         ).rows[0]!.id;
-        // The deposit goes with the visit.
         await moveDeposit(c, { appointmentId: v.appointment.id, date: v.date }, { appointmentId: id, date: body.date });
         return id;
       });

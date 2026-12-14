@@ -448,7 +448,6 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .booking-head h1 { overflow-wrap: anywhere; }
 .day-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); }
 .time-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
-.time-group { font-size: 1rem; margin: 0.5rem 0 0; }
 .link-button { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; font: inherit; cursor: pointer; min-height: 24px; }
 .table-wrap .num, td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .swatch { display: inline-block; width: 1rem; height: 1rem; border-radius: 50%; vertical-align: -0.15em; border: 1px solid var(--border); }

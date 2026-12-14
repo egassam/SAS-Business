@@ -114,7 +114,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** About a deposit paid when booking online: paid, refunded or kept. */ deposit?: string | null },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -160,19 +160,9 @@ export function appointmentEmail(
   // The business's client portal (owner, 2026-12-13), when it is on.
   const portal = v.portalLink ? `\n\n${portalText(v.portalLink)}` : "";
   const portalPart = v.portalLink ? portalHtml(v.portalLink, esc) : "";
-  const deposit = v.deposit ? `${v.deposit}\n\n` : "";
-  const depositHtml = v.deposit ? `<p>${esc(v.deposit)}</p>` : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${deposit}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${depositHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
-}
-
-/** A deposit sent back to the card by the business (by hand). Amount and date only. */
-export function depositRefundEmail(v: { clientName: string; business: string; date: string; minute: number; cents: number }) {
-  const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
-  const subject = `Your deposit was refunded`;
-  const line = `${v.business} refunded your deposit of ${formatCents(v.cents)} for your appointment on ${longDate(v.date)} at ${formatMinute(v.minute)} to your card. It can take 5 to 10 days to show on your statement.`;
-  return { subject, text: `Hi ${first},\n\n${line}\n\n${v.business}`, html: `<p>Hi ${esc(first)},</p><p>${esc(line)}</p><p>${esc(v.business)}</p>` };
 }
 
 /**

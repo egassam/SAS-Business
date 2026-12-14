@@ -1,5 +1,4 @@
 import type { HoursRange } from "./availability.js";
-import { WAITLIST_TIMES, timeOfDay, type WaitlistTime } from "./waitlist.js";
 import { occurrenceDays, toDay, weekdayOf, type Schedule } from "./recurrence.js";
 
 /**
@@ -121,27 +120,4 @@ export const CLIENT_CHANGE_HOURS = 24;
 /** Whether a client may still change a visit starting at `startsAtMs` themselves (closer than that, they call). */
 export function clientMayChange(startsAtMs: number, nowMs: number): boolean {
   return nowMs <= startsAtMs - CLIENT_CHANGE_HOURS * 3_600_000;
-}
-
-// ---- Deposits and time groups for online booking (owner, 2026-12-14) ---------------------------
-
-/** A service's deposit: a set amount, or a percent of its price (rounded to the cent), never more than the price. 0 = none. */
-export function depositCents(s: { priceCents: number; depositCents?: number | null; depositPct?: number | null }): number {
-  let d = 0;
-  if (s.depositCents) d = s.depositCents;
-  else if (s.depositPct) d = Math.round((s.priceCents * s.depositPct) / 100);
-  return Math.max(0, Math.min(d, s.priceCents));
-}
-
-/**
- * Whether cancelling now is in time for the deposit to be refunded: more than the late-cancel window
- * (in hours) before the visit starts. Both times in milliseconds.
- */
-export function depositRefundable(startsAtMs: number, nowMs: number, lateHours: number): boolean {
-  return startsAtMs - nowMs > lateHours * 3_600_000;
-}
-
-/** Open times grouped under Morning (before 12), Afternoon (12 to 5) and Evening (5 and after), as the waitlist does (owner, 2026-12-14); empty groups left out. */
-export function groupTimes(times: readonly number[]): Array<{ id: WaitlistTime; label: string; times: number[] }> {
-  return WAITLIST_TIMES.map((g) => ({ id: g.id, label: g.label, times: times.filter((t) => timeOfDay(t) === g.id) })).filter((g) => g.times.length > 0);
 }

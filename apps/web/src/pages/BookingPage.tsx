@@ -6,8 +6,6 @@ import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
-import { SurchargeReview, type SurchargeQuote } from "../components/SurchargeReview";
-import { TimeGroups } from "../components/TimeGroups";
 import { WaitlistJoin } from "../components/WaitlistJoin";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { addDays, longDate } from "../lib/dates";
@@ -21,9 +19,8 @@ interface PageInfo {
   phoneVia?: string;
   today: string;
   daysAhead: number;
-  /** depositCents: paid by card when booking (0 = none). */
   services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number; depositCents?: number }>;
-  /** Stripe's publishable key, when a service takes a deposit. */
+  /** Stripe's public key for the card form, when a service takes a deposit. */
   publishableKey?: string | null;
   staff: Array<{ id: string; name: string }>;
   portalPath?: string | null;
@@ -36,6 +33,15 @@ interface PageInfo {
   textReminders?: boolean;
   /** "Join the waitlist" when no time fits. */
   waitlist?: boolean;
+}
+
+/** Open times under Morning (before 12), Afternoon (12 to 5) and Evening (5 on) (owner, 2026-12-14). */
+export function timeGroups(times: number[]): Array<{ label: string; times: number[] }> {
+  return [
+    { label: "Morning", times: times.filter((t) => t < 720) },
+    { label: "Afternoon", times: times.filter((t) => t >= 720 && t < 1020) },
+    { label: "Evening", times: times.filter((t) => t >= 1020) },
+  ].filter((g) => g.times.length > 0);
 }
 
 type BookAnswer =
@@ -65,27 +71,8 @@ export function BookingPage() {
   const [textOk, setTextOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents?: number } | null>(null);
-  const [quote, setQuote] = useState<(SurchargeQuote & { tokenId: string }) | null>(null);
+  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents: number } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
-  const errorRef = useRef<HTMLDivElement>(null);
-  const chosen = info?.services.find((s) => s.id === serviceId);
-  // A deposit is paid by card when booking (owner, 2026-12-14); the card form shows with the details.
-  const deposit = chosen?.depositCents ?? 0;
-  const card = useStripeCard(deposit > 0 && minute !== null ? info?.publishableKey : null, deposit > 0 ? deposit : null, false);
-
-  // Coming back from a bank's check that opened another page: finish the booking.
-  const returning = search.get("deposit");
-  useEffect(() => {
-    if (!returning || !/^[0-9a-f-]{36}$/.test(returning)) return;
-    api<BookAnswer>(`/api/book/${slug}/finish`, { body: { depositId: returning } })
-      .then((r) => (r.status === "failed" ? setError(r.message) : r.status === "action" ? setError("Your bank hasn't confirmed the payment yet. Please check your email in a few minutes.") : setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents })))
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the booking."));
-  }, [slug, returning]);
-
-  useEffect(() => {
-    if (error) errorRef.current?.focus();
-  }, [error]);
 
   useEffect(() => {
     document.title = "Book an appointment";
@@ -112,6 +99,25 @@ export function BookingPage() {
     if (done) doneRef.current?.focus();
   }, [done]);
 
+  const deposit = info?.services.find((s) => s.id === serviceId)?.depositCents ?? 0;
+  // The card form shows with "Your details", once a time is picked.
+  const card = useStripeCard(deposit > 0 && minute !== null ? info?.publishableKey : null, deposit > 0 ? deposit : null, false);
+
+  // Coming back from a bank's check that opened another page: finish the booking.
+  const returning = search.get("deposit");
+  useEffect(() => {
+    if (!returning || !/^[0-9a-f-]{36}$/.test(returning)) return;
+    api<BookAnswer>(`/api/book/${slug}/deposit/finish`, { body: { depositId: returning } })
+      .then((r) =>
+        r.status === "failed"
+          ? setError(r.message)
+          : r.status === "action"
+            ? setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.")
+            : setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0 }),
+      )
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the booking."));
+  }, [slug, returning]);
+
   if (error) {
     return (
       <main className="booking" id="main">
@@ -130,63 +136,34 @@ export function BookingPage() {
   const days = Array.from({ length: Math.min(14, info.daysAhead + 1) }, (_, i) => addDays(info.today, i));
   const service = info.services.find((s) => s.id === serviceId);
 
-  /** Sends the booking (with the deposit's card, if any) and follows the answer: booked, the bank's check, or refused. */
-  async function send(tokenId?: string) {
-    let r = await api<BookAnswer>(`/api/book/${slug}`, {
-      body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}), ...(tokenId ? { confirmationTokenId: tokenId } : {}) },
-    });
-    if (r.status === "action") {
-      try {
-        await card.confirm(r.clientSecret);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Your bank didn't confirm it. Your card wasn't charged.");
-        return;
-      }
-      r = await api<BookAnswer>(`/api/book/${slug}/finish`, { body: { depositId: r.depositId } });
-    }
-    if (r.status === "failed") return setError(r.message);
-    if (r.status === "action") return setError("Your bank hasn't confirmed the payment yet. Please check your email in a few minutes.");
-    setQuote(null);
-    setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents });
-  }
-
-  async function payWithFee() {
-    if (!quote) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await send(quote.tokenId);
-    } catch (err) {
-      setQuote(null);
-      setError(err instanceof ApiError ? err.message : "The booking did not go through. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function book(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (minute === null) return;
     setBusy(true);
     try {
-      if (deposit > 0) {
-        const tokenId = await card.token();
-        const q = await api<SurchargeQuote>(`/api/book/${slug}/deposit-quote`, { body: { serviceId, confirmationTokenId: tokenId } });
-        // With a credit card surcharge, the client sees the total before paying.
-        if (q.feeCents > 0) {
-          setQuote({ ...q, tokenId });
-          return;
+      const confirmationTokenId = deposit > 0 ? await card.token() : undefined;
+      let r = await api<BookAnswer>(`/api/book/${slug}`, {
+        body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}), ...(confirmationTokenId ? { confirmationTokenId } : {}) },
+      });
+      if (r.status === "action") {
+        try {
+          await card.confirm(r.clientSecret);
+        } catch (e) {
+          return setError(e instanceof Error ? e.message : "Your bank didn't confirm it. Your card wasn't charged.");
         }
-        await send(tokenId);
-      } else await send();
+        r = await api<BookAnswer>(`/api/book/${slug}/deposit/finish`, { body: { depositId: r.depositId } });
+      }
+      if (r.status === "failed") return setError(r.message);
+      if (r.status === "action") return setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.");
+      setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0 });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
         setMinute(null);
         const r = await api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}`).catch(() => ({ times: [] }));
         setTimes(r.times);
       }
-      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "The booking did not go through. Please try again.");
+      setError(err instanceof ApiError ? err.message : "The booking did not go through. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -212,13 +189,6 @@ export function BookingPage() {
           date={date || info.today}
           onClose={() => setWaiting(false)}
         />
-      ) : quote && service && minute !== null ? (
-        <>
-          <div ref={errorRef} tabIndex={-1}>
-            {error && <Alert kind="error">{error}</Alert>}
-          </div>
-          <SurchargeReview itemLabel={`Deposit for ${service.name}`} quote={quote} busy={busy} onPay={payWithFee} onBack={() => setQuote(null)} />
-        </>
       ) : done ? (
         <section className="card stack" aria-labelledby="done-title">
           <h2 id="done-title" ref={doneRef} tabIndex={-1}>
@@ -228,7 +198,7 @@ export function BookingPage() {
           <p>
             You asked for <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
           </p>
-          {!!done.depositCents && <p>Your deposit of {formatCents(done.depositCents)} is paid. It comes off the price at your visit.</p>}
+          {done.depositCents > 0 && <p>Your {formatCents(done.depositCents)} deposit is paid. It comes off the price at your visit.</p>}
           <p>{done.emailed ? `We sent an email to ${email}.` : "Please keep a note of this time."}</p>
           {done.changeByLink ? (
             <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
@@ -238,9 +208,7 @@ export function BookingPage() {
         </section>
       ) : (
         <form className="stack" onSubmit={book} noValidate>
-          <div ref={errorRef} tabIndex={-1}>
-            {error && <Alert kind="error">{error}</Alert>}
-          </div>
+          {error && <Alert kind="error">{error}</Alert>}
           <fieldset className="card stack">
             <legend className="legend">1. What would you like to book?</legend>
             {info.services.length === 0 ? (
@@ -254,7 +222,7 @@ export function BookingPage() {
                       <strong>{s.name}</strong>
                       <span className="hint">
                         {s.durationMinutes} minutes{s.priceCents ? ` · ${formatCents(s.priceCents)}` : ""}
-                        {s.depositCents ? ` · ${formatCents(s.depositCents)} deposit when you book` : ""}
+                        {s.depositCents ? ` · ${formatCents(s.depositCents)} deposit to book` : ""}
                       </span>
                     </span>
                   </label>
@@ -286,7 +254,21 @@ export function BookingPage() {
               ) : times.length === 0 ? (
                 <p role="status">No open times this day. Please try another day{info.waitlist ? ", or join the waitlist" : ""}.</p>
               ) : (
-                <TimeGroups times={times} value={minute} onChange={setMinute} />
+                timeGroups(times).map((g) => (
+                  <div key={g.label} className="stack" style={{ gap: "0.5rem" }} role="group" aria-labelledby={`times-${g.label}`}>
+                    <h3 id={`times-${g.label}`} className="legend" style={{ margin: 0 }}>
+                      {g.label}
+                    </h3>
+                    <div className="time-grid">
+                      {g.times.map((t) => (
+                        <label key={t} className="choice compact">
+                          <input type="radio" name="time" checked={minute === t} onChange={() => setMinute(t)} />
+                          <span>{formatMinute(t)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))
               )}
               {info.waitlist && times !== null && (
                 <p className="hint" style={{ margin: 0 }}>
@@ -335,7 +317,8 @@ export function BookingPage() {
                 <div className="stack" style={{ gap: "0.5rem" }}>
                   <h3>Deposit: {formatCents(deposit)}</h3>
                   <p className="hint" style={{ margin: 0 }}>
-                    Paid now by card. It comes off the price at your visit, is refunded if you cancel in time, and is kept for a late cancellation or a no-show.
+                    Paid by card now and taken off the price at your visit. If you cancel in time under the policy above, it goes back to your card; a late cancellation or a missed
+                    appointment keeps it. No card fee is added to the deposit.
                   </p>
                   {card.error && <Alert kind="error">{card.error}</Alert>}
                   <div ref={card.ref} />
