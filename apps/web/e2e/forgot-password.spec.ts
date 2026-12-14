@@ -55,7 +55,7 @@ test("forgot password: a link is emailed, a new password is chosen, and signing 
   const code = await emailedCode(email, () => page.getByRole("button", { name: "Sign in" }).click());
   await page.getByLabel("6-digit code").fill(code);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" }).or(page.getByRole("heading", { level: 1, name: /Welcome/ }))).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" }).or(page.getByRole("heading", { level: 1, name: /Welcome/ })).first()).toBeVisible();
 
   // The link worked once.
   await page.goto(`/reset-password#${resetTokens(email)[0]}`);

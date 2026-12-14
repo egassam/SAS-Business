@@ -99,7 +99,16 @@ export function PortalRefund({ businessId, saleId, payment, canRefund, onDone }:
           </form>
         ) : (
           <div>
-            <button className="btn btn-secondary" type="button" onClick={() => setOpen(true)}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={() => {
+                // Starts at what's left (after a part refund, the rest).
+                setAmount((payment.leftFeeCents / 100).toFixed(2));
+                setFieldError(undefined);
+                setOpen(true);
+              }}
+            >
               Refund to the client's card
             </button>
           </div>
