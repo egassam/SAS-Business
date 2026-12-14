@@ -141,6 +141,14 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Import: QuickBooks customer lists (CSV or .xlsx, header row found below report titles, columns detected and adjustable, duplicates skipped) and Google Calendar exports (.zip or .ics, time zones converted, repeating rules mapped: no end = forever, end dates, counts, skipped and moved visits; unsupported rules explained). Files are read in the browser; appointments are booked in one request with full double-booking checks.
 
 ## Next
+**Overnight batch (owner, 2026-12-14: "Let's do 1-6 while I sleep. All the question you need one by one").** Owner's answers, in build order:
+- a. **Forgot password:** reset link by email, works once for 1 hour; after a reset every other signed-in device is signed out; the two-step code is still asked at the next sign-in; a "Your password was changed" email.
+- b. **Portal refunds:** full or part (card surcharge refunded in proportion); owner and admins; the refunded fee is marked waived; a refund receipt is emailed.
+- c. **Deposits for online booking:** per service (dollar amount or percent of price; blank = none); cancel before the policy window = refunded, late or no-show = kept; taken off the price at checkout. Online booking times grouped under Morning (before 12), Afternoon (12-5), Evening (after 5).
+- d. **Intake forms:** drawn signature or typed name, client chooses; owner's custom questions at the end of the health history (yes/no, short, long, pick one, pick several); SOAP templates for chiropractic, physical therapy and acupuncture, shown only to providers with that specialty (massage notes unchanged).
+- e. **Group class extras:** owner-made class packs (classes, price, optional expiry), bought online by card on the class page or at the desk; class reminder emails, owner picks the hours before (default 24), to members and drop-ins, with a cancel link.
+- f. **Accounting:** quarterly estimated tax helper (federal income + self-employment tax from this year's profit, 4 due dates, payments recorded, optional state rate; "an estimate, not tax advice"); a read-only Accountant role (reports, books, downloads; no client health info); QuickBooks Online export (sales, expenses, monthly journal as CSV).
+
 (Checked against the session log 2026-12-13; done items removed: invoice next steps, rooms, text reminders, card processing (Stripe), bank/card import, AWS setup.)
 1. ~~**Client portal, part 2**~~ built 2026-12-13 (see the session log). Left for later if wanted: staff refunding a portal fee payment from the receipt screen (today: refund it in Stripe, then record it by hand).
 2. **Group classes extras** (ideas from 2026-12-12): class packs for drop-ins; class reminder emails.
