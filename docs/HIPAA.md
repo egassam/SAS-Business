@@ -362,3 +362,9 @@ sent to our API, compared with the door's place and dropped: it is never stored,
 ids only (membership, member, staff user), how and whether it opened. Audit: `membership.door_open` (ids, and a reason
 code when refused), `door.connect`, `door.disconnect`, `door.settings`, `door.test`. The member route is rate-limited
 and takes the member's private link token in the body, as the rest of the member page does.
+
+General ledger (2026-12-14, Replace QuickBooks part 1). The books hold amounts, dates, account names and ids.
+Memos people type on journal entries are encrypted (`journal_entries.memo_enc`); client names are never put in
+account names or automatic memos. Audits (`ledger.settings_update`, `ledger.entry_create`) record ids and
+counts only. Reading needs finance:read; entries need finance:write; business type and closing the books are
+owner only.
