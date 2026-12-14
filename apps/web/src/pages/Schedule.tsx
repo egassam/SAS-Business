@@ -679,11 +679,14 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
     };
   }, [businessId, visit.clientId, canSeeClient]);
 
-  async function setNoShow(noShow: boolean, charge = false) {
+  /** charge: left out when the business has no no-show fee (an online deposit is still kept); false: no fee, and the deposit goes back. */
+  async function setNoShow(noShow: boolean, charge?: boolean) {
     setError(null);
     try {
-      const r = await api<{ feeCents: number }>(`${base}/no-show`, { body: { date: visit.date, noShow, chargeFee: charge } });
-      onDone(noShow ? (r.feeCents ? `Marked as a no-show. ${formatCents(r.feeCents)} fee owed.` : "Marked as a no-show.") : "No-show mark taken off.");
+      const r = await api<{ feeCents: number; depositKeptCents?: number; depositRefundedCents?: number; depositRefundFailed?: boolean }>(`${base}/no-show`, {
+        body: { date: visit.date, noShow, ...(charge !== undefined ? { chargeFee: charge } : {}) },
+      });
+      onDone(noShow ? (r.feeCents ? `Marked as a no-show. ${formatCents(r.feeCents)} fee owed.` : "Marked as a no-show.") + depositNote(r) : "No-show mark taken off.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That did not work. Try again.");
     }
@@ -744,6 +747,18 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
         <p style={{ margin: 0 }}>
           <span className="badge badge-warn">Forms needed</span>{" "}
           <Link to={`/clients/${visit.clientId}#intake`}>Intake forms</Link>
+        </p>
+      )}
+      {visit.deposit && canSeeClient && (
+        <p style={{ margin: 0 }}>
+          <strong>Online deposit:</strong> {formatCents(visit.deposit.cents)}{" "}
+          {visit.deposit.status === "paid"
+            ? "paid, on the client's account credit. It comes off the price at checkout."
+            : visit.deposit.status === "applied"
+              ? "used at checkout."
+              : visit.deposit.status === "kept"
+                ? "kept for the late cancellation or no-show."
+                : "refunded to the client's card."}
         </p>
       )}
       {visit.noShow && (
@@ -925,7 +940,10 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           onSubmit={(e) =>
             run(
               e,
-              () => api<{ waitlistOffered?: number }>(`${base}/cancel`, { body: { date: visit.date, late, chargeFee: late && lateCharges ? chargeFee : false } }),
+              () =>
+                api<{ waitlistOffered?: number; depositKeptCents?: number; depositRefundedCents?: number; depositRefundFailed?: boolean }>(`${base}/cancel`, {
+                  body: { date: visit.date, late, ...(late && lateCharges ? { chargeFee } : late ? {} : { chargeFee: false }) },
+                }),
               (r) =>
                 (late
                   ? lateCharges && chargeFee
@@ -934,6 +952,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
                       : `Visit cancelled. Late-cancel fee of ${formatCents(lateFee)} owed.`
                     : "Visit cancelled and recorded as a late cancellation."
                   : "Visit cancelled.") +
+                depositNote(r) +
                 (r.waitlistOffered ? ` The time was emailed to ${r.waitlistOffered} ${r.waitlistOffered === 1 ? "person" : "people"} on the waitlist.` : ""),
             )
           }
@@ -1147,4 +1166,12 @@ function VisitRoom({ businessId, visit, onDone }: { businessId: string; visit: V
       )}
     </form>
   );
+}
+
+/** What happened to an online deposit, for the message after a cancellation or no-show. */
+function depositNote(r: { depositKeptCents?: number; depositRefundedCents?: number; depositRefundFailed?: boolean }): string {
+  if (r.depositKeptCents) return ` The ${formatCents(r.depositKeptCents)} online deposit was kept toward it.`;
+  if (r.depositRefundedCents) return ` The ${formatCents(r.depositRefundedCents)} online deposit goes back to the client's card.`;
+  if (r.depositRefundFailed) return " The online deposit couldn't be refunded through Stripe just now, so it stays on the client's account credit.";
+  return "";
 }

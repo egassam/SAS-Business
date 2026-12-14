@@ -60,7 +60,7 @@ describe("no-show and late-cancel fees", () => {
     await t.settings({ noShowFeeCents: 4000 });
     const appt = await t.bookPast(2);
     const mark = await t.req("POST", `/appointments/${appt}/no-show`, { date: plusDays(today(), -2), noShow: true });
-    expect(mark.json()).toEqual({ ok: true, feeCents: 4000 });
+    expect(mark.json()).toEqual({ ok: true, feeCents: 4000, depositKeptCents: 0, depositRefundedCents: 0, depositRefundFailed: false });
     const visit = (await t.req("GET", `/appointments?from=${plusDays(today(), -2)}&to=${plusDays(today(), -2)}`)).json().visits[0];
     expect(visit.noShowFee).toMatchObject({ feeCents: 4000, feeStatus: "owed" });
     const [fee] = await t.fees();
@@ -115,7 +115,7 @@ describe("no-show and late-cancel fees", () => {
     await t.req("POST", `/appointments/${appt2}/cancel`, { date: tomorrow, late: true, chargeFee: false });
     expect(await t.fees(t.otherClient)).toEqual([]);
     const audit = (await db.query("SELECT metadata FROM audit_events WHERE resource_id = $1 AND action = 'appointment.cancel_visit'", [appt])).rows[0].metadata;
-    expect(audit).toEqual({ date: tomorrow, late: true, feeCents: 2500 });
+    expect(audit).toEqual({ date: tomorrow, late: true, feeCents: 2500, depositKeptCents: 0, depositRefundedCents: 0 });
   });
 
   it("a late cancellation can cost the full price of the visit: the client's own price, else the service's", async () => {

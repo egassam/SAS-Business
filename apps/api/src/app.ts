@@ -767,7 +767,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : `${req.protocol}://${req.host}`;
     await rememberPublicBase(db, m[1]!, origin).catch(() => {});
   });
-  await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE, textingAvailable: config.SMS_PROVIDER !== "off" });
+  await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE, textingAvailable: config.SMS_PROVIDER !== "off", stripe });
   await registerClientMerge(app, { db });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerSoftware(app, { db, crypto, stripe });

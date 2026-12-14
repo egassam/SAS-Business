@@ -167,6 +167,13 @@ export function Checkout() {
               serviceId: svc?.id ?? null,
             },
           ]);
+          // The deposit paid when booking online is on the client's account credit: it comes off here.
+          if (v.deposit?.status === "paid" && !v.saleId) {
+            setPayments([
+              { key: ++seq, method: "credit", amountText: (v.deposit.cents / 100).toFixed(2), givenText: "", reference: "" },
+              { key: ++seq, method: "cash", amountText: "", givenText: "", reference: "" },
+            ]);
+          }
         } else if (params.get("clientId") && cl.clients.some((c) => c.id === params.get("clientId"))) {
           setClientId(params.get("clientId")!);
         } else if (handoff?.cart?.length) {

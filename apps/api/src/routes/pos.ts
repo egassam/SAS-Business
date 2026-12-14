@@ -463,6 +463,13 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       }
       // Account credit used: spent from the client's balance (refused if they don't have enough).
       if (creditCents) await useCredit(client, { businessId: m.businessId, clientId: clientId!, amountCents: creditCents, date: saleDate, userId: m.userId, saleId });
+      // The visit's online deposit (on account credit) was used for it.
+      if (creditCents && b.appointmentId) {
+        await client.query(
+          "UPDATE booking_deposits SET status = 'applied', sale_id = $3, settled_cents = amount_cents, settled_at = now() WHERE appointment_id = $1 AND visit_date = $2 AND status = 'paid'",
+          [b.appointmentId, b.visitDate, saleId],
+        );
+      }
       // Packages sold: each becomes the client's prepaid balance (a liability).
       for (const l of packageLines) {
         const t = types.get(l.packageTypeId!)!;

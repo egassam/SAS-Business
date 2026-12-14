@@ -18,6 +18,7 @@ import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingPortalFeePayments } from "./routes/portal-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
+import { checkDepositHolds } from "./deposits.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
 import type { StripeApi } from "./stripe.js";
@@ -140,6 +141,8 @@ export function startJobs(opts: {
         if (ip.paid || ip.failed) log.info({ paid: ip.paid, closed: ip.failed }, "invoice card payments checked");
         const pf = await checkWaitingPortalFeePayments(db, crypto, stripe, publicUrl);
         if (pf.paid || pf.failed) log.info({ paid: pf.paid, closed: pf.failed }, "portal fee card payments checked");
+        const dh = await checkDepositHolds(db, crypto, stripe);
+        if (dh.paid || dh.released) log.info({ paid: dh.paid, released: dh.released }, "online booking deposits checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
         const mw = await checkWaitingMembershipPayments(db, crypto, stripe, publicUrl);

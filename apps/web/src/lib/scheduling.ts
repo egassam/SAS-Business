@@ -22,6 +22,8 @@ export interface Visit {
   formsNeeded?: boolean;
   /** Another provider's visit: time only, no client details. */
   busy?: boolean;
+  /** The online booking deposit: on account (paid), used at checkout (applied), kept or refunded (cents: what was kept or refunded). */
+  deposit?: { cents: number; status: "paid" | "applied" | "kept" | "refunded" } | null;
   /** The no-show's fee, when one was charged. */
   noShowFee?: { id: string; feeCents: number; feeStatus: "owed" | "paid" | "waived" | "invoiced" } | null;
   /** A client billed monthly: waiting for the month's invoice, on one, or paid there. */
@@ -80,6 +82,8 @@ export interface Service {
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];
+  /** A deposit for online booking: a dollar amount (cents) or a percent of the price. */
+  deposit?: { kind: "amount" | "percent"; value: number } | null;
 }
 
 export interface Room {
