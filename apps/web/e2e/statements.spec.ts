@@ -90,7 +90,12 @@ test("statements for insurance: the owner adds a tax ID and license, the client 
   expect(download.suggestedFilename()).toMatch(/^statement-\d{4}-01-01-to-\d{4}-\d{2}-\d{2}\.pdf$/);
   await expect(client.getByRole("button", { name: "Print" })).toBeVisible();
 
-  await client.getByRole("button", { name: "Back to your client portal" }).click();
-  await expect(client.getByRole("heading", { name: "Hello, Jamie" })).toBeFocused();
+  // Signed out (the session ended) and then Save as PDF: back to sign in with a plain message, never raw error text.
+  await context.clearCookies();
+  await client.getByRole("link", { name: "Save as PDF" }).click();
+  await expect(client.getByText(/You were signed out/)).toBeVisible();
+  await expect(client.getByText("portal_signed_out")).toHaveCount(0);
+  await expect(client.getByRole("button", { name: "Email me a code" })).toBeVisible();
+
   await context.close();
 });

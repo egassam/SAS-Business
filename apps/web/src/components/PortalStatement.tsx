@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { formatCents } from "@sas/core";
 import { Alert } from "./Alert";
 import { Field } from "./Field";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, downloadFile } from "../lib/api";
 import { longDate } from "../lib/dates";
 
 interface StatementData {
@@ -110,7 +110,17 @@ export function PortalStatement(props: { slug: string; ask: StatementAsk; onBack
             <button className="btn" type="button" onClick={() => window.print()}>
               Print
             </button>
-            <a className="btn btn-secondary" href={`/api/portal/${slug}/statement/pdf?${query}`} download>
+            <a
+              className="btn btn-secondary"
+              href={`/api/portal/${slug}/statement/pdf?${query}`}
+              onClick={(e) => {
+                e.preventDefault();
+                setError(null);
+                downloadFile(`/api/portal/${slug}/statement/pdf?${query}`, "statement.pdf").catch((err) => {
+                  if (!props.signedOut(err)) setError(err instanceof ApiError ? err.message : "The PDF couldn't be saved. Please try again.");
+                });
+              }}
+            >
               Save as PDF
             </a>
           </div>

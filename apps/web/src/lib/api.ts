@@ -92,3 +92,25 @@ export interface BusinessDetail extends BusinessSummary {
   /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
   plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
 }
+
+/**
+ * Downloads a file (a PDF) from the API. The request is checked first, so a signed-out or failed request throws
+ * an ApiError the page can show, instead of the phone opening raw error text as if it were the file.
+ */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  activityListeners.forEach((l) => l());
+  const res = await fetch(path, { credentials: "same-origin" });
+  if (!res.ok) {
+    const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : {};
+    throw new ApiError(res.status, data.error ?? "error", data.message ?? "The file couldn't be downloaded. Please try again.");
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

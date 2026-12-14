@@ -3,7 +3,7 @@ import { formatCents, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@sas/cor
 import { Alert } from "./Alert";
 import { Field } from "./Field";
 import { SurchargeReview, type SurchargeQuote } from "./SurchargeReview";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, downloadFile } from "../lib/api";
 import { longDate, shortDate } from "../lib/dates";
 import { useStripeCard } from "../lib/use-stripe-card";
 
@@ -388,7 +388,17 @@ export function PortalReceipt(props: { slug: string; receiptId: string; onBack: 
             <button className="btn" type="button" onClick={() => window.print()}>
               Print
             </button>
-            <a className="btn btn-secondary" href={`/api/portal/${slug}/receipts/${receiptId}/pdf`} download>
+            <a
+              className="btn btn-secondary"
+              href={`/api/portal/${slug}/receipts/${receiptId}/pdf`}
+              onClick={(e) => {
+                e.preventDefault();
+                setMessage(null);
+                downloadFile(`/api/portal/${slug}/receipts/${receiptId}/pdf`, "receipt.pdf").catch((err) => {
+                  if (!props.signedOut(err)) setMessage({ kind: "error", text: errText(err, "The PDF couldn't be downloaded. Please try again.") });
+                });
+              }}
+            >
               Download PDF
             </a>
             <button className="btn btn-secondary" type="button" disabled={busy} onClick={email}>

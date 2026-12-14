@@ -215,6 +215,12 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) {
+      // A portal PDF link opened straight in a browser (a shared link, or after the session ended): send them to
+      // the portal's sign-in page instead of showing raw error text. The PDF itself stays private to the client.
+      const pdf = /^\/api\/portal\/([a-z0-9-]+)\/.*\/pdf(\?|$)/.exec(req.url);
+      if (pdf && req.method === "GET" && err.status === 401 && !req.headers["x-sas-request"] && (req.headers.accept ?? "").includes("text/html")) {
+        return reply.redirect(`/portal/${pdf[1]}`, 303);
+      }
       const extra = {
         ...("conflicts" in err ? { conflicts: (err as HttpError & { conflicts: unknown }).conflicts } : {}),
         ...("skip" in err ? { skip: (err as HttpError & { skip: unknown }).skip } : {}),

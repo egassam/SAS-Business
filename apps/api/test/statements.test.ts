@@ -40,7 +40,7 @@ async function setup() {
     expect(res.statusCode, res.body).toBe(200);
     return `sas_portal=${res.cookies.find((x) => x.name === "sas_portal")!.value}`;
   };
-  return { businessId, ownerId, req, jamie, riley, other, pub, signIn };
+  return { businessId, ownerId, req, jamie, riley, other, pub, signIn, slug };
 }
 
 describe("statements for insurance in the client portal", () => {
@@ -105,6 +105,14 @@ describe("statements for insurance in the client portal", () => {
     expect(pdf.headers["content-type"]).toBe("application/pdf");
     expect(pdf.headers["cache-control"]).toBe("no-store");
     expect(pdf.rawPayload.subarray(0, 5).toString()).toBe("%PDF-");
+
+    // The PDF link opened in a browser without the client's sign-in (shared, or the session ended) goes to the
+    // portal's sign-in page, not raw error text; the app's own requests still get the plain error.
+    const shared = await app.inject({ method: "GET", url: `/api/portal/${t.slug}/statement/pdf?clientId=${t.jamie}&from=${from}&to=${today()}`, headers: { accept: "text/html,application/xhtml+xml" } });
+    expect(shared.statusCode).toBe(303);
+    expect(shared.headers.location).toBe(`/portal/${t.slug}`);
+    const fromApp = await app.inject({ method: "GET", url: `/api/portal/${t.slug}/statement/pdf?clientId=${t.jamie}&from=${from}&to=${today()}`, headers: { "x-sas-request": "1" } });
+    expect(fromApp.statusCode).toBe(401);
 
     const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'portal.statement%'", [t.businessId])).rows;
     expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["portal.statement_view", "portal.statement_download"]));
