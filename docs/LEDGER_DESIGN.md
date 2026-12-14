@@ -186,9 +186,12 @@ pay a credit card, loan payment (part 5 automates these).
 - Browser (phone and desktop, axe light and dark, 320px, 200% text): chart of accounts, a manual entry,
   trial balance, general ledger, opening balances.
 
-## Open questions for the owner (ask before building part 1)
-1. Discounts and refunds: show them as their own lines in Profit and loss (QuickBooks style), or take them off
-   each income line (as today)? Recommend: their own lines.
-2. Venmo, Cash App and Zelle: does the money land straight in the bank account, or sit in the app first?
-3. Track product cost (inventory) now, or keep expensing products when bought? Recommend: later, optional.
-4. Account numbers shown, or names only? Recommend: names, with numbers optional.
+## Owner's answers (2026-12-14)
+1. Discounts and refunds: **their own lines** in Profit and loss (owner: "yes"). Post discounts to 4900 and refunds
+   to 4910; income accounts show sales before discounts. Today's P&L totals (net income) must still match.
+2. Venmo, Cash App and Zelle: **straight into the bank** (owner: "yes"). Post them to 1000 Checking, not 1110;
+   drop 1110 from the default chart.
+3. Product cost (inventory): **later** (owner: "later"). Products stay expensed when bought; 1300 and 5000 are
+   not in the default chart for now.
+4. Account numbers or names: **both** (owner: "both"). Every account has a number and a name; screens and reports
+   show "4000 Service sales".
