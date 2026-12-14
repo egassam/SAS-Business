@@ -70,7 +70,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
   async function published(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, page, booking_enabled, booking_slug, portal_enabled, phone_contact,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, page, booking_enabled, booking_slug, portal_enabled, portal_testing, phone_contact,
                 (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
            FROM businesses WHERE page_slug = $1 AND page_enabled AND closed_at IS NULL`,
         [slug],
@@ -107,7 +107,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
       services: services.map((s) => ({ name: s.name, durationMinutes: s.duration_minutes, priceCents: page.showPrices ? s.price_cents : null })),
       hours: page.hoursText ? null : hours.length ? openingHours(hours.map((h) => ({ weekday: h.weekday, startMinute: h.start_minute, endMinute: h.end_minute }))) : null,
       bookingPath: b.booking_enabled && b.booking_slug ? `/book/${b.booking_slug}` : null,
-      portalPath: b.portal_enabled && b.booking_slug ? `/portal/${b.booking_slug}` : null,
+      portalPath: b.portal_enabled && !b.portal_testing && b.booking_slug ? `/portal/${b.booking_slug}` : null,
       /** The membership Join page, when plans are offered online. */
       joinPath: b.join_online && b.booking_slug ? `/join/${b.booking_slug}` : null,
       /** Call, text only, or call or text (from Email and reminders). */

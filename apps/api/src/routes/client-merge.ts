@@ -28,6 +28,7 @@ export const MOVED_TABLES = [
   "membership_checkins",
   "class_bookings",
   "portal_fee_payments",
+  "portal_invites",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */

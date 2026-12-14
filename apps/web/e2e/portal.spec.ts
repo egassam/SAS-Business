@@ -40,7 +40,7 @@ test("client portal: the owner turns it on; a client signs in with an emailed co
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Online booking/ }).click();
   await page.getByLabel("Booking page name").fill(slug);
-  await page.getByRole("checkbox", { name: /Turn on the client portal/ }).check();
+  await page.getByRole("radio", { name: /On for everyone/ }).check();
   await expectAccessible(page, "online booking settings, portal on");
   await page.getByRole("button", { name: "Save online booking" }).click();
   await expect(page.getByRole("status").filter({ hasText: "The client portal is on." })).toBeVisible();

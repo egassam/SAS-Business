@@ -51,6 +51,8 @@ export interface PortalBusiness {
   brand_color: string | null;
   logo_mime: string | null;
   logo_version: number;
+  /** Testing (owner, 2026-12-14): only invited clients can sign in. */
+  portal_testing: boolean;
 }
 
 export interface PortalClient {
@@ -82,7 +84,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
   async function business(slug: string): Promise<PortalBusiness> {
     const b = (
       await db.query(
-        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version
+        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version, portal_testing
            FROM businesses WHERE booking_slug = $1 AND portal_enabled AND closed_at IS NULL`,
         [slug.toLowerCase()],
       )
@@ -108,6 +110,18 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     return out;
   }
 
+  /**
+   * The clients a code or session at this email may see. While the portal is in testing, only
+   * an email that was sent an invitation (to any of its clients, as a family shares one) gets in;
+   * everyone else is answered as if the email weren't on file.
+   */
+  async function signInClients(b: PortalBusiness, hash: string): Promise<PortalClient[]> {
+    const found = await clientsFor(b.id, hash);
+    if (!b.portal_testing || !found.length) return found;
+    const invited = await db.query("SELECT 1 FROM portal_invites WHERE business_id = $1 AND client_id = ANY($2) AND status = 'sent' LIMIT 1", [b.id, found.map((c) => c.id)]);
+    return invited.rowCount ? found : [];
+  }
+
   /** The signed-in client's session for this business, or a 401. Keeps it alive while in use. */
   async function session(req: FastifyRequest, b: PortalBusiness): Promise<{ id: string; clients: PortalClient[] }> {
     const token = req.cookies[PORTAL_COOKIE];
@@ -122,7 +136,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       )
     ).rows[0];
     if (!s) throw signedOut;
-    const clients = await clientsFor(b.id, s.email_hash);
+    const clients = await signInClients(b, s.email_hash);
     // The business removed or changed the email: the session ends.
     if (!clients.length) {
       await db.query("DELETE FROM portal_sessions WHERE id = $1", [s.id]);
@@ -153,7 +167,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     const { email } = emailBody.parse(req.body);
     const hash = emailHash(b.id, email);
     const sameAnswer = { sentTo: maskEmail(email.trim()) };
-    const clients = await clientsFor(b.id, hash);
+    const clients = await signInClients(b, hash);
     if (!clients.length) {
       await recordAudit(db, { action: "portal.code_sent", outcome: "denied", businessId: b.id, ip: req.ip, metadata: { reason: "no_match" } });
       return sameAnswer;
@@ -197,7 +211,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       throw new HttpError(401, "code_wrong", "That code didn't work. Check the newest email, or send a new code.");
     }
     await db.query("UPDATE portal_codes SET used_at = now() WHERE id = $1", [row.id]);
-    const clients = await clientsFor(b.id, hash);
+    const clients = await signInClients(b, hash);
     if (!clients.length) throw new HttpError(401, "code_wrong", "That code didn't work. Check the newest email, or send a new code.");
     const token = randomToken(32);
     const id = (

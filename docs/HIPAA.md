@@ -133,6 +133,15 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   with the old address end, and the old address is told (masked new address, no details).
 - Portal links in confirmation, reminder, invoice, receipt and first-visit thank-you emails name the
   business only (`/portal/<booking page name>`), never the client.
+- Invitations (2026-12-14). **Testing** (`businesses.portal_testing`): only an email address whose
+  client was sent an invitation can get a code or keep a session (others get the same answer as an
+  unknown email), and the portal link is left out of every other email and off the booking and
+  business pages. Invitations (`portal_invites`) are sent from the business's own mail account; the
+  email names the business and links to the sign-in page only (no visit, service or health details).
+  The optional personal note is typed by staff with a "no health or visit details" hint, sent once
+  and never stored. "Invite all clients" (owner only, portal on for everyone) emails each address not
+  yet invited once, through the background job. Audited: `portal.invite_sent` (client id; whether a
+  note was added) and `portal.invite_all` (a count).
 - Audited with ids only: `portal.code_sent`, `portal.login` (success and failure), `portal.view`,
   `portal.contact_update`, `portal.invoice_pay_link`, `portal.fee_payment`, `portal.receipt_view`,
   `portal.receipt_download`, `portal.receipt_email`, `portal.email_code`, `portal.email_change`

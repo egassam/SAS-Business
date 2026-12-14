@@ -67,12 +67,14 @@ export function registerBooking(
   app.get<{ Params: { id: string } }>("/api/businesses/:id/booking/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = (
-      await db.query("SELECT name, display_name, booking_enabled, portal_enabled, booking_slug, booking_days_ahead, booking_notice_hours, booking_buffer_minutes FROM businesses WHERE id = $1", [m.businessId])
+      await db.query("SELECT name, display_name, booking_enabled, portal_enabled, portal_testing, booking_slug, booking_days_ahead, booking_notice_hours, booking_buffer_minutes FROM businesses WHERE id = $1", [m.businessId])
     ).rows[0];
     const withHours = (await db.query("SELECT COUNT(DISTINCT user_id) AS n FROM staff_hours WHERE business_id = $1", [m.businessId])).rows[0].n;
     return {
       enabled: b.booking_enabled,
       portalEnabled: b.portal_enabled,
+      /** Only invited clients can sign in; other emails and pages leave the portal out. */
+      portalTesting: b.portal_testing,
       slug: b.booking_slug ?? slugify(b.display_name || b.name),
       daysAhead: b.booking_days_ahead,
       noticeHours: b.booking_notice_hours,
@@ -93,6 +95,8 @@ export function registerBooking(
         bookableServiceIds: z.array(z.uuid()).optional(),
         /** The client portal (/portal/<slug>); left out keeps it as it is. */
         portalEnabled: z.boolean().optional(),
+        /** Testing: only invited clients can sign in (owner, 2026-12-14); left out keeps it as it is. */
+        portalTesting: z.boolean().optional(),
       })
       .parse(req.body);
     if ((await db.query("SELECT 1 FROM businesses WHERE booking_slug = $1 AND id <> $2", [b.slug, m.businessId])).rowCount) {
@@ -103,10 +107,11 @@ export function registerBooking(
       [m.businessId, b.enabled, b.slug, b.daysAhead, b.noticeHours, b.bufferMinutes],
     );
     if (b.portalEnabled !== undefined) await db.query("UPDATE businesses SET portal_enabled = $2 WHERE id = $1", [m.businessId, b.portalEnabled]);
+    if (b.portalTesting !== undefined) await db.query("UPDATE businesses SET portal_testing = $2 WHERE id = $1", [m.businessId, b.portalTesting]);
     if (b.bookableServiceIds) {
       await db.query("UPDATE services SET bookable = (id = ANY($2)) WHERE business_id = $1", [m.businessId, b.bookableServiceIds]);
     }
-    await recordAudit(db, { action: "booking.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: b.enabled, ...(b.portalEnabled !== undefined ? { portal: b.portalEnabled } : {}) } });
+    await recordAudit(db, { action: "booking.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { enabled: b.enabled, ...(b.portalEnabled !== undefined ? { portal: b.portalEnabled } : {}), ...(b.portalTesting !== undefined ? { portalTesting: b.portalTesting } : {}) } });
     return { ok: true };
   });
 
@@ -248,7 +253,7 @@ export function registerBooking(
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, text_reminders,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled,
                 (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
            FROM businesses WHERE booking_slug = $1 AND booking_enabled AND closed_at IS NULL`,
@@ -340,7 +345,8 @@ export function registerBooking(
       daysAhead: b.booking_days_ahead,
       services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents })),
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
-      portalPath: b.portal_enabled ? `/portal/${req.params.slug}` : null,
+      // In testing (only invited clients) the booking page doesn't link to the portal.
+      portalPath: b.portal_enabled && !b.portal_testing ? `/portal/${req.params.slug}` : null,
       giftPath: b.gifts_online ? `/gift/${req.params.slug}` : null,
       /** The membership Join page, when plans are offered online. */
       joinPath: b.join_online ? `/join/${req.params.slug}` : null,

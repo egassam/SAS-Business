@@ -10,6 +10,7 @@ import { sendDueReminders, type MailSettings } from "./email.js";
 import type { SmsSender } from "./sms.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
+import { sendPortalInviteBatch } from "./routes/portal-invite.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
@@ -119,6 +120,8 @@ export function startJobs(opts: {
       if (r.texts && (r.texts.sent || r.texts.failed)) log.info({ sent: r.texts.sent, failed: r.texts.failed }, "text reminders");
       const c = await sendCampaignBatch(db, crypto);
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
+      const pi = await sendPortalInviteBatch(db, crypto);
+      if (pi.sent || pi.failed) log.info({ sent: pi.sent, failed: pi.failed }, "client portal invitations");
       const a = await sendAutoEmails(db, crypto, Date.now(), 40, publicUrl);
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
       const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });

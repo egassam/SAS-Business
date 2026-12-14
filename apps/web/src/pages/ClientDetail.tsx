@@ -1,4 +1,5 @@
 import { ClientVisits } from "../components/ClientVisits";
+import { ClientPortalInvite } from "../components/ClientPortalInvite";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { MONEY_METHODS, PAYMENT_METHOD_LABELS, formatCents, parseDollars } from "@sas/core";
 import { ClientBalance } from "../components/ClientBalance";
@@ -151,6 +152,9 @@ export function ClientDetail() {
             <span className="hint">Turn off if they asked not to get these (for example, they replied "unsubscribe").</span>
           </span>
         </label>
+      )}
+      {business.permissions.includes("phi:read") && (
+        <ClientPortalInvite businessId={business.id} clientId={client.id} clientName={client.name} email={client.email ?? ""} canSend={business.permissions.includes("phi:write")} />
       )}
       <ClientExtras
         businessId={business.id}
