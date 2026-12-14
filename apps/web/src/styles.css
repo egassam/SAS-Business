@@ -98,9 +98,13 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 /* Phones: the content scrolls in its own area above the tab bar, so the bar
-   never covers a field or button (WCAG 2.4.11 Focus Not Obscured, 2.5.8 Target Size). */
+   never covers a field or button (WCAG 2.4.11 Focus Not Obscured, 2.5.8 Target Size).
+   The shell is pinned to the screen's edges rather than sized with 100dvh: on the owner's
+   Android phone that height came out wrong, so the whole page (tab bar included) scrolled
+   up and down with blank space below it (owner, 2026-12-14). Pinning needs no height at all. */
 @media (max-width: 899.98px) {
-  .shell { height: 100dvh; min-height: 0; }
+  .shell { position: fixed; inset: 0; height: auto; min-height: 0; }
+  html, body { overscroll-behavior: none; }
   .shell > main { overflow-y: auto; -webkit-overflow-scrolling: touch; }
 }
 body { margin: 0; background: var(--bg); color: var(--text); }
