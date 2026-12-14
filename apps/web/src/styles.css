@@ -832,3 +832,9 @@ a.cal-event.is-busy.is-short { display: flex; }
 .software-facts dd { margin: 0; }
 /* A long word in a page title (like "subscriptions" at 200% text on a 320px phone) wraps instead of running off the screen. */
 h1 { overflow-wrap: break-word; }
+/* Drawn signatures (intake forms, 2026-12-14): a white box with dark ink in both themes, like paper. */
+.signature-pad { display: block; width: 100%; max-width: 30rem; aspect-ratio: 3 / 1; background: #ffffff; border: 2px solid var(--border); border-radius: var(--radius); touch-action: none; cursor: crosshair; }
+.signature-pad.has-error { border-color: var(--danger); }
+.signature-pad.signature-shown { cursor: default; max-width: 20rem; }
+.signature-line { stroke: #9aa4b2; stroke-width: 1; }
+.signature-ink { fill: none; stroke: #111827; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }

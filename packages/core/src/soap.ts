@@ -70,6 +70,122 @@ export interface SoapContent {
   techniques: string[];
   painBefore: number | null;
   painAfter: number | null;
+  /** Which specialty's note this is; missing means massage (every note before 2026-12-14). */
+  template?: SoapTemplateId;
+  /** The specialty's own fields (see SOAP_TEMPLATES), by field id. */
+  extra?: Record<string, string | string[]>;
+}
+
+// ---- SOAP templates for other specialties (owner, 2026-12-14) ----------------------------
+// Chiropractic, physical therapy and acupuncture get their own fields. A note's template is
+// the specialty of the provider who starts it; massage notes are unchanged.
+
+export type SoapTemplateId = "massage" | "chiropractic" | "physical_therapy" | "acupuncture";
+
+export interface SoapTemplateField {
+  id: string;
+  label: string;
+  hint?: string;
+  /** "text": a box to write in; "short": one line; "checks": pick any from options. */
+  kind: "text" | "short" | "checks";
+  options?: readonly string[];
+}
+
+export interface SoapTemplate {
+  id: SoapTemplateId;
+  title: string;
+  /** What each SOAP section is for, in this specialty. */
+  hints: { subjective: string; objective: string; assessment: string; plan: string };
+  /** Massage only: pressure and massage techniques. */
+  massageDetails: boolean;
+  fields: readonly SoapTemplateField[];
+}
+
+const SPINE = [
+  ...Array.from({ length: 7 }, (_, i) => `C${i + 1}`),
+  ...Array.from({ length: 12 }, (_, i) => `T${i + 1}`),
+  ...Array.from({ length: 5 }, (_, i) => `L${i + 1}`),
+  "Sacrum",
+  "Left SI joint",
+  "Right SI joint",
+  "Pelvis",
+] as const;
+
+export const SOAP_TEMPLATES: Record<SoapTemplateId, SoapTemplate> = {
+  massage: {
+    id: "massage",
+    title: "Massage therapy",
+    hints: {
+      subjective: "What the client tells you: concerns, pain, history, goals for today.",
+      objective: "What you observe and find: posture, range of motion, tension, trigger points.",
+      assessment: "Your view of the findings and how the client responded.",
+      plan: "Next steps: frequency, homework, stretches, referrals.",
+    },
+    massageDetails: true,
+    fields: [],
+  },
+  chiropractic: {
+    id: "chiropractic",
+    title: "Chiropractic",
+    hints: {
+      subjective: "Chief complaint, onset, what makes it better or worse, changes since the last visit.",
+      objective: "Posture, palpation, range of motion, orthopedic and neurological findings.",
+      assessment: "Findings (for example subluxation levels), progress and response to care.",
+      plan: "Treatment frequency, home care, exercises, referrals and re-exam date.",
+    },
+    massageDetails: false,
+    fields: [
+      { id: "segments", label: "Segments adjusted", kind: "checks", options: SPINE },
+      { id: "techniques", label: "Adjusting techniques", kind: "checks", options: ["Diversified", "Activator", "Gonstead", "Thompson drop table", "Flexion-distraction", "Instrument-assisted", "Extremity adjusting", "Soft tissue work"] },
+      { id: "extremities", label: "Extremities adjusted (optional)", kind: "short", hint: "For example left shoulder, right ankle." },
+      { id: "rom", label: "Range of motion", kind: "text", hint: "For example cervical rotation left 60°, right 45°." },
+      { id: "tests", label: "Orthopedic and neurological tests", kind: "text" },
+      { id: "homeCare", label: "Home care given", kind: "text", hint: "Ice or heat, stretches, exercises." },
+    ],
+  },
+  physical_therapy: {
+    id: "physical_therapy",
+    title: "Physical therapy",
+    hints: {
+      subjective: "Reported pain, function, how home exercises went, changes since the last visit.",
+      objective: "Measurements: range of motion, strength, special tests, gait and balance.",
+      assessment: "Progress toward goals, tolerance of treatment, limits that remain.",
+      plan: "Frequency and duration, next steps, home exercise changes.",
+    },
+    massageDetails: false,
+    fields: [
+      { id: "rom", label: "Range of motion (degrees)", kind: "text", hint: "For example right knee flexion 95° active, 105° passive." },
+      { id: "strength", label: "Strength (manual muscle test, 0 to 5)", kind: "text", hint: "For example right hip abduction 4-/5." },
+      { id: "specialTests", label: "Special tests", kind: "text" },
+      { id: "interventions", label: "Treatment given", kind: "checks", options: ["Therapeutic exercise", "Manual therapy", "Neuromuscular re-education", "Gait training", "Balance training", "Therapeutic activities", "Dry needling", "Electrical stimulation", "Ultrasound", "Heat", "Ice", "Taping", "Traction"] },
+      { id: "homeProgram", label: "Home exercise program", kind: "text", hint: "Exercises, sets, reps and how often." },
+      { id: "goals", label: "Goals and progress", kind: "text", hint: "Short- and long-term goals, met or not yet." },
+    ],
+  },
+  acupuncture: {
+    id: "acupuncture",
+    title: "Acupuncture",
+    hints: {
+      subjective: "Main complaint, sleep, digestion, energy, mood and changes since the last visit.",
+      objective: "Tongue and pulse (below), and what you observe and palpate.",
+      assessment: "Pattern diagnosis and treatment principle.",
+      plan: "Points for next time, frequency, herbs or lifestyle advice.",
+    },
+    massageDetails: false,
+    fields: [
+      { id: "tongue", label: "Tongue", kind: "short" },
+      { id: "pulse", label: "Pulse", kind: "short" },
+      { id: "pattern", label: "Pattern (TCM diagnosis)", kind: "short" },
+      { id: "points", label: "Points used", kind: "text", hint: "For example LI4, ST36 both sides, SP6 left." },
+      { id: "methods", label: "Methods", kind: "checks", options: ["Needling", "Electro-acupuncture", "Moxibustion", "Cupping", "Gua sha", "Ear points", "Herbal advice"] },
+      { id: "retention", label: "Needle retention (minutes)", kind: "short" },
+    ],
+  },
+};
+
+/** The template for a provider's specialty (massage for anyone else). */
+export function soapTemplateFor(specialty: string | null | undefined): SoapTemplateId {
+  return specialty === "chiropractic" || specialty === "physical_therapy" || specialty === "acupuncture" ? specialty : "massage";
 }
 
 export const EMPTY_SOAP: SoapContent = {
@@ -93,6 +209,15 @@ export function validateSoap(c: SoapContent): string | null {
   }
   if (!Array.isArray(c.areas) || c.areas.some((a) => !BODY_REGIONS.some((r) => r.id === a))) return "Unknown body area.";
   if (c.pressure !== "" && !PRESSURES.includes(c.pressure)) return "Unknown pressure.";
+  const t = SOAP_TEMPLATES[c.template ?? "massage"];
+  if (!t) return "Unknown note type.";
+  for (const [k, v] of Object.entries(c.extra ?? {})) {
+    const f = t.fields.find((x) => x.id === k);
+    if (!f) return "Unknown note field.";
+    if (f.kind === "checks") {
+      if (!Array.isArray(v) || v.some((x) => !f.options!.includes(x))) return `${f.label}: choose from the list.`;
+    } else if (typeof v !== "string" || v.length > (f.kind === "short" ? 300 : MAX_TEXT)) return `${f.label} is too long.`;
+  }
   if (!Array.isArray(c.techniques) || c.techniques.length > 30 || c.techniques.some((t) => typeof t !== "string" || t.length > 60)) {
     return "Techniques could not be saved.";
   }
@@ -104,6 +229,6 @@ export function validateSoap(c: SoapContent): string | null {
 
 /** A signed note needs at least something written in it. */
 export function readyToSign(c: SoapContent): string | null {
-  const written = [c.subjective, c.objective, c.assessment, c.plan].some((t) => t.trim().length > 0);
+  const written = [c.subjective, c.objective, c.assessment, c.plan, ...Object.values(c.extra ?? {}).filter((v): v is string => typeof v === "string")].some((t) => t.trim().length > 0);
   return written ? null : "Write at least one section before signing.";
 }

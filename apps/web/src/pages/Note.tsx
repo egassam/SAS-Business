@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { BODY_REGIONS, PRESSURES, TECHNIQUES, type SoapContent } from "@sas/core";
+import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, type SoapContent, type SoapTemplateField } from "@sas/core";
+import { Field } from "../components/Field";
 import { Alert } from "../components/Alert";
 import { BodyDiagram } from "../components/BodyDiagram";
 import { IntakeReminder } from "../components/IntakeSection";
@@ -11,12 +12,36 @@ import { useCurrentBusiness } from "../lib/business";
 import { longDate } from "../lib/dates";
 import { notes, type Note as NoteData } from "../lib/notes";
 
-const SECTIONS: Array<{ key: "subjective" | "objective" | "assessment" | "plan"; label: string; hint: string }> = [
-  { key: "subjective", label: "Subjective", hint: "What the client tells you: concerns, pain, history, goals for today." },
-  { key: "objective", label: "Objective", hint: "What you observe and find: posture, range of motion, tension, trigger points." },
-  { key: "assessment", label: "Assessment", hint: "Your view of the findings and how the client responded." },
-  { key: "plan", label: "Plan", hint: "Next steps: frequency, homework, stretches, referrals." },
+const SECTIONS: Array<{ key: "subjective" | "objective" | "assessment" | "plan"; label: string }> = [
+  { key: "subjective", label: "Subjective" },
+  { key: "objective", label: "Objective" },
+  { key: "assessment", label: "Assessment" },
+  { key: "plan", label: "Plan" },
 ];
+
+/** A specialty's own field while editing (chiropractic, physical therapy, acupuncture). */
+function TemplateFieldInput({ f, value, onChange }: { f: SoapTemplateField; value: string | string[] | undefined; onChange: (v: string | string[]) => void }) {
+  if (f.kind === "checks") {
+    const picked = (value as string[] | undefined) ?? [];
+    return (
+      <fieldset className="card stack">
+        <legend className="legend">{f.label}</legend>
+        <div className="area-grid">
+          {f.options!.map((o) => (
+            <label key={o} className="choice compact">
+              <input type="checkbox" checked={picked.includes(o)} onChange={(e) => onChange(e.target.checked ? f.options!.filter((x) => x === o || picked.includes(x)) : picked.filter((x) => x !== o))} />
+              <span>{o}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
+  if (f.kind === "short") return <Field label={f.label} hint={f.hint} value={(value as string) ?? ""} maxLength={300} onChange={(e) => onChange(e.target.value)} />;
+  return <TextArea label={f.label} hint={f.hint} value={(value as string) ?? ""} maxLength={10000} rows={3} onChange={(e) => onChange(e.target.value)} />;
+}
+
+const fieldText = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : v?.trim()) || "—";
 
 /** A SOAP note: edit while it is a draft; read-only with addenda once signed. */
 export function Note() {
@@ -122,10 +147,13 @@ export function Note() {
 
   const when = note.visitDate ? longDate(note.visitDate) : new Date(note.createdAt).toLocaleDateString();
   const areaLabels = BODY_REGIONS.filter((r) => content.areas.includes(r.id)).map((r) => r.label);
+  // The note's specialty (owner, 2026-12-14); massage for every note before then.
+  const template = SOAP_TEMPLATES[content.template ?? "massage"];
+  const setExtra = (id: string, v: string | string[]) => set({ extra: { ...(content.extra ?? {}), [id]: v } });
 
   return (
     <div className="stack" style={{ maxWidth: "48rem" }} ref={topRef} tabIndex={-1}>
-      <PageTitle sub={`${note.clientName} · ${when}`}>SOAP note</PageTitle>
+      <PageTitle sub={`${note.clientName} · ${when}`}>{template.id === "massage" ? "SOAP note" : `SOAP note: ${template.title}`}</PageTitle>
       {business && <IntakeReminder businessId={business.id} clientId={note.clientId} />}
       <p className="no-print">
         <Link to={`/clients/${note.clientId}`}>All notes for {note.clientName}</Link>
@@ -138,7 +166,11 @@ export function Note() {
       {editable ? (
         <form className="stack" onSubmit={save} noValidate>
           {SECTIONS.map((s) => (
-            <TextArea key={s.key} label={s.label} hint={s.hint} value={content[s.key]} maxLength={10000} rows={4} onChange={(e) => set({ [s.key]: e.target.value })} />
+            <TextArea key={s.key} label={s.label} hint={template.hints[s.key]} value={content[s.key]} maxLength={10000} rows={4} onChange={(e) => set({ [s.key]: e.target.value })} />
+          ))}
+
+          {template.fields.map((f) => (
+            <TemplateFieldInput key={f.id} f={f} value={content.extra?.[f.id]} onChange={(v) => setExtra(f.id, v)} />
           ))}
 
           <fieldset className="card stack">
@@ -146,6 +178,8 @@ export function Note() {
             <BodyDiagram selected={content.areas} onChange={(areas) => set({ areas })} />
           </fieldset>
 
+          {template.massageDetails && (
+          <>
           <fieldset className="card stack">
             <legend className="legend">Pressure</legend>
             <div className="method-grid">
@@ -173,6 +207,8 @@ export function Note() {
               ))}
             </div>
           </fieldset>
+          </>
+          )}
 
           <fieldset className="card row">
             <legend className="legend">Pain (0 = none, 10 = worst)</legend>
@@ -239,10 +275,20 @@ export function Note() {
             <dl className="note-details">
               <dt>Areas treated</dt>
               <dd>{areaLabels.length ? areaLabels.join(", ") : "—"}</dd>
-              <dt>Pressure</dt>
-              <dd>{content.pressure || "—"}</dd>
-              <dt>Techniques</dt>
-              <dd>{content.techniques.length ? content.techniques.join(", ") : "—"}</dd>
+              {template.fields.map((f) => (
+                <div key={f.id} style={{ display: "contents" }}>
+                  <dt>{f.label}</dt>
+                  <dd>{fieldText(content.extra?.[f.id])}</dd>
+                </div>
+              ))}
+              {template.massageDetails && (
+                <>
+                  <dt>Pressure</dt>
+                  <dd>{content.pressure || "—"}</dd>
+                  <dt>Techniques</dt>
+                  <dd>{content.techniques.length ? content.techniques.join(", ") : "—"}</dd>
+                </>
+              )}
               <dt>Pain before / after</dt>
               <dd>
                 {content.painBefore ?? "—"} / {content.painAfter ?? "—"}

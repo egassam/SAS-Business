@@ -6,12 +6,16 @@ import {
   PRESSURE_CHOICES,
   PRESSURE_LABELS,
   consentProblems,
+  customAnswerProblems,
   healthHistoryProblems,
+  type CustomAnswer,
   signatureProblems,
   type HealthHistory,
   type Signature, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { CustomQuestions } from "../components/CustomQuestions";
+import { SignaturePad } from "../components/SignaturePad";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { PortalReturn } from "../components/PortalReturn";
@@ -37,7 +41,8 @@ export function IntakePage() {
   const [agreed, setAgreed] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [sharePractice, setSharePractice] = useState(false);
-  const [sig, setSig] = useState<Signature>({ name: "", signer: "client", relationship: "" });
+  const [sig, setSig] = useState<Signature>({ name: "", signer: "client", relationship: "", method: "typed" });
+  const [answers, setAnswers] = useState<Record<string, CustomAnswer>>({});
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [sendError, setSendError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,6 +76,7 @@ export function IntakePage() {
     if (!info) return {};
     return {
       ...(info.kinds.includes("health_history") ? prefix("healthHistory", healthHistoryProblems(hh, info.today)) : {}),
+      ...(info.kinds.includes("health_history") ? prefix("healthHistory.custom", customAnswerProblems(info.questions ?? [], answers)) : {}),
       ...(info.kinds.includes("consent") ? prefix("consent", consentProblems({ text: info.consentText, agreed, privacyNoticeReceived: privacy })) : {}),
       ...(info.kinds.includes("consent") && info.privacyNotice && !privacy ? { "consent.privacyNoticeReceived": "Check the box to confirm you received the Notice of Privacy Practices." } : {}),
       ...prefix("signature", signatureProblems(sig)),
@@ -93,7 +99,8 @@ export function IntakePage() {
         token,
         ...(info.kinds.includes("health_history") ? { healthHistory: hh } : {}),
         ...(info.kinds.includes("consent") ? { consent: { agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) } } : {}),
-        signature: sig,
+        signature: sig.method === "drawn" ? sig : { name: sig.name, signer: sig.signer, relationship: sig.relationship },
+        ...(info.kinds.includes("health_history") && info.questions?.length ? { customAnswers: answers } : {}),
       });
       setDone({ inPerson: r.inPerson });
       // The link is used up; take it out of the address bar and history.
@@ -239,6 +246,19 @@ export function IntakePage() {
                 <TextArea id={fid("healthHistory.physicianCare")} label="Are you under a doctor's care for anything? (optional)" rows={2} value={hh.physicianCare} onChange={(e) => set("physicianCare", e.target.value)} error={err("healthHistory.physicianCare")} />
                 <TextArea id={fid("healthHistory.other")} label="Anything else we should know? (optional)" rows={2} value={hh.other} onChange={(e) => set("other", e.target.value)} error={err("healthHistory.other")} />
               </fieldset>
+
+              {(info.questions ?? []).length > 0 && (
+                <fieldset className="card stack">
+                  <legend className="legend">A few more questions from {info.business}</legend>
+                  <CustomQuestions
+                    questions={info.questions}
+                    answers={answers}
+                    onChange={(id, a) => setAnswers((x) => ({ ...x, [id]: a }))}
+                    errors={Object.fromEntries(Object.entries(problems).filter(([k]) => k.startsWith("healthHistory.custom.")).map(([k, v]) => [k.slice("healthHistory.custom.".length), v]))}
+                    fid={(id) => fid(`healthHistory.custom.${id}`)}
+                  />
+                </fieldset>
+              )}
             </>
           )}
 
@@ -304,7 +324,36 @@ export function IntakePage() {
                 </label>
               </div>
             </fieldset>
-            <Field id={fid("signature.name")} label="Your full name" hint="Typing your name here is your signature." value={sig.name} onChange={(e) => setSig({ ...sig, name: e.target.value })} error={err("signature.name")} autoComplete="name" />
+            <fieldset>
+              <legend className="legend">How do you want to sign?</legend>
+              <div className="choice-list compact-list">
+                <label className="choice compact">
+                  <input type="radio" name="sign-method" checked={sig.method !== "drawn"} onChange={() => setSig({ ...sig, method: "typed" })} />
+                  <span>Type my name</span>
+                </label>
+                <label className="choice compact">
+                  <input type="radio" name="sign-method" checked={sig.method === "drawn"} onChange={() => setSig({ ...sig, method: "drawn" })} />
+                  <span>Draw my signature</span>
+                </label>
+              </div>
+            </fieldset>
+            {sig.method === "drawn" && (
+              <div className="stack" style={{ gap: "0.5rem" }}>
+                <p id="draw-hint" className="hint" style={{ margin: 0 }}>
+                  Draw with your finger, a stylus or the mouse in the box below.
+                </p>
+                <SignaturePad id={fid("signature.drawing")} value={sig.drawing ?? ""} onChange={(d) => setSig((x) => ({ ...x, drawing: d }))} error={err("signature.drawing")} describedBy="draw-hint" />
+              </div>
+            )}
+            <Field
+              id={fid("signature.name")}
+              label="Your full name"
+              hint={sig.method === "drawn" ? "Under your signature, so we know who signed." : "Typing your name here is your signature."}
+              value={sig.name}
+              onChange={(e) => setSig({ ...sig, name: e.target.value })}
+              error={err("signature.name")}
+              autoComplete="name"
+            />
             {sig.signer === "guardian" && (
               <Field id={fid("signature.relationship")} label="Your relationship to the client" hint="For example parent or legal guardian." value={sig.relationship} onChange={(e) => setSig({ ...sig, relationship: e.target.value })} error={err("signature.relationship")} />
             )}

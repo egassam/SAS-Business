@@ -64,6 +64,8 @@ export interface HealthHistory {
   allergies: string;
   physicianCare: string;
   other: string;
+  /** Answers to the owner's own questions (forms signed after 2026-12-14 may have them). */
+  custom?: CustomAnswerRecord[];
 }
 
 export interface Consent {
@@ -78,6 +80,10 @@ export interface Signature {
   /** "client", or "guardian" when a parent or guardian signs for the client. */
   signer: "client" | "guardian";
   relationship: string;
+  /** How they signed: a typed name (the default, and every form before 2026-12-14) or drawn. */
+  method?: "typed" | "drawn";
+  /** Pen strokes, when drawn (see SIGNATURE_BOX). The typed name is kept too, to say who signed. */
+  drawing?: string;
 }
 
 export const DEFAULT_CONSENT_TEXT = [
@@ -132,8 +138,12 @@ export function consentProblems(c: Consent): Record<string, string> {
 
 export function signatureProblems(s: Signature): Record<string, string> {
   const p: Record<string, string> = {};
-  if (s.name.trim().length < 2) p.name = "Type your full name to sign.";
+  if (s.name.trim().length < 2) p.name = s.method === "drawn" ? "Type your full name under your signature." : "Type your full name to sign.";
   if (s.name.length > SHORT_LIMIT) p.name = `Keep this under ${SHORT_LIMIT} characters.`;
+  if (s.method === "drawn") {
+    const d = drawingProblem(s.drawing);
+    if (d) p.drawing = d;
+  }
   if (s.signer === "guardian" && !s.relationship.trim()) p.relationship = "Enter your relationship to the client (for example parent).";
   return p;
 }
@@ -149,4 +159,133 @@ export function healthHistoryDue(signedDate: string | null, today: string): bool
   const [y, m, d] = signedDate.split("-").map(Number) as [number, number, number];
   const due = new Date(Date.UTC(y, m - 1 + HEALTH_HISTORY_VALID_MONTHS, d)).toISOString().slice(0, 10);
   return today >= due;
+}
+
+// ---- Custom questions (owner, 2026-12-14) -----------------------------------------------
+// The owner's own questions at the end of the health history. Their wording is copied into
+// each signed form with the answer, so later edits never change a signed form.
+
+export const CUSTOM_QUESTION_KINDS = ["yes_no", "short", "long", "one", "many"] as const;
+export type CustomQuestionKind = (typeof CUSTOM_QUESTION_KINDS)[number];
+export const CUSTOM_QUESTION_LABELS: Record<CustomQuestionKind, string> = {
+  yes_no: "Yes or no",
+  short: "Short answer",
+  long: "Long answer",
+  one: "Pick one",
+  many: "Pick several",
+};
+
+export interface CustomQuestion {
+  id: string;
+  kind: CustomQuestionKind;
+  label: string;
+  /** For "one" and "many". */
+  options: string[];
+  required: boolean;
+}
+
+export type CustomAnswer = boolean | string | string[] | null;
+
+/** A signed answer, with the question's wording as it was when signed. */
+export interface CustomAnswerRecord {
+  question: string;
+  kind: CustomQuestionKind;
+  answer: CustomAnswer;
+}
+
+export const MAX_CUSTOM_QUESTIONS = 30;
+export const MAX_CUSTOM_OPTIONS = 12;
+const QUESTION_LIMIT = 300;
+const OPTION_LIMIT = 100;
+const hasChoices = (k: CustomQuestionKind) => k === "one" || k === "many";
+
+/** Problems with the owner's question list, or null when it can be saved. */
+export function customQuestionsProblem(qs: CustomQuestion[]): string | null {
+  if (qs.length > MAX_CUSTOM_QUESTIONS) return `Add up to ${MAX_CUSTOM_QUESTIONS} questions.`;
+  const ids = new Set<string>();
+  for (const [i, q] of qs.entries()) {
+    const n = `Question ${i + 1}`;
+    if (!/^[a-z0-9]{4,20}$/.test(q.id) || ids.has(q.id)) return `${n} could not be saved. Reload the page and try again.`;
+    ids.add(q.id);
+    if (!CUSTOM_QUESTION_KINDS.includes(q.kind)) return `${n}: choose the kind of answer.`;
+    if (!q.label.trim()) return `${n}: write the question.`;
+    if (q.label.length > QUESTION_LIMIT) return `${n}: keep the question under ${QUESTION_LIMIT} characters.`;
+    if (hasChoices(q.kind)) {
+      const opts = q.options.map((o) => o.trim()).filter(Boolean);
+      if (opts.length < 2) return `${n}: add at least 2 choices.`;
+      if (opts.length > MAX_CUSTOM_OPTIONS) return `${n}: add up to ${MAX_CUSTOM_OPTIONS} choices.`;
+      if (opts.some((o) => o.length > OPTION_LIMIT)) return `${n}: keep each choice under ${OPTION_LIMIT} characters.`;
+      if (new Set(opts.map((o) => o.toLowerCase())).size !== opts.length) return `${n}: each choice must be different.`;
+    }
+  }
+  return null;
+}
+
+/** Trims the list as it is saved: choices only where they belong, no blank choices. */
+export function cleanCustomQuestions(qs: CustomQuestion[]): CustomQuestion[] {
+  return qs.map((q) => ({
+    id: q.id,
+    kind: q.kind,
+    label: q.label.trim(),
+    options: hasChoices(q.kind) ? q.options.map((o) => o.trim()).filter(Boolean) : [],
+    required: q.required === true,
+  }));
+}
+
+const blank = (a: CustomAnswer | undefined) => a === null || a === undefined || a === "" || (Array.isArray(a) && a.length === 0);
+
+/** Problems with a client's answers, by question id, in the client's words. Empty when fine. */
+export function customAnswerProblems(qs: CustomQuestion[], answers: Record<string, CustomAnswer>): Record<string, string> {
+  const p: Record<string, string> = {};
+  for (const q of qs) {
+    const a = answers[q.id];
+    if (blank(a)) {
+      if (q.required) p[q.id] = q.kind === "yes_no" ? "Choose yes or no." : hasChoices(q.kind) ? "Choose an answer." : "Answer this question.";
+      continue;
+    }
+    if (q.kind === "yes_no" && typeof a !== "boolean") p[q.id] = "Choose yes or no.";
+    else if ((q.kind === "short" || q.kind === "long") && (typeof a !== "string" || a.length > (q.kind === "short" ? 200 : TEXT_LIMIT)))
+      p[q.id] = `Keep this under ${q.kind === "short" ? 200 : TEXT_LIMIT} characters.`;
+    else if (q.kind === "one" && (typeof a !== "string" || !q.options.includes(a))) p[q.id] = "Choose from the list.";
+    else if (q.kind === "many" && (!Array.isArray(a) || a.some((x) => !q.options.includes(x)))) p[q.id] = "Choose from the list.";
+  }
+  return p;
+}
+
+/** The answers as they are signed: every question in order, with its wording. */
+export function customAnswerRecords(qs: CustomQuestion[], answers: Record<string, CustomAnswer>): CustomAnswerRecord[] {
+  return qs.map((q) => {
+    const a = answers[q.id];
+    let answer: CustomAnswer = null;
+    if (!blank(a)) {
+      if (q.kind === "many") answer = q.options.filter((o) => (a as string[]).includes(o));
+      else if (typeof a === "string") answer = a.trim() || null;
+      else answer = a as boolean;
+    }
+    return { question: q.label, kind: q.kind, answer };
+  });
+}
+
+/** An answer in words, for staff screens and printouts. */
+export function customAnswerText(r: CustomAnswerRecord): string {
+  if (r.answer === null) return "No answer";
+  if (typeof r.answer === "boolean") return r.answer ? "Yes" : "No";
+  if (Array.isArray(r.answer)) return r.answer.join(", ");
+  return r.answer;
+}
+
+// ---- Drawn signatures (owner, 2026-12-14: the client chooses to draw or type) ------------
+// A drawing is kept as pen strokes in a 300 by 100 box ("M x y L x y ..."), numbers only,
+// so it can be shown as an image without storing a picture file. It is encrypted with the
+// rest of the signature.
+
+export const SIGNATURE_BOX = { width: 300, height: 100 };
+const DRAWING_LIMIT = 40_000;
+
+export function drawingProblem(d: string | undefined): string | null {
+  if (!d) return "Draw your signature in the box, or choose to type your name.";
+  if (d.length > DRAWING_LIMIT || !/^(M|L| |\d|\.)+$/.test(d)) return "The signature could not be read. Clear it and draw it again.";
+  // A dot or a tiny mark is not a signature.
+  if ((d.match(/L/g) ?? []).length < 5) return "Draw your signature in the box, or choose to type your name.";
+  return null;
 }

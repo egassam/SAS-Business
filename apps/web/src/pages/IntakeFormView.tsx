@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, type Consent, type HealthHistory } from "@sas/core";
+import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, type Consent, type HealthHistory } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
+import { SignatureImage } from "../components/SignaturePad";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate } from "../lib/dates";
@@ -39,6 +40,7 @@ export function IntakeFormView() {
       {form.kind === "health_history" ? <HealthHistoryView h={form.content as HealthHistory} /> : <ConsentView c={form.content as Consent} />}
       <section className="card stack" aria-labelledby="sig-title">
         <h2 id="sig-title">Signature</h2>
+        {form.signature.method === "drawn" && form.signature.drawing && <SignatureImage drawing={form.signature.drawing} name={form.signature.name} />}
         <dl className="answers">
           <dt>Signed by</dt>
           <dd>
@@ -49,6 +51,8 @@ export function IntakeFormView() {
           <dd>
             {signedWhen}, {form.mode === "in_person" ? "at the front desk" : "by private link"}
           </dd>
+          <dt>How</dt>
+          <dd>{form.signature.method === "drawn" ? "Drawn signature, with the name typed" : "Typed name"}</dd>
         </dl>
         <p className="hint" style={{ margin: 0 }}>
           Signed forms cannot be changed. Ask the client for a new form if something changes.
@@ -110,6 +114,19 @@ function HealthHistoryView({ h }: { h: HealthHistory }) {
           <dd>{shown(h.other)}</dd>
         </dl>
       </section>
+      {h.custom && h.custom.length > 0 && (
+        <section className="card stack" aria-labelledby="custom-title">
+          <h2 id="custom-title">Extra questions</h2>
+          <dl className="answers">
+            {h.custom.map((c, i) => (
+              <div key={i} style={{ display: "contents" }}>
+                <dt>{c.question}</dt>
+                <dd>{customAnswerText(c)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
     </>
   );
 }

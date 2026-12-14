@@ -182,6 +182,15 @@ the address learned from signed-in staff's successful requests: never from a pub
 so nobody outside the business can make emails point somewhere else. Only one automatic link per client
 is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
 
+Intake extras (2026-12-14). The owner's own questions are stored plainly on the business
+(`businesses.intake_questions`): they are the business's wording, not client information. A client's
+answers are stored inside the encrypted health history, with the question wording copied in, and are never
+put in the audit log. A drawn signature is pen strokes (numbers only, checked by the server, so it can't
+carry markup) kept inside the encrypted signature; `intake.submit` records only whether it was typed or
+drawn. Anyone who can't draw can type their name instead. SOAP note templates for chiropractic, physical
+therapy and acupuncture change only which fields a note has; notes stay encrypted, signed notes stay locked,
+and who may see a note is unchanged.
+
 ## Accounting extras
 
 Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived from `DATA_KEY`), recognized

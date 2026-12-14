@@ -2,7 +2,14 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   CONDITIONS,
+  CUSTOM_QUESTION_KINDS,
   DEFAULT_CONSENT_TEXT,
+  cleanCustomQuestions,
+  customAnswerProblems,
+  customAnswerRecords,
+  customQuestionsProblem,
+  type CustomAnswer,
+  type CustomQuestion,
   INTAKE_KINDS,
   PRESSURE_CHOICES,
   brandPalette,
@@ -45,12 +52,24 @@ const signatureSchema = z.object({
   name: z.string().max(200),
   signer: z.enum(["client", "guardian"]),
   relationship: z.string().max(80),
+  /** The client chooses to type their name or draw (owner, 2026-12-14). */
+  method: z.enum(["typed", "drawn"]).optional(),
+  drawing: z.string().max(40_000).optional(),
+});
+const questionSchema = z.object({
+  id: z.string().max(20),
+  kind: z.enum(CUSTOM_QUESTION_KINDS),
+  label: z.string().max(400),
+  options: z.array(z.string().max(200)).max(20).default([]),
+  required: z.boolean().default(false),
 });
 const submitSchema = z.object({
   token: z.string().min(20).max(100),
   healthHistory: healthHistorySchema.optional(),
   consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
   signature: signatureSchema,
+  /** Answers to the owner's own questions, by question id. */
+  customAnswers: z.record(z.string().max(20), z.union([z.boolean(), z.string().max(4000), z.array(z.string().max(200)).max(20), z.null()])).optional(),
 });
 
 /** Why the forms could not be accepted, by field, in the client's words. */
@@ -87,7 +106,7 @@ export async function registerIntake(
   // ---- Settings (owner) ---------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/intake/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails, intake_questions FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     return {
       consentText: consentText(b),
       usingDefault: b.intake_consent_text === null,
@@ -95,6 +114,7 @@ export async function registerIntake(
       privacyNotice: b.intake_privacy_notice,
       linkDays: b.intake_link_days,
       linkInEmails: b.intake_link_in_emails,
+      questions: b.intake_questions as CustomQuestion[],
       /** Where emailed links point (null: not known yet, so emails go without the link). */
       linkAddress: await publicBase(db, m.businessId, publicUrl),
     };
@@ -108,16 +128,21 @@ export async function registerIntake(
         privacyNotice: z.boolean(),
         linkDays: z.number().int().min(1).max(60),
         linkInEmails: z.boolean().optional(),
+        /** The owner's own questions; left out: unchanged. */
+        questions: z.array(questionSchema).max(40).optional(),
       })
       .parse(req.body);
+    const questions = b.questions ? cleanCustomQuestions(b.questions as CustomQuestion[]) : null;
+    const qProblem = questions ? customQuestionsProblem(questions) : null;
+    if (qProblem) throw new HttpError(400, "invalid_input", qProblem);
     const custom = b.consentText === DEFAULT_CONSENT_TEXT ? null : b.consentText;
     await db.query(
-      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails) WHERE id = $1",
-      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null],
+      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails), intake_questions = COALESCE($6::jsonb, intake_questions) WHERE id = $1",
+      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null, questions ? JSON.stringify(questions) : null],
     );
     await recordAudit(db, {
       action: "intake.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip,
-      metadata: { customConsent: custom !== null, privacyNotice: b.privacyNotice, linkDays: b.linkDays, linkInEmails: b.linkInEmails ?? null },
+      metadata: { customConsent: custom !== null, privacyNotice: b.privacyNotice, linkDays: b.linkDays, linkInEmails: b.linkInEmails ?? null, ...(questions ? { questions: questions.length } : {}) },
     });
     return { ok: true };
   });
@@ -281,7 +306,7 @@ export async function registerIntake(
     const r = (
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
-                b.intake_consent_text, b.intake_privacy_notice, b.contact_phone, b.phone_contact,
+                b.intake_consent_text, b.intake_privacy_notice, b.intake_questions, b.contact_phone, b.phone_contact,
                 (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','front_desk')) > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now() AND b.closed_at IS NULL`,
@@ -305,6 +330,8 @@ export async function registerIntake(
       kinds: r.kinds as IntakeKind[],
       consentText: consentText(r),
       privacyNotice: r.intake_privacy_notice,
+      /** The owner's own questions, at the end of the health history. */
+      questions: (r.kinds as IntakeKind[]).includes("health_history") ? (r.intake_questions as CustomQuestion[]) : [],
       /** With more than one provider here, the consent form asks whether they may all see the client's information. */
       askSharing: r.several_providers && (r.kinds as IntakeKind[]).includes("consent"),
       today: utcToZoned(Date.now(), r.timezone).date,
@@ -322,6 +349,7 @@ export async function registerIntake(
     if (kinds.includes("health_history")) {
       if (!hh) throw new HttpError(400, "invalid_input", "The health history is missing.");
       Object.assign(problems, prefix("healthHistory", healthHistoryProblems(hh, today)));
+      Object.assign(problems, prefix("healthHistory.custom", customAnswerProblems(r.intake_questions as CustomQuestion[], (body.customAnswers ?? {}) as Record<string, CustomAnswer>)));
     }
     let consent: Consent | null = null;
     if (kinds.includes("consent")) {
@@ -330,7 +358,11 @@ export async function registerIntake(
       Object.assign(problems, prefix("consent", consentProblems(consent)));
       if (r.intake_privacy_notice && !body.consent.privacyNoticeReceived) problems["consent.privacyNoticeReceived"] = "Check the box to confirm you received the Notice of Privacy Practices.";
     }
-    const signature: Signature = { name: body.signature.name.trim(), signer: body.signature.signer, relationship: body.signature.signer === "guardian" ? body.signature.relationship.trim() : "" };
+    const drawn = body.signature.method === "drawn";
+    const signature: Signature = {
+      name: body.signature.name.trim(), signer: body.signature.signer, relationship: body.signature.signer === "guardian" ? body.signature.relationship.trim() : "",
+      ...(drawn ? { method: "drawn" as const, drawing: body.signature.drawing ?? "" } : {}),
+    };
     Object.assign(problems, prefix("signature", signatureProblems(signature)));
     if (Object.keys(problems).length) throw new FormProblems(problems);
 
@@ -344,7 +376,11 @@ export async function registerIntake(
       const sig = crypto.encrypt(JSON.stringify(signature));
       const share = body.consent?.shareWithPractice === true;
       for (const kind of kinds) {
-        const content = kind === "health_history" ? cleanHealthHistory(hh!) : consent!;
+        const qs = r.intake_questions as CustomQuestion[];
+        const content =
+          kind === "health_history"
+            ? { ...cleanHealthHistory(hh!), ...(qs.length ? { custom: customAnswerRecords(qs, (body.customAnswers ?? {}) as Record<string, CustomAnswer>) } : {}) }
+            : consent!;
         const row = await client.query<{ id: string }>(
           "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode, share_with_practice) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
           [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === "consent" && r.several_providers ? share : null],
@@ -363,7 +399,7 @@ export async function registerIntake(
       client.release();
     }
     for (const id of ids) {
-      await recordAudit(db, { action: "intake.submit", outcome: "success", businessId: r.business_id, resourceType: "intake_form", resourceId: id, ip: req.ip, metadata: { mode: r.mode } });
+      await recordAudit(db, { action: "intake.submit", outcome: "success", businessId: r.business_id, resourceType: "intake_form", resourceId: id, ip: req.ip, metadata: { mode: r.mode, signature: drawn ? "drawn" : "typed" } });
     }
     return { ok: true, inPerson: r.mode === "in_person" };
   });

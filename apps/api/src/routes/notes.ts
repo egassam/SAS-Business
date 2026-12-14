@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { EMPTY_SOAP, can, occurrenceDays, readyToSign, toDay, validateSoap, type Recurrence, type SoapContent } from "@sas/core";
+import { EMPTY_SOAP, can, occurrenceDays, readyToSign, soapTemplateFor, toDay, validateSoap, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -19,6 +19,8 @@ const contentSchema = z.object({
   techniques: z.array(z.string().max(60)).max(30).default([]),
   painBefore: z.number().int().nullable().default(null),
   painAfter: z.number().int().nullable().default(null),
+  template: z.enum(["massage", "chiropractic", "physical_therapy", "acupuncture"]).optional(),
+  extra: z.record(z.string().max(40), z.union([z.string().max(10_000), z.array(z.string().max(60)).max(40)])).optional(),
 });
 
 export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
@@ -28,8 +30,12 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     return m;
   }
 
-  function parseContent(raw: unknown): SoapContent {
+  /** The note's template stays the one it started with (the author's specialty), whatever is sent. */
+  function parseContent(raw: unknown, template: SoapTemplateId): SoapContent {
     const c = contentSchema.parse(raw) as SoapContent;
+    if (template === "massage") delete c.template;
+    else c.template = template;
+    if (!c.extra || !Object.keys(c.extra).length) delete c.extra;
     const problem = validateSoap(c);
     if (problem) throw new HttpError(400, "invalid_input", problem);
     return c;
@@ -78,7 +84,9 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       const existing = await db.query("SELECT id FROM soap_notes WHERE appointment_id = $1 AND visit_date = $2", [b.appointmentId, b.visitDate]);
       if (existing.rowCount) throw Object.assign(new HttpError(409, "note_exists", "This visit already has a note."), { noteId: existing.rows[0].id });
     }
-    const content = parseContent(b.content ?? EMPTY_SOAP);
+    // Chiropractors, physical therapists and acupuncturists get their specialty's note (owner, 2026-12-14).
+    const specialty = (await db.query<{ specialty: string | null }>("SELECT specialty FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, m.userId])).rows[0]?.specialty;
+    const content = parseContent(b.content ?? EMPTY_SOAP, soapTemplateFor(specialty));
     const { rows } = await db.query<{ id: string }>(
       "INSERT INTO soap_notes (business_id, client_id, appointment_id, visit_date, author_user_id, content_enc) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
       [m.businessId, b.clientId, b.appointmentId ?? null, b.appointmentId ? b.visitDate : null, m.userId, crypto.encrypt(JSON.stringify(content))],
@@ -116,7 +124,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const m = await writer(req, req.params.id);
     const n = await loadVisibleNote(m, req.params.noteId);
     if (n.signed_at) throw new HttpError(409, "note_signed", "This note is signed and cannot be changed. Add an addendum instead.");
-    const content = parseContent((req.body as { content?: unknown })?.content);
+    const stored = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
+    const content = parseContent((req.body as { content?: unknown })?.content, stored.template ?? "massage");
     await db.query("UPDATE soap_notes SET content_enc = $2, updated_at = now() WHERE id = $1", [n.id, crypto.encrypt(JSON.stringify(content))]);
     await recordAudit(db, { action: "note.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
     return { ok: true };
