@@ -1,0 +1,414 @@
+// General ledger, part 1 core (Replace QuickBooks; design: docs/LEDGER_DESIGN.md, owner's answers 2026-12-14).
+// Pure functions only: the default chart of accounts and the rules that turn what the app records into balanced
+// journal entries. Nothing here touches the database yet. All amounts are whole cents.
+import { EXPENSE_CATEGORIES, type ExpenseCategory, type ExpenseMethod } from "./accounting.js";
+
+export const ENTITY_TYPES = ["sole_owner", "single_llc", "partnership", "s_corp", "c_corp"] as const;
+export type EntityType = (typeof ENTITY_TYPES)[number];
+export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
+  sole_owner: "Sole owner",
+  single_llc: "Single-member LLC",
+  partnership: "Partnership or multi-member LLC",
+  s_corp: "S corporation",
+  c_corp: "C corporation",
+};
+
+export const ACCOUNT_TYPES = ["asset", "liability", "equity", "income", "expense", "other_income", "other_expense"] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+/** Accounts whose balance normally sits on the debit side. Contra accounts (discounts, refunds, depreciation) flip it. */
+export const debitNormal = (type: AccountType, contra = false): boolean => (type === "asset" || type === "expense" || type === "other_expense") !== contra;
+
+export interface AccountDef {
+  /** Account number, shown with the name ("4000 Service sales"; owner, 2026-12-14: "both"). */
+  code: string;
+  name: string;
+  type: AccountType;
+  /** Stable key the app posts to. Accounts with one can be renamed and renumbered but not removed. */
+  key: string;
+  contra?: boolean;
+  /** Owner index for per-owner equity (partnerships). */
+  owner?: number;
+}
+
+const expenseAccounts: AccountDef[] = EXPENSE_CATEGORIES.map((c, i) => ({ code: String(6000 + i * 10), name: c.label, type: "expense" as const, key: `expense_${c.id}` }));
+
+function equityAccounts(entity: EntityType, owners: string[]): AccountDef[] {
+  switch (entity) {
+    case "sole_owner":
+    case "single_llc":
+      return [
+        { code: "3000", name: "Owner's investment", type: "equity", key: "owner_investment" },
+        { code: "3100", name: "Owner's draws", type: "equity", key: "owner_draws", contra: true },
+      ];
+    case "partnership": {
+      const names = owners.length > 0 ? owners : ["Partner 1", "Partner 2"];
+      return names.flatMap((n, i) => [
+        { code: `30${String(i).padStart(2, "0")}`, name: `Capital: ${n}`, type: "equity" as const, key: `capital_${i}`, owner: i },
+        { code: `31${String(i).padStart(2, "0")}`, name: `Draws: ${n}`, type: "equity" as const, key: `draws_${i}`, owner: i, contra: true },
+      ]);
+    }
+    case "s_corp":
+      return [
+        { code: "3000", name: "Common stock", type: "equity", key: "common_stock" },
+        { code: "3050", name: "Paid-in capital", type: "equity", key: "paid_in_capital" },
+        { code: "3100", name: "Shareholder distributions", type: "equity", key: "distributions", contra: true },
+      ];
+    case "c_corp":
+      return [
+        { code: "3000", name: "Common stock", type: "equity", key: "common_stock" },
+        { code: "3050", name: "Paid-in capital", type: "equity", key: "paid_in_capital" },
+        { code: "3200", name: "Dividends paid", type: "equity", key: "dividends", contra: true },
+      ];
+  }
+}
+
+/**
+ * The starting chart of accounts for a new business. Owner's answers: Venmo, Cash App and Zelle land straight in
+ * the bank (no "on the way" account); no inventory accounts for now; discounts and refunds have their own lines.
+ */
+export function defaultChart(entity: EntityType, owners: string[] = []): AccountDef[] {
+  return [
+    { code: "1000", name: "Checking", type: "asset", key: "checking" },
+    { code: "1010", name: "Savings", type: "asset", key: "savings" },
+    { code: "1050", name: "Cash drawer", type: "asset", key: "cash" },
+    { code: "1100", name: "Card payments on the way", type: "asset", key: "card_clearing" },
+    { code: "1200", name: "Money clients owe", type: "asset", key: "receivable" },
+    { code: "1400", name: "Prepaid expenses", type: "asset", key: "prepaid" },
+    { code: "1500", name: "Equipment", type: "asset", key: "equipment" },
+    { code: "1510", name: "Furniture", type: "asset", key: "furniture" },
+    { code: "1520", name: "Computers", type: "asset", key: "computers" },
+    { code: "1530", name: "Vehicles", type: "asset", key: "vehicles" },
+    { code: "1590", name: "Accumulated depreciation", type: "asset", key: "accumulated_depreciation", contra: true },
+    { code: "2000", name: "Bills to pay", type: "liability", key: "payable" },
+    { code: "2100", name: "Business credit card", type: "liability", key: "credit_card" },
+    { code: "2200", name: "Sales tax to pay", type: "liability", key: "sales_tax" },
+    { code: "2300", name: "Tips owed to staff", type: "liability", key: "tips_owed" },
+    { code: "2400", name: "Packages owed to clients", type: "liability", key: "packages_owed" },
+    { code: "2410", name: "Gift certificates owed", type: "liability", key: "gifts_owed" },
+    { code: "2420", name: "Account credit and deposits owed", type: "liability", key: "credit_owed" },
+    { code: "2430", name: "Dues paid ahead", type: "liability", key: "dues_ahead" },
+    { code: "2500", name: "Payroll taxes to pay", type: "liability", key: "payroll_taxes_owed" },
+    { code: "2510", name: "Wages to pay", type: "liability", key: "wages_owed" },
+    { code: "2700", name: "Loans", type: "liability", key: "loans" },
+    ...equityAccounts(entity, owners),
+    { code: "3900", name: "Retained earnings", type: "equity", key: "retained_earnings" },
+    { code: "3950", name: "Opening balance equity", type: "equity", key: "opening_equity" },
+    { code: "4000", name: "Service sales", type: "income", key: "sales_services" },
+    { code: "4100", name: "Product sales", type: "income", key: "sales_products" },
+    { code: "4200", name: "Memberships", type: "income", key: "memberships" },
+    { code: "4210", name: "Membership sign-up fees", type: "income", key: "signup_fees" },
+    { code: "4300", name: "Classes and drop-ins", type: "income", key: "classes" },
+    { code: "4400", name: "No-show and late-cancel fees", type: "income", key: "fees" },
+    { code: "4500", name: "Credit card surcharges", type: "income", key: "surcharges" },
+    { code: "4600", name: "Gift certificates and packages kept", type: "income", key: "prepaid_kept" },
+    { code: "4700", name: "Software subscriptions", type: "income", key: "software" },
+    { code: "4900", name: "Discounts", type: "income", key: "discounts", contra: true },
+    { code: "4910", name: "Refunds", type: "income", key: "refunds", contra: true },
+    ...expenseAccounts,
+    { code: "6900", name: "Card and payment fees", type: "expense", key: "payment_fees" },
+    { code: "6910", name: "Car and truck (mileage)", type: "expense", key: "mileage" },
+    { code: "6920", name: "Depreciation", type: "expense", key: "depreciation" },
+    { code: "6930", name: "Wages", type: "expense", key: "wages" },
+    { code: "6940", name: "Payroll taxes", type: "expense", key: "payroll_taxes" },
+    { code: "6950", name: "Interest", type: "expense", key: "interest" },
+    { code: "7000", name: "Interest earned", type: "other_income", key: "interest_earned" },
+    { code: "8000", name: "Other expenses", type: "other_expense", key: "other_expense" },
+  ];
+}
+
+/** The equity account an owner's own money goes into (expenses paid personally, mileage). */
+export function ownerMoneyInKey(entity: EntityType, owner = 0): string {
+  return entity === "partnership" ? `capital_${owner}` : entity === "sole_owner" || entity === "single_llc" ? "owner_investment" : "paid_in_capital";
+}
+
+// ---- Entries -------------------------------------------------------------------------------
+
+export type Basis = "cash" | "accrual";
+export interface JournalLine {
+  account: string;
+  debit: number;
+  credit: number;
+}
+export interface JournalEntry {
+  date: string;
+  /** "both" unless cash and accrual books differ for this event. */
+  basis: Basis | "both";
+  lines: JournalLine[];
+}
+
+const dr = (account: string, cents: number): JournalLine => ({ account, debit: cents, credit: 0 });
+const cr = (account: string, cents: number): JournalLine => ({ account, debit: 0, credit: cents });
+
+/** Drops zero lines and merges lines on the same account and side. */
+function tidy(lines: JournalLine[]): JournalLine[] {
+  const out: JournalLine[] = [];
+  for (const l of lines) {
+    if (l.debit < 0 || l.credit < 0 || !Number.isInteger(l.debit) || !Number.isInteger(l.credit)) throw new Error("Amounts must be whole, non-negative cents.");
+    if (l.debit === 0 && l.credit === 0) continue;
+    const same = out.find((o) => o.account === l.account && (o.debit > 0) === (l.debit > 0));
+    if (same) {
+      same.debit += l.debit;
+      same.credit += l.credit;
+    } else out.push({ ...l });
+  }
+  return out;
+}
+
+function entry(date: string, basis: JournalEntry["basis"], lines: JournalLine[]): JournalEntry {
+  const e = { date, basis, lines: tidy(lines) };
+  if (!isBalanced(e)) throw new Error("Journal entry does not balance.");
+  return e;
+}
+
+export function isBalanced(e: { lines: JournalLine[] }): boolean {
+  let d = 0;
+  let c = 0;
+  for (const l of e.lines) {
+    d += l.debit;
+    c += l.credit;
+  }
+  return d === c;
+}
+
+/**
+ * Splits `total` across `weights` in proportion, in whole cents; the rounding remainder goes to the largest
+ * weight (first on a tie), so the parts always add up to the total.
+ */
+export function splitProportional(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (sum <= 0) return weights.map((_, i) => (i === 0 ? total : 0));
+  const parts = weights.map((w) => Math.floor((total * w) / sum));
+  let largest = 0;
+  weights.forEach((w, i) => {
+    if (w > weights[largest]!) largest = i;
+  });
+  parts[largest]! += total - parts.reduce((a, b) => a + b, 0);
+  return parts;
+}
+
+// ---- Where money goes -----------------------------------------------------------------------
+
+/** How a sale or payment was paid, as the ledger sees it. */
+export type PayMethod = "cash" | "card" | "venmo" | "cashapp" | "zelle" | "check" | "bank" | "credit" | "package" | "gift" | "other";
+
+/** Debit account for money received. Card payments wait in "on the way" until the payout; payment apps land in the bank. */
+export function receivedInto(method: PayMethod): string {
+  switch (method) {
+    case "cash":
+      return "cash";
+    case "card":
+      return "card_clearing";
+    case "credit":
+      return "credit_owed";
+    case "package":
+      return "packages_owed";
+    case "gift":
+      return "gifts_owed";
+    default:
+      return "checking";
+  }
+}
+
+/**
+ * Credit account for an expense, by how it was paid. "card" (debit or credit card) is the business credit card
+ * until part 3 lets each business pick its accounts; "owner" is the owner's own money.
+ */
+export function paidFrom(method: ExpenseMethod | "owner", entity: EntityType): string {
+  if (method === "owner") return ownerMoneyInKey(entity);
+  if (method === "card") return "credit_card";
+  if (method === "cash") return "cash";
+  return "checking";
+}
+
+// ---- Posting rules ---------------------------------------------------------------------------
+
+export type SaleLineKind = "service" | "product" | "membership" | "signup_fee" | "class" | "fee" | "package" | "gift";
+const saleLineAccount: Record<SaleLineKind, string> = {
+  service: "sales_services",
+  product: "sales_products",
+  membership: "memberships",
+  signup_fee: "signup_fees",
+  class: "classes",
+  fee: "fees",
+  // Packages and gift certificates sold are owed to the client, not income.
+  package: "packages_owed",
+  gift: "gifts_owed",
+};
+
+export interface LedgerSaleInput {
+  date: string;
+  /** Each line before tax and before the order discount. */
+  lines: Array<{ kind: SaleLineKind; cents: number; taxCents?: number }>;
+  discountCents?: number;
+  tipCents?: number;
+  surchargeCents?: number;
+  payments: Array<{ method: PayMethod; cents: number }>;
+}
+
+/**
+ * A sale. Income lines show the price before discounts; the discount is its own line (owner: "yes"). Package and
+ * gift certificate lines are owed to the client. Payments by package, gift certificate or account credit take the
+ * money off what is owed: that is when it becomes income.
+ */
+export function postSale(s: LedgerSaleInput): JournalEntry {
+  const lines: JournalLine[] = [];
+  for (const p of s.payments) lines.push(dr(receivedInto(p.method), p.cents));
+  for (const l of s.lines) {
+    lines.push(cr(saleLineAccount[l.kind], l.cents));
+    if (l.taxCents) lines.push(cr("sales_tax", l.taxCents));
+  }
+  if (s.discountCents) {
+    // A discount on prepaid lines lowers what is owed; on income lines it is a Discounts line.
+    const income = s.lines.map((l) => (l.kind === "package" || l.kind === "gift" ? 0 : l.cents));
+    const prepaid = s.lines.map((l) => (l.kind === "package" || l.kind === "gift" ? l.cents : 0));
+    const incomeTotal = income.reduce((a, b) => a + b, 0);
+    const prepaidTotal = prepaid.reduce((a, b) => a + b, 0);
+    const [onIncome, onPrepaid] = splitProportional(s.discountCents, [incomeTotal, prepaidTotal]);
+    lines.push(dr("discounts", onIncome!));
+    if (onPrepaid) {
+      const parts = splitProportional(onPrepaid, prepaid);
+      s.lines.forEach((l, i) => lines.push(dr(saleLineAccount[l.kind], parts[i]!)));
+    }
+  }
+  if (s.tipCents) lines.push(cr("tips_owed", s.tipCents));
+  if (s.surchargeCents) lines.push(cr("surcharges", s.surchargeCents));
+  return entry(s.date, "both", lines);
+}
+
+export interface LedgerRefundInput {
+  date: string;
+  /** The refunded part of each: income (already net of discount), tax, tip, surcharge, prepaid (package/gift). */
+  incomeCents: number;
+  taxCents?: number;
+  tipCents?: number;
+  surchargeCents?: number;
+  packageCents?: number;
+  giftCents?: number;
+  /** Where the money goes back to. */
+  to: PayMethod;
+}
+
+/** A refund: income refunded is its own Refunds line (owner: "yes"); tax, tips and prepaid amounts are taken back. */
+export function postRefund(r: LedgerRefundInput): JournalEntry {
+  const total = r.incomeCents + (r.taxCents ?? 0) + (r.tipCents ?? 0) + (r.surchargeCents ?? 0) + (r.packageCents ?? 0) + (r.giftCents ?? 0);
+  return entry(r.date, "both", [
+    dr("refunds", r.incomeCents),
+    dr("sales_tax", r.taxCents ?? 0),
+    dr("tips_owed", r.tipCents ?? 0),
+    dr("surcharges", r.surchargeCents ?? 0),
+    dr("packages_owed", r.packageCents ?? 0),
+    dr("gifts_owed", r.giftCents ?? 0),
+    cr(receivedInto(r.to), total),
+  ]);
+}
+
+/** Unused package visits or a gift certificate balance kept (expired, or kept on closing), on the date the law allows. */
+export function postPrepaidKept(date: string, kind: "package" | "gift", cents: number): JournalEntry {
+  return entry(date, "both", [dr(kind === "package" ? "packages_owed" : "gifts_owed", cents), cr("prepaid_kept", cents)]);
+}
+
+/** Account credit or a booking deposit paid in, kept (late cancel or no-show), or paid back. */
+export function postCredit(date: string, what: "in" | "kept" | "back", cents: number, method: PayMethod = "card"): JournalEntry {
+  if (what === "in") return entry(date, "both", [dr(receivedInto(method), cents), cr("credit_owed", cents)]);
+  if (what === "kept") return entry(date, "both", [dr("credit_owed", cents), cr("fees", cents)]);
+  return entry(date, "both", [dr("credit_owed", cents), cr(receivedInto(method), cents)]);
+}
+
+export interface InvoiceLine {
+  kind: SaleLineKind;
+  cents: number;
+  taxCents?: number;
+}
+
+/** An invoice sent: on accrual, the client owes it now. Nothing on cash. */
+export function postInvoiceSent(date: string, lines: InvoiceLine[]): JournalEntry {
+  const total = lines.reduce((a, l) => a + l.cents + (l.taxCents ?? 0), 0);
+  return entry(date, "accrual", [dr("receivable", total), ...lines.flatMap((l) => [cr(saleLineAccount[l.kind], l.cents), cr("sales_tax", l.taxCents ?? 0)])]);
+}
+
+/**
+ * A payment on an invoice: two entries. Accrual: it pays down what the client owes. Cash: it is income now, split
+ * across the invoice's lines and tax in proportion to the amount paid.
+ */
+export function postInvoicePayment(date: string, lines: InvoiceLine[], paidCents: number, method: PayMethod): JournalEntry[] {
+  const parts = splitProportional(
+    paidCents,
+    lines.flatMap((l) => [l.cents, l.taxCents ?? 0]),
+  );
+  const cashLines: JournalLine[] = [dr(receivedInto(method), paidCents)];
+  lines.forEach((l, i) => {
+    cashLines.push(cr(saleLineAccount[l.kind], parts[i * 2]!));
+    cashLines.push(cr("sales_tax", parts[i * 2 + 1]!));
+  });
+  return [entry(date, "accrual", [dr(receivedInto(method), paidCents), cr("receivable", paidCents)]), entry(date, "cash", cashLines)];
+}
+
+/**
+ * Membership dues paid. Monthly dues are income when paid. A yearly plan on accrual waits in "Dues paid ahead"
+ * and becomes income one month at a time (see `postDuesEarned`); on cash it is income when paid.
+ */
+export function postDues(date: string, cents: number, taxCents: number, method: PayMethod, yearly: boolean): JournalEntry[] {
+  const paid = dr(receivedInto(method), cents + taxCents);
+  if (!yearly) return [entry(date, "both", [paid, cr("memberships", cents), cr("sales_tax", taxCents)])];
+  return [entry(date, "cash", [paid, cr("memberships", cents), cr("sales_tax", taxCents)]), entry(date, "accrual", [paid, cr("dues_ahead", cents), cr("sales_tax", taxCents)])];
+}
+
+/** One month of a yearly plan earned (accrual). `month` is 0 to 11; the last month takes the rounding. */
+export function postDuesEarned(date: string, yearCents: number, month: number): JournalEntry {
+  const base = Math.floor(yearCents / 12);
+  const cents = month === 11 ? yearCents - base * 11 : base;
+  return entry(date, "accrual", [dr("dues_ahead", cents), cr("memberships", cents)]);
+}
+
+/** An expense, by category, paid from a business account or the owner's own money. */
+export function postExpense(date: string, category: ExpenseCategory, cents: number, method: ExpenseMethod | "owner", entity: EntityType): JournalEntry {
+  return entry(date, "both", [dr(`expense_${category}`, cents), cr(paidFrom(method, entity), cents)]);
+}
+
+/** Mileage driven in the owner's own car: an expense the owner paid for. */
+export function postMileage(date: string, cents: number, entity: EntityType, owner = 0): JournalEntry {
+  return entry(date, "both", [dr("mileage", cents), cr(ownerMoneyInKey(entity, owner), cents)]);
+}
+
+/** A card processor payout: the money arrives in the bank, less fees. */
+export function postPayout(date: string, grossCents: number, feeCents: number): JournalEntry {
+  return entry(date, "both", [dr("checking", grossCents - feeCents), dr("payment_fees", feeCents), cr("card_clearing", grossCents)]);
+}
+
+/** Owner money in (contribution) or out (draw or distribution). */
+export function postOwnerMoney(date: string, what: "in" | "out", cents: number, entity: EntityType, owner = 0, account = "checking"): JournalEntry {
+  const outKey = entity === "partnership" ? `draws_${owner}` : entity === "s_corp" ? "distributions" : entity === "c_corp" ? "dividends" : "owner_draws";
+  return what === "in" ? entry(date, "both", [dr(account, cents), cr(ownerMoneyInKey(entity, owner), cents)]) : entry(date, "both", [dr(outKey, cents), cr(account, cents)]);
+}
+
+// ---- Balances ---------------------------------------------------------------------------------
+
+/** Balance of each account (positive on its normal side) from entries for one basis. */
+export function balances(chart: AccountDef[], entries: JournalEntry[], basis: Basis): Map<string, number> {
+  const byKey = new Map(chart.map((a) => [a.key, a]));
+  const out = new Map<string, number>();
+  for (const e of entries) {
+    if (e.basis !== "both" && e.basis !== basis) continue;
+    for (const l of e.lines) {
+      const a = byKey.get(l.account);
+      if (!a) throw new Error(`Unknown account: ${l.account}`);
+      const sign = debitNormal(a.type, a.contra) ? 1 : -1;
+      out.set(l.account, (out.get(l.account) ?? 0) + sign * (l.debit - l.credit));
+    }
+  }
+  return out;
+}
+
+/** Net income (income less contra income and expenses) for one basis. */
+export function netIncome(chart: AccountDef[], entries: JournalEntry[], basis: Basis): number {
+  const b = balances(chart, entries, basis);
+  let total = 0;
+  for (const a of chart) {
+    const v = b.get(a.key) ?? 0;
+    if (a.type === "income" || a.type === "other_income") total += a.contra ? -v : v;
+    if (a.type === "expense" || a.type === "other_expense") total -= v;
+  }
+  return total;
+}
+
+export const accountLabel = (a: Pick<AccountDef, "code" | "name">): string => `${a.code} ${a.name}`;
