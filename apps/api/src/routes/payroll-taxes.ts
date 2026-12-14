@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { OWN_RATE_KINDS, PAYROLL_STATE_CODES, PAYROLL_STATES, TAX_TABLE_SETS, appCalculates, carryForwardOptions, ownIncomeLabel, ownRateProblem, statesNeedingTables, type OwnTaxRate, checkTaxTableSet, needsCloserLook, nextYearMissing, runTaxExample, taxApprovalProblem, taxTableName, taxTableSet, utcToZoned, type TaxApproval } from "@sas/core";
+import { OWN_RATE_KINDS, PAYROLL_STATE_CODES, PAYROLL_STATES, READY_TAX_TABLE_SETS, appCalculates, carryForwardOptions, ownIncomeLabel, ownRateProblem, statesNeedingTables, type OwnTaxRate, checkTaxTableSet, needsCloserLook, nextYearMissing, runTaxExample, taxApprovalProblem, taxTableName, taxTableSet, utcToZoned, type TaxApproval } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Db } from "../db.js";
@@ -57,7 +57,7 @@ export async function registerPayrollTaxes(app: FastifyInstance, { db }: { db: D
         [m.businessId, m.userId],
       )
     ).rows;
-    const tables = TAX_TABLE_SETS.map((s) => {
+    const tables = READY_TAX_TABLE_SETS.map((s) => {
       const prev = taxTableSet(`${s.jurisdiction}-${s.year - 1}`);
       const { checks, allMatch } = checkTaxTableSet(s);
       const a = approvals.find((x) => x.table_id === s.id && !x.carried_from);

@@ -10,7 +10,7 @@
  * New sets are drafted each year from the official publications (see
  * docs/TAX_UPDATES.md), and added only once every example matches.
  */
-import { DEFAULT_W4, federalIncomeTax, federalYear, type FederalW4, type PayFrequency } from "./payroll.js";
+import { DEFAULT_W4, federalIncomeTax, federalYear, federalYearDraft, type FederalW4, type PayFrequency } from "./payroll.js";
 import { NO_STATE_W4, STATES_WITH_INCOME_TAX_RULES, stateWithholding, type StateW4 } from "./payroll-state-tax.js";
 import { payrollState } from "./payroll-states.js";
 
@@ -94,6 +94,35 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
       { label: "Head of household, every 2 weeks, $2,000", official: false, input: fed("biweekly", 2000, { filingStatus: "head" }), expectedCents: $(114.92) },
       { label: "Step 2 checked, single, weekly, $1,000", official: false, input: fed("weekly", 1000, { multipleJobs: true }), expectedCents: $(135.1) },
       { label: "Older W-4, married, 2 allowances, monthly, $5,000", official: false, input: fed("monthly", 5000, { form: "2019", filingStatus: "married", allowances: 2 }), expectedCents: $(279.67) },
+    ],
+  },
+  {
+    id: "US-2027",
+    jurisdiction: "US",
+    year: 2027,
+    revision: 1,
+    added: "2026-12-14",
+    source: "IRS Publication 15-T (2027), dated December 2, 2026: 2027 Percentage Method Tables for Automated Payroll Systems, Worksheet 1A",
+    url: "https://www.irs.gov/pub/irs-pdf/p15t.pdf",
+    summary: [
+      "Federal income tax: percentage method for automated payroll (2020 and later W-4s, and older W-4s at $4,300 per allowance).",
+      "Standard adjustment: $12,900 married filing jointly, $8,600 everyone else (same as 2026).",
+      "NOT READY YET: the 2027 Social Security wage base and Form 1099-NEC threshold aren't confirmed from an official source. Payroll can't use 2027 until they are added.",
+    ],
+    changes: [
+      "Every bracket is wider for inflation. Single: 10% now starts at $8,000 (was $7,500), 12% at $20,800 (was $19,900), 22% at $60,025 (was $57,900).",
+      "Married filing jointly: 10% starts at $20,300 (was $19,300), 12% at $45,900 (was $44,100), 22% at $124,350 (was $120,100).",
+      "Head of household: 10% starts at $16,325 (was $15,550), 12% at $34,575 (was $33,250).",
+      "The Step 2 checkbox schedules changed the same way.",
+    ],
+    examples: [
+      { label: "Single, every 2 weeks, $2,000", official: false, input: fed("biweekly", 2000), expectedCents: $(153.54) },
+      { label: "Married filing jointly, every 2 weeks, $3,000", official: false, input: fed("biweekly", 3000, { filingStatus: "married" }), expectedCents: $(187.08) },
+      { label: "Head of household, every 2 weeks, $2,000", official: false, input: fed("biweekly", 2000, { filingStatus: "head" }), expectedCents: $(110.92) },
+      { label: "Step 2 checked, single, weekly, $1,000", official: false, input: fed("weekly", 1000, { multipleJobs: true }), expectedCents: $(132.4) },
+      { label: "Step 2 checked, married, every 2 weeks, $2,500", official: false, input: fed("biweekly", 2500, { filingStatus: "married", multipleJobs: true }), expectedCents: $(213.54) },
+      { label: "Step 2 checked, head of household, weekly, $900", official: false, input: fed("weekly", 900, { filingStatus: "head", multipleJobs: true }), expectedCents: $(75.73) },
+      { label: "Older W-4, married, 2 allowances, monthly, $5,000", official: false, input: fed("monthly", 5000, { form: "2019", filingStatus: "married", allowances: 2 }), expectedCents: $(268.33) },
     ],
   },
   {
@@ -847,7 +876,11 @@ export const TAX_TABLE_SETS: readonly TaxTableSet[] = [
 
 ];
 
-export const taxTableSet = (id: string) => TAX_TABLE_SETS.find((s) => s.id === id) ?? null;
+/** A set payroll can use: a federal set waits until every amount of its year is confirmed (FederalYear.pending). */
+export const taxTableSetReady = (s: TaxTableSet): boolean => s.jurisdiction !== "US" || federalYear(s.year) !== null;
+/** Sets shown for approval and used by payroll: every set that is ready. */
+export const READY_TAX_TABLE_SETS: readonly TaxTableSet[] = TAX_TABLE_SETS.filter(taxTableSetReady);
+export const taxTableSet = (id: string) => READY_TAX_TABLE_SETS.find((s) => s.id === id) ?? null;
 
 /** True when none of the set's examples is printed in the publication, so the checks only catch copying slips: look at it more closely. */
 export const needsCloserLook = (s: TaxTableSet) => !s.examples.some((e) => e.official);
@@ -858,7 +891,8 @@ export function runTaxExample(set: TaxTableSet, e: TaxExample): number | null {
   const i = e.input;
   const numbers = set.carriedFrom ? (taxTableSet(set.carriedFrom)?.year ?? set.year) : set.year;
   if (i.kind === "federal") {
-    const fy = federalYear(numbers);
+    // Examples check the published tables, so they run even while an amount they don't use is pending.
+    const fy = federalYearDraft(numbers);
     return fy ? federalIncomeTax(fy, i.wagesCents, i.frequency, { ...DEFAULT_W4, ...i.w4 }) : null;
   }
   const date = i.payDate ?? `${set.year}-12-18`;
@@ -991,7 +1025,8 @@ export function nextYearMissing(today: string, workStates: string[]): { year: nu
   if (today.slice(5) < "11-01") return null;
   const next = year + 1;
   const jurisdictions = ["US", ...[...new Set(workStates)].sort().filter(hasRules)];
-  const names = jurisdictions.filter((j) => !taxTableSet(`${j}-${next}`)).map((j) => taxTableName({ jurisdiction: j, year: next }));
+  // Federal counts as missing until every amount is confirmed (see FederalYear.pending).
+  const names = jurisdictions.filter((j) => !taxTableSet(`${j}-${next}`) || (j === "US" && !federalYear(next))).map((j) => taxTableName({ jurisdiction: j, year: next }));
   return names.length ? { year: next, names } : null;
 }
 

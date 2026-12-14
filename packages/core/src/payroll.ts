@@ -74,6 +74,11 @@ export interface FederalYear {
   /** Contractors paid this much or more in the year get a Form 1099-NEC. */
   form1099ThresholdCents: number;
   source: string;
+  /**
+   * Amounts not yet confirmed from an official source. While any are listed, payroll can't use the year
+   * (`federalYear` returns null), so nothing is ever worked out from a number that wasn't checked.
+   */
+  pending?: string[];
 }
 
 const b = (rows: Array<[number, number, number]>): readonly Bracket[] => rows;
@@ -105,14 +110,53 @@ export const FEDERAL_YEARS: Record<number, FederalYear> = {
     form1099ThresholdCents: 2_000_00,
     source: "IRS Publication 15-T (2026) and Publication 15 (2026)",
   },
+  2027: {
+    year: 2027,
+    // Worksheet 1A lines 1g and 1k: unchanged from 2026.
+    adjustment: { married: 12_900, other: 8_600 },
+    allowance: 4_300,
+    standard: {
+      married: b([[0, 0, 0], [20_300, 0, 10], [45_900, 2_560, 12], [124_350, 11_974, 22], [238_550, 37_098, 24], [436_950, 84_714, 32], [549_400, 120_698, 35], [813_950, 213_290.5, 37]]),
+      single: b([[0, 0, 0], [8_000, 0, 10], [20_800, 1_280, 12], [60_025, 5_987, 22], [117_125, 18_549, 24], [216_325, 42_357, 32], [272_550, 60_349, 35], [669_375, 199_237.75, 37]]),
+      head: b([[0, 0, 0], [16_325, 0, 10], [34_575, 1_825, 12], [85_975, 7_993, 22], [125_425, 16_672, 24], [224_625, 40_480, 32], [280_875, 58_480, 35], [677_675, 197_360, 37]]),
+    },
+    step2: {
+      married: b([[0, 0, 0], [16_600, 0, 10], [29_400, 1_280, 12], [68_625, 5_987, 22], [125_725, 18_549, 24], [224_925, 42_357, 32], [281_150, 60_349, 35], [413_425, 106_645.25, 37]]),
+      single: b([[0, 0, 0], [8_300, 0, 10], [14_700, 640, 12], [34_313, 2_993.5, 22], [62_863, 9_274.5, 24], [112_463, 21_178.5, 32], [140_575, 30_174.5, 35], [338_988, 99_618.88, 37]]),
+      head: b([[0, 0, 0], [12_463, 0, 10], [21_588, 912.5, 12], [47_288, 3_996.5, 22], [67_013, 8_336, 24], [116_613, 20_240, 32], [144_738, 29_240, 35], [343_138, 98_680, 37]]),
+    },
+    // Rates set by law, unchanged. The two amounts below are NOT confirmed for 2027 yet (see `pending`):
+    // they repeat 2026's only so the shape is complete, and payroll can't use the year until they're checked.
+    socialSecurityRate: 0.062,
+    socialSecurityWageBaseCents: 184_500_00,
+    medicareRate: 0.0145,
+    additionalMedicareRate: 0.009,
+    additionalMedicareThresholdCents: 200_000_00,
+    futaRate: 0.06,
+    futaMaxCredit: 0.054,
+    futaWageBaseCents: 7_000_00,
+    supplementalRate: 0.22,
+    form1099ThresholdCents: 2_000_00,
+    source: "IRS Publication 15-T (2027, dated December 2, 2026); Publication 15 (2027) not yet published",
+    pending: [
+      "Social Security wage base for 2027 (Social Security Administration's 2027 fact sheet; its site refuses automated downloads)",
+      "Form 1099-NEC threshold for 2027 ($2,000 in 2026, adjusted for inflation from 2027; Publication 15 (2027) or the 1099 instructions)",
+    ],
+  },
 };
 
-export const PAYROLL_YEARS = Object.keys(FEDERAL_YEARS).map(Number);
-
-/** The year's federal rules, or null when the app doesn't have that year's tables yet (payroll must not guess). */
+/** The year's federal rules, or null when the app doesn't have that year's tables yet, or some of its amounts aren't confirmed (payroll must not guess). */
 export function federalYear(year: number): FederalYear | null {
+  const fy = FEDERAL_YEARS[year];
+  return fy && !fy.pending?.length ? fy : null;
+}
+
+/** A year's federal tables even while some amounts are pending: only for checking a set's worked examples. */
+export function federalYearDraft(year: number): FederalYear | null {
   return FEDERAL_YEARS[year] ?? null;
 }
+
+export const PAYROLL_YEARS = Object.keys(FEDERAL_YEARS).map(Number).filter((y) => federalYear(y));
 
 const roundCents = (n: number) => Math.round(n + Number.EPSILON);
 

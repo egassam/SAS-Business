@@ -3,7 +3,7 @@ import { PAYROLL_STATES } from "../src/payroll-states.js";
 import { STATES_WITH_INCOME_TAX_RULES } from "../src/payroll-state-tax.js";
 import { TAX_TABLE_SETS, carryForwardOptions, checkTaxTableSet, needsCloserLook, nextYearMissing, numbersYearFor, requiredTaxTables, taxApprovalProblem, taxTableName, taxTableSet } from "../src/payroll-tax-tables.js";
 import { stateWithholding, NO_STATE_W4 } from "../src/payroll-state-tax.js";
-import { DEFAULT_W4 } from "../src/payroll.js";
+import { DEFAULT_W4, federalYear, federalYearDraft } from "../src/payroll.js";
 import { PAYROLL_YEARS } from "../src/payroll.js";
 import { can } from "../src/roles.js";
 
@@ -41,8 +41,10 @@ describe("approval", () => {
   it("lists the sets a pay run needs: federal, plus each state with income tax", () => {
     expect(requiredTaxTables("2026-12-18", ["TX", "NC", "IL", "NC"])).toEqual(["US-2026", "IL-2026", "NC-2026"]);
     expect(requiredTaxTables("2026-12-18", [])).toEqual(["US-2026"]);
-    // A state's next-year set is needed even before it's in the app.
+    // A state's next-year set is needed even before it's in the app. Federal 2027 is drafted but waits on
+    // amounts not yet confirmed, so it isn't asked for yet.
     expect(requiredTaxTables("2027-01-08", ["IL", "TX"])).toEqual(["IL-2027"]);
+    expect(taxTableSet("US-2027")).toBeNull();
   });
   it("blocks the run until each set's current revision is approved", () => {
     expect(taxApprovalProblem("2026-12-18", ["NC"], [])).toMatch(/Federal 2026, North Carolina 2026/);
@@ -52,7 +54,10 @@ describe("approval", () => {
   });
   it("from November 1, says which of next year's tables aren't in yet", () => {
     expect(nextYearMissing("2026-10-31", ["NC"])).toBeNull();
+    // Federal 2027 is in the app but still waits on its Social Security wage base and 1099 threshold.
     expect(nextYearMissing("2026-11-01", ["NC", "TX"])).toEqual({ year: 2027, names: ["Federal 2027", "North Carolina 2027"] });
+    expect(federalYear(2027)).toBeNull();
+    expect(federalYearDraft(2027)?.pending?.length).toBe(2);
   });
   it("the owner and the accountant (bookkeeper) can approve; nobody else", () => {
     expect(can("owner", "payroll:taxes")).toBe(true);
