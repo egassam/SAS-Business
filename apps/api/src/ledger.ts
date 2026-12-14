@@ -1,6 +1,6 @@
 // General ledger storage (Replace QuickBooks, part 1; docs/LEDGER_DESIGN.md). The posting rules are in
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
-import { defaultChart, isBalanced, type EntityType, type JournalEntry } from "@sas/core";
+import { defaultChart, isBalanced, postExpense, type EntityType, type ExpenseCategory, type ExpenseMethod, type JournalEntry } from "@sas/core";
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -78,7 +78,7 @@ export interface TrialBalanceRow {
   creditCents: number;
 }
 
-/** Each account's total debits and credits up to a date, for one basis. Debits and credits always add up the same. */
+/** Each account's balance up to a date, for one basis, as a debit or a credit; accounts at zero are left out. Debits and credits always add up the same. */
 export async function trialBalance(db: Q, businessId: string, through: string, basis: "cash" | "accrual"): Promise<TrialBalanceRow[]> {
   const rows = (
     await db.query(
@@ -91,8 +91,58 @@ export async function trialBalance(db: Q, businessId: string, through: string, b
       [businessId, through, basis],
     )
   ).rows;
-  return rows.map((r) => {
+  return rows.filter((r) => Number(r.d) !== Number(r.c)).map((r) => {
     const net = Number(r.d) - Number(r.c);
     return { id: r.id, code: r.code, name: r.name, type: r.type, debitCents: Math.max(net, 0), creditCents: Math.max(-net, 0) };
   });
+}
+
+/**
+ * Undoes an entry with an opposite entry on the same date (so each period's numbers stay right), and marks it
+ * reversed. Refused when that date is closed.
+ */
+export async function reverseEntry(db: Q, businessId: string, entryId: string, userId?: string | null): Promise<string> {
+  const e = (await db.query("SELECT entry_date, basis FROM journal_entries WHERE id = $1 AND business_id = $2 AND reversed_by IS NULL", [entryId, businessId])).rows[0];
+  if (!e) throw new HttpError(404, "not_found");
+  const { closedThrough } = await ledgerSettings(db, businessId);
+  if (closedThrough && e.entry_date <= closedThrough) throw new HttpError(409, `The books are closed through ${closedThrough}.`);
+  const id = (
+    await db.query<{ id: string }>("INSERT INTO journal_entries (business_id, entry_date, basis, source, source_id, created_by) VALUES ($1, $2, $3, 'reversal', $4, $5) RETURNING id", [businessId, e.entry_date, e.basis, entryId, userId ?? null])
+  ).rows[0]!.id;
+  await db.query("INSERT INTO journal_lines (entry_id, account_id, debit_cents, credit_cents) SELECT $1, account_id, credit_cents, debit_cents FROM journal_lines WHERE entry_id = $2", [id, entryId]);
+  await db.query("UPDATE journal_entries SET reversed_by = $2 WHERE id = $1", [entryId, id]);
+  return id;
+}
+
+/** Refuses a change to anything dated on or before the closed date. */
+export async function assertOpen(db: Q, businessId: string, ...dates: Array<string | null | undefined>): Promise<void> {
+  const { closedThrough } = await ledgerSettings(db, businessId);
+  for (const d of dates) if (closedThrough && d && d <= closedThrough) throw new HttpError(409, `The books are closed through ${closedThrough}.`);
+}
+
+/**
+ * Brings the books in line with one expense: posts it, or (if it changed or was removed) reverses the old entry
+ * and posts the new one. Running it again changes nothing.
+ */
+export async function syncExpense(db: Q, crypto: FieldCrypto, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
+  const current = (
+    await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = 'expense' AND source_id = $2 AND reversed_by IS NULL", [businessId, expenseId])
+  ).rows[0];
+  const { entityType } = await ledgerSettings(db, businessId);
+  const want = x && !x.deleted_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
+  if (current) {
+    if (want && (await sameEntry(db, current.id, want))) return;
+    await reverseEntry(db, businessId, current.id, userId);
+  }
+  if (want) await saveEntry(db, crypto, businessId, want, { source: "expense", sourceId: expenseId, userId });
+}
+
+async function sameEntry(db: Q, entryId: string, want: JournalEntry): Promise<boolean> {
+  const e = (await db.query("SELECT entry_date FROM journal_entries WHERE id = $1", [entryId])).rows[0];
+  if (e?.entry_date !== want.date) return false;
+  const have = (await db.query("SELECT a.key, l.debit_cents, l.credit_cents FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id WHERE l.entry_id = $1", [entryId])).rows;
+  const norm = (rows: Array<{ k: string; d: number; c: number }>) => rows.map((r) => `${r.k}:${r.d}:${r.c}`).sort().join("|");
+  return norm(have.map((r) => ({ k: r.key, d: Number(r.debit_cents), c: Number(r.credit_cents) }))) === norm(want.lines.map((l) => ({ k: l.account, d: l.debit, c: l.credit })));
 }

@@ -74,4 +74,48 @@ describe("ledger storage", () => {
     expect(audit.length).toBeGreaterThanOrEqual(3);
     expect(audit.join(" ")).not.toContain("Partner money");
   });
+
+  it("records expenses in the books, and an edit or removal reverses the old entry", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Expense Books Massage", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const tb = async () => (await req("GET", "/ledger/trial-balance?through=2027-12-31&basis=cash")).json() as { debitCents: number; creditCents: number; rows: Array<{ code: string; name: string; debitCents: number; creditCents: number }> };
+    const row = (t: Awaited<ReturnType<typeof tb>>, name: string) => t.rows.find((r) => r.name === name);
+
+    const created = await req("POST", "/expenses", { date: "2027-01-05", category: "rent", amountCents: 50000, method: "bank", vendor: "Fake Landlord LLC" });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    let t = await tb();
+    expect(row(t, "Rent or space")?.debitCents).toBe(50000);
+    expect(row(t, "Checking")?.creditCents).toBe(50000);
+
+    // Edit: now $450 on the business credit card. The old entry is reversed, a new one posted.
+    expect((await req("PUT", `/expenses/${id}`, { date: "2027-01-05", category: "rent", amountCents: 45000, method: "card" })).statusCode).toBe(200);
+    t = await tb();
+    expect(row(t, "Rent or space")?.debitCents).toBe(45000);
+    expect(row(t, "Checking")).toBeUndefined();
+    expect(row(t, "Business credit card")?.creditCents).toBe(45000);
+    const entries = (await db.query("SELECT source, reversed_by FROM journal_entries WHERE business_id = $1 ORDER BY created_at", [businessId])).rows;
+    expect(entries.map((e) => e.source)).toEqual(["expense", "reversal", "expense"]);
+    expect(entries[0].reversed_by).not.toBeNull();
+
+    // Saving the same thing again changes nothing.
+    expect((await req("PUT", `/expenses/${id}`, { date: "2027-01-05", category: "rent", amountCents: 45000, method: "card" })).statusCode).toBe(200);
+    expect(Number((await db.query("SELECT count(*) FROM journal_entries WHERE business_id = $1", [businessId])).rows[0].count)).toBe(3);
+
+    // Removed: the books go back to nothing for it.
+    expect((await req("DELETE", `/expenses/${id}`)).statusCode).toBe(200);
+    t = await tb();
+    expect(t.debitCents).toBe(0);
+    expect(t.creditCents).toBe(0);
+
+    // Closed books: an expense dated in the closed period is refused, and nothing is saved.
+    expect((await req("PUT", "/ledger/settings", { entityType: "sole_owner", booksStart: null, closedThrough: "2027-01-31" })).statusCode).toBe(200);
+    const late = await req("POST", "/expenses", { date: "2027-01-20", category: "supplies", amountCents: 1000, method: "cash" });
+    expect(late.statusCode).toBe(409);
+    expect(Number((await db.query("SELECT count(*) FROM expenses WHERE business_id = $1 AND deleted_at IS NULL", [businessId])).rows[0].count)).toBe(0);
+    expect((await req("POST", "/expenses", { date: "2027-02-01", category: "supplies", amountCents: 1000, method: "cash" })).statusCode).toBe(201);
+    expect(row(await tb(), "Cash drawer")?.creditCents).toBe(1000);
+  });
 });

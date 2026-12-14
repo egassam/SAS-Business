@@ -29,6 +29,7 @@ import {
 } from "@sas/core";
 import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
+import { assertOpen, syncExpense } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import { storedName } from "../encrypt-names.js";
@@ -71,6 +72,22 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const m = await requireMembership(db, req, businessId, null);
     if (!can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden");
     return m;
+  }
+
+  /** Runs work in one database transaction, so an expense and its books entry are saved together or not at all. */
+  async function inTx<T>(work: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await work(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK");
+      throw err;
+    } finally {
+      c.release();
+    }
   }
 
   async function businessToday(businessId: string): Promise<string> {
@@ -136,11 +153,16 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
   app.post<{ Params: { id: string } }>("/api/businesses/:id/expenses", async (req, reply) => {
     const m = await member(req, req.params.id, "write");
     const b = expenseBody.parse(req.body);
-    const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
-    );
+    const rows = await inTx(async (c) => {
+      await assertOpen(c, m.businessId, b.date);
+      const ins = await c.query<{ id: string }>(
+        `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
+      );
+      await syncExpense(c, crypto, m.businessId, ins.rows[0]!.id, m.userId);
+      return ins.rows;
+    });
     await recordAudit(db, { action: "expense.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: rows[0]!.id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
     return reply.status(201).send({ id: rows[0]!.id });
   });
@@ -149,12 +171,17 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const m = await member(req, req.params.id, "write");
     const id = z.uuid().parse(req.params.expenseId);
     const b = expenseBody.parse(req.body);
-    const r = await db.query(
-      `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
-        WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
-      [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
-    );
-    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await inTx(async (c) => {
+      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
+      if (!was) throw new HttpError(404, "not_found");
+      await assertOpen(c, m.businessId, was.expense_date, b.date);
+      await c.query(
+        `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
+          WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
+        [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
+      );
+      await syncExpense(c, crypto, m.businessId, id, m.userId);
+    });
     await recordAudit(db, { action: "expense.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
     return { ok: true };
   });
@@ -163,8 +190,13 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const m = await member(req, req.params.id, "write");
     const id = z.uuid().parse(req.params.expenseId);
     // Kept in the database (marked deleted) so the books can always be traced.
-    const r = await db.query("UPDATE expenses SET deleted_at = now() WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id]);
-    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await inTx(async (c) => {
+      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
+      if (!was) throw new HttpError(404, "not_found");
+      await assertOpen(c, m.businessId, was.expense_date);
+      await c.query("UPDATE expenses SET deleted_at = now() WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id]);
+      await syncExpense(c, crypto, m.businessId, id, m.userId);
+    });
     await recordAudit(db, { action: "expense.delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip });
     return { ok: true };
   });
