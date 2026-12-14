@@ -33,7 +33,7 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 import { clientPrices, credit as creditApi, feeName, fees, gifts as giftsApi, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
-import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
+import { deposits as depositsApi, scheduling, type Client, type Service, type Visit, type VisitDeposit } from "../lib/scheduling";
 import { CHARGE_NAMES, memberships, type ClientMembership, type MemberDue } from "../lib/memberships";
 
 interface Line extends SaleLine {
@@ -125,6 +125,9 @@ export function Checkout() {
   const [selling, setSelling] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [visit, setVisit] = useState<Visit | null>(null);
+  // A deposit the client paid when booking online: taken off the price, used in full (owner, 2026-12-14).
+  const [deposit, setDeposit] = useState<VisitDeposit | null>(null);
+  const [useDeposit, setUseDeposit] = useState(true);
   const [clientId, setClientId] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   const [discountText, setDiscountText] = useState("");
@@ -152,6 +155,12 @@ export function Checkout() {
         setClients(cl.clients);
         const v = vs?.visits.find((x) => x.appointmentId === appointmentId) ?? null;
         setVisit(v);
+        setDeposit(null);
+        if (v)
+          depositsApi
+            .ofVisit(b, v.appointmentId, v.date)
+            .then((r) => current && setDeposit(r.deposit?.status === "held" ? r.deposit : null))
+            .catch(() => {});
         if (v) {
           setClientId(v.clientId);
           const svc = sv.services.find((s) => s.id === v.serviceId);
@@ -293,7 +302,9 @@ export function Checkout() {
   const packagePaid = packageTenders.reduce((t, p) => t + p.amountCents, 0);
   const giftTenders = giftUses.map((g) => ({ method: "gift" as PaymentMethod, amountCents: g.amountCents, giftCode: g.code }));
   const giftPaid = giftUses.reduce((t, g) => t + g.amountCents, 0);
-  const toPay = totals.totalCents - packagePaid - giftPaid;
+  const depositTenders = deposit && useDeposit ? [{ method: "deposit" as PaymentMethod, amountCents: deposit.cents, depositId: deposit.id }] : [];
+  const depositPaid = depositTenders.reduce((t, d) => t + d.amountCents, 0);
+  const toPay = totals.totalCents - packagePaid - giftPaid - depositPaid;
   const moneyTenders = payments.map((p) => ({
     method: p.method,
     // A card payment is for what the client paid on their phone (with any surcharge).
@@ -302,7 +313,7 @@ export function Checkout() {
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
   }));
-  const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
+  const tenders = [...packageTenders, ...giftTenders, ...depositTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
   const paidSoFar = tenders.reduce((s, t) => s + Math.max(0, t.amountCents), 0);
 
@@ -709,6 +720,19 @@ export function Checkout() {
             <p role="status" style={{ margin: 0 }}>
               Package sessions pay {formatCents(packagePaid)}. {toPay > 0 ? `${formatCents(toPay)} is left to pay.` : "Nothing else to pay."}
             </p>
+          )}
+          {deposit && (
+            <div className="stack" style={{ gap: "0.5rem" }}>
+              <label className="choice">
+                <input type="checkbox" checked={useDeposit} onChange={(e) => setUseDeposit(e.target.checked)} />
+                <span>Use the {formatCents(deposit.cents)} deposit paid online</span>
+              </label>
+              {useDeposit && (
+                <p role="status" style={{ margin: 0 }}>
+                  {toPay > 0 ? `${formatCents(toPay)} is left to pay.` : toPay < 0 ? `The deposit is ${formatCents(-toPay)} more than the total. Add items, or don't use it and refund it from the visit.` : "Nothing else to pay."}
+                </p>
+              )}
+            </div>
           )}
           {!lines.some((l) => l.kind === "gift") && (
             <details className="stack" open={giftUses.length > 0}>

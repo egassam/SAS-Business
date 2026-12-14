@@ -28,6 +28,7 @@ export const MOVED_TABLES = [
   "membership_checkins",
   "class_bookings",
   "portal_fee_payments",
+  "booking_deposits",
   "portal_invites",
 ] as const;
 

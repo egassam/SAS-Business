@@ -104,6 +104,20 @@ client cancel or move that one visit, up to 24 hours before it (owner's rule, `C
 - Links are only put in emails when the app has an address clients can open (the hosted address, or
   in development one learned from staff).
 
+## Deposits for online booking (2026-12-14)
+
+A service can ask for a deposit (dollar amount or percent of the price) when it is booked online.
+- Paid through the business's own Stripe account; Stripe gets the amount, our deposit id and the
+  card form's token only (no client name, email, phone, service or visit). Card details never touch
+  our server.
+- While the client's bank check is pending, the booking details (name, email, phone) wait encrypted
+  in `booking_deposits.booking_enc` and are cleared once the booking is finished.
+- The client's refund email names the business, date, time and amount only.
+- Refunds go back to the card through Stripe; owners and admins can refund by hand; staff who can see
+  the client see the deposit's status on the visit. Audited `deposit.paid` and `deposit.refund`
+  (ids and amounts only); a kept deposit shows in the visit's cancel or no-show audit event.
+- Unpaid deposits (bank check never finished) are released after 30 minutes and the visit cancelled.
+
 ## Client portal
 
 Clients sign in at `/portal/<booking page name>` (off until the owner turns it on in Online booking)

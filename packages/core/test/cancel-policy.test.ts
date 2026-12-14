@@ -29,4 +29,9 @@ describe("cancellation policy", () => {
     expect(cancelPolicyLines({ lateHours: 1, lateFeeCents: 0, noShowFeeCents: 0, note: "   " })).toHaveLength(2);
     expect(cancelPolicyText({ lateHours: 1, lateFeeCents: 0, noShowFeeCents: 0 })).toMatch(/^Please give more than 1 hour's notice/);
   });
+  it("says how deposits work when a service takes one", () => {
+    const lines = cancelPolicyLines({ lateHours: 24, lateFeeCents: 0, noShowFeeCents: 0, deposits: true });
+    expect(lines.join(" ")).toContain("Some services need a deposit when you book online. It comes off the price at your visit. It is refunded to your card if you cancel with more than 24 hours' notice");
+    expect(cancelPolicyLines({ lateHours: 24, lateFeeCents: 0, noShowFeeCents: 0 }).join(" ")).not.toContain("deposit");
+  });
 });

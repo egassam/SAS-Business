@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMinute, reachBy } from "@sas/core";
+import { TimeGroups } from "../components/TimeGroups";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
@@ -246,14 +247,7 @@ export function VisitPage() {
                     ) : times.length === 0 ? (
                       <p role="status">No open times this day. Please try another day.</p>
                     ) : (
-                      <div className="time-grid">
-                        {times.map((t) => (
-                          <label key={t} className="choice compact">
-                            <input type="radio" name="time" checked={minute === t} onChange={() => setMinute(t)} />
-                            <span>{formatMinute(t)}</span>
-                          </label>
-                        ))}
-                      </div>
+                      <TimeGroups times={times} value={minute} onChange={setMinute} />
                     )}
                   </fieldset>
                   <button className="btn btn-block" type="button" onClick={move} disabled={busy || minute === null}>

@@ -279,6 +279,10 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const packageKept = (
       await db.query("SELECT closed_date AS d, kept_cents AS c FROM client_packages WHERE business_id = $1 AND closed_date BETWEEN $2 AND $3 AND kept_cents > 0", [businessId, from, to])
     ).rows as Array<{ d: string; c: number }>;
+    // Deposits kept for a late cancellation or a no-show: income on the day kept (owner, 2026-12-14).
+    const depositKept = (
+      await db.query("SELECT kept_date AS d, amount_cents AS c FROM booking_deposits WHERE business_id = $1 AND status = 'kept' AND kept_date BETWEEN $2 AND $3", [businessId, from, to])
+    ).rows as Array<{ d: string; c: number }>;
     const gifts = await giftIncome(businessId, from, to, refundRows.map((r) => ({ ...r, sale: refundSales.get(r.sale_id)! })));
     const giftKept = gifts.kept;
     const expenses = await loadExpenses(businessId, from, to);
@@ -304,7 +308,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     ).rows as Array<{ d: string; c: number }>;
     // Software subscriptions read from Stripe (the software company module), on the business's basis.
     const software = await softwareBooks(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");
-    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software };
+    return { sales, refunds, packageKept, depositKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -322,6 +326,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const discounts = sum(sales.map((s) => s.parts.discountCents));
     const refunded = sum(refunds.map((r) => r.parts.incomeCents));
     const packageKept = sum(f.packageKept.filter((k) => keep(k.d)).map((k) => k.c));
+    const depositKept = sum(f.depositKept.filter((k) => keep(k.d)).map((k) => k.c));
     const giftKept = sum(f.giftKept.filter((k) => keep(k.d)).map((k) => k.c));
     const giftCounted = sum(f.gifts.counted.filter((k) => keep(k.d)).map((k) => k.c));
     const giftUsedCounted = sum(f.gifts.used.filter((k) => keep(k.d)).map((k) => k.c));
@@ -334,7 +339,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const software = sum(f.software.income.filter((k) => keep(k.d)).map((k) => k.c));
     const softwareRefunded = sum(f.software.refunds.filter((k) => keep(k.d)).map((k) => k.c));
     const softwareFees = sum(f.software.fees.filter((k) => keep(k.d)).map((k) => k.c));
-    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded;
+    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + depositKept + giftNet + invoiced + software - softwareRefunded;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -351,7 +356,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     }
     const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees;
     return {
-      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, depositKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)) + sum(f.software.tax.filter((k) => keep(k.d)).map((k) => k.c)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -396,6 +401,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.packageKept ? [{ cells: ["Package balances kept (closed packages)", p.packageKept] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.depositKept ? [{ cells: ["Deposits kept (late cancellations and no-shows)", p.depositKept] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.giftCounted
           ? [{ cells: [p.basis === "cash" ? "Gift certificates sold" : "Expired gift certificates (unused balance)", p.giftCounted] as ReportTable["rows"][number]["cells"] }]
           : []),
@@ -544,7 +550,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     if (id === "sales-by-item") {
       const f = await facts(m.businessId, from, to);
       const items = new Map<string, { name: string; type: string; qty: number; gross: number; discount: number }>();
-      const typeName = { service: "Service", product: "Product", custom: "Other", package: "Package (prepaid)", gift: "Gift certificate (prepaid)", fee: "Fee", membership: "Membership", surcharge: "Credit card surcharge" } as const;
+      const typeName = { service: "Service", product: "Product", custom: "Other", package: "Package (prepaid)", gift: "Gift certificate (prepaid)", fee: "Fee", membership: "Membership", surcharge: "Credit card surcharge", deposit: "Deposit (prepaid)" } as const;
       let orderDiscount = 0;
       for (const s of f.sales) {
         orderDiscount += s.orderDiscountCents;

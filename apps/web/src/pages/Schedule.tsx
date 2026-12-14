@@ -11,7 +11,7 @@ import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, addDays, longDate, minuteToTime, shortDate, startOfWeek, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
-import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type BusyTime, type StaffMember, type Visit, skippedSummary } from "../lib/scheduling";
+import { rooms as roomsApi, scheduling, type ConflictInfo, type Room, type SkipPlan, type BusyTime, type StaffMember, type Visit, type VisitDeposit, deposits as depositsApi, skippedSummary } from "../lib/scheduling";
 import { fees, pos, type PosSettings } from "../lib/pos";
 import { mayUseEmergency } from "../lib/emergency";
 
@@ -754,6 +754,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
           {visit.noShowFee?.feeStatus === "invoiced" && <> {formatCents(visit.noShowFee.feeCents)} fee on an invoice.</>}
         </p>
       )}
+      <DepositNote businessId={businessId} visit={visit} onDone={onDone} />
       {visit.noShowFee?.feeStatus === "owed" && (
         <div className="alert alert-caution stack">
           <span>
@@ -1085,6 +1086,73 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
 }
 
 /** The room a visit is in, and a way to move it to another free room (the whole series, for a repeating visit). */
+/** A deposit paid when the visit was booked online: what happened to it, and (owners and admins) a refund to the card. */
+function DepositNote({ businessId, visit, onDone }: { businessId: string; visit: Visit; onDone: (message: string) => void }) {
+  const [info, setInfo] = useState<{ deposit: VisitDeposit | null; canRefund: boolean } | null>(null);
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    depositsApi
+      .ofVisit(businessId, visit.appointmentId, visit.date)
+      .then((r) => live && setInfo(r))
+      .catch(() => live && setInfo(null));
+    return () => {
+      live = false;
+    };
+  }, [businessId, visit.appointmentId, visit.date]);
+  const d = info?.deposit;
+  if (!d || d.status === "pending") return null;
+  const total = d.cents + d.feeCents;
+  const text =
+    d.status === "held"
+      ? `${formatCents(d.cents)} deposit paid online. It comes off the price at checkout.`
+      : d.status === "used"
+        ? `${formatCents(d.cents)} deposit paid online, used at checkout.`
+        : d.status === "kept"
+          ? `${formatCents(d.cents)} deposit kept for ${d.keptKind === "no_show" ? "the no-show" : "the late cancellation"}.`
+          : `${formatCents(total)} deposit refunded to the card.`;
+
+  async function refund() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await depositsApi.refund(businessId, d!.id);
+      onDone(`${formatCents(r.refundedCents)} deposit refunded to the card.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "The refund did not go through. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack" style={{ gap: "0.5rem" }}>
+      <p style={{ margin: 0 }}>
+        <strong>Deposit:</strong> {text}
+      </p>
+      {error && <Alert kind="error">{error}</Alert>}
+      {info.canRefund && (d.status === "held" || d.status === "kept") &&
+        (sure ? (
+          <div className="row">
+            <button className="btn" onClick={refund} disabled={busy}>
+              {busy ? "Refunding…" : `Yes, refund ${formatCents(total)}`}
+            </button>
+            <button className="btn btn-secondary" onClick={() => setSure(false)} disabled={busy}>
+              Keep it
+            </button>
+          </div>
+        ) : (
+          <div className="row">
+            <button className="btn btn-secondary" onClick={() => setSure(true)}>
+              Refund the deposit to the card
+            </button>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function VisitRoom({ businessId, visit, onDone }: { businessId: string; visit: Visit; onDone: (message: string) => void }) {
   const [list, setList] = useState<Room[] | null>(null);
   const [choice, setChoice] = useState(visit.roomId ?? "");
