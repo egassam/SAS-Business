@@ -14,6 +14,7 @@ import { formsNeeded } from "../intake-links.js";
 import { newVisitToken, visitStartsAt } from "../visit-links.js";
 import type { StripeApi } from "../stripe.js";
 import { portalOwed, registerPortalExtras } from "./portal-pay.js";
+import { registerPortalStatements } from "./statements.js";
 
 /**
  * The client portal. A business's clients sign in with a 6-digit code emailed to the
@@ -377,6 +378,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
   });
 
   registerPortalExtras(app, { db, crypto, config, stripe: deps.stripe, mailer, business, session, clientsFor, emailHash });
+  registerPortalStatements(app, { db, crypto, config, stripe: deps.stripe, mailer, business, session, clientsFor, emailHash });
 }
 
 function escapeHtml(s: string): string {

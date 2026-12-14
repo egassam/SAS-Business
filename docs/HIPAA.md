@@ -191,6 +191,15 @@ drawn. Anyone who can't draw can type their name instead. SOAP note templates fo
 therapy and acupuncture change only which fields a note has; notes stay encrypted, signed notes stay locked,
 and who may see a note is unchanged.
 
+Statements for insurance (2026-12-14). A client in the portal can make a statement (a superbill) of their
+own services: dates, services, providers and what they paid, with their name and date of birth. It is built
+only for a client in the signed-in portal session (anyone else's id is a 404), shown or sent as a PDF with
+`no-store`, and never emailed. The dates are query parameters; the client id in the URL is an opaque id,
+not health information. `portal.statement_view` and `portal.statement_download` record ids and the number
+of lines only. The business's tax ID is encrypted (`statement_tax_id_enc`); NPIs and license numbers are
+public provider identifiers and are stored plainly; changes are audited as `statement.settings_update`
+(count of providers only).
+
 ## Accounting extras
 
 Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived from `DATA_KEY`), recognized

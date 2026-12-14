@@ -25,6 +25,7 @@ const ITEMS = [
   { to: "/packages", label: "Packages report", hint: "Sessions clients have left, and the prepaid balance you owe." },
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
   { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },
+  { to: "/statement-settings", label: "Statements for insurance", hint: "Tax ID, NPI and license numbers on the statements clients make in the portal." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
   { to: "/schedule/waitlist", label: "Waitlist", hint: "Who's waiting for a time. Cancelled times are emailed to them, and the first to book gets it." },
   { to: "/rooms", label: "Rooms", hint: "Your treatment rooms, so two visits never share a room." },

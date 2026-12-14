@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../components/PortalExtras";
+import { PortalStatement, StatementForm, type StatementAsk } from "../components/PortalStatement";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { longDate, shortDate } from "../lib/dates";
@@ -217,6 +218,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
   const { slug, info, me } = props;
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
+  const [statement, setStatement] = useState<StatementAsk | null>(null);
   const [finishing, setFinishing] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const several = me.clients.length > 1;
@@ -224,8 +226,8 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
   const contact = info.phone ? reachBy(info.phoneVia, info.phone) : "contact us";
 
   useEffect(() => {
-    if (!receipt) headingRef.current?.focus();
-  }, [receipt]);
+    if (!receipt && !statement) headingRef.current?.focus();
+  }, [receipt, statement]);
 
   // Back from a bank's check that opened another page: finish the fee payment.
   useEffect(() => {
@@ -245,6 +247,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
+  if (statement) return <PortalStatement slug={slug} ask={statement} onBack={() => setStatement(null)} signedOut={props.signedOut} />;
   if (receipt) return <PortalReceipt slug={slug} receiptId={receipt} onBack={() => setReceipt(null)} signedOut={props.signedOut} />;
 
   async function go(path: string, body: object, page: "visit" | "intake") {
@@ -380,6 +383,8 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
           </ul>
         )}
       </section>
+
+      <StatementForm clients={me.clients.map((c) => ({ id: c.id, name: c.name }))} onShow={setStatement} />
     </div>
   );
 }

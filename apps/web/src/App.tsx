@@ -9,6 +9,7 @@ import { Mileage } from "./pages/Mileage";
 import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
 import { IntakeSettingsPage } from "./pages/IntakeSettingsPage";
+import { StatementSettings } from "./pages/StatementSettings";
 import { Accounting } from "./pages/Accounting";
 import { InvoiceAging } from "./pages/InvoiceAging";
 import { Marketing } from "./pages/Marketing";
@@ -369,6 +370,7 @@ export function App() {
         <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
         <Route path="/intake-settings" element={<IntakeSettingsPage />} />
+        <Route path="/statement-settings" element={<StatementSettings />} />
         <Route path="/team" element={<Team />} />
         <Route path="/agreement" element={<AgreementPage />} />
         <Route path="/more" element={<More />} />

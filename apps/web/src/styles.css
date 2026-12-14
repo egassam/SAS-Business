@@ -329,6 +329,23 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 .powered-by .wordmark { white-space: nowrap; }
 .receipt .powered-by { justify-content: center; }
 
+/* Portal statement for insurance: a table on wide screens, one card per visit on phones. */
+.statement-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.statement-table th, .statement-table td { text-align: left; vertical-align: top; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.statement-table .num { text-align: right; white-space: nowrap; }
+.statement-table tfoot th, .statement-table tfoot td { border-bottom: 0; border-top: 2px solid var(--border); font-size: 1.1rem; }
+@media screen and (max-width: 40rem) {
+  .statement-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .statement-table, .statement-table tbody, .statement-table tfoot, .statement-table tr { display: block; }
+  .statement-table tbody tr { border-bottom: 1px solid var(--border); padding: 0.4rem 0; }
+  .statement-table td { display: grid; grid-template-columns: 6rem 1fr; gap: 0.5rem; border: 0; padding: 0.2rem 0; }
+  .statement-table td::before { content: attr(data-label); font-weight: 700; }
+  .statement-table td.num { text-align: left; }
+  .statement-table tfoot tr { display: flex; justify-content: space-between; gap: 1rem; padding-top: 0.5rem; border-top: 2px solid var(--border); }
+  .statement-table tfoot th, .statement-table tfoot td { display: block; border: 0; padding: 0; }
+}
+@media print { .statement { max-width: none; } .statement-table tr { break-inside: avoid; } }
+
 .credit-balance { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 
 /* ---- Home screen tools: all in one row across ---- */
