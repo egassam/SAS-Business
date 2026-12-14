@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { portalRefundable } from "./portal-refund.js";
 import { z } from "zod";
 import {
   CANCEL_POLICY_NOTE_MAX,
@@ -591,6 +592,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     ).rows;
     const refunds = (await db.query("SELECT id, method, amount_cents, reason_enc, refund_date, stripe_refund_id FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const cardLeft = await cardRefundable(db, s.id);
+    const portalLeft = await portalRefundable(db, m.businessId, s.id);
     const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
     const orderProblem = order ? await onlineOrderProblem(db, order) : null;
     const rewards = (
@@ -637,6 +639,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
       /** Paid by QR code card payment: what can still go back to the card through Stripe (owners and admins). */
       cardRefundableCents: cardLeft.reduce((t, c) => t + c.left, 0),
+      /** Paid in the client portal: the fee that can still be refunded, and the surcharge on it (owners and admins). */
+      portalPayment: portalLeft
+        ? { leftFeeCents: portalLeft.leftFees, leftTotalCents: portalLeft.leftTotal, feeCents: portalLeft.payment.amount_cents, surchargeCents: portalLeft.payment.fee_cents }
+        : null,
       onlineOrder: order ? { refunded: !!order.refunded_at, canRefund: !orderProblem, problem: order.refunded_at ? null : orderProblem } : null,
     };
   });

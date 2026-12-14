@@ -94,6 +94,8 @@ export interface Receipt {
   /** A gift certificate bought online: refunded in one step through Stripe, or why it can't be. */
   /** Paid by QR code card payment: what can still go back to the card through Stripe. */
   cardRefundableCents: number;
+  /** Paid in the client portal: what can still be refunded (owners and admins). */
+  portalPayment: { leftFeeCents: number; leftTotalCents: number; feeCents: number; surchargeCents: number } | null;
   onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
   /** canUndo: written down by hand only, so an owner can undo it if it was a mistake. */
   refunds: Array<{ id: string; method: string; amountCents: number; reason: string; date: string; canUndo: boolean }>;

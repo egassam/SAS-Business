@@ -12,6 +12,7 @@ type FakeIntent = { id: string; status: string; amount: number; client_secret: s
 const intents = new Map<string, FakeIntent>();
 const byKey = new Map<string, FakeIntent>();
 const refunds: string[] = [];
+const refundAmounts: Array<{ pi: string; amount: number | null }> = [];
 let stripeServer: Server;
 let app: FastifyInstance;
 let db: Db;
@@ -43,8 +44,10 @@ beforeAll(async () => {
         return send(200, pi);
       }
       if (req.method === "POST" && url.pathname === "/v1/refunds") {
-        const pi = new URLSearchParams(body).get("payment_intent")!;
+        const form = new URLSearchParams(body);
+        const pi = form.get("payment_intent")!;
         refunds.push(pi);
+        refundAmounts.push({ pi, amount: form.get("amount") ? Number(form.get("amount")) : null });
         return send(200, { id: `re_${pi}`, status: "succeeded" });
       }
       const id = url.pathname.match(/^\/v1\/payment_intents\/(pi_portal_\d+)$/)?.[1];
@@ -198,6 +201,46 @@ describe("client portal, part 2", () => {
     expect(mail).toContain(`${PUBLIC}/portal/${t.slug}`);
     const audit = (await db.query("SELECT outcome FROM audit_events WHERE business_id = $1 AND action = 'portal.fee_payment'", [t.businessId])).rows.map((r) => r.outcome);
     expect(audit).toContain("success");
+  });
+
+  it("staff refund a portal fee payment: part with its share of the surcharge, then the rest; the fees are waived; the client is emailed", async () => {
+    const t = await setup();
+    expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2026-01-01" })).statusCode).toBe(200);
+    await t.noShow(t.jamie, 3, 4);
+    const c = await t.signIn();
+    const paid = await t.pub("POST", "/fees/pay", { clientId: t.jamie, confirmationTokenId: "ctoken_credit_refund", expectedCents: 8000, expectedTotalCents: 8240 }, c);
+    expect(paid.statusCode, paid.body).toBe(201);
+    const saleId = paid.json().receiptId as string;
+    expect((await t.req("GET", `/sales/${saleId}`)).json().portalPayment).toEqual({ leftFeeCents: 8000, leftTotalCents: 8240, feeCents: 8000, surchargeCents: 240 });
+
+    // Part: $40 of the fee plus $1.20 of the surcharge.
+    const part = await t.req("POST", `/sales/${saleId}/refund-portal-payment`, { feeCents: 4000 });
+    expect(part.statusCode, part.body).toBe(200);
+    expect(part.json()).toMatchObject({ refundedCents: 4120, waived: false });
+    expect(refundAmounts.at(-1)!.amount).toBe(4120);
+    expect((await t.req("GET", `/sales/${saleId}`)).json()).toMatchObject({ refundedCents: 4120, portalPayment: { leftFeeCents: 4000, leftTotalCents: 4120 } });
+    // More than what's left is refused; the rest goes back exactly.
+    expect((await t.req("POST", `/sales/${saleId}/refund-portal-payment`, { feeCents: 4001 })).statusCode).toBe(400);
+    const rest = await t.req("POST", `/sales/${saleId}/refund-portal-payment`, { feeCents: 4000 });
+    expect(rest.json()).toMatchObject({ refundedCents: 4120, waived: true });
+    expect((await t.req("POST", `/sales/${saleId}/refund-portal-payment`, { feeCents: 100 })).json().error).toBe("already_refunded");
+    // Waived: not owed again.
+    const fees = (await db.query("SELECT fee_status FROM visit_outcomes WHERE client_id = $1 AND fee_cents > 0", [t.jamie])).rows.map((r) => r.fee_status);
+    expect(fees).toEqual(["waived", "waived"]);
+    expect((await t.pub("GET", "/me", undefined, c)).json().owed.fees).toEqual([]);
+    // The client got the refund email with the updated receipt.
+    await waitFor(() => mailTo(t.email).filter((m) => m.includes("Your refund from BCS Wellness")).length === 2);
+    expect(mailTo(t.email).find((m) => m.includes("Your refund from BCS Wellness"))).toContain("$41.20 from receipt");
+    const audit = (await db.query("SELECT metadata::text AS m FROM audit_events WHERE business_id = $1 AND action = 'portal.fee_refund' AND outcome = 'success'", [t.businessId])).rows;
+    expect(audit).toHaveLength(2);
+    expect(audit.map((a) => a.m).join(" ")).not.toContain("Jamie");
+  });
+
+  it("only owners and admins refund portal payments", async () => {
+    const t = await setup();
+    const { cookie: stranger } = await signUp(app);
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${t.businessId}/sales/00000000-0000-0000-0000-000000000000/refund-portal-payment`, headers: { ...H, cookie: stranger }, payload: { feeCents: 100 } });
+    expect(res.statusCode).toBe(404);
   });
 
   it("after the bank's check, finishes once; refunds if the fee was waived meanwhile", async () => {

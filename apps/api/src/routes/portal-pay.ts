@@ -201,7 +201,7 @@ async function logoOf(db: Q, businessId: string) {
 }
 
 /** Emails a receipt (PDF attached) to the client's own address on file. */
-export async function emailReceipt(db: Db, crypto: FieldCrypto, businessId: string, saleId: string, clientId: string, publicUrl?: string): Promise<void> {
+export async function emailReceipt(db: Db, crypto: FieldCrypto, businessId: string, saleId: string, clientId: string, publicUrl?: string, refundCents?: number): Promise<void> {
   const settings = await mailSettings(db, crypto, businessId);
   if (!settings) throw new HttpError(503, "email_not_set_up", "This business can't send email yet. Download the receipt instead.");
   const c = (await db.query("SELECT name_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId, businessId])).rows[0];
@@ -210,9 +210,11 @@ export async function emailReceipt(db: Db, crypto: FieldCrypto, businessId: stri
   const r = await loadReceipt(db, crypto, businessId, [clientId], saleId, new Map([[clientId, name]]));
   const first = name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
   const portal = await portalUrl(db, businessId, publicUrl).catch(() => null);
-  const lines = [`Hi ${first},`, `Your receipt #${r.number} from ${r.business} (${receiptDate(r.date)}, ${formatCents(r.totalCents)}) is attached as a PDF.`, "Thank you."];
+  const lines = refundCents
+    ? [`Hi ${first},`, `${formatCents(refundCents)} from receipt #${r.number} was refunded to the card you paid with. Refunds can take 5 to 10 business days to show on your statement.`, "The updated receipt is attached as a PDF."]
+    : [`Hi ${first},`, `Your receipt #${r.number} from ${r.business} (${receiptDate(r.date)}, ${formatCents(r.totalCents)}) is attached as a PDF.`, "Thank you."];
   await sendMail(
-    settings, crypto.decrypt(c.email_enc), `Your receipt from ${r.business}`, [...lines, ...(portal ? [portalText(portal)] : []), r.business].join("\n\n"),
+    settings, crypto.decrypt(c.email_enc), refundCents ? `Your refund from ${r.business}` : `Your receipt from ${r.business}`, [...lines, ...(portal ? [portalText(portal)] : []), r.business].join("\n\n"),
     `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${portal ? portalHtml(portal, esc) : ""}<p>${esc(r.business)}</p></div>`,
     [{ filename: receiptFileName(r), content: await receiptPdf(r, await logoOf(db, businessId)), contentType: "application/pdf" }],
   );

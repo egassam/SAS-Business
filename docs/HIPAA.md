@@ -133,6 +133,11 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   with the old address end, and the old address is told (masked new address, no details).
 - Portal links in confirmation, reminder, invoice, receipt and first-visit thank-you emails name the
   business only (`/portal/<booking page name>`), never the client.
+- Refunds (2026-12-14). Owners and admins refund a portal fee payment from its receipt, in full or
+  in part, back to the card through the business's Stripe account (an amount and our ids only); the
+  card surcharge goes back in proportion; once all of it is back the fees are marked waived. The
+  client is emailed the updated receipt at their address on file. Audited `portal.fee_refund`
+  (amounts only).
 - Invitations (2026-12-14). **Testing** (`businesses.portal_testing`): only an email address whose
   client was sent an invitation can get a code or keep a session (others get the same answer as an
   unknown email), and the portal link is left out of every other email and off the booking and

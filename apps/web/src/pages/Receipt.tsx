@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { NextVisit } from "../components/NextVisit";
+import { PortalRefund } from "../components/PortalRefund";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -278,6 +279,10 @@ export function Receipt() {
           </button>
         )}
       </div>
+
+      {r.portalPayment && (
+        <PortalRefund businessId={business.id} saleId={r.id} payment={r.portalPayment} canRefund={business.role === "owner" || business.role === "admin"} onDone={load} />
+      )}
 
       {isOwner && r.refunds.some((f) => f.canUndo) && (
         <section className="card stack no-print" aria-labelledby="undo-title">

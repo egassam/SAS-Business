@@ -154,4 +154,23 @@ test("client portal: pay a no-show fee and an invoice, see, download and email r
   await expect(client.getByRole("region", { name: "What you owe" })).toHaveCount(0);
   if (process.env.SCREENSHOT_DIR) await client.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-portal-pay.png`, fullPage: true });
   await context.close();
+
+  // The owner refunds the fee from its receipt: part, then the rest (owner, 2026-12-14).
+  const list = await (await page.request.get(`/api/businesses/${businessId}/sales?from=${plusDays(today, -1)}&to=${plusDays(today, 1)}`)).json();
+  const feeSale = (list.sales as Array<{ id: string; totalCents: number }>).find((x) => x.totalCents === 4000)!;
+  await page.goto(`/sales/${feeSale.id}`);
+  const portalCard = page.getByRole("region", { name: "Paid in the client portal" });
+  await expect(portalCard).toContainText("$40.00 can still go back");
+  await portalCard.getByRole("button", { name: "Refund to the client's card" }).click();
+  await portalCard.getByLabel("Amount of the fee to refund").fill("15.00");
+  await expect(portalCard.getByRole("status")).toContainText("$15.00 goes back to the card");
+  await expectAccessible(page, "receipt: refund a portal payment");
+  await noHorizontalScroll(page);
+  await portalCard.getByRole("button", { name: "Refund $15.00" }).click();
+  await expect(portalCard.getByRole("status").filter({ hasText: "$15.00 refunded to the client's card" })).toBeVisible();
+  await expect(portalCard).toContainText("$25.00 can still go back");
+  await portalCard.getByRole("button", { name: "Refund to the client's card" }).click();
+  await portalCard.getByRole("button", { name: "Refund $25.00" }).click();
+  await expect(portalCard.getByRole("status").filter({ hasText: "The fee is marked waived" })).toBeVisible();
+  await expect.poll(() => mails(newEmail).filter((m) => m.includes("Your refund from Healing Hands Massage")).length, { timeout: 20_000 }).toBe(2);
 });
