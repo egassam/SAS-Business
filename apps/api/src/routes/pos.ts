@@ -758,6 +758,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       "UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = 0, void_method = NULL, voided_by_order_refund = true WHERE sale_id = $1 AND voided_at IS NULL",
       [saleId, today],
     );
+    // Packages sold on the sale close too (owner, 2026-12-15: a refunded package was "still in her account").
+    // What was left on them went back through the sale's refunds: nothing more is paid back, nothing is kept.
+    await c.query(
+      `UPDATE client_packages cp SET closed_at = now(), closed_date = $2, kept_cents = 0, closed_by_sale_refund = true,
+              refunded_cents = GREATEST(cp.price_cents - COALESCE((SELECT SUM(r.value_cents) FROM package_redemptions r WHERE r.client_package_id = cp.id), 0), 0)
+        WHERE cp.sale_id = $1 AND cp.closed_at IS NULL`,
+      [saleId, today],
+    );
   }
 
   /**
@@ -789,6 +797,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         `UPDATE gift_certificates SET voided_at = NULL, voided_date = NULL, voided_by_order_refund = false
           WHERE sale_id = $1 AND voided_by_order_refund
             AND NOT EXISTS (SELECT 1 FROM online_gift_orders o WHERE o.gift_id = gift_certificates.id AND o.refunded_at IS NOT NULL)`,
+        [saleId.data],
+      );
+      // Packages closed only because the sale was refunded in full open again.
+      await client.query(
+        "UPDATE client_packages SET closed_at = NULL, closed_date = NULL, refunded_cents = 0, kept_cents = 0, closed_by_sale_refund = false WHERE sale_id = $1 AND closed_by_sale_refund",
         [saleId.data],
       );
       await client.query("COMMIT");

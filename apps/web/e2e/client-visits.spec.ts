@@ -25,7 +25,8 @@ test("schedule: find a client and see all their visits, open one on the schedule
   await expect(page.getByText("No client matches “zzz”.")).toBeVisible();
   await search.fill("jam");
   await expect(page.getByRole("list", { name: "Matching clients" }).getByRole("button")).toHaveCount(1);
-  await page.getByRole("button", { name: "Jamie Rivera" }).click();
+  // Only the search result: on a Tuesday her weekly visit is also on today's schedule.
+  await page.getByRole("list", { name: "Matching clients" }).getByRole("button", { name: "Jamie Rivera" }).click();
 
   const found = page.getByRole("region", { name: "Jamie Rivera" });
   await expect(found.getByRole("heading", { name: /^Upcoming \(\d+\)$/ })).toBeVisible();

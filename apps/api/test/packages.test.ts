@@ -106,6 +106,25 @@ describe("packages", () => {
     expect((await t.req("POST", `/sales/${visit}/refund`, { method: "package", amountCents: 8000 })).statusCode).toBe(400); // only once
   });
 
+  it("refunding the whole sale that sold a package closes the package; undoing the refund reopens it", async () => {
+    const t = await setup();
+    const open = async () => ((await t.req("GET", `/clients/${t.clientId}/packages`)).json().packages as Array<{ closed: boolean; name: string; sessionsLeft: number }>).filter((p) => !p.closed);
+    const sale = (await t.req("POST", "/sales", { clientId: t.clientId, lines: [packageLine(t.threePack, "3-pack", 10000)], payments: [{ method: "cash", amountCents: 10000 }] })).json();
+    // A part refund leaves the package open (the owner can refund unused sessions on the package itself).
+    expect((await t.req("POST", `/sales/${sale.id}/refund`, { method: "cash", amountCents: 4000 })).statusCode).toBe(201);
+    expect(await open()).toHaveLength(1);
+    // The rest: the sale is fully refunded, so the package is gone from her account, nothing kept or paid twice.
+    expect((await t.req("POST", `/sales/${sale.id}/refund`, { method: "cash", amountCents: 6000 })).statusCode).toBe(201);
+    expect(await open()).toHaveLength(0);
+    const row = (await db.query("SELECT closed_by_sale_refund, kept_cents, refunded_cents FROM client_packages WHERE sale_id = $1", [sale.id])).rows[0];
+    expect(row).toEqual({ closed_by_sale_refund: true, kept_cents: 0, refunded_cents: 10000 });
+    expect(Number((await db.query("SELECT count(*) FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.sale_id = $1", [sale.id])).rows[0].count)).toBe(0);
+    // Undoing the last refund (written down by mistake) brings the package back.
+    const last = (await db.query("SELECT id FROM sale_refunds WHERE sale_id = $1 AND amount_cents = 6000", [sale.id])).rows[0].id;
+    expect((await t.req("POST", `/sales/${sale.id}/refunds/${last}/undo`, {})).statusCode).toBe(200);
+    expect(await open()).toEqual([expect.objectContaining({ name: "3-pack", sessionsLeft: 3 })]);
+  });
+
   it("refunds unused sessions and closes the package; any amount kept is earned", async () => {
     const t = await setup();
     await t.req("POST", "/sales", { clientId: t.clientId, lines: [packageLine(t.tenPack, "10-pack", 80000)], payments: [{ method: "cash", amountCents: 80000 }] });
