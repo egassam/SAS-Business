@@ -34,6 +34,7 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("transfer"), accountId: z.uuid() }),
   z.object({ kind: z.literal("owner"), owner: z.number().int().min(0).max(49) }),
   z.object({ kind: z.literal("bill"), billId: z.uuid() }),
+  z.object({ kind: z.literal("loan"), loanId: z.uuid() }),
   z.object({ kind: z.literal("ignore") }),
 ]);
 
@@ -172,6 +173,7 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
       if (!accountId) throw new HttpError(404, "not_found");
       let ruleId: string | null = null;
       if (b.rule && b.action.kind === "bill") throw new HttpError(400, "A rule can't pay bills: each bill is different.");
+      if (b.rule && b.action.kind === "loan") throw new HttpError(400, "A rule can't make loan payments: choose the loan each time.");
       if (b.rule) {
         ruleId = (
           await c.query<{ id: string }>("INSERT INTO bank_rules (business_id, text_enc, direction, action, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id", [

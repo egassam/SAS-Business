@@ -1,5 +1,6 @@
 // General ledger storage (Replace QuickBooks, part 1; docs/LEDGER_DESIGN.md). The posting rules are in
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
+import { syncAsset, syncLoan } from "./assets.js";
 import {
   balanceSheet,
   billEntries,
@@ -236,7 +237,7 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
 }
 
 /** Keeps a set of entries for one thing (ids "<prefix>:<key>") exactly as wanted: new ones posted, changed ones reposted, gone ones reversed. */
-async function syncSet(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, prefix: string, want: Map<string, JournalEntry>, userId?: string | null): Promise<void> {
+export async function syncSet(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, prefix: string, want: Map<string, JournalEntry>, userId?: string | null): Promise<void> {
   const posted = (
     await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id LIKE $3 AND reversed_by IS NULL", [businessId, source, `${prefix}:%`])
   ).rows.map((r) => r.source_id);
@@ -392,6 +393,8 @@ export async function syncBusinessBooks(db: Db, crypto: FieldCrypto, businessId:
     [(c, id) => syncInvoice(c, crypto, businessId, id), await ids("SELECT id FROM invoices WHERE business_id = $1 AND number IS NOT NULL")],
     [(c, id) => syncOwnerMoney(c, crypto, businessId, id), await ids("SELECT id FROM owner_money WHERE business_id = $1")],
     [(c, id) => syncBill(c, crypto, businessId, id), await ids("SELECT id FROM bills WHERE business_id = $1")],
+    [(c, id) => syncAsset(c, crypto, businessId, id), await ids("SELECT id FROM fixed_assets WHERE business_id = $1")],
+    [(c, id) => syncLoan(c, crypto, businessId, id), await ids("SELECT id FROM loans WHERE business_id = $1")],
     [(c) => syncYearClose(c, businessId), [businessId]],
     [(c) => syncSoftwareBooks(c, businessId), (await db.query("SELECT 1 FROM software_invoices WHERE business_id = $1 UNION SELECT 1 FROM software_balance WHERE business_id = $1 LIMIT 1", [businessId])).rowCount ? [businessId] : []],
   ];

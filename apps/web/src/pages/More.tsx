@@ -42,10 +42,11 @@ const ITEMS = [
 
 /**
  * Payroll is hidden from the menus until an expert has looked it over (owner, 2026-12-08: "I want to
- * wait until I get an expert to help with it"). The screens and saved data are kept; set this to true
- * to bring the links back.
+ * wait until I get an expert to help with it"), except in the owner's own business, the one that's never
+ * billed (owner, 2026-12-16: "turn on payroll just in my app? I have an expert that will look it over").
+ * The screens and saved data are kept for every business; set this to true to bring the links back for all.
  */
-const PAYROLL_LINKS = false;
+const PAYROLL_LINKS_FOR_ALL = false;
 
 const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and contractors, with federal taxes worked out and pay stubs." };
 
@@ -81,7 +82,8 @@ export function More() {
     earlyListEnabled().then(setEarly);
   }, []);
   const perms = business?.permissions ?? [];
-  const base = !PAYROLL_LINKS ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
+  const payrollLinks = PAYROLL_LINKS_FOR_ALL || business?.plan?.status === "comped";
+  const base = !payrollLinks ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
   const owner = perms.includes("business:manage");
   const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...base] : base;
   const withEarly = early && owner ? [...withSoftware.slice(0, 4), EARLY_LIST, ...withSoftware.slice(4)] : withSoftware;

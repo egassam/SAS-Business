@@ -378,3 +378,19 @@ test("payroll: your own rates make a state the app doesn't calculate payable, wi
   await expect(page.getByRole("checkbox", { name: /Philadelphia wage tax/ })).toBeChecked();
   await expect(page.getByLabel("Extra Pennsylvania withholding ($ per paycheck)")).toHaveValue("5.00");
 });
+
+test("payroll shows in More only in the owner's own (never billed) business", async ({ page }) => {
+  await massagePractice(page);
+  await page.goto("/more");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Payroll/ })).toHaveCount(0);
+  // The same business as if it were the owner's own: the business details say "never billed".
+  await page.route(/\/api\/businesses\/[0-9a-f-]+$/, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, plan: { ...body.plan, status: "comped", readOnly: false, daysLeft: null, reason: null } } });
+  });
+  await page.reload();
+  await expect(page.getByRole("link", { name: /^Payroll/ })).toBeVisible();
+  await expectAccessible(page, "More with payroll");
+});

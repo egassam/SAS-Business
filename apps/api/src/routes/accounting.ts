@@ -27,6 +27,7 @@ import {
   type SaleFact,
   type SaleParts,
 } from "@sas/core";
+import { assetBooksIn } from "../assets.js";
 import { billExpensesIn } from "../bills.js";
 import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
@@ -262,7 +263,9 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     ).rows.map((r) => ({ d: r.d as string, income: Number(r.inc), expense: Number(r.exp) }));
     // Bills (books part 4): accrual on the bill date, cash as they're paid, by category.
     const bills = await billExpensesIn(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");
-    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software, payoutFees, booked, bills };
+    // Assets and loans (books part 5): depreciation, loan interest, gains and losses on selling assets.
+    const assetBooks = await assetBooksIn(db, businessId, from, to);
+    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software, payoutFees, booked, bills, assetBooks };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -295,7 +298,12 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     const payoutFees = sum(f.payoutFees.filter((k) => keep(k.d)).map((k) => k.c));
     const bookedIncome = sum(f.booked.filter((k) => keep(k.d)).map((k) => k.income));
     const bookedExpenses = sum(f.booked.filter((k) => keep(k.d)).map((k) => k.expense));
-    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded + bookedIncome;
+    const ab = f.assetBooks.filter((k) => keep(k.d));
+    const depreciation = sum(ab.map((k) => k.depreciation));
+    const loanInterest = sum(ab.map((k) => k.interest));
+    const assetGain = sum(ab.map((k) => k.gain));
+    const assetLoss = sum(ab.map((k) => k.loss));
+    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded + bookedIncome + assetGain;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -330,9 +338,9 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       byCategory.set(b.category, c);
     }
     const billExpenseTotal = sum(bills.map((b) => b.cents));
-    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees + payoutFees + bookedExpenses + billExpenseTotal;
+    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees + payoutFees + bookedExpenses + billExpenseTotal + depreciation + loanInterest + assetLoss;
     return {
-      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, payoutFees, bookedIncome, bookedExpenses, billExpenseTotal, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, payoutFees, bookedIncome, bookedExpenses, billExpenseTotal, depreciation, loanInterest, assetGain, assetLoss, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)) + sum(f.software.tax.filter((k) => keep(k.d)).map((k) => k.c)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -548,6 +556,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.software ? [{ cells: ["Software subscriptions", p.software] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.softwareRefunded ? [{ cells: ["Software subscription refunds", -p.softwareRefunded] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.bookedIncome ? [{ cells: ["Other income entered in the books", p.bookedIncome] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.assetGain ? [{ cells: ["Gain on selling assets", p.assetGain] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
@@ -562,6 +571,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       ];
       const expenses: ReportTable["rows"] = [
         ...EXPENSE_CATEGORIES.filter((c) => p.byCategory.has(c.id)).map((c) => ({ cells: [c.label, p.byCategory.get(c.id)!.cents] as ReportTable["rows"][number]["cells"] })),
+        ...(p.depreciation ? [{ cells: ["Depreciation", p.depreciation] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.loanInterest ? [{ cells: ["Loan interest", p.loanInterest] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.assetLoss ? [{ cells: ["Loss on selling assets", p.assetLoss] as ReportTable["rows"][number]["cells"] }] : []),
         { cells: ["Total expenses", p.expenseTotal], style: "total" },
       ];
       doc.summary = [
@@ -607,6 +619,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
             ]
           : []),
         ...(p.billExpenseTotal ? [p.basis === "cash" ? "Bills count as expenses when you pay them, under their categories." : "Bills count as expenses on the bill date, under their categories, paid or not."] : []),
+        ...(p.depreciation || p.assetGain || p.assetLoss ? ["Depreciation is posted at the end of each month for your equipment and other assets (Books, Equipment and other assets). A gain or loss on selling one is the price less what it was still worth in the books. Ask your accountant how these go on your return."] : []),
+        ...(p.loanInterest ? ["Loan interest is the interest part of each loan payment; the rest pays down the loan and isn't an expense."] : []),
         ...(p.payoutFees ? ["Stripe's fees on card payments are read with each payout and counted on the day it reaches your bank, under Bank and card fees."] : []),
         ...(p.bookedIncome || p.bookedExpenses ? ["Income and expenses entered in the books (journal entries and sorted bank lines) are included: income on its own line, expenses under Other."] : []),
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),

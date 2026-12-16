@@ -22,6 +22,7 @@ import { registerPortalRefunds } from "./routes/portal-refund.js";
 import { registerLedger } from "./routes/ledger.js";
 import { registerBank } from "./routes/bank.js";
 import { registerBills } from "./routes/bills.js";
+import { registerAssets } from "./routes/assets.js";
 import { registerStatementSettings } from "./routes/statements.js";
 import { defaultAccountMailer, registerPasswordForgot, type AccountMailer } from "./routes/password-forgot.js";
 import { registerInvoices } from "./routes/invoices.js";
@@ -832,6 +833,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerLedger(app, { db, crypto });
   registerBank(app, { db, crypto, stripe });
   registerBills(app, { db, crypto });
+  registerAssets(app, { db, crypto });
   registerPasswordForgot(app, { db, crypto, config, mailer: accountMailer ?? defaultAccountMailer(db, crypto, config) });
   await registerIntake(app, { db, crypto, submitLimit: config.INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE, publicUrl: config.PUBLIC_URL });
 

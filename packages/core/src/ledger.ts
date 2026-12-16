@@ -79,6 +79,7 @@ export function defaultChart(entity: EntityType, owners: string[] = []): Account
     { code: "1510", name: "Furniture", type: "asset", key: "furniture" },
     { code: "1520", name: "Computers", type: "asset", key: "computers" },
     { code: "1530", name: "Vehicles", type: "asset", key: "vehicles" },
+    { code: "1540", name: "Buildings and improvements", type: "asset", key: "buildings" },
     { code: "1590", name: "Accumulated depreciation", type: "asset", key: "accumulated_depreciation", contra: true },
     { code: "2000", name: "Bills to pay", type: "liability", key: "payable" },
     { code: "2100", name: "Business credit card", type: "liability", key: "credit_card" },
@@ -114,7 +115,9 @@ export function defaultChart(entity: EntityType, owners: string[] = []): Account
     { code: "6940", name: "Payroll taxes", type: "expense", key: "payroll_taxes" },
     { code: "6950", name: "Interest", type: "expense", key: "interest" },
     { code: "7000", name: "Interest earned", type: "other_income", key: "interest_earned" },
+    { code: "7100", name: "Gain on selling assets", type: "other_income", key: "gain_on_sale" },
     { code: "8000", name: "Other expenses", type: "other_expense", key: "other_expense" },
+    { code: "8100", name: "Loss on selling assets", type: "other_expense", key: "loss_on_sale" },
   ];
 }
 

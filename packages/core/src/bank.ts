@@ -235,6 +235,7 @@ export type SortAction =
   | { kind: "owner"; owner: number }
   /** Pays a bill (part 4): a payment of the line's amount from this account. Not used in rules. */
   | { kind: "bill"; billId: string }
+  | { kind: "loan"; loanId: string }
   | { kind: "ignore" };
 
 export interface BankRule {
@@ -269,7 +270,7 @@ export function ruleFor(line: { description: string; amountCents: number }, rule
 
 /** Which choices make sense for a line: an expense or owner money taken out is money out; income and owner money put in are money in. */
 export function actionFits(action: SortAction, amountCents: number): boolean {
-  if (action.kind === "expense" || action.kind === "bill") return amountCents < 0;
+  if (action.kind === "expense" || action.kind === "bill" || action.kind === "loan") return amountCents < 0;
   if (action.kind === "income") return amountCents > 0;
   return true;
 }

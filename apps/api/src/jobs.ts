@@ -25,6 +25,7 @@ import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
 import { syncAllPayouts } from "./bank.js";
+import { syncAllAssets } from "./assets.js";
 import { postAllBillRepeats, remindBills } from "./bills.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
@@ -88,6 +89,7 @@ export function startJobs(opts: {
   let lastMembershipRun = 0;
   let lastMonthlyBillingRun = 0;
   let lastRenewalRun = 0;
+  let lastAssetRun = 0;
   const tick = async () => {
     if (running) return;
     running = true;
@@ -137,6 +139,12 @@ export function startJobs(opts: {
       if (publicUrl) {
         const br = await remindBills(db, crypto, publicUrl);
         if (br.sent) log.info({ sent: br.sent }, "bill reminders");
+      }
+      // Assets (books part 5): each month's depreciation once the month has ended; checked hourly.
+      if (Date.now() - lastAssetRun > 60 * 60 * 1000) {
+        lastAssetRun = Date.now();
+        const af = await syncAllAssets(db, crypto);
+        if (af) log.info({ failed: af }, "asset depreciation not posted");
       }
       if (Date.now() - lastRenewalRun > 15 * 60 * 1000) {
         lastRenewalRun = Date.now();

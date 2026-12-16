@@ -391,4 +391,7 @@ and only the owner can see it whole, each look audited (`vendor.tin_view`). Bill
 (`bill_files.file_enc`, checked by their first bytes, 8 MB at most) and each view is audited. Vendors and bills need
 finance:read to see and finance:write to change; every read and change is audited with ids, amounts and counts only
 (`vendor.*`, `bill.*`). Due-date reminder emails go to the owners only and hold counts and totals, never vendor
-names, with a link to the Bills screen.
+names, with a link to the Bills screen. 2026-12-16 (part 5, assets and loans): asset names and notes and loan
+names are encrypted (`fixed_assets.name_enc`, `note_enc`, `loans.name_enc`), since a name could point to a person.
+Assets and loans need finance:read to see and finance:write to change; every read and change is audited with ids
+and amounts only (`asset.*`, `loan.*`). Ledger entries for them carry no names.
