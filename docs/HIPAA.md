@@ -374,4 +374,13 @@ undoing an entry and opening balances are audited too (`ledger.account_create`, 
 nightly books check logs only business ids when the books and reports disagree. 2026-12-16 (part 2): partners' and shareholders' names are
 encrypted (`business_owners.name_enc`) and partnership capital accounts are named for them (business owners,
 not clients); owner money notes are encrypted (`owner_money.memo_enc`); reading or changing owners and owner money
-is audited with ids and counts only.
+is audited with ids and counts only. 2026-12-16 (part 3, bank and cards): statement files are read in the
+browser; only the lines (date, amount, description, the bank's line id) are sent. Line descriptions and rule words
+are encrypted (`bank_lines.description_enc`, `bank_rules.text_enc`); a line's duplicate key is a keyed hash
+(`crypto.lookup`), never the text. A description can name a client (a client's check or Zelle), so lines are
+read only with finance:read and each read is audited (`bank.lines_view`, `bank.reconciliation_view`); importing,
+sorting, matching, undoing, rules, reconciling and payout reads are audited with ids and counts only
+(`bank.import`, `bank.line_sort`, `bank.line_match`, `bank.line_undo`, `bank.rule_delete`, `bank.reconcile`,
+`bank.reconcile_undo`, `bank.payout_account`, `bank.payouts_read`). Reconciliation snapshots hold ids, dates and
+amounts only. Stripe payouts are read from the business's own Stripe account (look only: no data is sent to
+Stripe). Payout errors are kept in plain words, never Stripe's message.

@@ -136,13 +136,13 @@ test("services, products, packages, gift certificates, appointments and bank exp
   await expect(page.getByRole("region", { name: "Gift certificates not used up", exact: true })).toContainText("1 gift certificate with $60.00 left on them.");
   await expect(page.getByRole("region", { name: "Appointments", exact: true })).toContainText("1 appointment from");
   await expect(page.getByRole("region", { name: "Appointments", exact: true })).toContainText("1 cancelled left out");
-  const expenses = page.getByRole("region", { name: "Expenses", exact: true });
-  await expect(expenses).toContainText("1 expense, $84.10; 1 deposit or payment in, left out.");
-  await expenses.getByText("Check and fix").click();
-  await expect(expenses.getByLabel("Category").first()).toBeVisible();
+  // A bank statement goes to the Bank screen in the books, so nothing is counted twice.
+  const bankCard = page.getByRole("region", { name: "Bank and card statements" });
+  await expect(bankCard).toContainText("bank.csv: 2 lines");
+  await expect(bankCard.getByRole("button", { name: "Open on the Bank screen for bank.csv" })).toBeVisible();
   await expectAccessible(page, "many kinds preview");
 
-  await page.getByRole("button", { name: "Import all 7 files" }).click();
+  await page.getByRole("button", { name: "Import all 6 files" }).click();
   await expect(page.getByRole("heading", { name: "What was imported" })).toBeFocused();
   await expect(page.getByRole("region", { name: "Clients", exact: true })).toContainText("2 clients added.");
   await expect(page.getByRole("region", { name: "Services", exact: true })).toContainText("2 services added.");
@@ -151,8 +151,11 @@ test("services, products, packages, gift certificates, appointments and bank exp
   await expect(page.getByRole("region", { name: "Packages clients still have", exact: true })).toContainText("Pat Nobody: 10 Pack (not in your client list)");
   await expect(page.getByRole("region", { name: "Gift certificates not used up", exact: true })).toContainText("1 gift certificate added.");
   await expect(page.getByRole("region", { name: "Appointments", exact: true })).toContainText("1 of 1 appointment imported.");
-  await expect(expenses).toContainText("1 expense added.");
   await expectAccessible(page, "many kinds imported");
+  await bankCard.getByRole("button", { name: "Open on the Bank screen for bank.csv" }).click();
+  await expect(page).toHaveURL(/\/accounting\/books\/bank$/);
+  await expect(page.getByText("bank.csv is a bank or card statement")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bring in 2 lines to Checking" })).toBeVisible();
 });
 
 test("reads every kind of QuickBooks .xls file: web page, Excel 2003 XML and genuine old Excel", async ({ page }) => {

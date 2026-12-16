@@ -172,9 +172,11 @@ export async function assertOpen(db: Q, businessId: string, ...dates: Array<stri
  */
 export async function syncExpense(db: Q, crypto: FieldCrypto | null, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
-  const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
+  const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at, ledger_account_id FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
   const { entityType } = await ledgerSettings(db, businessId);
-  const want = x && !x.deleted_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
+  let want = x && !x.deleted_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
+  // Sorted from a bank or card line: paid from that account.
+  if (want && x.ledger_account_id) want = { ...want, lines: want.lines.map((l) => (l.credit > 0 ? { ...l, account: x.ledger_account_id } : l)) };
   await syncSource(db, crypto, businessId, "expense", expenseId, want, userId);
 }
 
@@ -182,7 +184,7 @@ export async function syncExpense(db: Q, crypto: FieldCrypto | null, businessId:
  * Makes the books hold exactly `want` for one thing recorded (or nothing, when null): leaves a matching entry
  * alone, otherwise reverses the current one and posts the new one.
  */
-async function syncSource(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
+export async function syncSource(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
   const current = (
     await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id = $3 AND reversed_by IS NULL", [businessId, source, sourceId])
   ).rows[0];
@@ -365,9 +367,11 @@ export async function syncExpiredGifts(db: Db, crypto: FieldCrypto, limit = 200)
 async function sameEntry(db: Q, entryId: string, want: JournalEntry): Promise<boolean> {
   const e = (await db.query("SELECT entry_date FROM journal_entries WHERE id = $1", [entryId])).rows[0];
   if (e?.entry_date !== want.date) return false;
-  const have = (await db.query("SELECT a.key, l.debit_cents, l.credit_cents FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id WHERE l.entry_id = $1", [entryId])).rows;
+  const have = (await db.query("SELECT a.id, a.key, l.debit_cents, l.credit_cents FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id WHERE l.entry_id = $1", [entryId])).rows;
+  // Lines name an account by key or by id: compare by id when the wanted line uses one.
+  const ids = new Set(want.lines.map((l) => l.account));
   const norm = (rows: Array<{ k: string; d: number; c: number }>) => rows.map((r) => `${r.k}:${r.d}:${r.c}`).sort().join("|");
-  return norm(have.map((r) => ({ k: r.key, d: Number(r.debit_cents), c: Number(r.credit_cents) }))) === norm(want.lines.map((l) => ({ k: l.account, d: l.debit, c: l.credit })));
+  return norm(have.map((r) => ({ k: ids.has(r.id) ? r.id : r.key, d: Number(r.debit_cents), c: Number(r.credit_cents) }))) === norm(want.lines.map((l) => ({ k: l.account, d: l.debit, c: l.credit })));
 }
 
 /**
@@ -438,8 +442,8 @@ export async function booksTotals(db: Q, businessId: string, from: string, to: s
   ).rows;
   const net = (r: { d: string; c: string }) => Number(r.c) - Number(r.d);
   return {
-    income: rows.filter((r) => r.type === "income").reduce((t, r) => t + net(r), 0),
-    expenses: rows.filter((r) => r.type === "expense").reduce((t, r) => t - net(r), 0),
+    income: rows.filter((r) => r.type === "income" || r.type === "other_income").reduce((t, r) => t + net(r), 0),
+    expenses: rows.filter((r) => r.type === "expense" || r.type === "other_expense").reduce((t, r) => t - net(r), 0),
     tax: rows.filter((r) => r.key === "sales_tax").reduce((t, r) => t + net(r), 0),
     tips: rows.filter((r) => r.key === "tips_owed").reduce((t, r) => t + net(r), 0),
   };

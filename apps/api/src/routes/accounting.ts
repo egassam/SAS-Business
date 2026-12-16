@@ -240,7 +240,25 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     ).rows as Array<{ d: string; c: number }>;
     // Software subscriptions read from Stripe (the software company module), on the business's basis.
     const software = await softwareBooks(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");
-    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software };
+    // Stripe's fees on card payments, read with each payout (the day it reaches the bank): bank and card fees.
+    const payoutFees = (
+      await db.query(`SELECT p.arrival_date AS d, p.fee_cents AS c FROM stripe_payouts p WHERE p.business_id = $1 AND p.fee_cents > 0 AND p.arrival_date BETWEEN $2 AND $3
+          AND EXISTS (SELECT 1 FROM journal_entries e WHERE e.business_id = p.business_id AND e.source = 'stripe_payout' AND e.source_id = p.stripe_id AND e.reversed_by IS NULL)`, [businessId, from, to])
+    ).rows.map((r) => ({ d: r.d as string, c: Number(r.c) }));
+    // Income and expenses typed straight into the books (journal entries, sorted bank lines), on the business's basis.
+    const booked = (
+      await db.query(
+        `SELECT e.entry_date AS d,
+                COALESCE(SUM(CASE WHEN a.type IN ('income','other_income') THEN l.credit_cents - l.debit_cents ELSE 0 END), 0)::bigint AS inc,
+                COALESCE(SUM(CASE WHEN a.type IN ('expense','other_expense') THEN l.debit_cents - l.credit_cents ELSE 0 END), 0)::bigint AS exp
+           FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id JOIN ledger_accounts a ON a.id = l.account_id
+          WHERE e.business_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND e.basis IN ('both', $4)
+            AND (e.source IN ('manual', 'bank_line') OR (e.source = 'reversal' AND EXISTS (SELECT 1 FROM journal_entries o WHERE o.id::text = e.source_id AND o.source IN ('manual', 'bank_line'))))
+          GROUP BY e.entry_date`,
+        [businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual"],
+      )
+    ).rows.map((r) => ({ d: r.d as string, income: Number(r.inc), expense: Number(r.exp) }));
+    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software, payoutFees, booked };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -270,7 +288,10 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     const software = sum(f.software.income.filter((k) => keep(k.d)).map((k) => k.c));
     const softwareRefunded = sum(f.software.refunds.filter((k) => keep(k.d)).map((k) => k.c));
     const softwareFees = sum(f.software.fees.filter((k) => keep(k.d)).map((k) => k.c));
-    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded;
+    const payoutFees = sum(f.payoutFees.filter((k) => keep(k.d)).map((k) => k.c));
+    const bookedIncome = sum(f.booked.filter((k) => keep(k.d)).map((k) => k.income));
+    const bookedExpenses = sum(f.booked.filter((k) => keep(k.d)).map((k) => k.expense));
+    const income = services + products + fees + memberships + surcharges + other - discounts - rewards - refunded + packageKept + giftNet + invoiced + software - softwareRefunded + bookedIncome;
     const expenses = f.expenses.filter((e) => keep(e.date));
     const byCategory = new Map<string, { count: number; cents: number }>();
     for (const e of expenses) {
@@ -285,9 +306,21 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       c.cents += softwareFees;
       byCategory.set("bank_fees", c);
     }
-    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees;
+    // Stripe's fees on card payments (with each payout) are bank and card fees too.
+    if (payoutFees) {
+      const c = byCategory.get("bank_fees") ?? { count: 0, cents: 0 };
+      c.cents += payoutFees;
+      byCategory.set("bank_fees", c);
+    }
+    // Expenses typed straight into the books go under Other.
+    if (bookedExpenses) {
+      const c = byCategory.get("other") ?? { count: 0, cents: 0 };
+      c.cents += bookedExpenses;
+      byCategory.set("other", c);
+    }
+    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees + payoutFees + bookedExpenses;
     return {
-      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, payoutFees, bookedIncome, bookedExpenses, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)) + sum(f.software.tax.filter((k) => keep(k.d)).map((k) => k.c)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -494,6 +527,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         ...(p.invoiced ? [{ cells: ["Invoices", p.invoiced] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.software ? [{ cells: ["Software subscriptions", p.software] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.softwareRefunded ? [{ cells: ["Software subscription refunds", -p.softwareRefunded] as ReportTable["rows"][number]["cells"] }] : []),
+        ...(p.bookedIncome ? [{ cells: ["Other income entered in the books", p.bookedIncome] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.discounts ? [{ cells: ["Discounts", -p.discounts] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.rewards ? [{ cells: ["Rewards given (account credit)", -p.rewards] as ReportTable["rows"][number]["cells"] }] : []),
         ...(p.refunded ? [{ cells: ["Refunds", -p.refunded] as ReportTable["rows"][number]["cells"] }] : []),
@@ -552,6 +586,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
                 : "Software subscriptions come from your Stripe account, before the sales tax Stripe collected. A monthly payment counts on the day it's paid; a yearly one is spread evenly over its 12 months. Stripe's fees are under Bank and card fees.",
             ]
           : []),
+        ...(p.payoutFees ? ["Stripe's fees on card payments are read with each payout and counted on the day it reaches your bank, under Bank and card fees."] : []),
+        ...(p.bookedIncome || p.bookedExpenses ? ["Income and expenses entered in the books (journal entries and sorted bank lines) are included: income on its own line, expenses under Other."] : []),
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),
         ...(mileage.deductionCents ? ["The mileage deduction is not money spent, so it does not change the profit above. It lowers taxable profit; ask your tax preparer."] : []),
       ];

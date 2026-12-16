@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { unzipSync } from "fflate";
+import { useNavigate } from "react-router";
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_METHODS,
@@ -15,6 +16,11 @@ import {
   formatMinute,
   guessImportSource,
   guessSheet,
+  isOfx,
+  looksLikeStatement,
+  readOfx,
+  readStatementRows,
+  type Statement,
   mapColumns,
   matchClientByTitle,
   parseCsv,
@@ -38,6 +44,7 @@ import {
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
+import { handBankFile } from "../lib/bank";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 import { balances as balanceApi, credit as creditApi } from "../lib/pos";
@@ -123,7 +130,7 @@ function excelDate(d: Date): string {
  * Reads a spreadsheet. Programs save lists as CSV, .xlsx, or ".xls" files that may really be a web
  * page, an Excel 2003 XML file or a genuine old Excel file, so the content is checked, not the name.
  */
-async function readSpreadsheet(file: Blob): Promise<string[][]> {
+export async function readSpreadsheet(file: Blob): Promise<string[][]> {
   const bytes = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b; // .xlsx (even if named .xls)
   const isOldExcel = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
@@ -206,6 +213,9 @@ export function Import() {
   const [clients, setClients] = useState<Client[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [readError, setReadError] = useState<string[]>([]);
+  // Bank and card statements go to the Bank screen (owner, 2026-12-16), so nothing is counted twice.
+  const [bankFiles, setBankFiles] = useState<Array<{ name: string; statement: Statement }>>([]);
+  const navigate = useNavigate();
   const [reading, setReading] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   const [finished, setFinished] = useState<Outcome | null>(null);
@@ -241,12 +251,23 @@ export function Import() {
   }
 
   /** Recognizes one file (a spreadsheet or a calendar); a client list with balances gives two items. */
-  async function itemsFor(name: string, blob: Blob): Promise<Item[]> {
+  async function itemsFor(name: string, blob: Blob, bankFound: Array<{ name: string; statement: Statement }>): Promise<Item[]> {
     const shortName = name.split("/").pop()!;
     if (/\.ics$/i.test(name)) {
       return [{ ...blank(shortName), kind: "calendar", source: guessImportSource(name, []) ?? "Calendar", ics: await blob.text() }];
     }
+    if (/\.(ofx|qfx|qbo)$/i.test(name) || isOfx(await blob.slice(0, 2000).text())) {
+      bankFound.push({ name: shortName, statement: readOfx(await blob.text()) });
+      return [];
+    }
     const rows = await readSpreadsheet(blob);
+    if (looksLikeStatement(rows)) {
+      const statement = readStatementRows(rows);
+      if (statement) {
+        bankFound.push({ name: shortName, statement });
+        return [];
+      }
+    }
     const guess = guessSheet(rows);
     const header = guess && guess.headerRow >= 0 ? rows[guess.headerRow] ?? [] : rows[0] ?? [];
     const base = { ...blank(shortName), rows, source: guessImportSource(name, header) };
@@ -264,26 +285,28 @@ export function Import() {
     setReading(true);
     setFinished(null);
     const found: Item[] = [];
+    const bankFound: Array<{ name: string; statement: Statement }> = [];
     const problems: string[] = [];
     for (const file of files) {
       try {
         if (/\.zip$/i.test(file.name)) {
-          const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: (f) => /\.ics$/i.test(f.name) || SPREADSHEET.test(f.name) });
+          const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: (f) => /\.(ics|ofx|qfx|qbo)$/i.test(f.name) || SPREADSHEET.test(f.name) });
           const names = Object.keys(entries).filter((n) => !n.split("/").pop()!.startsWith("."));
           if (!names.length) problems.push(`${file.name}: no calendars or spreadsheets were found in it.`);
           for (const n of names) {
             try {
-              found.push(...(await itemsFor(n, new Blob([entries[n]!]))));
+              found.push(...(await itemsFor(n, new Blob([entries[n]!]), bankFound)));
             } catch (err) {
               problems.push(`${n.split("/").pop()}: ${err instanceof Error ? err.message : "it could not be read."}`);
             }
           }
-        } else found.push(...(await itemsFor(file.name, file)));
+        } else found.push(...(await itemsFor(file.name, file, bankFound)));
       } catch (err) {
         problems.push(`${file.name}: ${err instanceof Error ? err.message : "it could not be read."}`);
       }
     }
     setItems((now) => [...now.filter((i) => !i.outcome || i.outcome.kind === "error"), ...found]);
+    setBankFiles((now) => [...now, ...bankFound]);
     setReadError(problems);
     setReading(false);
   }
@@ -491,7 +514,7 @@ export function Import() {
             id="import-files"
             type="file"
             multiple
-            accept=".csv,.txt,.tsv,.xlsx,.xls,.xml,.htm,.html,.ics,.zip"
+            accept=".csv,.txt,.tsv,.xlsx,.xls,.xml,.htm,.html,.ics,.zip,.ofx,.qfx,.qbo"
             aria-label="Files to import"
             onChange={choose}
             hidden
@@ -512,6 +535,41 @@ export function Import() {
             ))}
           </ul>
         </Alert>
+      )}
+
+      {bankFiles.length > 0 && (
+        <section className="card stack" aria-labelledby="import-bank-title">
+          <h2 id="import-bank-title" style={{ margin: 0 }}>
+            Bank and card statements
+          </h2>
+          <p className="hint" style={{ margin: 0 }}>
+            These go on the Bank screen in your books, where each line is matched to what&rsquo;s already in the app, so nothing is counted twice.
+          </p>
+          <ul className="visit-list">
+            {bankFiles.map((f, i) => (
+              <li key={`${f.name}-${i}`} className="row" style={{ justifyContent: "space-between" }}>
+                <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                  <strong>{f.name}</strong>: {f.statement.lines.length} {f.statement.lines.length === 1 ? "line" : "lines"}
+                </span>
+                {business.permissions.includes("finance:write") ? (
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => {
+                      handBankFile(f.name, f.statement);
+                      setBankFiles((now) => now.filter((_, j) => j !== i));
+                      navigate("/accounting/books/bank");
+                    }}
+                  >
+                    Open on the Bank screen<span className="visually-hidden"> for {f.name}</span>
+                  </button>
+                ) : (
+                  <span className="hint">The owner or bookkeeper brings these in.</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {items.length > 0 && (

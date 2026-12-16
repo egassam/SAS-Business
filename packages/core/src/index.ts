@@ -45,3 +45,4 @@ export * from "./classes.js";
 export * from "./software.js";
 export * from "./ledger.js";
 export * from "./books.js";
+export * from "./bank.js";

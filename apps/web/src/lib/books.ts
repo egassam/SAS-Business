@@ -138,5 +138,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   payroll: "Payroll",
   owner_money: "Owner money",
   year_close: "Year-end split to partners",
+  bank_line: "Bank line",
+  stripe_payout: "Stripe payout",
 };
 export const sourceLabel = (s: string) => SOURCE_LABELS[s] ?? "Entry";

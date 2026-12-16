@@ -1,0 +1,850 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { Link, useParams } from "react-router";
+import { EXPENSE_CATEGORIES, flipStatement, formatCents, isOfx, ownerWord, parseDollars, readOfx, readStatement, readStatementRows, type EntityType, type SortAction, type Statement } from "@sas/core";
+import { Alert } from "../components/Alert";
+import { Field } from "../components/Field";
+import { PageTitle } from "../components/PageTitle";
+import { ApiError } from "../lib/api";
+import { bank, takeBankFile, type BankAccount, type BankLine, type BankRuleRow, type Candidate, type ReconcileView, type Reconciliation, type ReconciliationReport } from "../lib/bank";
+import { books, sourceLabel, type LedgerAccount, type Owner } from "../lib/books";
+import { useCurrentBusiness } from "../lib/business";
+import { shortDate } from "../lib/dates";
+import { readSpreadsheet } from "./Import";
+
+type Msg = { kind: "success" | "error" | "info"; text: string } | null;
+const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+const label = (a: { code: string; name: string }) => `${a.code} ${a.name}`;
+const categoryLabel = (id: string | null) => EXPENSE_CATEGORIES.find((c) => c.id === id)?.label ?? "Expense";
+/** Money in and out, in the words that fit the account (a card has charges and payments). */
+const inOut = (liability: boolean, cents: number) => (cents > 0 ? (liability ? "Payment or credit" : "Money in") : liability ? "Charge" : "Money out");
+
+interface Props {
+  businessId: string;
+  today: string;
+  accounts: LedgerAccount[];
+  entityType: EntityType;
+  canWrite: boolean;
+}
+
+/** Bank and card accounts: bring in statements, sort what's not in the books yet, reconcile each month. */
+export function BankView({ businessId, today, accounts, entityType, canWrite }: Props) {
+  const [overview, setOverview] = useState<Awaited<ReturnType<typeof bank.overview>> | null>(null);
+  const [accountId, setAccountId] = useState("");
+  const [msg, setMsg] = useState<Msg>(null);
+  const [handed] = useState(() => takeBankFile());
+  const [stamp, setStamp] = useState(0);
+
+  const loadOverview = useCallback(() => {
+    bank
+      .overview(businessId)
+      .then((o) => {
+        setOverview(o);
+        setAccountId((cur) => cur || o.accounts[0]?.id || "");
+      })
+      .catch((e) => setMsg({ kind: "error", text: errText(e, "Could not load bank accounts.") }));
+  }, [businessId]);
+  useEffect(loadOverview, [loadOverview]);
+  const changed = () => {
+    loadOverview();
+    setStamp((s) => s + 1);
+  };
+
+  if (!overview) return msg ? <Alert kind="error">{msg.text}</Alert> : <p role="status">Loading…</p>;
+  const account = overview.accounts.find((a) => a.id === accountId);
+  return (
+    <>
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      <div className="field">
+        <label htmlFor="bank-account">Account</label>
+        <select id="bank-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+          {overview.accounts.map((a) => (
+            <option key={a.id} value={a.id}>
+              {label(a)}
+              {a.openCount ? ` (${a.openCount} to sort)` : ""}
+            </option>
+          ))}
+        </select>
+        <span className="hint">Add a bank account or card on the Chart of accounts (as something the business owns, or owes for a card or loan).</span>
+      </div>
+      {account && (
+        <>
+          <p className="hint" style={{ margin: 0 }}>
+            In your books: {formatCents(account.type === "liability" ? -account.booksCents : account.booksCents)}
+            {account.type === "liability" ? " owed" : ""}
+            {account.reconciledThrough ? ` · Reconciled through ${shortDate(account.reconciledThrough)}` : " · Not reconciled yet"}
+          </p>
+          {canWrite && <UploadSection key={`up-${account.id}`} businessId={businessId} account={account} handed={handed} onDone={changed} />}
+          <LinesSection key={`lines-${account.id}`} stamp={stamp} businessId={businessId} account={account} accounts={accounts} bankAccounts={overview.accounts} entityType={entityType} canWrite={canWrite} onChange={changed} />
+          <ReconcileSection key={`rec-${account.id}`} stamp={stamp} businessId={businessId} account={account} today={today} canWrite={canWrite} onChange={changed} />
+        </>
+      )}
+      <PayoutsSection businessId={businessId} payouts={overview.payouts} bankAccounts={overview.accounts.filter((a) => a.type === "asset")} canWrite={canWrite} onChange={changed} />
+      <RulesSection stamp={stamp} businessId={businessId} accounts={accounts} canWrite={canWrite} />
+    </>
+  );
+}
+
+// ---- Bringing in a statement ------------------------------------------------------------------
+
+function UploadSection({ businessId, account, handed, onDone }: { businessId: string; account: BankAccount; handed: { name: string; statement: Statement } | null; onDone: () => void }) {
+  const [file, setFile] = useState<{ name: string; statement: Statement } | null>(handed);
+  const [flip, setFlip] = useState(false);
+  const [msg, setMsg] = useState<Msg>(handed ? { kind: "info", text: `${handed.name} is a bank or card statement, so it comes in here. Check the account, then bring it in.` } : null);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const liability = account.type === "liability";
+
+  async function choose(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setMsg(null);
+    try {
+      const text = /\.(ofx|qfx|qbo|csv|txt)$/i.test(f.name) ? await f.text() : null;
+      const statement = text !== null ? (isOfx(text) ? readOfx(text) : readStatement(text)) : readStatementRows(await readSpreadsheet(f));
+      if (!statement || !statement.lines.length) return setMsg({ kind: "error", text: `${f.name}: no statement lines were found. Download the statement from your bank as CSV, OFX or QFX.` });
+      setFile({ name: f.name, statement });
+      setFlip(false);
+    } catch (err) {
+      setMsg({ kind: "error", text: `${f.name}: ${err instanceof Error ? err.message : "it could not be read."}` });
+    }
+  }
+
+  const st = file ? (flip ? flipStatement(file.statement) : file.statement) : null;
+  const sum = (sign: 1 | -1) => (st ? st.lines.filter((l) => Math.sign(l.amountCents) === sign).reduce((t, l) => t + Math.abs(l.amountCents), 0) : 0);
+  const dates = st ? st.lines.map((l) => l.date).sort() : [];
+
+  async function bringIn() {
+    if (!st) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await bank.importLines(businessId, account.id, st.lines);
+      const parts = [
+        `Brought in ${r.added} ${r.added === 1 ? "line" : "lines"}`,
+        r.duplicates ? `${r.duplicates} already here` : "",
+        r.before ? `${r.before} skipped (before your books start, in closed books, or already reconciled)` : "",
+      ].filter(Boolean);
+      setMsg({ kind: "success", text: `${parts.join(", ")}. ${r.matched} matched to your books, ${r.sorted} sorted by your rules.` });
+      setFile(null);
+      onDone();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not bring in the statement.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="bank-upload-title">
+      <h2 id="bank-upload-title" style={{ margin: 0 }}>
+        Bring in a statement
+      </h2>
+      <p className="hint" style={{ margin: 0 }}>
+        From your bank&rsquo;s website, download the statement or activity as CSV, OFX, QFX or Excel. Lines already here are skipped.
+      </p>
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      <div className="field">
+        <label htmlFor="bank-file">Statement file</label>
+        <input ref={input} id="bank-file" type="file" accept=".csv,.txt,.ofx,.qfx,.qbo,.xlsx,.xls" onChange={choose} />
+      </div>
+      {st && file && (
+        <div className="stack" aria-live="polite">
+          <p style={{ margin: 0 }}>
+            <strong>{file.name}</strong>: {st.lines.length} {st.lines.length === 1 ? "line" : "lines"}
+            {dates.length ? `, ${shortDate(dates[0]!)} to ${shortDate(dates[dates.length - 1]!)}` : ""}. {inOut(liability, 1)}: {formatCents(sum(1))}. {inOut(liability, -1)}: {formatCents(sum(-1))}.
+            {st.ending ? ` Ending balance ${formatCents(liability ? -st.ending.cents : st.ending.cents)} on ${shortDate(st.ending.date)}.` : ""}
+          </p>
+          <ul className="visit-list">
+            {st.lines.slice(0, 3).map((l, i) => (
+              <li key={i} className="hint">
+                {shortDate(l.date)} · {l.description || "(no description)"} · {inOut(liability, l.amountCents)} {formatCents(Math.abs(l.amountCents))}
+              </li>
+            ))}
+          </ul>
+          <label className="choice">
+            <input type="checkbox" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
+            <span>Money in and out are backwards (some card files show charges as plus)</span>
+          </label>
+          <button className="btn" onClick={bringIn} disabled={busy} style={{ justifySelf: "start" }}>
+            {busy ? "Bringing in…" : `Bring in ${st.lines.length} ${st.lines.length === 1 ? "line" : "lines"} to ${account.name}`}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---- Lines to sort ----------------------------------------------------------------------------
+
+function LinesSection({ stamp, businessId, account, accounts, bankAccounts, entityType, canWrite, onChange }: { stamp: number; businessId: string; account: BankAccount; accounts: LedgerAccount[]; bankAccounts: BankAccount[]; entityType: EntityType; canWrite: boolean; onChange: () => void }) {
+  const [show, setShow] = useState<"open" | "all">("open");
+  const [lines, setLines] = useState<BankLine[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [owners, setOwners] = useState<Owner[]>([]);
+  const liability = account.type === "liability";
+
+  const load = useCallback(() => {
+    bank
+      .lines(businessId, account.id, show)
+      .then((r) => setLines(r.lines))
+      .catch((e) => setMsg({ kind: "error", text: errText(e, "Could not load the lines.") }));
+  }, [businessId, account.id, show, stamp]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    books.owners(businessId).then((r) => setOwners(r.owners)).catch(() => {});
+  }, [businessId]);
+
+  async function undo(l: BankLine) {
+    setMsg(null);
+    try {
+      await bank.undo(businessId, l.id);
+      setMsg({ kind: "success", text: `${l.description}: back to sort.` });
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not undo.") });
+    }
+  }
+
+  const what = (l: BankLine) => {
+    if (l.status === "matched") return `Matched: ${l.matched ? `${sourceLabel(l.matched.source)}, ${shortDate(l.matched.date)}` : "in the books"}`;
+    if (l.status === "ignored") return "Ignored";
+    if (l.sortKind === "expense") return `Expense: ${categoryLabel(l.category)}`;
+    if (l.sortKind === "income") return "Income";
+    if (l.sortKind === "transfer") return "Transfer";
+    if (l.sortKind === "owner") return "Owner money";
+    return "To sort";
+  };
+
+  return (
+    <section className="stack" aria-labelledby="bank-lines-title">
+      <h2 id="bank-lines-title" style={{ margin: 0 }}>
+        {show === "open" ? `Lines to sort${lines ? ` (${lines.length})` : ""}` : "All lines"}
+      </h2>
+      <div className="chip-row" role="group" aria-label="Which lines">
+        <button className="chip" aria-pressed={show === "open"} onClick={() => setShow("open")}>
+          To sort
+        </button>
+        <button className="chip" aria-pressed={show === "all"} onClick={() => setShow("all")}>
+          All lines
+        </button>
+      </div>
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      {!lines && <p role="status">Loading…</p>}
+      {lines && lines.length === 0 && <p className="muted">{show === "open" ? (account.lineCount ? "All sorted. Nice work." : "No lines yet. Bring in a statement above.") : "No lines yet."}</p>}
+      {lines && lines.length > 0 && (
+        <ul className="visit-list">
+          {lines.map((l) => {
+            const amount = `${inOut(liability, l.amountCents)} ${formatCents(Math.abs(l.amountCents))}`;
+            return (
+              <li key={l.id} className="card stack" style={{ gap: "0.5rem" }}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                    <strong>{l.description}</strong>
+                    <br />
+                    <span className="hint">
+                      {shortDate(l.date)} · {amount}
+                      {l.status !== "open" ? ` · ${what(l)}` : ""}
+                      {l.byRule ? " (by your rule)" : ""}
+                      {l.reconciled ? " · Reconciled" : ""}
+                    </span>
+                  </span>
+                  {canWrite && l.status === "open" && (
+                    <button className="btn btn-secondary" aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)}>
+                      Sort<span className="visually-hidden"> {l.description}, {amount}</span>
+                    </button>
+                  )}
+                  {canWrite && l.status !== "open" && !l.reconciled && (
+                    <button className="btn btn-secondary" onClick={() => undo(l)}>
+                      Undo<span className="visually-hidden"> {l.description}, {amount}</span>
+                    </button>
+                  )}
+                </div>
+                {open === l.id && (
+                  <SortForm
+                    businessId={businessId}
+                    line={l}
+                    account={account}
+                    accounts={accounts}
+                    bankAccounts={bankAccounts}
+                    owners={owners}
+                    entityType={entityType}
+                    onDone={(text) => {
+                      setOpen(null);
+                      setMsg({ kind: "success", text });
+                      onChange();
+                    }}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+type Choice = "expense" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
+
+function SortForm({ businessId, line, account, accounts, bankAccounts, owners, entityType, onDone }: { businessId: string; line: BankLine; account: BankAccount; accounts: LedgerAccount[]; bankAccounts: BankAccount[]; owners: Owner[]; entityType: EntityType; onDone: (text: string) => void }) {
+  const moneyIn = line.amountCents > 0;
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [category, setCategory] = useState("");
+  const [other, setOther] = useState("");
+  const [owner, setOwner] = useState("0");
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
+  const [entryId, setEntryId] = useState("");
+  const [always, setAlways] = useState(false);
+  const [ruleText, setRuleText] = useState(line.ruleText);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = line.id.slice(0, 8);
+  const incomeAccounts = accounts.filter((a) => (a.type === "income" || a.type === "other_income") && !a.contra && !a.hidden);
+  const transferTo = bankAccounts.filter((a) => a.id !== account.id && a.type === "asset");
+  const cards = bankAccounts.filter((a) => a.id !== account.id && a.type === "liability");
+  const ownerChoices = owners.length > 1 ? owners : entityType === "partnership" ? [{ idx: 0, name: "Partner 1", shareBps: 0 }, { idx: 1, name: "Partner 2", shareBps: 0 }] : [];
+
+  const choices: Array<{ id: Choice; title: string; hint: string }> = [
+    ...(moneyIn ? [] : [{ id: "expense" as const, title: "Expense", hint: "Something the business bought or paid for." }]),
+    ...(moneyIn ? [{ id: "income" as const, title: "Income", hint: "Money earned that isn't already in the app, like interest." }] : []),
+    { id: "transfer", title: "Transfer between accounts", hint: "Money moved to or from your other bank account." },
+    ...(cards.length || account.type === "liability" ? [{ id: "card" as const, title: account.type === "liability" ? "Card payment from the bank" : "Card payment", hint: "Paying off a business credit card." }] : []),
+    { id: "owner", title: "Owner money", hint: moneyIn ? `Your own money put into the business.` : `Money you took for yourself. Not an expense.` },
+    { id: "match", title: "Already in the books", hint: "A sale, expense or entry the app already has." },
+    { id: "ignore", title: "Ignore", hint: "Not business money, or a duplicate. Nothing goes in the books." },
+  ];
+
+  useEffect(() => {
+    if (choice !== "match" || candidates) return;
+    bank
+      .candidates(businessId, line.id)
+      .then((r) => {
+        setCandidates(r.candidates);
+        setEntryId(r.candidates.find((c) => c.sameAmount)?.entryId ?? "");
+      })
+      .catch(() => setCandidates([]));
+  }, [choice, candidates, businessId, line.id]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!choice) return setError("Choose what this line is.");
+    let action: SortAction;
+    let done: string;
+    if (choice === "match") {
+      if (!entryId) return setError("Choose the entry it matches.");
+      setBusy(true);
+      try {
+        await bank.match(businessId, line.id, entryId);
+        onDone(`${line.description}: matched.`);
+      } catch (err) {
+        setError(errText(err, "Could not match it."));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (choice === "expense") {
+      if (!category) return setError("Choose a category.");
+      action = { kind: "expense", category };
+      done = `an expense (${categoryLabel(category)})`;
+    } else if (choice === "income") {
+      if (!other) return setError("Choose the income account.");
+      action = { kind: "income", accountId: other };
+      done = "income";
+    } else if (choice === "transfer" || choice === "card") {
+      if (!other) return setError(choice === "card" ? "Choose the account." : "Choose the other account.");
+      action = { kind: "transfer", accountId: other };
+      done = choice === "card" ? "a card payment" : "a transfer";
+    } else if (choice === "owner") {
+      action = { kind: "owner", owner: Number(owner) };
+      done = "owner money";
+    } else {
+      action = { kind: "ignore" };
+      done = "ignored";
+    }
+    if (always && ruleText.trim().length < 2) return setError("Enter the words to look for in the description.");
+    setBusy(true);
+    try {
+      const r = await bank.sort(businessId, line.id, action, always ? { text: ruleText.trim(), direction: moneyIn ? "in" : "out" } : null);
+      onDone(`${line.description}: ${done === "ignored" ? "ignored" : `saved as ${done}`}.${r.ruleId ? ` Rule saved${r.alsoSorted ? `; it sorted ${r.alsoSorted} more ${r.alsoSorted === 1 ? "line" : "lines"}` : ""}.` : ""}`);
+    } catch (err) {
+      setError(errText(err, "Could not save."));
+      setBusy(false);
+    }
+  }
+
+  const otherList = choice === "income" ? incomeAccounts : choice === "transfer" ? transferTo : account.type === "liability" ? bankAccounts.filter((a) => a.type === "asset") : cards;
+  return (
+    <form className="stack" onSubmit={save} noValidate aria-label={`Sort ${line.description}`}>
+      <fieldset className="stack">
+        <legend className="legend">What is it?</legend>
+        <div className="choice-list">
+          {choices.map((c) => (
+            <label key={c.id} className="choice">
+              <input
+                type="radio"
+                name={`sort-${id}`}
+                checked={choice === c.id}
+                onChange={() => {
+                  setChoice(c.id);
+                  setOther("");
+                }}
+              />
+              <span>
+                <strong>{c.title}</strong>
+                <span className="hint">{c.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {choice === "expense" && (
+        <div className="field">
+          <label htmlFor={`cat-${id}`}>Category</label>
+          <select id={`cat-${id}`} value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">Choose…</option>
+            {EXPENSE_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {(choice === "income" || choice === "transfer" || choice === "card") && (
+        <div className="field">
+          <label htmlFor={`other-${id}`}>{choice === "income" ? "Income account" : choice === "card" ? (account.type === "liability" ? "Paid from" : "Card") : moneyIn ? "Came from" : "Went to"}</label>
+          <select id={`other-${id}`} value={other} onChange={(e) => setOther(e.target.value)}>
+            <option value="">Choose…</option>
+            {otherList.map((a) => (
+              <option key={a.id} value={a.id}>
+                {label(a)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {choice === "owner" && ownerChoices.length > 1 && (
+        <div className="field">
+          <label htmlFor={`owner-${id}`}>{ownerWord(entityType).replace(/^./, (c) => c.toUpperCase())}</label>
+          <select id={`owner-${id}`} value={owner} onChange={(e) => setOwner(e.target.value)}>
+            {ownerChoices.map((o) => (
+              <option key={o.idx} value={o.idx}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {choice === "match" && (
+        <fieldset className="stack">
+          <legend className="legend">In the books near {shortDate(line.date)}</legend>
+          {!candidates && <p role="status">Loading…</p>}
+          {candidates && candidates.length === 0 && <p className="muted">Nothing in the books on this account near that date. Choose another option.</p>}
+          {candidates && candidates.length > 0 && (
+            <div className="choice-list">
+              {candidates.map((c) => (
+                <label key={c.entryId} className="choice">
+                  <input type="radio" name={`match-${id}`} checked={entryId === c.entryId} onChange={() => setEntryId(c.entryId)} disabled={!c.sameAmount} />
+                  <span>
+                    <strong>
+                      {sourceLabel(c.source)}, {formatCents(Math.abs(c.cents))}
+                    </strong>
+                    <span className="hint">
+                      {shortDate(c.date)}
+                      {c.sameAmount ? "" : " · different amount"}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+      )}
+      {choice && choice !== "match" && (
+        <>
+          <label className="choice">
+            <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />
+            <span>Always do this for lines like this</span>
+          </label>
+          {always && <Field id={`rule-${id}`} label="Lines whose description has these words" hint="Rules sort new lines as they come in." value={ruleText} onChange={(e) => setRuleText(e.target.value)} maxLength={100} autoComplete="off" />}
+        </>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="btn" type="submit" disabled={busy} style={{ justifySelf: "start" }}>
+        Save
+      </button>
+    </form>
+  );
+}
+
+// ---- Reconciling ------------------------------------------------------------------------------
+
+function ReconcileSection({ stamp, businessId, account, today, canWrite, onChange }: { stamp: number; businessId: string; account: BankAccount; today: string; canWrite: boolean; onChange: () => void }) {
+  const liability = account.type === "liability";
+  const [date, setDate] = useState(today);
+  const [ending, setEnding] = useState("");
+  const [view, setView] = useState<ReconcileView | null>(null);
+  const [past, setPast] = useState<Reconciliation[]>([]);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadPast = useCallback(() => {
+    bank.reconciliations(businessId, account.id).then((r) => setPast(r.reconciliations)).catch(() => {});
+  }, [businessId, account.id, stamp]);
+  useEffect(loadPast, [loadPast]);
+
+  const endingCents = () => {
+    const t = ending.trim();
+    const neg = t.startsWith("-");
+    const c = parseDollars(neg ? t.slice(1) : t);
+    if (c === null) return null;
+    const signed = neg ? -c : c;
+    return liability ? -signed : signed;
+  };
+
+  async function check(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    const c = endingCents();
+    if (!date || c === null) return setError("Enter the statement date and its ending balance in dollars, like 1520.25.");
+    try {
+      setView(await bank.reconcileView(businessId, account.id, date, c));
+    } catch (err) {
+      setError(errText(err, "Could not check."));
+    }
+  }
+  async function save() {
+    if (!view) return;
+    try {
+      await bank.reconcile(businessId, account.id, view.date, view.endingCents);
+      setMsg({ kind: "success", text: `Reconciled through ${shortDate(view.date)}. Those lines are locked until you undo it.` });
+      setView(null);
+      setEnding("");
+      loadPast();
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not reconcile.") });
+    }
+  }
+  async function undo(r: Reconciliation) {
+    try {
+      await bank.undoReconcile(businessId, r.id);
+      setMsg({ kind: "success", text: `The reconciliation through ${shortDate(r.date)} is undone.` });
+      loadPast();
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not undo it.") });
+    }
+  }
+  const show = (c: number) => formatCents(liability ? -c : c);
+
+  return (
+    <section className="card stack" aria-labelledby="bank-rec-title">
+      <h2 id="bank-rec-title" style={{ margin: 0 }}>
+        Reconcile
+      </h2>
+      <p className="hint" style={{ margin: 0 }}>
+        Each month, check that your books agree with the statement. Sort every line up to the statement date first.
+      </p>
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      {canWrite && (
+        <form className="stack" onSubmit={check} noValidate>
+          <div className="row">
+            <Field label="Statement date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Field label={liability ? "Balance owed on the statement" : "Ending balance on the statement"} inputMode="decimal" value={ending} onChange={(e) => setEnding(e.target.value)} autoComplete="off" style={{ maxWidth: "12rem" }} error={error ?? undefined} />
+          </div>
+          <button className="btn btn-secondary" type="submit" style={{ justifySelf: "start" }}>
+            Check
+          </button>
+        </form>
+      )}
+      {view && (
+        <div className="stack" aria-live="polite">
+          <dl className="summary-cards">
+            <div className="summary-card">
+              <dt>Statement ending balance</dt>
+              <dd>{show(view.endingCents)}</dd>
+            </div>
+            <div className="summary-card">
+              <dt>Cleared in your books</dt>
+              <dd>{show(view.clearedCents)}</dd>
+            </div>
+            <div className="summary-card">
+              <dt>Difference</dt>
+              <dd>
+                <strong>{show(view.differenceCents)}</strong>
+              </dd>
+            </div>
+          </dl>
+          {view.openCount > 0 && <Alert kind="info">{`${view.openCount} ${view.openCount === 1 ? "line" : "lines"} up to ${shortDate(view.date)} still need sorting.`}</Alert>}
+          {view.openCount === 0 && view.differenceCents !== 0 && <Alert kind="info">The difference isn&rsquo;t zero. Check the ending balance, and that every line on the statement has been brought in.</Alert>}
+          {view.uncleared.length > 0 && (
+            <p className="hint" style={{ margin: 0 }}>
+              {view.uncleared.length} {view.uncleared.length === 1 ? "entry" : "entries"} in your books {view.uncleared.length === 1 ? "isn't" : "aren't"} on a statement yet (for example, a check not cashed).
+            </p>
+          )}
+          {view.openCount === 0 && view.differenceCents === 0 && (
+            <button className="btn" onClick={save} style={{ justifySelf: "start" }}>
+              Reconcile through {shortDate(view.date)}
+            </button>
+          )}
+        </div>
+      )}
+      {past.length > 0 && (
+        <div className="stack">
+          <h3 style={{ margin: 0, overflowWrap: "anywhere", hyphens: "auto" }}>Past reconciliations</h3>
+          <ul className="visit-list">
+            {past.map((r) => (
+              <li key={r.id} className="row" style={{ justifyContent: "space-between" }}>
+                <span>
+                  {shortDate(r.date)} · {show(r.endingCents)}
+                  {r.undone ? " · Undone" : ""}
+                </span>
+                <span className="row">
+                  <Link className="btn btn-secondary" to={`/accounting/books/bank/report/${r.id}`}>
+                    Report<span className="visually-hidden"> for {shortDate(r.date)}</span>
+                  </Link>
+                  {canWrite && r.canUndo && (
+                    <button className="btn btn-secondary" onClick={() => undo(r)}>
+                      Undo<span className="visually-hidden"> the reconciliation for {shortDate(r.date)}</span>
+                    </button>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---- Stripe payouts and rules -----------------------------------------------------------------
+
+function PayoutsSection({ businessId, payouts, bankAccounts, canWrite, onChange }: { businessId: string; payouts: { connected: boolean; readAt: string | null; error: string | null; accountId: string | null }; bankAccounts: BankAccount[]; canWrite: boolean; onChange: () => void }) {
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  async function read() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await bank.readPayouts(businessId);
+      setMsg({ kind: "success", text: `Read ${r.payouts} ${r.payouts === 1 ? "payout" : "payouts"} from Stripe; ${r.posted} in your books.` });
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not read Stripe.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function setAccount(id: string) {
+    try {
+      await bank.payoutAccount(businessId, id);
+      setMsg({ kind: "success", text: "Saved. Payouts go to that account from the next read." });
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not save.") });
+    }
+  }
+  return (
+    <section className="card stack" aria-labelledby="bank-payouts-title">
+      <h2 id="bank-payouts-title" style={{ margin: 0 }}>
+        Stripe payouts
+      </h2>
+      {!payouts.connected ? (
+        <p className="hint" style={{ margin: 0 }}>
+          Connect Stripe in Settings, and each payout to your bank goes in the books by itself (with Stripe&rsquo;s fees as an expense), matched to the bank line.
+        </p>
+      ) : (
+        <>
+          <p className="hint" style={{ margin: 0 }}>
+            Read from your Stripe account every few hours. Each payout goes in the books on the day it reaches the bank, with Stripe&rsquo;s fees as an expense.
+            {payouts.readAt ? ` Last read ${shortDate(payouts.readAt.slice(0, 10))}.` : " Not read yet."}
+          </p>
+          {payouts.error && <Alert kind="error">{payouts.error}</Alert>}
+          {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+          {canWrite && (
+            <>
+              <div className="field">
+                <label htmlFor="payout-account">Stripe pays into</label>
+                <select id="payout-account" value={payouts.accountId ?? ""} onChange={(e) => setAccount(e.target.value)}>
+                  {bankAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {label(a)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button className="btn btn-secondary" onClick={read} disabled={busy} style={{ justifySelf: "start" }}>
+                {busy ? "Reading…" : "Read payouts now"}
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function RulesSection({ stamp, businessId, accounts, canWrite }: { stamp: number; businessId: string; accounts: LedgerAccount[]; canWrite: boolean }) {
+  const [rules, setRules] = useState<BankRuleRow[] | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const load = useCallback(() => {
+    bank.rules(businessId).then((r) => setRules(r.rules)).catch(() => setRules([]));
+  }, [businessId, stamp]);
+  useEffect(load, [load]);
+  if (!rules || (rules.length === 0 && !msg)) return null;
+  const does = (a: SortAction) => {
+    if (a.kind === "expense") return `Expense: ${categoryLabel(a.category)}`;
+    if (a.kind === "income" || a.kind === "transfer") {
+      const acct = accounts.find((x) => x.id === a.accountId);
+      return `${a.kind === "income" ? "Income" : "Transfer"}${acct ? `: ${acct.name}` : ""}`;
+    }
+    if (a.kind === "owner") return "Owner money";
+    return "Ignore";
+  };
+  async function remove(r: BankRuleRow) {
+    try {
+      await bank.removeRule(businessId, r.id);
+      setMsg({ kind: "success", text: `Removed the rule for "${r.text}". Lines it already sorted stay as they are.` });
+      load();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not remove it.") });
+    }
+  }
+  return (
+    <section className="stack" aria-labelledby="bank-rules-title">
+      <h2 id="bank-rules-title" style={{ margin: 0 }}>
+        Your rules
+      </h2>
+      {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
+      <ul className="visit-list">
+        {rules.map((r) => (
+          <li key={r.id} className="card row" style={{ justifyContent: "space-between" }}>
+            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+              <strong>&ldquo;{r.text}&rdquo;</strong>
+              <br />
+              <span className="hint">
+                {r.direction === "in" ? "Money in" : r.direction === "out" ? "Money out" : "Any"} · {does(r.action)}
+              </span>
+            </span>
+            {canWrite && (
+              <button className="btn btn-secondary" onClick={() => remove(r)}>
+                Remove<span className="visually-hidden"> the rule for {r.text}</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// ---- The printable report ---------------------------------------------------------------------
+
+/** One reconciliation, for printing or keeping: totals, the lines it cleared, and what wasn't on a statement yet. */
+export function BankReport() {
+  const { business } = useCurrentBusiness();
+  const { rid } = useParams<{ rid: string }>();
+  const [r, setR] = useState<ReconciliationReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!business || !rid) return;
+    bank
+      .report(business.id, rid)
+      .then(setR)
+      .catch((e) => setError(errText(e, "Could not load the report.")));
+  }, [business, rid]);
+  if (!business) return <p role="status">Loading…</p>;
+  if (error) return <Alert kind="error">{error}</Alert>;
+  if (!r) return <p role="status">Loading…</p>;
+  const liability = r.account.type === "liability";
+  const show = (c: number) => formatCents(liability ? -c : c);
+  const how = (h: string | null) => (h === "matched" ? "Matched" : h === "expense" ? "Expense" : h === "income" ? "Income" : h === "transfer" ? "Transfer" : h === "owner" ? "Owner money" : h === "ignore" ? "Ignored" : "");
+  return (
+    <div className="stack statement">
+      <p className="no-print">
+        <Link to="/accounting/books/bank">
+          <span aria-hidden="true">‹ </span>Bank and cards
+        </Link>
+      </p>
+      <PageTitle sub={`${business.name} · ${label(r.account)}${r.undone ? " · Undone" : ""}`}>{`Reconciliation through ${shortDate(r.date)}`}</PageTitle>
+      <button className="btn btn-secondary no-print" onClick={() => window.print()} style={{ justifySelf: "start" }}>
+        Print
+      </button>
+      <dl className="summary-cards">
+        <div className="summary-card">
+          <dt>{liability ? "Balance owed on the statement" : "Statement ending balance"}</dt>
+          <dd>{show(r.endingCents)}</dd>
+        </div>
+        <div className="summary-card">
+          <dt>Cleared in the books</dt>
+          <dd>{show(r.clearedCents)}</dd>
+        </div>
+        <div className="summary-card">
+          <dt>Balance in the books on {shortDate(r.date)}</dt>
+          <dd>{show(r.booksCents)}</dd>
+        </div>
+      </dl>
+      <div className="table-wrap" role="region" aria-label="Cleared lines" tabIndex={0}>
+        <table className="report-table">
+          <caption>Cleared ({r.lines.length})</caption>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              <th scope="col">Description</th>
+              <th scope="col">How</th>
+              <th scope="col" className="num">
+                Amount
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.lines.map((l, i) => (
+              <tr key={i}>
+                <td>{shortDate(l.date)}</td>
+                <th scope="row">{l.description}</th>
+                <td>{how(l.how)}</td>
+                <td className="num">{formatCents(l.amountCents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {r.uncleared.length > 0 && (
+        <div className="table-wrap" role="region" aria-label="Not on a statement yet" tabIndex={0}>
+          <table className="report-table">
+            <caption>In the books, not on a statement yet ({r.uncleared.length})</caption>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">What</th>
+                <th scope="col" className="num">
+                  Amount
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.uncleared.map((u) => (
+                <tr key={u.entryId}>
+                  <td>{shortDate(u.date)}</td>
+                  <th scope="row">{sourceLabel(u.source)}</th>
+                  <td className="num">{formatCents(u.cents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

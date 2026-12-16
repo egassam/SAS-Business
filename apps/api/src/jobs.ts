@@ -24,6 +24,7 @@ import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRen
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
+import { syncAllPayouts } from "./bank.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
 
@@ -169,6 +170,9 @@ export function startJobs(opts: {
         // Software companies' own Stripe accounts, read again every 6 hours each.
         const sw = await syncAllSoftware(db, crypto, stripe);
         if (sw.synced || sw.failed) log.info({ synced: sw.synced, failed: sw.failed }, "software subscriptions read from Stripe");
+        // Stripe payouts into the books (and matched to bank lines), every 6 hours each.
+        const po = await syncAllPayouts(db, crypto, stripe);
+        if (po.synced || po.failed) log.info({ synced: po.synced, failed: po.failed }, "stripe payouts read");
       }
       // Clients billed monthly: last month's draft invoice, on or after the 1st (looked at every 15 minutes).
       if (Date.now() - lastMonthlyBillingRun > 15 * 60 * 1000) {
