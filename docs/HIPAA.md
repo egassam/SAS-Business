@@ -371,4 +371,7 @@ owner only. 2026-12-16 (Books screens): the journal and general ledger show type
 roles, so each read is audited (`ledger.journal_view`, `ledger.ledger_view`, ids and counts only); account changes,
 undoing an entry and opening balances are audited too (`ledger.account_create`, `ledger.account_update`,
 `ledger.entry_reverse`, `ledger.opening_create`). CSV downloads are made in the browser from what was shown. The
-nightly books check logs only business ids when the books and reports disagree.
+nightly books check logs only business ids when the books and reports disagree. 2026-12-16 (part 2): partners' and shareholders' names are
+encrypted (`business_owners.name_enc`) and partnership capital accounts are named for them (business owners,
+not clients); owner money notes are encrypted (`owner_money.memo_enc`); reading or changing owners and owner money
+is audited with ids and counts only.

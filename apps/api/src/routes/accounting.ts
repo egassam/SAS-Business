@@ -29,7 +29,7 @@ import {
 } from "@sas/core";
 import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
-import { assertOpen, booksTotals, syncExpense } from "../ledger.js";
+import { assertOpen, booksTotals, syncExpense, syncYearClose } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import { storedName } from "../encrypt-names.js";
@@ -303,6 +303,20 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
   return { businessToday, loadExpenses, salesWhere, giftIncome, facts, pl };
 }
 
+async function inTx(db: Db, run: (c: import("pg").PoolClient) => Promise<void>): Promise<void> {
+  const c = await db.connect();
+  try {
+    await c.query("BEGIN");
+    await run(c);
+    await c.query("COMMIT");
+  } catch (err) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
+}
+
 export interface BooksCheck {
   from: string;
   to: string;
@@ -338,6 +352,8 @@ export async function checkDueBooks(db: Db, crypto: FieldCrypto, limit = 5): Pro
   ).rows;
   const bad: string[] = [];
   for (const b of due) {
+    // Partnerships: finished years' profit into the partners' capital (kept in step with late changes).
+    await inTx(db, (c) => syncYearClose(c, b.id)).catch(() => {});
     // One business's trouble never stops the others: it counts as not agreeing (and is tried again tomorrow).
     const ok = await booksCheck(db, crypto, b.id, `${b.today.slice(0, 4)}-01-01`, b.today).then((r) => r.ok, () => false);
     await db.query("UPDATE ledger_settings SET checked_on = $2, check_ok = $3 WHERE business_id = $1", [b.id, b.today, ok]);

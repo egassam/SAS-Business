@@ -864,3 +864,4 @@ h1 { overflow-wrap: break-word; }
 .journal-lines li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
 .journal-lines li > span { min-width: 0; overflow-wrap: anywhere; }
 .journal-credit { padding-left: 1.5rem; }
+.report-table tr.is-heading th { text-align: left; font-weight: 800; padding-top: 1rem; }

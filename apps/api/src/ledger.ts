@@ -1,8 +1,16 @@
 // General ledger storage (Replace QuickBooks, part 1; docs/LEDGER_DESIGN.md). The posting rules are in
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
 import {
+  balanceSheet,
   defaultChart,
+  defaultTaxLine,
   giftEntries,
+  ownerMoneyEntry,
+  partnershipCloseEntry,
+  taxFormFor,
+  taxLineReport,
+  type AccountType,
+  type BalanceSheet,
   invoiceEntries,
   isBalanced,
   packageEntries,
@@ -377,6 +385,8 @@ export async function syncBusinessBooks(db: Db, crypto: FieldCrypto, businessId:
     [(c, id) => syncPackage(c, crypto, businessId, id), await ids("SELECT id FROM client_packages WHERE business_id = $1")],
     [(c, id) => syncCredit(c, businessId, id), await ids("SELECT id FROM client_credit_entries WHERE business_id = $1")],
     [(c, id) => syncInvoice(c, crypto, businessId, id), await ids("SELECT id FROM invoices WHERE business_id = $1 AND number IS NOT NULL")],
+    [(c, id) => syncOwnerMoney(c, crypto, businessId, id), await ids("SELECT id FROM owner_money WHERE business_id = $1")],
+    [(c) => syncYearClose(c, businessId), [businessId]],
     [(c) => syncSoftwareBooks(c, businessId), (await db.query("SELECT 1 FROM software_invoices WHERE business_id = $1 UNION SELECT 1 FROM software_balance WHERE business_id = $1 LIMIT 1", [businessId])).rowCount ? [businessId] : []],
   ];
   let failed = 0;
@@ -432,5 +442,111 @@ export async function booksTotals(db: Q, businessId: string, from: string, to: s
     expenses: rows.filter((r) => r.type === "expense").reduce((t, r) => t - net(r), 0),
     tax: rows.filter((r) => r.key === "sales_tax").reduce((t, r) => t + net(r), 0),
     tips: rows.filter((r) => r.key === "tips_owed").reduce((t, r) => t + net(r), 0),
+  };
+}
+
+// ---- Part 2: owners, owner money, the partnership year-end close, balance sheet, tax lines --------------
+
+export interface BusinessOwner {
+  idx: number;
+  name: string;
+  shareBps: number;
+}
+
+/** The business's owners (partners or shareholders) with their shares; names are decrypted. */
+export async function businessOwners(db: Q, crypto: FieldCrypto, businessId: string): Promise<BusinessOwner[]> {
+  return (await db.query("SELECT idx, name_enc, share_bps FROM business_owners WHERE business_id = $1 ORDER BY idx", [businessId])).rows.map((r) => ({
+    idx: r.idx,
+    name: crypto.decrypt(r.name_enc),
+    shareBps: r.share_bps,
+  }));
+}
+
+/** Puts one owner money record in the books (removed: its entry is reversed). Run in the same transaction. */
+export async function syncOwnerMoney(db: Q, crypto: FieldCrypto, businessId: string, id: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const m = (await db.query("SELECT owner_idx, kind, money_date, amount_cents, account_id FROM owner_money WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL", [id, businessId])).rows[0];
+  const { entityType } = await ledgerSettings(db, businessId);
+  const want = m ? ownerMoneyEntry(entityType, { date: m.money_date, kind: m.kind, cents: Number(m.amount_cents), owner: m.owner_idx, moneyAccount: m.account_id }) : null;
+  await syncSource(db, crypto, businessId, "owner_money", id, want, userId);
+}
+
+/**
+ * Partnerships: each finished year's profit moves into the partners' capital by share, and draws close into
+ * capital, on both bases (dated December 31). Kept in step like everything else: a change to an earlier year
+ * reposts its close. Nothing is posted until the partners and their shares are set in Books settings.
+ */
+export async function syncYearClose(db: Q, businessId: string, userId?: string | null): Promise<void> {
+  const { entityType } = await ledgerSettings(db, businessId);
+  const want = new Map<string, JournalEntry>();
+  const shares = (await db.query<{ share_bps: number }>("SELECT share_bps FROM business_owners WHERE business_id = $1 ORDER BY idx", [businessId])).rows.map((r) => r.share_bps);
+  if (entityType === "partnership" && shares.length) {
+    await ensureChart(db, businessId, shares.map((_, i) => `Partner ${i + 1}`));
+    const thisYear = Number((await businessToday(db, businessId)).slice(0, 4));
+    const first = (await db.query<{ y: string | null }>("SELECT min(entry_date) AS y FROM journal_entries WHERE business_id = $1 AND source <> 'year_close'", [businessId])).rows[0]?.y;
+    for (let year = first ? Number(first.slice(0, 4)) : thisYear; year < thisYear; year++) {
+      for (const basis of ["cash", "accrual"] as const) {
+        const rows = (
+          await db.query<{ type: string; key: string | null; n: string }>(
+            `SELECT a.type, a.key, SUM(l.credit_cents - l.debit_cents)::bigint AS n
+               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN ledger_accounts a ON a.id = l.account_id
+              WHERE e.business_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND e.basis IN ('both', $4) AND e.source <> 'year_close'
+              GROUP BY a.type, a.key`,
+            [businessId, `${year}-01-01`, `${year}-12-31`, basis],
+          )
+        ).rows;
+        const profit = rows.filter((r) => ["income", "other_income", "expense", "other_expense"].includes(r.type)).reduce((t, r) => t + Number(r.n), 0);
+        const draws = shares.map((_, i) => -Number(rows.find((r) => r.key === `draws_${i}`)?.n ?? 0));
+        const e = partnershipCloseEntry(year, basis, profit, shares, draws);
+        if (e) want.set(`${year}:${basis}`, e);
+      }
+    }
+  }
+  await syncSet(db, null, businessId, "year_close", businessId, want, userId);
+}
+
+/** Each account's debits less credits through a date, for one basis. */
+async function netsThrough(db: Q, businessId: string, through: string, basis: "cash" | "accrual", from?: string) {
+  return (
+    await db.query<{ id: string; code: string; name: string; type: AccountType; contra: boolean; key: string | null; tax_line: string | null; d: string; c: string }>(
+      `SELECT a.id, a.code, a.name, a.type, a.contra, a.key, a.tax_line, COALESCE(SUM(l.debit_cents), 0)::bigint AS d, COALESCE(SUM(l.credit_cents), 0)::bigint AS c
+         FROM ledger_accounts a
+         JOIN journal_lines l ON l.account_id = a.id
+         JOIN journal_entries e ON e.id = l.entry_id
+        WHERE a.business_id = $1 AND e.entry_date <= $2 AND e.entry_date >= $4 AND e.basis IN ('both', $3)
+        GROUP BY a.id ORDER BY a.code`,
+      [businessId, through, basis, from ?? "0000-01-01"],
+    )
+  ).rows;
+}
+
+const PL_TYPES = ["income", "other_income", "expense", "other_expense"];
+
+/** The balance sheet on a date: this year's profit on its own line, earlier years' added to Retained earnings. */
+export async function balanceSheetOn(db: Q, businessId: string, date: string, basis: "cash" | "accrual"): Promise<BalanceSheet> {
+  const rows = await netsThrough(db, businessId, date, basis);
+  const yearStart = `${date.slice(0, 4)}-01-01`;
+  const thisYear = await netsThrough(db, businessId, date, basis, yearStart);
+  const profit = (list: typeof rows) => list.filter((r) => PL_TYPES.includes(r.type)).reduce((t, r) => t + Number(r.c) - Number(r.d), 0);
+  const thisYearProfit = profit(thisYear);
+  const earlier = profit(rows) - thisYearProfit;
+  return balanceSheet(
+    rows.filter((r) => !PL_TYPES.includes(r.type)).map((r) => ({ code: r.code, name: r.name, type: r.type, key: r.key, netCents: Number(r.d) - Number(r.c) })),
+    earlier,
+    thisYearProfit,
+  );
+}
+
+/** Profit and loss by tax line for the business's return, for a period and basis. */
+export async function taxLinesFor(db: Q, businessId: string, from: string, to: string, basis: "cash" | "accrual") {
+  const { entityType } = await ledgerSettings(db, businessId);
+  const form = taxFormFor(entityType);
+  const rows = await netsThrough(db, businessId, to, basis, from);
+  return {
+    form,
+    ...taxLineReport(
+      form,
+      rows.map((r) => ({ code: r.code, name: r.name, type: r.type, contra: r.contra, taxLine: r.tax_line ?? defaultTaxLine(form, r), debitCents: Number(r.d), creditCents: Number(r.c) })),
+    ),
   };
 }

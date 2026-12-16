@@ -1,4 +1,4 @@
-import type { AccountType, EntityType } from "@sas/core";
+import type { AccountType, BalanceSheet, EntityType, TaxForm, TaxLine } from "@sas/core";
 import { api } from "./api";
 
 export interface LedgerAccount {
@@ -10,6 +10,38 @@ export interface LedgerAccount {
   /** Set on the app's own accounts: they can be renamed, not renumbered or hidden. */
   key: string | null;
   hidden: boolean;
+  /** Its line on the business's tax return (the one chosen, or the app's); null for balance sheet accounts. */
+  taxLine: string | null;
+  taxLineChosen: boolean;
+}
+
+export interface Owner {
+  idx: number;
+  name: string;
+  shareBps: number;
+}
+
+export interface OwnerMoney {
+  id: string;
+  owner: number;
+  ownerName: string | null;
+  kind: "in" | "out";
+  date: string;
+  amountCents: number;
+  account: string;
+  memo: string | null;
+}
+
+export interface TaxLineReport {
+  form: TaxForm;
+  from: string;
+  to: string;
+  basis: Basis;
+  lines: Array<TaxLine & { cents: number; accounts: Array<{ code: string; name: string; cents: number }> }>;
+  incomeCents: number;
+  deductionCents: number;
+  profitCents: number;
+  notOnReturn: Array<{ code: string; name: string; cents: number }>;
 }
 
 export interface BooksSettings {
@@ -67,10 +99,18 @@ export interface BooksCheck {
 const b = (id: string) => `/api/businesses/${id}/ledger`;
 
 export const books = {
-  accounts: (id: string) => api<{ settings: BooksSettings; accounts: LedgerAccount[]; status: BooksStatus }>(`${b(id)}/accounts`),
+  accounts: (id: string) => api<{ settings: BooksSettings; taxForm: TaxForm; accounts: LedgerAccount[]; status: BooksStatus }>(`${b(id)}/accounts`),
+  owners: (id: string) => api<{ entityType: EntityType; owners: Owner[] }>(`${b(id)}/owners`),
+  saveOwners: (id: string, owners: Array<{ name: string; shareBps: number }>) => api(`${b(id)}/owners`, { method: "PUT", body: { owners } }),
+  ownerMoney: (id: string, from: string, to: string) => api<{ rows: OwnerMoney[]; inCents: number; outCents: number }>(`${b(id)}/owner-money?from=${from}&to=${to}`),
+  addOwnerMoney: (id: string, body: { date: string; kind: "in" | "out"; amountCents: number; owner: number; accountId: string; memo: string }) => api<{ id: string }>(`${b(id)}/owner-money`, { body }),
+  removeOwnerMoney: (id: string, moneyId: string) => api(`${b(id)}/owner-money/${moneyId}`, { method: "DELETE" }),
+  balanceSheet: (id: string, date: string, basis: Basis, compare?: string) =>
+    api<{ date: string; sheet: BalanceSheet; compare: { date: string; sheet: BalanceSheet } | null }>(`${b(id)}/balance-sheet?date=${date}&basis=${basis}${compare ? `&compare=${compare}` : ""}`),
+  taxLines: (id: string, from: string, to: string, basis: Basis) => api<TaxLineReport>(`${b(id)}/tax-lines?from=${from}&to=${to}&basis=${basis}`),
   saveSettings: (id: string, body: BooksSettings) => api(`${b(id)}/settings`, { method: "PUT", body }),
   addAccount: (id: string, body: { code: string; name: string; type: AccountType }) => api<{ id: string }>(`${b(id)}/accounts`, { body }),
-  changeAccount: (id: string, accountId: string, body: { code?: string; name?: string; hidden?: boolean }) => api(`${b(id)}/accounts/${accountId}`, { method: "PATCH", body }),
+  changeAccount: (id: string, accountId: string, body: { code?: string; name?: string; hidden?: boolean; taxLine?: string | null }) => api(`${b(id)}/accounts/${accountId}`, { method: "PATCH", body }),
   trialBalance: (id: string, through: string, basis: Basis) => api<{ rows: TrialRow[]; debitCents: number; creditCents: number }>(`${b(id)}/trial-balance?through=${through}&basis=${basis}`),
   journal: (id: string, from: string, to: string, basis: Basis) => api<{ rows: JournalRow[]; more: boolean }>(`${b(id)}/entries?from=${from}&to=${to}&basis=${basis}`),
   ledger: (id: string, accountId: string, from: string, to: string, basis: Basis) =>
@@ -96,5 +136,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   software: "Software subscription",
   ads: "Ad spend",
   payroll: "Payroll",
+  owner_money: "Owner money",
+  year_close: "Year-end split to partners",
 };
 export const sourceLabel = (s: string) => SOURCE_LABELS[s] ?? "Entry";

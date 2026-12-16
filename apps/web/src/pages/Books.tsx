@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { ACCOUNT_TYPES, ENTITY_TYPES, ENTITY_TYPE_LABELS, formatCents, parseDollars, reportPeriods, toCsv, type AccountType, type EntityType } from "@sas/core";
+import {
+  ACCOUNT_TYPES,
+  ENTITY_TYPES,
+  ENTITY_TYPE_LABELS,
+  TAX_FORM_LABELS,
+  TAX_LINES,
+  formatCents,
+  hasOwnerList,
+  ownerMoneyOutWord,
+  ownerWord,
+  parseDollars,
+  parsePercentBps,
+  reportPeriods,
+  taxLineLabel,
+  toCsv,
+  type AccountType,
+  type BalanceSheet,
+  type EntityType,
+  type TaxForm,
+} from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
-import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type JournalRow, type LedgerAccount, type LedgerRow, type TrialRow } from "../lib/books";
+import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
 
 const TYPE_LABELS: Record<AccountType, string> = {
   asset: "What the business owns",
@@ -29,13 +48,16 @@ const TYPE_SHORT: Record<AccountType, string> = {
 };
 
 const VIEWS = [
+  { id: "balance-sheet", title: "Balance sheet", sub: "What the business owns, what it owes, and the owners' share, on any date." },
+  { id: "owner-money", title: "Owner money", sub: "Money you put into the business, or took out for yourself." },
+  { id: "tax-lines", title: "Profit and loss by tax line", sub: "Your income and expenses as they go on your tax return." },
   { id: "trial-balance", title: "Trial balance", sub: "Every account's balance on a date. Debits and credits always match." },
   { id: "ledger", title: "General ledger", sub: "One account's entries for a period, with the running balance." },
   { id: "journal", title: "Journal", sub: "Every entry in the books. Typed entries can be undone." },
   { id: "accounts", title: "Chart of accounts", sub: "Add, rename, renumber or hide accounts." },
   { id: "new-entry", title: "New journal entry", sub: "Move money between accounts by hand.", write: true },
   { id: "opening", title: "Opening balances", sub: "What each account held when your books started.", write: true },
-  { id: "settings", title: "Books settings", sub: "Business type, start date and closing the books." },
+  { id: "settings", title: "Books settings", sub: "Business type, owners and shares, start date and closing the books." },
 ] as const;
 type ViewId = (typeof VIEWS)[number]["id"];
 
@@ -55,7 +77,7 @@ const dollars = (cents: number) => (cents / 100).toFixed(2);
 export function Books() {
   const { business } = useCurrentBusiness();
   const { view } = useParams<{ view?: string }>();
-  const [data, setData] = useState<{ settings: BooksSettings; accounts: LedgerAccount[]; status: BooksStatus } | null>(null);
+  const [data, setData] = useState<{ settings: BooksSettings; taxForm: TaxForm; accounts: LedgerAccount[]; status: BooksStatus } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const businessId = business?.id;
   const canRead = business?.permissions.includes("finance:read") ?? false;
@@ -122,8 +144,11 @@ export function Books() {
       </div>
     );
   }
-  const props = { businessId: business.id, today: todayIn(business.timezone), accounts: data.accounts, settings: data.settings, canWrite, basis: business.accountingBasis as Basis, reload: load };
+  const props = { businessId: business.id, today: todayIn(business.timezone), accounts: data.accounts, settings: data.settings, taxForm: data.taxForm, canWrite, basis: business.accountingBasis as Basis, reload: load };
   const screens: Record<ViewId, ReactNode> = {
+    "balance-sheet": <BalanceSheetView {...props} />,
+    "owner-money": <OwnerMoneyView {...props} />,
+    "tax-lines": <TaxLines {...props} />,
     "trial-balance": <TrialBalance {...props} />,
     ledger: <GeneralLedger {...props} />,
     journal: <Journal {...props} />,
@@ -146,6 +171,7 @@ interface ScreenProps {
   today: string;
   accounts: LedgerAccount[];
   settings: BooksSettings;
+  taxForm: TaxForm;
   canWrite: boolean;
   basis: Basis;
   reload: () => void;
@@ -535,7 +561,7 @@ function Journal({ businessId, today, canWrite, basis: startBasis }: ScreenProps
   );
 }
 
-function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps) {
+function ChartOfAccounts({ businessId, accounts, canWrite, reload, taxForm }: ScreenProps) {
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -543,7 +569,9 @@ function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps
   const [editing, setEditing] = useState<string | null>(null);
   const [editCode, setEditCode] = useState("");
   const [editName, setEditName] = useState("");
+  const [editLine, setEditLine] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const onReturn = (t: AccountType) => ["income", "expense", "other_income", "other_expense"].includes(t);
 
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -564,7 +592,8 @@ function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps
     e.preventDefault();
     if (!editName.trim() || (!a.key && !/^\d{1,10}$/.test(editCode.trim()))) return setMessage({ kind: "error", text: "Enter a number (digits only) and a name." });
     try {
-      await books.changeAccount(businessId, a.id, a.key ? { name: editName.trim() } : { code: editCode.trim(), name: editName.trim() });
+      const line = onReturn(a.type) ? { taxLine: editLine || null } : {};
+      await books.changeAccount(businessId, a.id, a.key ? { name: editName.trim(), ...line } : { code: editCode.trim(), name: editName.trim(), ...line });
       setMessage({ kind: "success", text: `Saved ${a.key ? a.code : editCode.trim()} ${editName.trim()}.` });
       setEditing(null);
       reload();
@@ -630,6 +659,19 @@ function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps
                         <Field label="Name" value={editName} onChange={(e) => setEditName(e.target.value)} autoComplete="off" />
                       </div>
                       {a.key && <p className="hint" style={{ margin: 0 }}>The app enters amounts in this account, so its number stays {a.code}.</p>}
+                      {onReturn(a.type) && (
+                        <div className="field">
+                          <label htmlFor={`line-${a.id}`}>Line on {TAX_FORM_LABELS[taxForm]}</label>
+                          <select id={`line-${a.id}`} value={editLine} onChange={(e) => setEditLine(e.target.value)}>
+                            <option value="">The app's choice</option>
+                            {TAX_LINES[taxForm].map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="row">
                         <button className="btn" type="submit">
                           Save
@@ -645,7 +687,10 @@ function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps
                         <strong>{accountLabel(a)}</strong>
                         {a.hidden && <>{" "}<span className="badge">Hidden</span></>}
                         <br />
-                        <span className="hint">{a.key ? "Used by the app" : "Added by you"}</span>
+                        <span className="hint">
+                          {a.key ? "Used by the app" : "Added by you"}
+                          {onReturn(a.type) && ` · ${taxLineLabel(taxForm, a.taxLine)}${a.taxLineChosen ? " (chosen)" : ""}`}
+                        </span>
                       </span>
                       {canWrite && (
                         <span className="row">
@@ -655,6 +700,7 @@ function ChartOfAccounts({ businessId, accounts, canWrite, reload }: ScreenProps
                               setEditing(a.id);
                               setEditCode(a.code);
                               setEditName(a.name);
+                              setEditLine(a.taxLineChosen && a.taxLine ? a.taxLine : "");
                             }}
                           >
                             Change<span className="visually-hidden"> {accountLabel(a)}</span>
@@ -825,8 +871,10 @@ function Settings({ businessId, settings, reload, isOwner }: ScreenProps & { isO
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
     }
   }
+  const owners = hasOwnerList(settings.entityType) ? <OwnersSection businessId={businessId} entityType={settings.entityType} isOwner={isOwner} reload={reload} /> : null;
   if (!isOwner) {
     return (
+      <>
       <dl className="stack">
         <div>
           <dt>Business type</dt>
@@ -842,9 +890,12 @@ function Settings({ businessId, settings, reload, isOwner }: ScreenProps & { isO
         </div>
         <p className="hint">Only the owner can change these.</p>
       </dl>
+      {owners}
+      </>
     );
   }
   return (
+    <>
     <form className="card stack" onSubmit={save} noValidate aria-label="Books settings">
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       <div className="field">
@@ -873,5 +924,481 @@ function Settings({ businessId, settings, reload, isOwner }: ScreenProps & { isO
         Save settings
       </button>
     </form>
+    {owners}
+    </>
+  );
+}
+
+const pct = (text: string): number | null => (text.trim() === "100" ? 10000 : parsePercentBps(text));
+const Cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
+/** Partners or shareholders and their shares (owner changes them; everyone with the books sees them). */
+function OwnersSection({ businessId, entityType, isOwner, reload }: { businessId: string; entityType: EntityType; isOwner: boolean; reload: () => void }) {
+  const word = ownerWord(entityType);
+  const [rows, setRows] = useState<Array<{ name: string; share: string }> | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  useEffect(() => {
+    books
+      .owners(businessId)
+      .then((r) =>
+        setRows(
+          r.owners.length
+            ? r.owners.map((o) => ({ name: o.name, share: String(o.shareBps / 100) }))
+            : entityType === "partnership"
+              ? [{ name: "", share: "50" }, { name: "", share: "50" }]
+              : [{ name: "", share: "100" }],
+        ),
+      )
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load the owners." }));
+  }, [businessId, entityType]);
+  if (!rows) return <p role="status">Loading…</p>;
+  const shares = rows.map((r) => pct(r.share));
+  const total = shares.reduce<number>((t, s) => t + (s ?? 0), 0);
+  const set = (i: number, patch: Partial<{ name: string; share: string }>) => setRows((rs) => rs!.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    if (rows!.some((r) => !r.name.trim())) return setMessage({ kind: "error", text: `Enter each ${word}'s name.` });
+    if (shares.some((s) => s === null)) return setMessage({ kind: "error", text: "Enter each share as a percent, like 50 or 33.33." });
+    if (total !== 10000) return setMessage({ kind: "error", text: `The shares add up to ${total / 100}%. They must add up to 100%.` });
+    try {
+      await books.saveOwners(businessId, rows!.map((r, i) => ({ name: r.name.trim(), shareBps: shares[i]! })));
+      setMessage({ kind: "success", text: `Saved ${rows!.length} ${word}s.` });
+      reload();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
+
+  return (
+    <form className="card stack" onSubmit={save} noValidate aria-labelledby="owners-title">
+      <h2 id="owners-title" style={{ margin: 0 }}>
+        {Cap(word)}s and shares
+      </h2>
+      <p className="hint" style={{ margin: 0 }}>
+        {entityType === "partnership"
+          ? "Each partner gets their own capital and draws accounts. At the end of each year, the profit is split into the partners' capital by these shares."
+          : "Who owns the company and how much. Distributions and money put in are recorded for each shareholder."}
+      </p>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {rows.map((r, i) => (
+        <fieldset key={i} className="stack">
+          <legend>
+            {Cap(word)} {i + 1}
+          </legend>
+          <div className="row">
+            <Field label="Name" value={r.name} onChange={(e) => set(i, { name: e.target.value })} disabled={!isOwner} autoComplete="off" />
+            <Field label="Share (%)" inputMode="decimal" value={r.share} onChange={(e) => set(i, { share: e.target.value })} disabled={!isOwner} style={{ maxWidth: "7rem" }} autoComplete="off" />
+          </div>
+          {isOwner && rows.length > (entityType === "partnership" ? 2 : 1) && (
+            <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setRows((rs) => rs!.filter((_, j) => j !== i))}>
+              Remove {word} {i + 1}
+            </button>
+          )}
+        </fieldset>
+      ))}
+      <p aria-live="polite" style={{ margin: 0 }}>
+        Total: {total / 100}%{total !== 10000 && <strong> (must be 100%)</strong>}
+      </p>
+      {isOwner && (
+        <div className="row">
+          <button type="button" className="btn btn-secondary" onClick={() => setRows((rs) => [...rs!, { name: "", share: "0" }])} disabled={rows.length >= 20}>
+            Add a {word}
+          </button>
+          <button className="btn" type="submit">
+            Save {word}s
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+function lastDayOfMonthBefore(date: string, monthsBack: number): string {
+  const [y, m] = date.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - monthsBack, 0)).toISOString().slice(0, 10);
+}
+
+function BalanceSheetView({ businessId, today, basis: startBasis }: ScreenProps) {
+  const [date, setDate] = useState(today);
+  const [compareKind, setCompareKind] = useState<"none" | "month" | "year" | "date">("none");
+  const [compareDate, setCompareDate] = useState("");
+  const [basis, setBasis] = useState<Basis>(startBasis);
+  const [doc, setDoc] = useState<{ date: string; sheet: BalanceSheet; compare: { date: string; sheet: BalanceSheet } | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const valid = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const compare =
+    compareKind === "month" && valid(date) ? lastDayOfMonthBefore(date, 0) : compareKind === "year" && valid(date) ? `${Number(date.slice(0, 4)) - 1}-12-31` : compareKind === "date" && valid(compareDate) ? compareDate : undefined;
+  useEffect(() => {
+    if (!valid(date)) return;
+    setDoc(null);
+    setError(null);
+    books
+      .balanceSheet(businessId, date, basis, compare)
+      .then(setDoc)
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the balance sheet."));
+  }, [businessId, date, basis, compare]);
+
+  const sections = (s: BalanceSheet) => [
+    { title: "What the business owns (assets)", rows: s.assets, total: s.assetsCents, totalLabel: "Total assets" },
+    { title: "What the business owes (liabilities)", rows: s.liabilities, total: s.liabilitiesCents, totalLabel: "Total liabilities" },
+    { title: "Owners' equity", rows: s.equity, total: s.equityCents, totalLabel: "Total equity" },
+  ];
+  const label = (r: { code: string; name: string }) => (r.code ? accountLabel(r) : r.name);
+  const amount = (list: Array<{ code: string; name: string; cents: number }> | undefined, r: { code: string; name: string }) => list?.find((x) => x.code === r.code && x.name === r.name)?.cents ?? 0;
+
+  function csv() {
+    if (!doc) return;
+    const out: Array<Array<string | number | null>> = [];
+    const cs = doc.compare ? sections(doc.compare.sheet) : null;
+    sections(doc.sheet).forEach((sec, i) => {
+      const names = [...sec.rows, ...(cs ? cs[i]!.rows.filter((r) => !sec.rows.some((x) => x.code === r.code && x.name === r.name)) : [])];
+      out.push([sec.title, "", ""]);
+      for (const r of names) out.push([label(r), dollars(amount(sec.rows, r)), cs ? dollars(amount(cs[i]!.rows, r)) : null]);
+      out.push([sec.totalLabel, dollars(sec.total), cs ? dollars(cs[i]!.total) : null]);
+    });
+    out.push(["Total liabilities and equity", dollars(doc.sheet.liabilitiesCents + doc.sheet.equityCents), doc.compare ? dollars(doc.compare.sheet.liabilitiesCents + doc.compare.sheet.equityCents) : null]);
+    downloadCsv(`balance-sheet-${doc.date}-${basis}.csv`, ["", doc.date, doc.compare?.date ?? ""], out);
+  }
+
+  return (
+    <>
+      <Field label="As of" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ maxWidth: "12rem" }} />
+      <div className="chip-row" role="group" aria-label="Compare with">
+        {(
+          [
+            ["none", "No comparison"],
+            ["month", "Last month end"],
+            ["year", "Last year end"],
+            ["date", "Another date"],
+          ] as const
+        ).map(([k, text]) => (
+          <button key={k} type="button" className="chip" aria-pressed={compareKind === k} onClick={() => setCompareKind(k)}>
+            {text}
+          </button>
+        ))}
+      </div>
+      {compareKind === "date" && <Field label="Compare with" type="date" value={compareDate} onChange={(e) => setCompareDate(e.target.value)} style={{ maxWidth: "12rem" }} />}
+      <BasisChips basis={basis} setBasis={setBasis} />
+      {error && <Alert kind="error">{error}</Alert>}
+      {!doc && !error && <p role="status">Loading…</p>}
+      {doc && (
+        <>
+          <div className="table-wrap" role="region" aria-label="Balance sheet table" tabIndex={0}>
+            <table className="report-table">
+              <caption className="visually-hidden">Balance sheet as of {shortDate(doc.date)}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Account</th>
+                  <th scope="col" className="num">
+                    {doc.date}
+                  </th>
+                  {doc.compare && (
+                    <th scope="col" className="num">
+                      {doc.compare.date}
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              {sections(doc.sheet).map((sec, i) => {
+                const other = doc.compare ? sections(doc.compare.sheet)[i]! : null;
+                const names = [...sec.rows, ...(other ? other.rows.filter((r) => !sec.rows.some((x) => x.code === r.code && x.name === r.name)) : [])];
+                return (
+                  <tbody key={sec.title}>
+                    <tr className="is-heading">
+                      <th scope="colgroup" colSpan={doc.compare ? 3 : 2}>
+                        {sec.title}
+                      </th>
+                    </tr>
+                    {names.length === 0 && (
+                      <tr>
+                        <td colSpan={doc.compare ? 3 : 2} className="muted">
+                          None
+                        </td>
+                      </tr>
+                    )}
+                    {names.map((r) => (
+                      <tr key={`${r.code}-${r.name}`}>
+                        <th scope="row">{label(r)}</th>
+                        <td className="num">{formatCents(amount(sec.rows, r))}</td>
+                        {other && <td className="num">{formatCents(amount(other.rows, r))}</td>}
+                      </tr>
+                    ))}
+                    <tr className="is-total">
+                      <th scope="row">{sec.totalLabel}</th>
+                      <td className="num">{formatCents(sec.total)}</td>
+                      {other && <td className="num">{formatCents(other.total)}</td>}
+                    </tr>
+                  </tbody>
+                );
+              })}
+              <tbody>
+                <tr className="is-total">
+                  <th scope="row">Total liabilities and equity</th>
+                  <td className="num">{formatCents(doc.sheet.liabilitiesCents + doc.sheet.equityCents)}</td>
+                  {doc.compare && <td className="num">{formatCents(doc.compare.sheet.liabilitiesCents + doc.compare.sheet.equityCents)}</td>}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="hint" style={{ margin: 0 }}>
+            Profit from earlier years is in Retained earnings{doc.sheet.equity.some((e) => e.name.startsWith("Capital:")) ? " (for partnerships, it's split into each partner's capital at each year end)" : ""}.
+          </p>
+          <div className="row no-print">
+            <button className="btn btn-secondary" onClick={() => window.print()}>
+              Print
+            </button>
+            <button className="btn btn-secondary" onClick={csv}>
+              Download for Excel (CSV)
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function OwnerMoneyView({ businessId, today, accounts, settings, canWrite }: ScreenProps) {
+  const entity = settings.entityType;
+  const outWord = ownerMoneyOutWord(entity);
+  const { periodId, setPeriodId, period } = usePeriod(today);
+  const [owners, setOwners] = useState<Owner[]>([]);
+  const [list, setList] = useState<{ rows: OwnerMoney[]; inCents: number; outCents: number } | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [kind, setKind] = useState<"in" | "out">("in");
+  const [date, setDate] = useState(today);
+  const [amount, setAmount] = useState("");
+  const [owner, setOwner] = useState("0");
+  const [accountId, setAccountId] = useState(accounts.find((a) => a.key === "checking")?.id ?? "");
+  const [memo, setMemo] = useState("");
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const moneyAccounts = accounts.filter((a) => a.type === "asset" && !a.contra && !a.hidden);
+  const ownerChoices = owners.length ? owners.map((o) => ({ idx: o.idx, name: o.name })) : entity === "partnership" ? [{ idx: 0, name: "Partner 1" }, { idx: 1, name: "Partner 2" }] : [];
+
+  const load = useCallback(() => {
+    books
+      .ownerMoney(businessId, period.from, period.to)
+      .then(setList)
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load owner money." }));
+  }, [businessId, period.from, period.to]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (hasOwnerList(entity)) books.owners(businessId).then((r) => setOwners(r.owners)).catch(() => {});
+  }, [businessId, entity]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    const cents = parseDollars(amount);
+    if (!date || !cents) return setMessage({ kind: "error", text: "Enter the date and the amount in dollars, like 500 or 500.25." });
+    if (!accountId) return setMessage({ kind: "error", text: "Choose the account the money went into or came out of." });
+    try {
+      await books.addOwnerMoney(businessId, { date, kind, amountCents: cents, owner: Number(owner), accountId, memo: memo.trim() });
+      setMessage({ kind: "success", text: `Saved: ${formatCents(cents)} ${kind === "in" ? "put in" : `taken out (${outWord})`} on ${shortDate(date)}.` });
+      setAmount("");
+      setMemo("");
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
+  async function remove(r: OwnerMoney) {
+    setConfirm(null);
+    try {
+      await books.removeOwnerMoney(businessId, r.id);
+      setMessage({ kind: "success", text: `Removed the ${formatCents(r.amountCents)} on ${shortDate(r.date)}.` });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not remove it." });
+    }
+  }
+
+  return (
+    <>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {canWrite && (
+        <form className="card stack" onSubmit={save} noValidate aria-labelledby="owner-money-title">
+          <h2 id="owner-money-title" style={{ margin: 0 }}>
+            Record owner money
+          </h2>
+          <fieldset className="stack">
+            <legend className="legend">What happened</legend>
+            <div className="choice-list">
+              <label className="choice">
+                <input type="radio" name="owner-kind" checked={kind === "in"} onChange={() => setKind("in")} />
+                <span>
+                  <strong>Money put in</strong>
+                  <span className="hint">Your own money into the business. Not income.</span>
+                </span>
+              </label>
+              <label className="choice">
+                <input type="radio" name="owner-kind" checked={kind === "out"} onChange={() => setKind("out")} />
+                <span>
+                  <strong>Money taken out</strong>
+                  <span className="hint">For yourself (a {outWord}). Not an expense.</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          {ownerChoices.length > 1 && (
+            <div className="field">
+              <label htmlFor="om-owner">{Cap(ownerWord(entity))}</label>
+              <select id="om-owner" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                {ownerChoices.map((o) => (
+                  <option key={o.idx} value={o.idx}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="row">
+            <Field label="Amount in dollars" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} style={{ maxWidth: "10rem" }} autoComplete="off" />
+            <Field label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <AccountSelect id="om-account" label={kind === "in" ? "Went into" : "Came out of"} accounts={moneyAccounts} value={accountId} onChange={setAccountId} />
+          <Field label="Note (optional)" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={500} autoComplete="off" />
+          <button className="btn" type="submit" style={{ justifySelf: "start" }}>
+            Save
+          </button>
+        </form>
+      )}
+      <section className="stack" aria-labelledby="om-list-title">
+        <h2 id="om-list-title">
+          {period.label}: {list ? `${formatCents(list.inCents)} put in, ${formatCents(list.outCents)} taken out` : "…"}
+        </h2>
+        <PeriodChips today={today} periodId={periodId} setPeriodId={setPeriodId} />
+        {!list && <p role="status">Loading…</p>}
+        {list && list.rows.length === 0 && <p className="muted">Nothing in this period.</p>}
+        {list && list.rows.length > 0 && (
+          <ul className="visit-list">
+            {list.rows.map((r) => {
+              const what = `${formatCents(r.amountCents)} ${r.kind === "in" ? "put in" : "taken out"} on ${shortDate(r.date)}`;
+              return (
+                <li key={r.id} className="card stack" style={{ gap: "0.5rem" }}>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      <strong>
+                        {formatCents(r.amountCents)} {r.kind === "in" ? "put in" : "taken out"}
+                      </strong>
+                      <br />
+                      <span className="hint">
+                        {shortDate(r.date)} · {r.account}
+                        {r.ownerName ? ` · ${r.ownerName}` : ""}
+                        {r.memo ? ` · ${r.memo}` : ""}
+                      </span>
+                    </span>
+                    {canWrite && (
+                      <button className="btn btn-secondary" aria-expanded={confirm === r.id} onClick={() => setConfirm(confirm === r.id ? null : r.id)}>
+                        Remove<span className="visually-hidden"> {what}</span>
+                      </button>
+                    )}
+                  </div>
+                  {confirm === r.id && (
+                    <div className="row">
+                      <span>Remove this?</span>
+                      <button className="btn btn-danger" onClick={() => remove(r)}>
+                        Yes, remove
+                      </button>
+                      <button className="btn btn-secondary" onClick={() => setConfirm(null)}>
+                        Keep it
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+function TaxLines({ businessId, today, basis: startBasis }: ScreenProps) {
+  const { periodId, setPeriodId, period } = usePeriod(today);
+  const [basis, setBasis] = useState<Basis>(startBasis);
+  const [doc, setDoc] = useState<TaxLineReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setDoc(null);
+    books
+      .taxLines(businessId, period.from, period.to, basis)
+      .then(setDoc)
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load the report."));
+  }, [businessId, period.from, period.to, basis]);
+  const shown = doc ? doc.lines.filter((l) => l.cents !== 0) : [];
+  return (
+    <>
+      <PeriodChips today={today} periodId={periodId} setPeriodId={setPeriodId} />
+      <BasisChips basis={basis} setBasis={setBasis} />
+      {error && <Alert kind="error">{error}</Alert>}
+      {!doc && !error && <p role="status">Loading…</p>}
+      {doc && (
+        <>
+          <p style={{ margin: 0 }}>
+            <strong>{TAX_FORM_LABELS[doc.form]}</strong>, {period.label.toLowerCase()}. A guide for you and your accountant, not tax advice: check with your accountant before filing.
+          </p>
+          {shown.length === 0 ? (
+            <p className="muted">No income or expenses in this period.</p>
+          ) : (
+            <div className="table-wrap" role="region" aria-label="Profit and loss by tax line table" tabIndex={0}>
+              <table className="report-table">
+                <caption className="visually-hidden">Profit and loss by tax line</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Line</th>
+                    <th scope="col" className="num">
+                      Amount
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((l) => (
+                    <tr key={l.id}>
+                      <th scope="row">
+                        {l.label}
+                        <br />
+                        <span className="hint">{l.accounts.map((a) => accountLabel(a)).join(", ")}</span>
+                      </th>
+                      <td className="num">{formatCents(l.cents)}</td>
+                    </tr>
+                  ))}
+                  <tr className="is-total">
+                    <th scope="row">Income</th>
+                    <td className="num">{formatCents(doc.incomeCents)}</td>
+                  </tr>
+                  <tr className="is-total">
+                    <th scope="row">Deductions</th>
+                    <td className="num">{formatCents(doc.deductionCents)}</td>
+                  </tr>
+                  <tr className="is-total">
+                    <th scope="row">Profit</th>
+                    <td className="num">{formatCents(doc.profitCents)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+          {doc.notOnReturn.length > 0 && (
+            <Alert kind="info">Not on a line yet: {doc.notOnReturn.map((a) => `${accountLabel(a)} (${formatCents(a.cents)})`).join(", ")}. Choose a line on the chart of accounts.</Alert>
+          )}
+          <button
+            className="btn btn-secondary"
+            style={{ justifySelf: "start" }}
+            onClick={() =>
+              downloadCsv(
+                `tax-lines-${doc.form}-${doc.from}-to-${doc.to}.csv`,
+                ["Line", "Accounts", "Amount"],
+                [...shown.map((l) => [l.label, l.accounts.map((a) => accountLabel(a)).join("; "), dollars(l.cents)]), ["Income", "", dollars(doc.incomeCents)], ["Deductions", "", dollars(doc.deductionCents)], ["Profit", "", dollars(doc.profitCents)]],
+              )
+            }
+          >
+            Download for Excel (CSV)
+          </button>
+        </>
+      )}
+    </>
   );
 }

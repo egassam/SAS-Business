@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ENTITY_TYPES, can, type JournalEntry } from "@sas/core";
+import { ENTITY_TYPES, can, defaultTaxLine, hasOwnerList, isTaxLine, sharesOk, taxFormFor, type JournalEntry } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { ensureChart, ledgerSettings, reverseEntry, saveEntry, trialBalance } from "../ledger.js";
+import { assertOpen, balanceSheetOn, businessOwners, ensureChart, ledgerSettings, reverseEntry, saveEntry, syncOwnerMoney, syncYearClose, taxLinesFor, trialBalance } from "../ledger.js";
+import type { PoolClient } from "pg";
 import { booksCheck } from "./accounting.js";
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.");
@@ -21,10 +22,18 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
   app.get<{ Params: { id: string } }>("/api/businesses/:id/ledger/accounts", async (req) => {
     const m = await member(req, req.params.id, "finance:read");
     await ensureChart(db, m.businessId);
-    const accounts = (await db.query("SELECT id, code, name, type, contra, key, hidden FROM ledger_accounts WHERE business_id = $1 ORDER BY code", [m.businessId])).rows;
+    const settings = await ledgerSettings(db, m.businessId);
+    const form = taxFormFor(settings.entityType);
+    const accounts = (await db.query("SELECT id, code, name, type, contra, key, hidden, tax_line FROM ledger_accounts WHERE business_id = $1 ORDER BY code", [m.businessId])).rows.map(({ tax_line, ...a }) => ({
+      ...a,
+      // The account's line on the business's return: the one chosen, or the app's.
+      taxLine: tax_line ?? defaultTaxLine(form, a),
+      taxLineChosen: !!tax_line,
+    }));
     const st = (await db.query("SELECT backfilled_at, checked_on, check_ok FROM ledger_settings WHERE business_id = $1", [m.businessId])).rows[0];
     return {
-      settings: await ledgerSettings(db, m.businessId),
+      settings,
+      taxForm: form,
       accounts,
       status: { filledIn: !!st?.backfilled_at, checkedOn: st?.checked_on ?? null, checkOk: st?.check_ok ?? null },
     };
@@ -108,18 +117,20 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
   /** Rename, renumber or hide an account. The app's own accounts can only be renamed. */
   app.patch<{ Params: { id: string; accountId: string } }>("/api/businesses/:id/ledger/accounts/:accountId", async (req) => {
     const m = await member(req, req.params.id, "finance:write");
-    const b = z.object({ code: code.optional(), name: name.optional(), hidden: z.boolean().optional() }).parse(req.body);
+    const b = z.object({ code: code.optional(), name: name.optional(), hidden: z.boolean().optional(), taxLine: z.string().max(10).nullable().optional() }).parse(req.body);
+    if (b.taxLine) {
+      const form = taxFormFor((await ledgerSettings(db, m.businessId)).entityType);
+      if (!isTaxLine(form, b.taxLine)) throw new HttpError(400, "Choose a line from the list.");
+    }
     const a = (await db.query("SELECT key, code FROM ledger_accounts WHERE id = $1 AND business_id = $2", [z.uuid().parse(req.params.accountId), m.businessId])).rows[0];
     if (!a) throw new HttpError(404, "not_found");
     if (a.key && ((b.code !== undefined && b.code !== a.code) || b.hidden)) throw new HttpError(409, "The app uses this account, so it can only be renamed.");
     await db
-      .query("UPDATE ledger_accounts SET code = COALESCE($3, code), name = COALESCE($4, name), hidden = COALESCE($5, hidden) WHERE id = $1 AND business_id = $2", [
-        req.params.accountId,
-        m.businessId,
-        b.code ?? null,
-        b.name ?? null,
-        b.hidden ?? null,
-      ])
+      .query(
+        `UPDATE ledger_accounts SET code = COALESCE($3, code), name = COALESCE($4, name), hidden = COALESCE($5, hidden),
+                tax_line = CASE WHEN $6 THEN $7 ELSE tax_line END WHERE id = $1 AND business_id = $2`,
+        [req.params.accountId, m.businessId, b.code ?? null, b.name ?? null, b.hidden ?? null, b.taxLine !== undefined, b.taxLine ?? null],
+      )
       .catch(clash);
     await recordAudit(db, { action: "ledger.account_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { accountId: req.params.accountId } });
     return { ok: true };
@@ -270,5 +281,172 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
     const q = z.object({ from: day, to: day }).parse(req.query);
     if (q.from > q.to) throw new HttpError(400, "The start date must be before the end date.");
     return booksCheck(db, crypto, m.businessId, q.from, q.to);
+  });
+
+  const tx = async <T>(run: (c: PoolClient) => Promise<T>): Promise<T> => {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await run(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+  };
+
+  /** Partners or shareholders and their shares (names encrypted). */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/ledger/owners", async (req) => {
+    const m = await member(req, req.params.id, "finance:read");
+    const owners = await businessOwners(db, crypto, m.businessId);
+    await recordAudit(db, { action: "ledger.owners_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { owners: owners.length } });
+    return { entityType: (await ledgerSettings(db, m.businessId)).entityType, owners };
+  });
+
+  /**
+   * Owner only. Partnerships get a capital and a draws account for each partner, named for them; each finished
+   * year's profit is split into capital by these shares. Someone with owner money or entries can't be removed.
+   */
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/ledger/owners", async (req) => {
+    const m = await member(req, req.params.id, "business:manage");
+    if (m.role !== "owner") throw new HttpError(403, "Only the owner can change this.");
+    const b = z.object({ owners: z.array(z.object({ name: z.string().trim().min(1, "Enter each name.").max(80), shareBps: z.number().int().min(0).max(10000) })).min(1).max(20) }).parse(req.body);
+    const { entityType } = await ledgerSettings(db, m.businessId);
+    if (!hasOwnerList(entityType)) throw new HttpError(409, "Only partnerships and corporations list owners.");
+    if (entityType === "partnership" && b.owners.length < 2) throw new HttpError(400, "A partnership has at least two partners.");
+    if (!sharesOk(b.owners.map((o) => o.shareBps))) throw new HttpError(400, "The shares must add up to 100%.");
+    await tx(async (c) => {
+      await ensureChart(c, m.businessId);
+      const before = Number((await c.query("SELECT count(*) FROM business_owners WHERE business_id = $1", [m.businessId])).rows[0].count);
+      for (let i = b.owners.length; i < Math.max(before, entityType === "partnership" ? 2 : 0); i++) {
+        const used =
+          Number((await c.query("SELECT count(*) FROM owner_money WHERE business_id = $1 AND owner_idx = $2 AND deleted_at IS NULL", [m.businessId, i])).rows[0].count) +
+          Number(
+            (
+              await c.query(
+                "SELECT count(*) FROM journal_lines l JOIN ledger_accounts a ON a.id = l.account_id JOIN journal_entries e ON e.id = l.entry_id WHERE a.business_id = $1 AND a.key = ANY($2) AND e.source <> 'year_close'",
+                [m.businessId, [`capital_${i}`, `draws_${i}`]],
+              )
+            ).rows[0].count,
+          );
+        if (used) throw new HttpError(409, `Owner ${i + 1} has money in the books, so they can't be removed. Set their share to 0% instead.`);
+      }
+      await c.query("DELETE FROM business_owners WHERE business_id = $1", [m.businessId]);
+      for (const [i, o] of b.owners.entries()) await c.query("INSERT INTO business_owners (business_id, idx, name_enc, share_bps) VALUES ($1, $2, $3, $4)", [m.businessId, i, crypto.encrypt(o.name), o.shareBps]);
+      if (entityType === "partnership") {
+        await ensureChart(c, m.businessId, b.owners.map((o) => o.name));
+        for (const [i, o] of b.owners.entries()) {
+          await c.query("UPDATE ledger_accounts SET name = $3, hidden = false WHERE business_id = $1 AND key = $2", [m.businessId, `capital_${i}`, `Capital: ${o.name}`.slice(0, 100)]);
+          await c.query("UPDATE ledger_accounts SET name = $3, hidden = false WHERE business_id = $1 AND key = $2", [m.businessId, `draws_${i}`, `Draws: ${o.name}`.slice(0, 100)]);
+        }
+        // Accounts of partners no longer listed: year-end closes for them are reposted first, then unused accounts go.
+        await syncYearClose(c, m.businessId, m.userId);
+        await c.query(
+          `DELETE FROM ledger_accounts a WHERE a.business_id = $1 AND a.owner_index >= $2 AND (a.key LIKE 'capital_%' OR a.key LIKE 'draws_%')
+             AND NOT EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = a.id)`,
+          [m.businessId, b.owners.length],
+        );
+        await c.query("UPDATE ledger_accounts SET hidden = true WHERE business_id = $1 AND owner_index >= $2 AND (key LIKE 'capital_%' OR key LIKE 'draws_%')", [m.businessId, b.owners.length]);
+      }
+    });
+    await recordAudit(db, { action: "ledger.owners_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { owners: b.owners.length } });
+    return { ok: true };
+  });
+
+  /** Owner money in and out for a period (newest first). Memos are decrypted, so reading is audited. */
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>("/api/businesses/:id/ledger/owner-money", async (req) => {
+    const m = await member(req, req.params.id, "finance:read");
+    const q = z.object({ from: day, to: day }).parse(req.query);
+    const owners = await businessOwners(db, crypto, m.businessId);
+    const rows = (
+      await db.query(
+        `SELECT o.id, o.owner_idx, o.kind, o.money_date, o.amount_cents, o.memo_enc, a.code, a.name FROM owner_money o JOIN ledger_accounts a ON a.id = o.account_id
+          WHERE o.business_id = $1 AND o.deleted_at IS NULL AND o.money_date BETWEEN $2 AND $3 ORDER BY o.money_date DESC, o.created_at DESC LIMIT 1000`,
+        [m.businessId, q.from, q.to],
+      )
+    ).rows.map((r) => ({
+      id: r.id,
+      owner: r.owner_idx,
+      ownerName: owners.find((o) => o.idx === r.owner_idx)?.name ?? null,
+      kind: r.kind,
+      date: r.money_date,
+      amountCents: Number(r.amount_cents),
+      account: `${r.code} ${r.name}`,
+      memo: r.memo_enc ? crypto.decrypt(r.memo_enc) : null,
+    }));
+    const total = (kind: string) => rows.filter((r) => r.kind === kind).reduce((t, r) => t + r.amountCents, 0);
+    await recordAudit(db, { action: "ledger.owner_money_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { rows: rows.length } });
+    return { rows, inCents: total("in"), outCents: total("out") };
+  });
+
+  /** Money the owner put in, or took out for themselves (owner, bookkeeper). */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/ledger/owner-money", async (req) => {
+    const m = await member(req, req.params.id, "finance:write");
+    const b = z
+      .object({
+        date: day,
+        kind: z.enum(["in", "out"]),
+        amountCents: z.number().int().min(1, "Enter the amount.").max(1e11),
+        owner: z.number().int().min(0).max(49).default(0),
+        accountId: z.uuid(),
+        memo: z.string().trim().max(500).default(""),
+      })
+      .parse(req.body);
+    const { entityType } = await ledgerSettings(db, m.businessId);
+    await assertOpen(db, m.businessId, b.date);
+    const acct = (await db.query("SELECT type, contra FROM ledger_accounts WHERE id = $1 AND business_id = $2", [b.accountId, m.businessId])).rows[0];
+    if (!acct || acct.type !== "asset" || acct.contra) throw new HttpError(400, "Choose where the money went in or came out: a bank account or the cash drawer.");
+    if (entityType === "partnership") {
+      const n = Number((await db.query("SELECT count(*) FROM business_owners WHERE business_id = $1", [m.businessId])).rows[0].count);
+      if (b.owner >= Math.max(n, 2)) throw new HttpError(400, "Choose the partner.");
+    } else if (b.owner !== 0 && b.owner >= Number((await db.query("SELECT count(*) FROM business_owners WHERE business_id = $1", [m.businessId])).rows[0].count)) {
+      throw new HttpError(400, "Choose the owner.");
+    }
+    const id = await tx(async (c) => {
+      const id = (
+        await c.query<{ id: string }>(
+          "INSERT INTO owner_money (business_id, owner_idx, kind, money_date, amount_cents, account_id, memo_enc, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+          [m.businessId, b.owner, b.kind, b.date, b.amountCents, b.accountId, b.memo ? crypto.encrypt(b.memo) : null, m.userId],
+        )
+      ).rows[0]!.id;
+      await syncOwnerMoney(c, crypto, m.businessId, id, m.userId);
+      return id;
+    });
+    await recordAudit(db, { action: "ledger.owner_money_create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { ownerMoneyId: id, kind: b.kind } });
+    return { id };
+  });
+
+  app.delete<{ Params: { id: string; moneyId: string } }>("/api/businesses/:id/ledger/owner-money/:moneyId", async (req) => {
+    const m = await member(req, req.params.id, "finance:write");
+    const moneyId = z.uuid().parse(req.params.moneyId);
+    const row = (await db.query("SELECT money_date FROM owner_money WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL", [moneyId, m.businessId])).rows[0];
+    if (!row) throw new HttpError(404, "not_found");
+    await assertOpen(db, m.businessId, row.money_date);
+    await tx(async (c) => {
+      await c.query("UPDATE owner_money SET deleted_at = now() WHERE id = $1", [moneyId]);
+      await syncOwnerMoney(c, crypto, m.businessId, moneyId, m.userId);
+    });
+    await recordAudit(db, { action: "ledger.owner_money_delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { ownerMoneyId: moneyId } });
+    return { ok: true };
+  });
+
+  /** Balance sheet on a date, with an optional second date to compare. */
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>("/api/businesses/:id/ledger/balance-sheet", async (req) => {
+    const m = await member(req, req.params.id, "finance:read");
+    const q = z.object({ date: day, compare: day.optional(), basis: z.enum(["cash", "accrual"]).default("cash") }).parse(req.query);
+    // Partnerships: make sure finished years are split into the partners' capital first.
+    await tx((c) => syncYearClose(c, m.businessId, m.userId)).catch(() => {});
+    return { date: q.date, basis: q.basis, sheet: await balanceSheetOn(db, m.businessId, q.date, q.basis), compare: q.compare ? { date: q.compare, sheet: await balanceSheetOn(db, m.businessId, q.compare, q.basis) } : null };
+  });
+
+  /** Profit and loss by tax line, for the business's return. */
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>("/api/businesses/:id/ledger/tax-lines", async (req) => {
+    const m = await member(req, req.params.id, "finance:read");
+    const q = z.object({ from: day, to: day, basis: z.enum(["cash", "accrual"]).default("cash") }).parse(req.query);
+    if (q.from > q.to) throw new HttpError(400, "The start date must be before the end date.");
+    return { from: q.from, to: q.to, basis: q.basis, ...(await taxLinesFor(db, m.businessId, q.from, q.to, q.basis)) };
   });
 }
