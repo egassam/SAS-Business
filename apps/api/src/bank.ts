@@ -5,6 +5,7 @@ import { EXPENSE_CATEGORY_IDS, actionFits, autoMatch, lineKeys, ruleFor, type Ba
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
+import { addBillPayment, removeBillPayment } from "./bills.js";
 import { assertOpen, ensureChart, ledgerSettings, syncExpense, syncOwnerMoney, syncSource } from "./ledger.js";
 import { localDate } from "./software-sync.js";
 import { StripeError, type StripeApi } from "./stripe.js";
@@ -33,6 +34,8 @@ const CURRENT_ENTRY_SQL = `
         WHERE o.id = bl.entry_id AND o.source_id IS NOT NULL ORDER BY n.created_at DESC LIMIT 1))
     WHEN bl.sort_kind = 'expense' THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'expense' AND e.source_id = bl.expense_id::text AND e.reversed_by IS NULL LIMIT 1)
     WHEN bl.sort_kind = 'owner' THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'owner_money' AND e.source_id = bl.owner_money_id::text AND e.reversed_by IS NULL LIMIT 1)
+    WHEN bl.sort_kind = 'bill' THEN (SELECT e.id FROM bill_payments bp JOIN journal_entries e ON e.business_id = bl.business_id AND e.source = 'bill' AND e.source_id = bp.bill_id::text || ':cash:pay:' || bp.id::text AND e.reversed_by IS NULL
+      WHERE bp.id = bl.bill_payment_id AND bp.deleted_at IS NULL LIMIT 1)
     WHEN bl.sort_kind IN ('income', 'transfer') THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'bank_line' AND e.source_id = bl.id::text AND e.reversed_by IS NULL LIMIT 1)
   END`;
 
@@ -50,7 +53,7 @@ export async function refreshLines(db: Q, accountId: string): Promise<void> {
   for (const r of rows) {
     if (r.cur && r.status === "matched" && r.cur !== r.entry_id) await db.query("UPDATE bank_lines SET entry_id = $2 WHERE id = $1", [r.id, r.cur]);
     else if (!r.cur && !r.reconciliation_id) {
-      await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, rule_id = NULL WHERE id = $1", [r.id]);
+      await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, rule_id = NULL WHERE id = $1", [r.id]);
     }
   }
 }
@@ -162,6 +165,7 @@ interface LineRow {
   sort_kind: string | null;
   expense_id: string | null;
   owner_money_id: string | null;
+  bill_payment_id: string | null;
   reconciliation_id: string | null;
 }
 
@@ -180,7 +184,7 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
   if (!actionFits(action, amount)) throw new HttpError(400, action.kind === "expense" ? "An expense is money out. Choose income or a transfer for money in." : "Income is money in. Choose an expense or a transfer for money out.");
   const acct = await bankAccount(db, businessId, l.account_id);
   if (action.kind !== "ignore") await assertOpen(db, businessId, l.line_date);
-  const set = { expenseId: null as string | null, ownerMoneyId: null as string | null };
+  const set = { expenseId: null as string | null, ownerMoneyId: null as string | null, billPaymentId: null as string | null };
   if (action.kind === "expense") {
     if (!(EXPENSE_CATEGORY_IDS as string[]).includes(action.category)) throw new HttpError(400, "Choose a category.");
     const method = acct.type === "liability" ? "card" : acct.key === "cash" ? "cash" : "bank";
@@ -207,6 +211,9 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
       ],
     };
     await syncSource(db, crypto, businessId, "bank_line", l.id, e, userId);
+  } else if (action.kind === "bill") {
+    if (ruleId) throw new HttpError(400, "A rule can't pay bills: each bill is different.");
+    set.billPaymentId = await addBillPayment(db, crypto, businessId, action.billId, { date: l.line_date, cents: -amount, accountId: l.account_id }, userId);
   } else if (action.kind === "owner") {
     const { entityType } = await ledgerSettings(db, businessId);
     const owners = Number((await db.query("SELECT count(*) FROM business_owners WHERE business_id = $1", [businessId])).rows[0].count);
@@ -219,13 +226,14 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
     ).rows[0]!.id;
     await syncOwnerMoney(db, crypto, businessId, set.ownerMoneyId, userId);
   }
-  await db.query("UPDATE bank_lines SET status = $2, sort_kind = $3, expense_id = $4, owner_money_id = $5, rule_id = $6, entry_id = NULL WHERE id = $1", [
+  await db.query("UPDATE bank_lines SET status = $2, sort_kind = $3, expense_id = $4, owner_money_id = $5, rule_id = $6, bill_payment_id = $7, entry_id = NULL WHERE id = $1", [
     l.id,
     action.kind === "ignore" ? "ignored" : "sorted",
     action.kind,
     set.expenseId,
     set.ownerMoneyId,
     ruleId,
+    set.billPaymentId,
   ]);
 }
 
@@ -252,8 +260,12 @@ export async function undoLine(db: Q, crypto: FieldCrypto, businessId: string, l
     await syncOwnerMoney(db, crypto, businessId, l.owner_money_id, userId);
   } else if (l.sort_kind === "income" || l.sort_kind === "transfer") {
     await syncSource(db, crypto, businessId, "bank_line", l.id, null, userId);
+  } else if (l.sort_kind === "bill" && l.bill_payment_id) {
+    await removeBillPayment(db, crypto, businessId, l.bill_payment_id, userId).catch((e) => {
+      if (!(e instanceof HttpError && e.status === 404)) throw e;
+    });
   }
-  await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, rule_id = NULL WHERE id = $1", [l.id]);
+  await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, rule_id = NULL WHERE id = $1", [l.id]);
 }
 
 // ---- Reconciling ------------------------------------------------------------------------------

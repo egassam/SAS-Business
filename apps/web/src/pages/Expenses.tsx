@@ -17,6 +17,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { accounting, fileToBase64, type Expense, type ExpenseRepeat } from "../lib/accounting";
 import { api, ApiError } from "../lib/api";
+import { bills, type Vendor } from "../lib/bills";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 
@@ -36,6 +37,8 @@ export function Expenses() {
   const [category, setCategory] = useState<ExpenseCategory | "">("");
   const [method, setMethod] = useState<ExpenseMethod>("card");
   const [vendor, setVendor] = useState("");
+  const [vendorId, setVendorId] = useState("");
+  const [vendorList, setVendorList] = useState<Vendor[]>([]);
   const [note, setNote] = useState("");
   const [repeat, setRepeat] = useState<ExpenseFrequency | "none">("none");
   const [repeats, setRepeats] = useState<ExpenseRepeat[]>([]);
@@ -57,6 +60,14 @@ export function Expenses() {
       .catch(() => setRepeats([]));
   }, [businessId, period.from, period.to]);
   useEffect(load, [load]);
+  const canPickVendor = business?.permissions.includes("finance:write") ?? false;
+  useEffect(() => {
+    if (!businessId || !canPickVendor) return;
+    bills
+      .vendors(businessId)
+      .then((r) => setVendorList(r.vendors))
+      .catch(() => setVendorList([]));
+  }, [businessId, canPickVendor]);
 
   if (!business) return <p role="status">Loading…</p>;
   const canWrite = business.permissions.includes("finance:write");
@@ -67,6 +78,7 @@ export function Expenses() {
     setAmount("");
     setCategory("");
     setVendor("");
+    setVendorId("");
     setNote("");
     setRepeat("none");
   }
@@ -79,6 +91,7 @@ export function Expenses() {
     setCategory(e.category);
     setMethod(e.method);
     setVendor(e.vendor);
+    setVendorId(e.vendorId ?? "");
     setNote(e.note);
     setTimeout(() => formTitle.current?.focus(), 0);
   }
@@ -88,7 +101,7 @@ export function Expenses() {
     setMessage(null);
     const cents = parseDollars(amount);
     if (!date || cents === null || cents === 0 || !category) return setMessage({ kind: "error", text: "Enter the date, the amount and a category." });
-    const body = { date, amountCents: cents, category, method, vendor, note };
+    const body = { date, amountCents: cents, category, method, vendor, note, vendorId: vendorId || null };
     try {
       if (!editing && repeat !== "none") {
         const r = await accounting.addRepeat(business!.id, { frequency: repeat, startDate: date, category, amountCents: cents, method, vendor, note });
@@ -205,6 +218,33 @@ export function Expenses() {
               ))}
             </select>
           </div>
+          {vendorList.some((v) => !v.archived || v.id === vendorId) && repeat === "none" && (
+            <div className="field">
+              <label htmlFor="exp-vendor-id">Vendor from your list (optional)</label>
+              <span id="exp-vendor-id-hint" className="hint">
+                Counts toward the vendor's 1099 total, unless paid by card.
+              </span>
+              <select
+                id="exp-vendor-id"
+                aria-describedby="exp-vendor-id-hint"
+                value={vendorId}
+                onChange={(e) => {
+                  setVendorId(e.target.value);
+                  const v = vendorList.find((x) => x.id === e.target.value);
+                  if (v && !vendor.trim()) setVendor(v.name);
+                }}
+              >
+                <option value="">None</option>
+                {vendorList
+                  .filter((v) => !v.archived || v.id === vendorId)
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
           <Field label="Paid to (optional)" hint="For example the store or landlord." value={vendor} onChange={(e) => setVendor(e.target.value)} autoComplete="off" />
           <Field label="Note (optional)" hint="What it was for. No client names or health details." value={note} onChange={(e) => setNote(e.target.value)} autoComplete="off" />
           {!editing && (

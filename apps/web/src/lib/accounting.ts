@@ -8,6 +8,8 @@ export interface Expense {
   amountCents: number;
   method: ExpenseMethod;
   vendor: string;
+  /** A vendor from the Vendors list (for 1099 totals). */
+  vendorId: string | null;
   note: string;
   /** Added by a repeating expense. */
   repeating: boolean;

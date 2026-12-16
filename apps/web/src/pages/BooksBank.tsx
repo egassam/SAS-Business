@@ -6,6 +6,7 @@ import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { bank, takeBankFile, type BankAccount, type BankLine, type BankRuleRow, type Candidate, type ReconcileView, type Reconciliation, type ReconciliationReport } from "../lib/bank";
+import { bills, type Bill } from "../lib/bills";
 import { books, sourceLabel, type LedgerAccount, type Owner } from "../lib/books";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
@@ -211,6 +212,7 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
     if (l.status === "matched") return `Matched: ${l.matched ? `${sourceLabel(l.matched.source)}, ${shortDate(l.matched.date)}` : "in the books"}`;
     if (l.status === "ignored") return "Ignored";
     if (l.sortKind === "expense") return `Expense: ${categoryLabel(l.category)}`;
+    if (l.sortKind === "bill") return "Bill payment";
     if (l.sortKind === "income") return "Income";
     if (l.sortKind === "transfer") return "Transfer";
     if (l.sortKind === "owner") return "Owner money";
@@ -286,7 +288,7 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
   );
 }
 
-type Choice = "expense" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
+type Choice = "expense" | "bill" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
 
 function SortForm({ businessId, line, account, accounts, bankAccounts, owners, entityType, onDone }: { businessId: string; line: BankLine; account: BankAccount; accounts: LedgerAccount[]; bankAccounts: BankAccount[]; owners: Owner[]; entityType: EntityType; onDone: (text: string) => void }) {
   const moneyIn = line.amountCents > 0;
@@ -295,6 +297,8 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
   const [other, setOther] = useState("");
   const [owner, setOwner] = useState("0");
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
+  const [unpaid, setUnpaid] = useState<Bill[] | null>(null);
+  const [billId, setBillId] = useState("");
   const [entryId, setEntryId] = useState("");
   const [always, setAlways] = useState(false);
   const [ruleText, setRuleText] = useState(line.ruleText);
@@ -308,6 +312,7 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
 
   const choices: Array<{ id: Choice; title: string; hint: string }> = [
     ...(moneyIn ? [] : [{ id: "expense" as const, title: "Expense", hint: "Something the business bought or paid for." }]),
+    ...(moneyIn ? [] : [{ id: "bill" as const, title: "Pays a bill", hint: "A bill you entered under Bills to pay." }]),
     ...(moneyIn ? [{ id: "income" as const, title: "Income", hint: "Money earned that isn't already in the app, like interest." }] : []),
     { id: "transfer", title: "Transfer between accounts", hint: "Money moved to or from your other bank account." },
     ...(cards.length || account.type === "liability" ? [{ id: "card" as const, title: account.type === "liability" ? "Card payment from the bank" : "Card payment", hint: "Paying off a business credit card." }] : []),
@@ -315,6 +320,17 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
     { id: "match", title: "Already in the books", hint: "A sale, expense or entry the app already has." },
     { id: "ignore", title: "Ignore", hint: "Not business money, or a duplicate. Nothing goes in the books." },
   ];
+
+  useEffect(() => {
+    if (choice !== "bill" || unpaid) return;
+    bills
+      .list(businessId, "unpaid")
+      .then((r) => {
+        setUnpaid(r.bills);
+        setBillId(r.bills.find((b) => b.balanceCents === -line.amountCents)?.id ?? "");
+      })
+      .catch(() => setUnpaid([]));
+  }, [choice, unpaid, businessId, line.amountCents]);
 
   useEffect(() => {
     if (choice !== "match" || candidates) return;
@@ -342,6 +358,20 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
       } catch (err) {
         setError(errText(err, "Could not match it."));
       } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (choice === "bill") {
+      const bill = unpaid?.find((b) => b.id === billId);
+      if (!bill) return setError("Choose the bill it pays.");
+      if (-line.amountCents > bill.balanceCents) return setError(`That's more than the ${formatCents(bill.balanceCents)} left on that bill.`);
+      setBusy(true);
+      try {
+        await bank.sort(businessId, line.id, { kind: "bill", billId }, null);
+        onDone(`${line.description}: saved as a payment on the bill from ${bill.vendor}.`);
+      } catch (err) {
+        setError(errText(err, "Could not save."));
         setBusy(false);
       }
       return;
@@ -439,6 +469,35 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
           </select>
         </div>
       )}
+      {choice === "bill" && (
+        <fieldset className="stack">
+          <legend className="legend">Which bill?</legend>
+          {!unpaid && <p role="status">Loading…</p>}
+          {unpaid && unpaid.length === 0 && (
+            <p className="muted">
+              No unpaid bills. Add it under <Link to="/accounting/books/bills">Bills to pay</Link> first, or choose another option.
+            </p>
+          )}
+          {unpaid && unpaid.length > 0 && (
+            <div className="choice-list">
+              {unpaid.map((b) => (
+                <label key={b.id} className="choice">
+                  <input type="radio" name={`bill-${id}`} checked={billId === b.id} onChange={() => setBillId(b.id)} disabled={b.balanceCents < -line.amountCents} />
+                  <span>
+                    <strong>
+                      {b.vendor}, {formatCents(b.balanceCents)} left
+                    </strong>
+                    <span className="hint">
+                      Due {shortDate(b.dueDate)}
+                      {b.balanceCents < -line.amountCents ? " · less than this line" : ""}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+      )}
       {choice === "match" && (
         <fieldset className="stack">
           <legend className="legend">In the books near {shortDate(line.date)}</legend>
@@ -464,7 +523,7 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
           )}
         </fieldset>
       )}
-      {choice && choice !== "match" && (
+      {choice && choice !== "match" && choice !== "bill" && (
         <>
           <label className="choice">
             <input type="checkbox" checked={always} onChange={(e) => setAlways(e.target.checked)} />

@@ -27,6 +27,7 @@ import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 import { BankView } from "./BooksBank";
+import { BillAgingView, BillsView, Vendor1099View, VendorsView } from "./BooksBills";
 import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
 
 const TYPE_LABELS: Record<AccountType, string> = {
@@ -49,7 +50,11 @@ const TYPE_SHORT: Record<AccountType, string> = {
 };
 
 const VIEWS = [
+  { id: "bills", title: "Bills to pay", sub: "Bills from the companies you buy from: add them, pay all or part, and see what's due." },
   { id: "bank", title: "Bank and cards", sub: "Bring in statements, sort what isn't in the books yet, and reconcile each month." },
+  { id: "vendors", title: "Vendors", sub: "The companies and people you pay, with what a 1099 needs." },
+  { id: "bills-aging", title: "Unpaid bills by age", sub: "What you owe each vendor, and how late it is, on any date." },
+  { id: "vendor-1099", title: "1099 totals", sub: "What each 1099 vendor was paid in a year, and who needs a 1099-NEC." },
   { id: "balance-sheet", title: "Balance sheet", sub: "What the business owns, what it owes, and the owners' share, on any date." },
   { id: "owner-money", title: "Owner money", sub: "Money you put into the business, or took out for yourself." },
   { id: "tax-lines", title: "Profit and loss by tax line", sub: "Your income and expenses as they go on your tax return." },
@@ -148,6 +153,10 @@ export function Books() {
   }
   const props = { businessId: business.id, today: todayIn(business.timezone), accounts: data.accounts, settings: data.settings, taxForm: data.taxForm, canWrite, basis: business.accountingBasis as Basis, reload: load };
   const screens: Record<ViewId, ReactNode> = {
+    bills: <BillsView businessId={business.id} today={props.today} canWrite={canWrite} />,
+    vendors: <VendorsView businessId={business.id} today={props.today} canWrite={canWrite} isOwner={business.role === "owner"} />,
+    "bills-aging": <BillAgingView businessId={business.id} today={props.today} canWrite={canWrite} />,
+    "vendor-1099": <Vendor1099View businessId={business.id} today={props.today} canWrite={canWrite} />,
     bank: <BankView businessId={business.id} today={props.today} accounts={data.accounts} entityType={data.settings.entityType} canWrite={canWrite} />,
     "balance-sheet": <BalanceSheetView {...props} />,
     "owner-money": <OwnerMoneyView {...props} />,

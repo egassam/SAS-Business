@@ -25,6 +25,7 @@ import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
 import { syncAllPayouts } from "./bank.js";
+import { postAllBillRepeats, remindBills } from "./bills.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
 
@@ -130,6 +131,13 @@ export function startJobs(opts: {
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
       const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
+      // Bills (books part 4): repeating bills, then the owner's due-soon and past-due emails.
+      const rb = await postAllBillRepeats(db, crypto);
+      if (rb) log.info({ made: rb }, "repeating bills");
+      if (publicUrl) {
+        const br = await remindBills(db, crypto, publicUrl);
+        if (br.sent) log.info({ sent: br.sent }, "bill reminders");
+      }
       if (Date.now() - lastRenewalRun > 15 * 60 * 1000) {
         lastRenewalRun = Date.now();
         const mr = await sendMembershipRenewals(db, crypto, publicUrl);

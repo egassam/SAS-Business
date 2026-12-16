@@ -27,6 +27,7 @@ import {
   type SaleFact,
   type SaleParts,
 } from "@sas/core";
+import { billExpensesIn } from "../bills.js";
 import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
 import { assertOpen, booksTotals, syncExpense, syncYearClose } from "../ledger.js";
@@ -88,7 +89,7 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       )
     ).rows) receipts.set(r.expense_id, [...(receipts.get(r.expense_id) ?? []), { id: r.id, mime: r.mime }]);
     const { rows } = await db.query(
-      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc, repeat_id FROM expenses
+      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc, repeat_id, vendor_id FROM expenses
         WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 ORDER BY expense_date DESC, created_at DESC`,
       [businessId, from, to],
     );
@@ -101,6 +102,7 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       vendor: r.vendor_enc ? crypto.decrypt(r.vendor_enc) : "",
       note: r.note_enc ? crypto.decrypt(r.note_enc) : "",
       repeating: r.repeat_id !== null,
+      vendorId: r.vendor_id ?? null,
       receipts: receipts.get(r.id) ?? [],
     }));
   }
@@ -258,7 +260,9 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
         [businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual"],
       )
     ).rows.map((r) => ({ d: r.d as string, income: Number(r.inc), expense: Number(r.exp) }));
-    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software, payoutFees, booked };
+    // Bills (books part 4): accrual on the bill date, cash as they're paid, by category.
+    const bills = await billExpensesIn(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");
+    return { sales, refunds, packageKept, giftKept, gifts, expenses, invoices, rewards, invoiceSurcharges, software, payoutFees, booked, bills };
   }
   type Facts = Awaited<ReturnType<typeof facts>>;
 
@@ -318,9 +322,17 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       c.cents += bookedExpenses;
       byCategory.set("other", c);
     }
-    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees + payoutFees + bookedExpenses;
+    // Bills go under their categories.
+    const bills = f.bills.filter((b) => keep(b.date));
+    for (const b of bills) {
+      const c = byCategory.get(b.category) ?? { count: 0, cents: 0 };
+      c.cents += b.cents;
+      byCategory.set(b.category, c);
+    }
+    const billExpenseTotal = sum(bills.map((b) => b.cents));
+    const expenseTotal = sum(expenses.map((e) => e.amountCents)) + softwareFees + payoutFees + bookedExpenses + billExpenseTotal;
     return {
-      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, payoutFees, bookedIncome, bookedExpenses, income, byCategory, expenseTotal, profit: income - expenseTotal,
+      services, products, fees, memberships, surcharges, other, discounts, rewards, refunded, packageKept, giftKept, giftCounted, giftUsedCounted, giftBackCounted, giftNet, basis: f.gifts.basis, invoiced, software, softwareRefunded, softwareFees, payoutFees, bookedIncome, bookedExpenses, billExpenseTotal, income, byCategory, expenseTotal, profit: income - expenseTotal,
       tax: sum(sales.map((s) => s.parts.taxCents)) - sum(refunds.map((r) => r.parts.taxCents)) + sum(invoices.map((v) => v.tax)) + sum(f.software.tax.filter((k) => keep(k.d)).map((k) => k.c)),
       invoiceTaxable: sum(invoices.map((v) => v.taxable)),
       invoiceNonTaxable: sum(invoices.map((v) => v.sub - v.taxable)),
@@ -435,7 +447,12 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     method: z.enum(EXPENSE_METHODS, { message: "Choose how it was paid." }),
     vendor: z.string().trim().max(120).default(""),
     note: z.string().trim().max(500).default(""),
+    /** A vendor from the list (books part 4), for 1099 totals; left as it is when not sent. */
+    vendorId: z.uuid().nullable().optional(),
   });
+  const checkVendor = async (c: { query: Db["query"] }, businessId: string, vendorId: string | null | undefined) => {
+    if (vendorId && !(await c.query("SELECT 1 FROM vendors WHERE id = $1 AND business_id = $2", [vendorId, businessId])).rowCount) throw new HttpError(400, "Choose a vendor from your list.");
+  };
 
 
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/expenses", async (req) => {
@@ -451,10 +468,11 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const b = expenseBody.parse(req.body);
     const rows = await inTx(async (c) => {
       await assertOpen(c, m.businessId, b.date);
+      await checkVendor(c, m.businessId, b.vendorId);
       const ins = await c.query<{ id: string }>(
-        `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
+        `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by, vendor_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId, b.vendorId ?? null],
       );
       await syncExpense(c, crypto, m.businessId, ins.rows[0]!.id, m.userId);
       return ins.rows;
@@ -471,10 +489,12 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
       if (!was) throw new HttpError(404, "not_found");
       await assertOpen(c, m.businessId, was.expense_date, b.date);
+      await checkVendor(c, m.businessId, b.vendorId);
       await c.query(
-        `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
+        `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now(),
+                vendor_id = CASE WHEN $9::boolean THEN $10::uuid ELSE vendor_id END
           WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
-        [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
+        [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, b.vendorId !== undefined, b.vendorId ?? null],
       );
       await syncExpense(c, crypto, m.businessId, id, m.userId);
     });
@@ -586,6 +606,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
                 : "Software subscriptions come from your Stripe account, before the sales tax Stripe collected. A monthly payment counts on the day it's paid; a yearly one is spread evenly over its 12 months. Stripe's fees are under Bank and card fees.",
             ]
           : []),
+        ...(p.billExpenseTotal ? [p.basis === "cash" ? "Bills count as expenses when you pay them, under their categories." : "Bills count as expenses on the bill date, under their categories, paid or not."] : []),
         ...(p.payoutFees ? ["Stripe's fees on card payments are read with each payout and counted on the day it reaches your bank, under Bank and card fees."] : []),
         ...(p.bookedIncome || p.bookedExpenses ? ["Income and expenses entered in the books (journal entries and sorted bank lines) are included: income on its own line, expenses under Other."] : []),
         ...(p.invoiced ? ["Invoices count on their invoice date, paid or not; what is still unpaid is under Invoices. A voided invoice is taken back on the day it was voided."] : []),

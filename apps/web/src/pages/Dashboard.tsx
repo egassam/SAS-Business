@@ -1,4 +1,5 @@
 import { AgreementPrompt } from "../components/AgreementPrompt";
+import { BillsDueCard } from "../components/BillsDueCard";
 import { BringBackCard } from "../components/BringBackCard";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
@@ -33,6 +34,7 @@ export function Dashboard() {
       <PageTitle sub={`${business.branding.displayName} · ${template?.name ?? "Business"}`}>{`Welcome, ${firstName}`}</PageTitle>
       <AgreementPrompt />
       {!business.mfaRequired && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
+      {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("finance:write") && <BillsDueCard businessId={business.id} />}
       {business.mfaRequired && (
         <Alert kind="error">
           <strong>Action needed:</strong> this business handles health information. <Link to="/account/two-step">Turn on two-step sign-in</Link> to use it.

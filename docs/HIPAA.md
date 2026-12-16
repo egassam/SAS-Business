@@ -383,4 +383,12 @@ sorting, matching, undoing, rules, reconciling and payout reads are audited with
 (`bank.import`, `bank.line_sort`, `bank.line_match`, `bank.line_undo`, `bank.rule_delete`, `bank.reconcile`,
 `bank.reconcile_undo`, `bank.payout_account`, `bank.payouts_read`). Reconciliation snapshots hold ids, dates and
 amounts only. Stripe payouts are read from the business's own Stripe account (look only: no data is sent to
-Stripe). Payout errors are kept in plain words, never Stripe's message.
+Stripe). Payout errors are kept in plain words, never Stripe's message. 2026-12-16 (part 4, bills and vendors): vendors are
+businesses the practice pays, but their names, emails, phones and addresses are encrypted all the same
+(`vendors.*_enc`), as are bill numbers and notes (`bills.number_enc`, `memo_enc`, `bill_repeats.memo_enc`). A
+vendor's tax ID (SSN or EIN) is encrypted (`vendors.tin_enc`); only its last four digits are kept plain for showing,
+and only the owner can see it whole, each look audited (`vendor.tin_view`). Bill photos and PDFs are sealed whole
+(`bill_files.file_enc`, checked by their first bytes, 8 MB at most) and each view is audited. Vendors and bills need
+finance:read to see and finance:write to change; every read and change is audited with ids, amounts and counts only
+(`vendor.*`, `bill.*`). Due-date reminder emails go to the owners only and hold counts and totals, never vendor
+names, with a link to the Bills screen.

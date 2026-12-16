@@ -2,6 +2,7 @@
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
 import {
   balanceSheet,
+  billEntries,
   defaultChart,
   defaultTaxLine,
   giftEntries,
@@ -390,6 +391,7 @@ export async function syncBusinessBooks(db: Db, crypto: FieldCrypto, businessId:
     [(c, id) => syncCredit(c, businessId, id), await ids("SELECT id FROM client_credit_entries WHERE business_id = $1")],
     [(c, id) => syncInvoice(c, crypto, businessId, id), await ids("SELECT id FROM invoices WHERE business_id = $1 AND number IS NOT NULL")],
     [(c, id) => syncOwnerMoney(c, crypto, businessId, id), await ids("SELECT id FROM owner_money WHERE business_id = $1")],
+    [(c, id) => syncBill(c, crypto, businessId, id), await ids("SELECT id FROM bills WHERE business_id = $1")],
     [(c) => syncYearClose(c, businessId), [businessId]],
     [(c) => syncSoftwareBooks(c, businessId), (await db.query("SELECT 1 FROM software_invoices WHERE business_id = $1 UNION SELECT 1 FROM software_balance WHERE business_id = $1 LIMIT 1", [businessId])).rowCount ? [businessId] : []],
   ];
@@ -553,4 +555,22 @@ export async function taxLinesFor(db: Q, businessId: string, from: string, to: s
       rows.map((r) => ({ code: r.code, name: r.name, type: r.type, contra: r.contra, taxLine: r.tax_line ?? defaultTaxLine(form, r), debitCents: Number(r.d), creditCents: Number(r.c) })),
     ),
   };
+}
+
+// ---- Part 4: bills -------------------------------------------------------------------------------
+
+/**
+ * Brings the books in line with one bill and its payments (source "bill", ids "<bill id>:<key>"): accrual counts
+ * the bill on its date as owed, cash counts each payment as the expense. A removed bill or payment is reversed.
+ */
+export async function syncBill(db: Q, crypto: FieldCrypto | null, businessId: string, billId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const b = (await db.query("SELECT bill_date, deleted_at FROM bills WHERE id = $1 AND business_id = $2", [billId, businessId])).rows[0];
+  let want = new Map<string, JournalEntry>();
+  if (b && !b.deleted_at) {
+    const lines = (await db.query("SELECT category, amount_cents FROM bill_lines WHERE bill_id = $1 ORDER BY position", [billId])).rows.map((l) => ({ category: l.category, cents: Number(l.amount_cents) }));
+    const pays = (await db.query("SELECT id, pay_date, amount_cents, account_id FROM bill_payments WHERE bill_id = $1 AND deleted_at IS NULL", [billId])).rows.map((p) => ({ id: p.id, date: p.pay_date, cents: Number(p.amount_cents), account: p.account_id }));
+    want = billEntries({ date: b.bill_date, lines }, pays);
+  }
+  await syncSet(db, crypto, businessId, "bill", billId, want, userId);
 }
