@@ -394,4 +394,9 @@ finance:read to see and finance:write to change; every read and change is audite
 names, with a link to the Bills screen. 2026-12-16 (part 5, assets and loans): asset names and notes and loan
 names are encrypted (`fixed_assets.name_enc`, `note_enc`, `loans.name_enc`), since a name could point to a person.
 Assets and loans need finance:read to see and finance:write to change; every read and change is audited with ids
-and amounts only (`asset.*`, `loan.*`). Ledger entries for them carry no names.
+and amounts only (`asset.*`, `loan.*`). Ledger entries for them carry no names. 2026-12-16 (part 6, QuickBooks import): the
+QuickBooks reports are read on the person's device; only what they import is sent. Vendors brought over are
+encrypted as in Bills (names, emails, phones, addresses, tax IDs, bill numbers); unpaid invoices are matched to
+clients on the device and sent as client ids and amounts, with QuickBooks' invoice number kept plain (`invoices.import_ref`,
+a number, not about the client). Owner and bookkeeper (finance:write); unpaid invoices also need phi:read (owner).
+Each import and undo is audited with ids and counts only (`qb_import.*`).

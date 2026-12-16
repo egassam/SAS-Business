@@ -228,7 +228,7 @@ export function registerAssets(app: FastifyInstance, { db, crypto }: { db: Db; c
       const pays = (
         await db.query(
           `SELECT p.id, p.pay_date, p.amount_cents, p.extra, p.interest_cents, p.principal_cents, a.code, a.name, EXISTS (SELECT 1 FROM bank_lines bl WHERE bl.loan_payment_id = p.id) AS on_line
-             FROM loan_payments p JOIN ledger_accounts a ON a.id = p.account_id WHERE p.loan_id = $1 AND p.deleted_at IS NULL ORDER BY p.pay_date, p.id`,
+             FROM loan_payments p JOIN ledger_accounts a ON a.id = p.account_id WHERE p.loan_id = $1 AND p.deleted_at IS NULL ORDER BY p.pay_date, p.created_at, p.id`,
           [l.id],
         )
       ).rows.map((p) => ({ id: p.id, date: p.pay_date, cents: Number(p.amount_cents), extra: p.extra, interestCents: Number(p.interest_cents), principalCents: Number(p.principal_cents), account: `${p.code} ${p.name}`, onBankLine: p.on_line }));

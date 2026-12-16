@@ -103,7 +103,7 @@ export async function syncLoan(db: Q, crypto: FieldCrypto | null, businessId: st
   const loan = (await db.query("SELECT start_date, principal_cents, rate_bps, received_account_id, deleted_at FROM loans WHERE id = $1 AND business_id = $2", [loanId, businessId])).rows[0];
   let want = new Map();
   if (loan && !loan.deleted_at) {
-    const pays = (await db.query("SELECT id, pay_date, amount_cents, extra, account_id, interest_cents, principal_cents FROM loan_payments WHERE loan_id = $1 AND deleted_at IS NULL", [loanId])).rows;
+    const pays = (await db.query("SELECT id, pay_date, amount_cents, extra, account_id, interest_cents, principal_cents FROM loan_payments WHERE loan_id = $1 AND deleted_at IS NULL ORDER BY pay_date, created_at, id", [loanId])).rows;
     const split = splitLoanPayments(
       Number(loan.principal_cents),
       loan.rate_bps,

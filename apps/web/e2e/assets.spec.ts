@@ -88,7 +88,7 @@ test("assets and loans: buy, depreciate and sell an asset; a loan with its sched
   await page.getByRole("button", { name: "Sort FAKE BANK VAN LOAN, Money out $500.00" }).click();
   const sort = page.getByRole("form", { name: "Sort FAKE BANK VAN LOAN" });
   await sort.getByRole("radio", { name: /^Loan payment/ }).check();
-  await expect(sort.getByLabel("Loan")).toHaveValue(/.+/);
+  await expect(sort.getByLabel("Loan", { exact: true })).toHaveValue(/.+/);
   await expectAccessible(page, "sorting a line to a loan");
   await sort.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: "FAKE BANK VAN LOAN: saved as a payment on Fake Bank van loan." })).toBeVisible();

@@ -10,7 +10,14 @@ import { parseBirthday } from "./retention.js";
 import { normalizeGiftCode } from "./pos.js";
 import { EXPENSE_CATEGORIES, EXPENSE_METHODS, type ExpenseCategory, type ExpenseMethod } from "./accounting.js";
 
-export const IMPORT_KINDS = ["clients", "balances", "services", "products", "packages", "gifts", "appointments", "expenses"] as const;
+export const IMPORT_KINDS = [
+  "clients", "balances", "services", "products", "packages", "gifts", "appointments", "expenses",
+  "accounts", "trial_balance", "vendors", "open_invoices", "unpaid_bills",
+] as const;
+/** The QuickBooks books reports (Replace QuickBooks part 6, owner 2026-12-16): owner and bookkeeper only. */
+export const BOOKS_IMPORT_KINDS = ["accounts", "trial_balance", "vendors", "open_invoices", "unpaid_bills"] as const;
+export type BooksImportKind = (typeof BOOKS_IMPORT_KINDS)[number];
+export const isBooksImportKind = (k: string): k is BooksImportKind => (BOOKS_IMPORT_KINDS as readonly string[]).includes(k);
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 export const IMPORT_KIND_LABELS: Record<ImportKind, string> = {
@@ -22,10 +29,17 @@ export const IMPORT_KIND_LABELS: Record<ImportKind, string> = {
   gifts: "Gift certificates not used up",
   appointments: "Appointments",
   expenses: "Expenses",
+  accounts: "Chart of accounts (QuickBooks Account List)",
+  trial_balance: "Account balances (QuickBooks Trial Balance)",
+  vendors: "Vendors",
+  open_invoices: "Unpaid invoices (QuickBooks Open Invoices)",
+  unpaid_bills: "Unpaid bills (QuickBooks Unpaid Bills)",
 };
 
 /** The order things are imported in: what others refer to comes first. */
-export const IMPORT_ORDER: readonly ImportKind[] = ["services", "products", "clients", "balances", "packages", "gifts", "appointments", "expenses"];
+export const IMPORT_ORDER: readonly ImportKind[] = [
+  "accounts", "trial_balance", "vendors", "services", "products", "clients", "balances", "open_invoices", "unpaid_bills", "packages", "gifts", "appointments", "expenses",
+];
 
 const norm = (s: unknown) =>
   String(s ?? "")
@@ -110,6 +124,47 @@ export const IMPORT_FIELDS: Record<ImportKind, FieldDef[]> = {
     f("method", "Paid by", ["payment method", "method", "paid with", "payment type", "account name"], ["method"]),
     f("note", "Note", ["memo", "note", "notes"], ["memo", "note"]),
   ],
+  accounts: [
+    f("name", "Account", ["account", "account name", "full name", "name", "account full name"], ["account name"]),
+    f("number", "Number", ["account #", "account number", "number", "acct #", "acct num", "account no", "acct no", "account num"], []),
+    f("type", "Type", ["type", "account type"], []),
+    f("detail", "Detail type", ["detail type", "detail account type", "detail"], ["detail"]),
+    f("balance", "Balance", ["balance", "quickbooks balance", "bank balance", "ending balance"], []),
+  ],
+  trial_balance: [
+    f("name", "Account", ["account", "account name", "name", ""]),
+    f("debit", "Debit", ["debit", "debits"], ["debit"]),
+    f("credit", "Credit", ["credit", "credits"], ["credit"]),
+  ],
+  vendors: [
+    f("name", "Vendor", ["vendor", "vendor name", "supplier", "supplier name", "display name", "payee", "company", "company name", "name"], ["vendor"]),
+    f("email", "Email", ["email", "email address", "e mail", "primary email"], ["email"]),
+    f("phone", "Phone", ["phone", "phone numbers", "phone number", "primary phone", "mobile", "work phone"], ["phone"]),
+    f("address", "Address", ["billing address", "address", "street", "street address", "mailing address", "street address 1"], ["address"]),
+    f("city", "City", ["city", "billing address city"], []),
+    f("state", "State", ["state", "billing address state", "state province"], []),
+    f("zip", "ZIP", ["zip", "zip code", "postal code", "billing address postal code"], []),
+    f("is1099", "1099", ["track 1099", "1099", "1099 vendor", "1099 tracking", "eligible for 1099", "track payments for 1099"], ["1099"]),
+    f("tin", "Tax ID", ["tax id", "tin", "ein", "ssn", "business id no", "tax id number", "taxpayer id", "federal id"], []),
+  ],
+  open_invoices: [
+    f("date", "Date", ["date", "invoice date", "transaction date"], []),
+    f("type", "Transaction type", ["transaction type", "type"], []),
+    f("number", "Number", ["num", "no", "number", "invoice no", "invoice number", "ref no", "invoice"], []),
+    f("party", "Customer", [...CLIENT_NAME, "customer full name", "name"]),
+    f("due", "Due date", ["due date", "due"], ["due"]),
+    f("amount", "Amount", ["amount", "total", "original amount"], []),
+    f("open", "Still owed", ["open balance", "balance", "amount due", "balance due", "open amount"], ["open"]),
+  ],
+  unpaid_bills: [
+    f("date", "Date", ["date", "bill date", "transaction date"], []),
+    f("type", "Transaction type", ["transaction type", "type"], []),
+    f("number", "Number", ["num", "no", "number", "bill no", "bill number", "ref no", "ref"], []),
+    f("party", "Vendor", ["vendor", "vendor name", "supplier", "payee", "name"]),
+    f("due", "Due date", ["due date", "due"], ["due"]),
+    f("amount", "Amount", ["amount", "total", "original amount"], []),
+    f("open", "Still owed", ["open balance", "balance", "amount due", "balance due", "open amount"], ["open"]),
+  ],
 };
 
 export type ColumnMap = Record<string, number | null>;
@@ -160,7 +215,28 @@ function kindScore(kind: ImportKind, header: string[], c: ColumnMap, rows: strin
     const vals = rows.slice(headerRow + 1, headerRow + 40).map((r) => String(r[col] ?? "").trim()).filter(Boolean);
     return vals.length ? vals.filter((v) => parseAmountCents(v) !== null).length / vals.length : 0;
   };
+  // Report titles above the header ("Unpaid Bills", "A/R Aging") and the transaction types in the rows.
+  const title = rows.slice(0, Math.max(headerRow, 0)).map((r) => r.map(norm).join(" ")).join(" | ");
+  const types = (() => {
+    if (!has(c, "type")) return "";
+    return rows.slice(headerRow + 1, headerRow + 60).map((r) => norm(r[c.type!])).join(" | ");
+  })();
+  const vendorish = w(/vendor|supplier|payee/);
   switch (kind) {
+    case "trial_balance":
+      return has(c, "debit") && has(c, "credit") && has(c, "name") && !w(/\bdate\b|description|memo|payee/) ? 30 + count : 0;
+    case "accounts":
+      return has(c, "name") && has(c, "type") && w(/account/) && (has(c, "detail") || has(c, "balance") || /account list|chart of accounts/.test(title)) && !w(/\bdate\b|customer|vendor/) ? 26 + count : 0;
+    case "open_invoices":
+    case "unpaid_bills": {
+      if (!has(c, "date") || !has(c, "open") || !(has(c, "due") || has(c, "amount"))) return 0;
+      const bills = /unpaid bills|a p aging|payable/.test(title) || /\bbill\b/.test(types) || vendorish;
+      const invoices = /open invoices|a r aging|receivable|invoice list/.test(title) || /\binvoice\b/.test(types) || w(/customer|client/);
+      if (kind === "unpaid_bills") return bills && !invoices ? 24 + count : bills ? 20 + count : 0;
+      return invoices && !bills ? 24 + count : invoices ? 20 + count : 0;
+    }
+    case "vendors":
+      return has(c, "name") && vendorish && !has(c, "date") && !w(/debit|credit|\bdate\b/) ? 19 + count : 0;
     case "gifts":
       return w(/gift|certificate|voucher/) && has(c, "code") && (has(c, "balance") || has(c, "amount")) ? 20 + count : 0;
     case "packages":
@@ -182,9 +258,9 @@ function kindScore(kind: ImportKind, header: string[], c: ColumnMap, rows: strin
       return has(c, "name") && has(c, "price") && w(/product|item|sku|retail|inventory|stock|quantity/) && !w(/duration|\bclient\b|customer|first name|date/) ? 10 + count : 0;
     case "balances":
       // A balance report: names and amounts, no contact details.
-      return has(c, "name") && has(c, "balance") && amounts(c.balance!) >= 0.6 && !w(/phone|email|mobile/) ? 9 + count : 0;
+      return has(c, "name") && has(c, "balance") && amounts(c.balance!) >= 0.6 && !w(/phone|email|mobile|vendor|supplier|\btype\b|detail/) ? 9 + count : 0;
     case "clients":
-      return hasName(c, "name") && (has(c, "phone") || has(c, "email") || has(c, "birthday") || w(/customer|client|patient/)) ? 8 + count : 0;
+      return hasName(c, "name") && (has(c, "phone") || has(c, "email") || has(c, "birthday") || w(/customer|client|patient/)) && !w(/vendor|supplier/) ? 8 + count : 0;
   }
 }
 
@@ -631,6 +707,9 @@ export function giftCodeForLookup(input: string): string | null {
  * expenses (balances need the client list, which bookkeepers don't see).
  */
 export function canImport(role: string, kind: ImportKind | "calendar"): boolean {
+  // QuickBooks books reports (owner, 2026-12-16): owner and bookkeeper; unpaid invoices need the client list (owner).
+  if (kind === "open_invoices") return role === "owner";
+  if (isBooksImportKind(kind)) return role === "owner" || role === "bookkeeper";
   if (role === "owner" || role === "admin") return true;
   return role === "bookkeeper" && kind === "expenses";
 }

@@ -22,12 +22,12 @@ export async function billExpensesIn(db: Q, businessId: string, from: string, to
           )
         ).rows.map((r) => r.id as string);
   if (!ids.length) return [];
-  const bills = new Map((await db.query("SELECT id, bill_date FROM bills WHERE id = ANY($1)", [ids])).rows.map((b) => [b.id as string, { date: b.bill_date as string, lines: [] as Array<{ category: string; cents: number }>, pays: [] as Array<{ id: string; date: string; cents: number; account: string }> }]));
+  const bills = new Map((await db.query("SELECT id, bill_date, opening_date FROM bills WHERE id = ANY($1)", [ids])).rows.map((b) => [b.id as string, { date: b.bill_date as string, opening: b.opening_date as string | null, lines: [] as Array<{ category: string; cents: number }>, pays: [] as Array<{ id: string; date: string; cents: number; account: string }> }]));
   for (const l of (await db.query("SELECT bill_id, category, amount_cents FROM bill_lines WHERE bill_id = ANY($1) ORDER BY position", [ids])).rows) bills.get(l.bill_id)!.lines.push({ category: l.category, cents: Number(l.amount_cents) });
   for (const p of (await db.query("SELECT id, bill_id, pay_date, amount_cents, account_id FROM bill_payments WHERE bill_id = ANY($1) AND deleted_at IS NULL", [ids])).rows)
     bills.get(p.bill_id)!.pays.push({ id: p.id, date: p.pay_date, cents: Number(p.amount_cents), account: p.account_id });
   const out: Array<{ date: string; category: string; cents: number }> = [];
-  for (const b of bills.values()) for (const x of billExpenses({ date: b.date, lines: b.lines }, b.pays, basis)) if (x.date >= from && x.date <= to) out.push(x);
+  for (const b of bills.values()) for (const x of billExpenses({ date: b.date, lines: b.lines, opening: b.opening }, b.pays, basis)) if (x.date >= from && x.date <= to) out.push(x);
   return out;
 }
 

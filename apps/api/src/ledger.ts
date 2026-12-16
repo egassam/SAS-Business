@@ -568,12 +568,12 @@ export async function taxLinesFor(db: Q, businessId: string, from: string, to: s
  */
 export async function syncBill(db: Q, crypto: FieldCrypto | null, businessId: string, billId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
-  const b = (await db.query("SELECT bill_date, deleted_at FROM bills WHERE id = $1 AND business_id = $2", [billId, businessId])).rows[0];
+  const b = (await db.query("SELECT bill_date, opening_date, deleted_at FROM bills WHERE id = $1 AND business_id = $2", [billId, businessId])).rows[0];
   let want = new Map<string, JournalEntry>();
   if (b && !b.deleted_at) {
     const lines = (await db.query("SELECT category, amount_cents FROM bill_lines WHERE bill_id = $1 ORDER BY position", [billId])).rows.map((l) => ({ category: l.category, cents: Number(l.amount_cents) }));
     const pays = (await db.query("SELECT id, pay_date, amount_cents, account_id FROM bill_payments WHERE bill_id = $1 AND deleted_at IS NULL", [billId])).rows.map((p) => ({ id: p.id, date: p.pay_date, cents: Number(p.amount_cents), account: p.account_id }));
-    want = billEntries({ date: b.bill_date, lines }, pays);
+    want = billEntries({ date: b.bill_date, lines, opening: b.opening_date }, pays);
   }
   await syncSet(db, crypto, businessId, "bill", billId, want, userId);
 }

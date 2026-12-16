@@ -11,7 +11,9 @@ import {
   IMPORT_ORDER,
   XlsError,
   canImport,
+  dayAfter,
   describeSchedule,
+  isBooksImportKind,
   formatCents,
   formatMinute,
   guessImportSource,
@@ -32,6 +34,10 @@ import {
   readGifts,
   readPackages,
   readProducts,
+  readQbAccounts,
+  readQbOpenItems,
+  readQbTrialBalance,
+  readQbVendors,
   readServices,
   readXls,
   sameClientName,
@@ -50,6 +56,9 @@ import { shortDate, todayIn } from "../lib/dates";
 import { balances as balanceApi, credit as creditApi } from "../lib/pos";
 import { scheduling, type Client, type StaffMember } from "../lib/scheduling";
 import { useSession } from "../lib/session";
+import { books as booksApi, type LedgerAccount } from "../lib/books";
+import { qbImport } from "../lib/qb-import";
+import { AccountMatch, QbImports, accountChoices, choicePayload } from "./ImportBooks";
 
 /**
  * One-button import (owner, 2026-12-10): choose one or more files (or a .zip of them) from QuickBooks,
@@ -88,6 +97,8 @@ interface Item {
   staffMap: Record<string, string>;
   /** Calendar event key -> choice (include, client id / NEW / SKIP). */
   events: Record<string, { include: boolean; client: string }>;
+  /** QuickBooks account name -> where it goes (an account id, or "new:<type>"), when changed from the match. */
+  accountMap: Record<string, string>;
   outcome: Outcome | null;
 }
 
@@ -190,6 +201,15 @@ function recordsOf(item: Item, tz: string) {
       const read = readExpenses(rows, headerRow, c, item.method);
       return { expenses: read.expenses.map((e, i) => ({ ...e, category: item.categories[i] ?? e.category })), moneyIn: read.moneyIn };
     }
+    case "accounts":
+      return { qbAccounts: readQbAccounts(rows, headerRow, c) };
+    case "trial_balance":
+      return { trial: readQbTrialBalance(rows, headerRow, c) };
+    case "vendors":
+      return { vendors: readQbVendors(rows, headerRow, c) };
+    case "open_invoices":
+    case "unpaid_bills":
+      return { open: readQbOpenItems(rows, headerRow, c) };
     case "calendar": {
       try {
         return { events: parseIcs(item.ics, tz, item.fromDate) };
@@ -220,6 +240,9 @@ export function Import() {
   const [running, setRunning] = useState<string | null>(null);
   const [finished, setFinished] = useState<Outcome | null>(null);
   const nextId = useRef(1);
+  const [ledger, setLedger] = useState<LedgerAccount[]>([]);
+  const [qbRefresh, setQbRefresh] = useState(0);
+  const qbBatch = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultsHeading = useRef<HTMLHeadingElement>(null);
   const role = business?.role ?? "";
@@ -235,6 +258,7 @@ export function Import() {
     if (!business) return;
     void loadClients();
     if (business.permissions.includes("schedule:read")) void scheduling.staff(business.id).then((r) => setStaff(r.staff));
+    if (business.permissions.includes("finance:read")) void booksApi.accounts(business.id).then((r) => setLedger(r.accounts)).catch(() => setLedger([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [business?.id]);
 
@@ -246,7 +270,7 @@ export function Import() {
   function blank(fileName: string): Item {
     return {
       id: nextId.current++, fileName, source: null, kind: null, rows: [], headerRow: 0, columns: {}, ics: "", include: true, providerId: myId,
-      asOf: todayIn(tz), fromDate: todayIn(tz), method: "card", categories: {}, staffMap: {}, events: {}, outcome: null,
+      asOf: todayIn(tz), fromDate: todayIn(tz), method: "card", categories: {}, staffMap: {}, events: {}, accountMap: {}, outcome: null,
     };
   }
 
@@ -261,19 +285,27 @@ export function Import() {
       return [];
     }
     const rows = await readSpreadsheet(blob);
-    if (looksLikeStatement(rows)) {
+    const guess = guessSheet(rows);
+    // QuickBooks' Open Invoices and Unpaid Bills reports have dates and amounts too: they aren't bank statements.
+    if (!(guess && isBooksImportKind(guess.kind)) && looksLikeStatement(rows)) {
       const statement = readStatementRows(rows);
       if (statement) {
         bankFound.push({ name: shortName, statement });
         return [];
       }
     }
-    const guess = guessSheet(rows);
     const header = guess && guess.headerRow >= 0 ? rows[guess.headerRow] ?? [] : rows[0] ?? [];
     const base = { ...blank(shortName), rows, source: guessImportSource(name, header) };
     if (!guess) return [{ ...base, headerRow: likelyHeader(rows), include: false }];
     const first = { ...base, kind: guess.kind, headerRow: guess.headerRow, columns: guess.columns };
     first.include = canImport(role, guess.kind);
+    if (guess.kind === "trial_balance") {
+      // "As of December 31" means the books here start the next day (not after today).
+      const asOf = readQbTrialBalance(rows, guess.headerRow, guess.columns).asOf;
+      const today = todayIn(tz);
+      first.asOf = asOf ? (dayAfter(asOf) > today ? today : dayAfter(asOf)) : `${today.slice(0, 4)}-01-01`;
+    }
+    if (isBooksImportKind(guess.kind)) first.source = "QuickBooks";
     if (!guess.alsoBalances) return [first];
     return [first, { ...base, id: nextId.current++, kind: "balances", headerRow: guess.headerRow, columns: { name: guess.columns.name ?? null, firstName: guess.columns.firstName ?? null, lastName: guess.columns.lastName ?? null, balance: guess.columns.balance ?? null }, include: canImport(role, "balances") }];
   }
@@ -317,6 +349,11 @@ export function Import() {
   // Names of clients in client files about to be imported, so balances and packages can count them as found.
   const incomingNames = items.filter((i) => i.include && i.kind === "clients").flatMap((i) => readClients(i.rows, i.headerRow, i.columns).map((c) => c.name));
   const ready = items.filter((i) => i.include && i.kind && !i.outcome && canImport(role, i.kind));
+  // QuickBooks: the Account List's types and numbers help match the Trial Balance's accounts.
+  const typesFromList = new Map(
+    items.filter((i) => i.kind === "accounts").flatMap((i) => readQbAccounts(i.rows, i.headerRow, i.columns).map((a) => [a.name.trim().toLowerCase(), { qbType: a.qbType, number: a.number }] as const)),
+  );
+  const trialItem = items.find((i) => i.kind === "trial_balance" && i.include && !i.outcome);
 
   async function importOne(item: Item): Promise<Outcome> {
     const b = business!.id;
@@ -447,6 +484,49 @@ export function Import() {
           details: failed.map(({ r, ev }) => `${ev.title}: ${r.error === "conflict" ? `it would double-book on ${shortDate(r.conflicts?.[0]?.date ?? ev.schedule.startDate)}` : r.message ?? "not imported"}`),
         };
       }
+      case "accounts":
+      case "trial_balance": {
+        if (item.kind === "accounts" && trialItem && ready.includes(trialItem)) {
+          return { kind: "success", text: "Its account types and numbers were used with the trial balance." };
+        }
+        const withBalances = item.kind === "trial_balance";
+        const list = withBalances ? recs.trial!.accounts : recs.qbAccounts!;
+        const choices = accountChoices(list, typesFromList, ledger, item.accountMap);
+        const r = await qbImport.accounts(b, await qbBatchId(), { withBalances, accounts: choices.map((c) => choicePayload(c, withBalances)) });
+        if (business!.permissions.includes("finance:read")) setLedger((await booksApi.accounts(b)).accounts);
+        return {
+          kind: "success",
+          text: `${plural(r.matched, "account")} matched, ${plural(r.added, "new account")} added${withBalances ? (r.posted ? `; opening balances on ${shortDate(qbDate())}` : "; no balances to bring in") : ""}${
+            r.foldedCents ? `; ${formatCents(Math.abs(r.foldedCents))} ${r.foldedCents > 0 ? "profit" : "loss"} before then went into Retained earnings` : ""
+          }.`,
+        };
+      }
+      case "vendors": {
+        const r = await qbImport.vendors(b, await qbBatchId(), recs.vendors!);
+        return { kind: "success", text: `${plural(r.added, "vendor")} added${r.skipped ? `; ${r.skipped} already here` : ""}.` };
+      }
+      case "unpaid_bills": {
+        const list = recs.open!.items;
+        if (!list.length) return { kind: "error", text: "No unpaid bills were found in this file." };
+        const r = await qbImport.bills(b, await qbBatchId(), list.map((x) => ({ vendor: x.party, number: x.number, date: x.date, dueDate: x.dueDate, cents: x.cents })));
+        return { kind: "success", text: `${plural(r.added, "unpaid bill")} (${formatCents(r.totalCents)}) added${r.vendorsAdded ? `; ${plural(r.vendorsAdded, "new vendor")}` : ""}${r.skipped ? `; ${r.skipped} already brought over` : ""}.` };
+      }
+      case "open_invoices": {
+        const list = await fresh();
+        const rows = recs.open!.items.map((x) => ({ ...x, client: list.find((c) => sameClientName(c.name, x.party)) ?? null }));
+        const known = rows.filter((x) => x.client);
+        const missing = rows.filter((x) => !x.client);
+        let text = "No unpaid invoices imported.";
+        if (known.length) {
+          const r = await qbImport.invoices(b, await qbBatchId(), known.map((x) => ({ clientId: x.client!.id, number: x.number, dueDate: x.dueDate, cents: x.cents })));
+          text = `${plural(r.added, "unpaid invoice")} (${formatCents(r.totalCents)}) added${r.skipped ? `; ${r.skipped} already brought over` : ""}.`;
+        }
+        return {
+          kind: missing.length && !known.length ? "error" : "success",
+          text: `${text}${missing.length ? ` ${plural(missing.length, "invoice")} for people not in your client list, left out.` : ""}`,
+          details: missing.length ? missing.map((x) => `${x.party}: invoice ${x.number || "(no number)"}, ${formatCents(x.cents)} (not in your client list)`) : undefined,
+        };
+      }
       case "expenses": {
         const list = recs.expenses!;
         let created = 0, skipped = 0;
@@ -469,8 +549,19 @@ export function Import() {
     return hit?.id ?? (staff.some((s) => s.id === myId) ? myId : staff[0]?.id ?? myId);
   }
 
+  /** The books start date for this run's QuickBooks files: the trial balance's, else the first one's. */
+  function qbDate(): string {
+    return (trialItem ?? ready.find((i) => i.kind && isBooksImportKind(i.kind)))?.asOf ?? todayIn(tz);
+  }
+  /** One QuickBooks import per run of Import, so it can be undone in one step. */
+  async function qbBatchId(): Promise<string> {
+    if (!qbBatch.current) qbBatch.current = (await qbImport.start(business!.id, qbDate())).id;
+    return qbBatch.current;
+  }
+
   async function importAll() {
     setFinished(null);
+    qbBatch.current = null;
     const order: Kind[] = [...IMPORT_ORDER.filter((k) => k !== "appointments" && k !== "expenses"), "appointments", "calendar", "expenses"];
     const queue = order.flatMap((k) => ready.filter((i) => i.kind === k));
     let ok = 0;
@@ -488,6 +579,7 @@ export function Import() {
       update(item.id, { outcome });
     }
     setRunning(null);
+    if (qbBatch.current) setQbRefresh((n) => n + 1);
     setFinished({
       kind: problems ? "error" : "success",
       text: problems ? `${plural(ok, "file")} imported; ${plural(problems, "file")} had problems. See each one below.` : `All done: ${plural(ok, "file")} imported. See each one below.`,
@@ -497,7 +589,7 @@ export function Import() {
 
   return (
     <div className="stack">
-      <PageTitle sub="Bring over clients, appointments, services, products, packages, gift certificates, balances and expenses. Your files are read on this device; nothing is saved until you choose Import.">
+      <PageTitle sub="Bring over clients, appointments, services, products, packages, gift certificates, balances, expenses, and your books from QuickBooks. Your files are read on this device; nothing is saved until you choose Import.">
         Import
       </PageTitle>
       {!mayImportAnything ? (
@@ -506,8 +598,8 @@ export function Import() {
         <section className="card stack" aria-labelledby="import-pick-title">
           <h2 id="import-pick-title">Choose your files</h2>
           <p className="hint" style={{ margin: 0 }}>
-            Pick one file or several at once, or a .zip of them: client lists, appointment and calendar exports, service menus, product lists, packages, gift certificates, balance reports, and bank or card
-            statements. Each file is recognized for you.
+            Pick one file or several at once, or a .zip of them: client lists, appointment and calendar exports, service menus, product lists, packages, gift certificates, balance reports, bank or card
+            statements, and QuickBooks reports for your books. Each file is recognized for you.
           </p>
           <input
             ref={fileInput}
@@ -589,6 +681,9 @@ export function Import() {
               clients={clients}
               incomingNames={incomingNames}
               seesClients={seesClients}
+              ledger={ledger}
+              typesFromList={typesFromList}
+              hasTrial={!!trialItem}
               update={(patch) => update(item.id, patch)}
               remove={() => remove(item.id)}
               defaultStaff={defaultStaff}
@@ -606,6 +701,7 @@ export function Import() {
           )}
         </>
       )}
+      {business.permissions.includes("finance:read") && <QbImports businessId={business.id} canWrite={business.permissions.includes("finance:write")} refresh={qbRefresh} />}
     </div>
   );
 }
@@ -637,12 +733,15 @@ interface CardProps {
   clients: Client[];
   incomingNames: string[];
   seesClients: boolean;
+  ledger: LedgerAccount[];
+  typesFromList: Map<string, { qbType: string; number: string }>;
+  hasTrial: boolean;
   update: (patch: Partial<Item>) => void;
   remove: () => void;
   defaultStaff: (name: string) => string;
 }
 
-function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesClients, update, remove, defaultStaff }: CardProps) {
+function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesClients, ledger, typesFromList, hasTrial, update, remove, defaultStaff }: CardProps) {
   const p = `imp-${item.id}`;
   const recs: Records = useMemo(() => recordsOf(item, tz), [item, tz]);
   const allowed = item.kind ? canImport(role, item.kind) : true;
@@ -687,6 +786,29 @@ function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesCli
       }
       case "expenses":
         return `${plural(recs.expenses!.length, "expense")}, ${formatCents(recs.expenses!.reduce((t, e) => t + e.amountCents, 0))}${recs.moneyIn ? `; ${plural(recs.moneyIn, "deposit or payment")} in, left out` : ""}.`;
+      case "accounts":
+        return hasTrial
+          ? `${plural(recs.qbAccounts!.length, "account")}. Their types and numbers are used to match the trial balance's accounts.`
+          : `${plural(recs.qbAccounts!.length, "account")}, matched to yours below (no balances: add the Trial Balance report for those).`;
+      case "trial_balance": {
+        const t = recs.trial!;
+        const even = t.debitCents === t.creditCents;
+        return `${plural(t.accounts.length, "account")}${t.asOf ? ` as of ${shortDate(t.asOf)}` : ""}: debits ${formatCents(t.debitCents)}, credits ${formatCents(t.creditCents)}${even ? "." : ". They don't match; the difference goes to Opening balance equity."}`;
+      }
+      case "vendors": {
+        const v = recs.vendors!;
+        const t = v.filter((x) => x.is1099).length;
+        return `${plural(v.length, "vendor")}${t ? `, ${t} marked for 1099` : ""}.`;
+      }
+      case "unpaid_bills":
+      case "open_invoices": {
+        const o = recs.open!;
+        const word = item.kind === "unpaid_bills" ? "unpaid bill" : "unpaid invoice";
+        const missing = item.kind === "open_invoices" ? o.items.filter((x) => !known(x.party)).length : 0;
+        return `${plural(o.items.length, word)}, ${formatCents(o.items.reduce((t, x) => t + x.cents, 0))} still owed${o.credits ? `; ${plural(o.credits, "credit")} left out (bring credits in with Balances)` : ""}${
+          missing ? `; ${missing} for people not in your client list (left out)` : ""
+        }.`;
+      }
       case "calendar": {
         const selected = calendarEvents.filter((ev) => !ev.problem && choiceFor(ev).include && choiceFor(ev).client !== SKIP).length;
         return `${plural(calendarEvents.length, "event")}; ${selected} selected. Events whose title names a client are selected for you.`;
@@ -707,13 +829,18 @@ function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesCli
       case "appointments": return recs.appointments!.length;
       case "expenses": return recs.expenses!.length;
       case "calendar": return calendarEvents.length;
+      case "accounts": return recs.qbAccounts!.length;
+      case "trial_balance": return recs.trial!.accounts.length;
+      case "vendors": return recs.vendors!.length;
+      case "open_invoices":
+      case "unpaid_bills": return recs.open!.items.length;
       default: return 0;
     }
   })();
 
   function setKind(kind: ImportKind) {
     const headerRow = item.headerRow >= 0 ? item.headerRow : likelyHeader(item.rows);
-    update({ kind, headerRow, columns: mapColumns(kind, item.rows[headerRow] ?? []), include: canImport(role, kind), categories: {}, outcome: null });
+    update({ kind, headerRow, columns: mapColumns(kind, item.rows[headerRow] ?? []), include: canImport(role, kind), categories: {}, accountMap: {}, outcome: null });
   }
 
   const fileStaff = item.kind === "appointments" ? [...new Set(recs.appointments!.map((a) => a.staff))].sort() : [];
@@ -743,7 +870,15 @@ function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesCli
       ) : (
         <>
           <p style={{ margin: 0 }}>{summary}</p>
-          {!allowed && <p className="hint">Only the owner or an admin can import this.</p>}
+          {!allowed && (
+            <p className="hint">
+              {item.kind === "open_invoices"
+                ? "Only the owner can bring in unpaid invoices, since they need the client list."
+                : item.kind && isBooksImportKind(item.kind)
+                  ? "Only the owner or the bookkeeper can bring in the books."
+                  : "Only the owner or an admin can import this."}
+            </p>
+          )}
           {item.kind === null && (
             <div className="field">
               <label htmlFor={`${p}-kind`}>What does this file have?</label>
@@ -781,6 +916,27 @@ function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesCli
               </p>
             </div>
           )}
+          {(item.kind === "trial_balance" || (!hasTrial && (item.kind === "open_invoices" || item.kind === "unpaid_bills"))) && allowed && (
+            <div className="field">
+              <label htmlFor={`${p}-start`}>Books start on</label>
+              <input id={`${p}-start`} type="date" value={item.asOf} onChange={(e) => e.target.value && update({ asOf: e.target.value })} aria-describedby={`${p}-start-hint`} />
+              <p className="hint" id={`${p}-start-hint`} style={{ margin: 0 }}>
+                {item.kind === "trial_balance"
+                  ? "The day after the trial balance's date. Opening balances, unpaid invoices and unpaid bills are all brought in on this day; older history stays in QuickBooks."
+                  : "What's still owed comes in on this day; it was counted in QuickBooks, so it isn't income or an expense here."}
+              </p>
+            </div>
+          )}
+          {(item.kind === "trial_balance" || (item.kind === "accounts" && !hasTrial)) && allowed && (
+            <AccountMatch
+              p={p}
+              ours={ledger}
+              withBalances={item.kind === "trial_balance"}
+              choices={accountChoices(item.kind === "trial_balance" ? recs.trial!.accounts : recs.qbAccounts!, typesFromList, ledger, item.accountMap)}
+              onChange={(name, goesTo) => update({ accountMap: { ...item.accountMap, [name]: goesTo } })}
+            />
+          )}
+          {item.kind === "open_invoices" && !seesClients && <p className="hint">You can&rsquo;t see the client list, so unpaid invoices can&rsquo;t be matched to clients.</p>}
           {(item.kind === "appointments" || item.kind === "calendar") && (
             <div className="field">
               <label htmlFor={`${p}-from`}>Import appointments from</label>
@@ -883,7 +1039,7 @@ function ItemCard({ item, tz, role, myId, staff, clients, incomingNames, seesCli
               </div>
             </details>
           )}
-          <button className="btn btn-secondary" type="button" onClick={remove} style={{ alignSelf: "flex-start" }}>
+          <button className="btn btn-secondary" type="button" onClick={remove} style={{ alignSelf: "flex-start", maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}>
             Leave out {item.fileName}
           </button>
         </>
@@ -980,6 +1136,21 @@ function Preview({
         </>
       );
     }
+    case "vendors":
+      return list(
+        recs.vendors!.map((v, i) => ({ k: `${i}`, text: [v.name, v.email, v.phone].filter(Boolean).join(" · "), badge: v.is1099 ? "1099" : undefined })),
+        `Vendors in ${item.fileName}`,
+      );
+    case "open_invoices":
+    case "unpaid_bills":
+      return list(
+        recs.open!.items.map((x, i) => ({
+          k: `${i}`,
+          text: `${x.party}: ${x.number ? `${item.kind === "unpaid_bills" ? "bill" : "invoice"} ${x.number}, ` : ""}${formatCents(x.cents)} owed, due ${shortDate(x.dueDate)}`,
+          badge: item.kind === "open_invoices" && !known(x.party) ? "Not in your client list" : undefined,
+        })),
+        `${item.kind === "unpaid_bills" ? "Unpaid bills" : "Unpaid invoices"} in ${item.fileName}`,
+      );
     case "calendar": {
       const events = recs.events ?? [];
       if (recs.broken) return <Alert kind="error">This calendar file couldn&rsquo;t be read.</Alert>;
@@ -1029,9 +1200,13 @@ function HowToGetFiles() {
   return (
     <details>
       <summary>How to get your files from another program</summary>
-      <ul>
+      <ul style={{ overflowWrap: "anywhere" }}>
         <li>
           <strong>QuickBooks Online:</strong> clients from Sales, Customers, then Export to Excel. Balances from Reports, Customer Balance Summary, then Export to Excel.
+        </li>
+        <li>
+          <strong>Your books from QuickBooks Online:</strong> from Reports, export each of these to Excel: Trial Balance (set the date to the day before your books start here), Account List, Vendor Contact
+          List, Open Invoices and Unpaid Bills. Choose them all here together.
         </li>
         <li>
           <strong>QuickBooks Desktop:</strong> clients from the Customer Center, Excel, Export Customer List. Balances from Reports, Customers &amp; Receivables, Customer Balance Summary, then Excel.

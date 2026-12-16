@@ -246,7 +246,8 @@ export interface LoanPaymentFact {
 export function splitLoanPayments(principalCents: number, rateBps: number, payments: LoanPaymentFact[]): { rows: Array<LoanPaymentFact & { interestCents: number; principalCents: number; balanceCents: number }>; error: string | null } {
   let balance = principalCents;
   const rows: Array<LoanPaymentFact & { interestCents: number; principalCents: number; balanceCents: number }> = [];
-  const sorted = [...payments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1));
+  // Date order; payments on the same day stay in the order given (the order they were entered).
+  const sorted = [...payments].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   for (const p of sorted) {
     const interest = p.extra ? 0 : Math.min(p.cents, monthInterest(balance, rateBps));
     const principal = p.cents - interest;

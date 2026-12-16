@@ -54,7 +54,9 @@ export function paymentShares(lines: BillLineFact[], payments: BillPaymentFact[]
 }
 
 /** A bill's expenses by category and date, as Profit and loss counts them: accrual on the bill date, cash when paid. */
-export function billExpenses(bill: { date: string; lines: BillLineFact[] }, payments: BillPaymentFact[], basis: "cash" | "accrual"): Array<{ date: string; category: string; cents: number }> {
+export function billExpenses(bill: { date: string; lines: BillLineFact[]; opening?: string | null }, payments: BillPaymentFact[], basis: "cash" | "accrual"): Array<{ date: string; category: string; cents: number }> {
+  // A bill brought over from QuickBooks was an expense in the old books.
+  if (bill.opening) return [];
   if (basis === "accrual") return bill.lines.filter((l) => l.cents).map((l) => ({ date: bill.date, category: l.category, cents: l.cents }));
   const shares = paymentShares(bill.lines, payments);
   const out: Array<{ date: string; category: string; cents: number }> = [];
@@ -79,9 +81,18 @@ function merged(lines: JournalLine[]): JournalLine[] {
  * The books for one bill: accrual counts the expense on the bill date (owed in Bills to pay) and each payment
  * pays it down; cash counts the expense when paid, from the account it was paid from. Keys are stable for syncing.
  */
-export function billEntries(bill: { date: string; lines: BillLineFact[] }, payments: BillPaymentFact[]): Map<string, JournalEntry> {
+export function billEntries(bill: { date: string; lines: BillLineFact[]; opening?: string | null }, payments: BillPaymentFact[]): Map<string, JournalEntry> {
   const out = new Map<string, JournalEntry>();
   const total = sum(bill.lines.map((l) => l.cents));
+  if (bill.opening) {
+    // Brought over from QuickBooks (part 6): owed from Opening balance equity on the books start date (it was an
+    // expense in the old books), and each payment just pays it down, on both bases.
+    if (total > 0) out.set("open", { date: bill.opening, basis: "both", lines: [{ account: "opening_equity", debit: total, credit: 0 }, { account: "payable", debit: 0, credit: total }] });
+    for (const p of payments) {
+      if (p.cents > 0) out.set(`pay:${p.id}`, { date: p.date, basis: "both", lines: [{ account: "payable", debit: p.cents, credit: 0 }, { account: p.account, debit: 0, credit: p.cents }] });
+    }
+    return out;
+  }
   if (total > 0) {
     out.set("accrual:bill", { date: bill.date, basis: "accrual", lines: merged([...bill.lines.map((l) => ({ account: `expense_${l.category}`, debit: l.cents, credit: 0 })), { account: "payable", debit: 0, credit: total }]) });
   }
