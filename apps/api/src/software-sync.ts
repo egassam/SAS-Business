@@ -2,6 +2,7 @@ import { US_STATES } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { StripeError, type StripeApi } from "./stripe.js";
+import { syncSoftwareBooks } from "./ledger.js";
 
 /**
  * Software company module: reads a software company's own Stripe account into the app (owner,
@@ -202,6 +203,18 @@ export async function syncSoftware(db: Db, crypto: FieldCrypto, stripe: StripeAp
     }
   });
 
+  // The books follow what was just read (one transaction, so they're never half done).
+  const c = await db.connect();
+  try {
+    await c.query("BEGIN");
+    await syncSoftwareBooks(c, businessId);
+    await c.query("COMMIT");
+  } catch (err) {
+    await c.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
   await db.query("UPDATE businesses SET software_synced_at = now(), software_sync_error = NULL, software_history_done = true WHERE id = $1", [businessId]);
   return counts;
 }

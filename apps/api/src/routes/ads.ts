@@ -17,6 +17,7 @@ import {
   type AdTotals,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { syncExpense } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -250,6 +251,7 @@ export async function registerAds(app: FastifyInstance, { db, crypto }: { db: Db
             [m.businessId, b.date, b.spendCents, place ? crypto.encrypt(place) : null, crypto.encrypt(`Ad: ${r.name}`), m.userId],
           )
         ).rows[0]!.id;
+        await syncExpense(c, crypto, m.businessId, expenseId, m.userId);
       }
       return (
         await c.query<{ id: string }>(
@@ -270,7 +272,10 @@ export async function registerAds(app: FastifyInstance, { db, crypto }: { db: Db
     if (s.expense_id && !can(m.role, "finance:write")) throw new HttpError(403, "forbidden", "This spending is in Accounting; ask the owner or bookkeeper to remove it.");
     await inTransaction(db, async (c) => {
       // The matching expense is marked deleted (kept, so the books can be traced).
-      if (s.expense_id) await c.query("UPDATE expenses SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", [s.expense_id]);
+      if (s.expense_id) {
+        await c.query("UPDATE expenses SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", [s.expense_id]);
+        await syncExpense(c, crypto, m.businessId, s.expense_id, m.userId);
+      }
       await c.query("DELETE FROM ad_spend WHERE id = $1", [s.id]);
     });
     await recordAudit(db, { action: "ad.spend_delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "ad", resourceId: r.id, ip: req.ip });

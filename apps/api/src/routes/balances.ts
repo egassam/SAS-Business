@@ -5,6 +5,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
@@ -105,6 +106,7 @@ export async function registerBalances(app: FastifyInstance, { db, crypto }: { d
         await q.query("INSERT INTO invoice_lines (invoice_id, position, description_enc, quantity_hundredths, unit_cents, amount_cents, taxable) VALUES ($1,0,$2,100,$3,$3,false)", [
           id, crypto.encrypt(OPENING_LINE), e.amountCents,
         ]);
+        await syncInvoice(q, crypto, m.businessId, id, m.userId);
         n++;
         imported++;
         totalCents += e.amountCents;

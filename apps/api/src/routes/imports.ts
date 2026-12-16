@@ -16,7 +16,7 @@ import { requireClient } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { inTransaction } from "./scheduling.js";
-import { syncGift, syncPackage } from "../ledger.js";
+import { syncExpense, syncGift, syncPackage } from "../ledger.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const cents = z.number().int().min(0).max(10_000_000);
@@ -238,10 +238,11 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
           skipped++;
           continue;
         }
-        await c.query(
-          `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        const x = await c.query<{ id: string }>(
+          `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
           [m.businessId, e.date, e.category, e.amountCents, e.method, e.vendor ? crypto.encrypt(e.vendor) : null, e.note ? crypto.encrypt(e.note) : null, m.userId],
         );
+        await syncExpense(c, crypto, m.businessId, x.rows[0]!.id, m.userId);
         created++;
       }
     });

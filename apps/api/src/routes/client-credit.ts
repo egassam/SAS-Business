@@ -6,6 +6,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { requireClient, visibleSql } from "../client-access.js";
 import { lockCredit } from "../credit.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncCredit } from "../ledger.js";
 import type { Db } from "../db.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
@@ -84,6 +85,7 @@ export async function registerClientCredit(app: FastifyInstance, { db, crypto }:
           [m.businessId, req.params.clientId, d, b.kind, amount, "method" in b ? b.method : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
         )
       ).rows[0]!.id;
+      await syncCredit(q, m.businessId, id, m.userId);
       await q.query("COMMIT");
     } catch (err) {
       await q.query("ROLLBACK").catch(() => undefined);
@@ -128,9 +130,10 @@ export async function registerClientCredit(app: FastifyInstance, { db, crypto }:
           skipped.push(e.clientId);
           continue;
         }
-        await q.query("INSERT INTO client_credit_entries (business_id, client_id, entry_date, kind, amount_cents, note_enc, created_by) VALUES ($1,$2,$3,'opening',$4,$5,$6)", [
+        const opened = await q.query<{ id: string }>("INSERT INTO client_credit_entries (business_id, client_id, entry_date, kind, amount_cents, note_enc, created_by) VALUES ($1,$2,$3,'opening',$4,$5,$6) RETURNING id", [
           m.businessId, e.clientId, b.asOf, e.amountCents, crypto.encrypt("Brought over from QuickBooks"), m.userId,
         ]);
+        await syncCredit(q, m.businessId, opened.rows[0]!.id, m.userId);
         imported++;
         totalCents += e.amountCents;
       }

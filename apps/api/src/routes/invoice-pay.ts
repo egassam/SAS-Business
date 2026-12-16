@@ -6,6 +6,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
@@ -84,6 +85,7 @@ export function invoiceCardBook(db: Db, crypto: FieldCrypto, publicUrl?: string)
           )
         ).rows[0]!.id;
         await c.query("UPDATE invoice_card_attempts SET status = 'paid', payment_id = $2, finished_at = now() WHERE id = $1", [attemptId, pid]);
+        await syncInvoice(c, crypto, a.business_id, a.invoice_id);
         newPayment = { id: pid, businessId: a.business_id, invoiceId: a.invoice_id, amount: a.amount_cents, fee: a.fee_cents };
       }
       await c.query("COMMIT");
@@ -331,6 +333,7 @@ export async function registerInvoicePay(app: FastifyInstance, { db, crypto, con
       }
       if (refund.status === "failed" || refund.status === "canceled") throw new HttpError(400, "stripe_refused", "Stripe couldn't refund this card. Check the payment in your Stripe account.");
       await c.query("UPDATE invoice_payments SET removed_at = now(), stripe_refund_id = $2 WHERE id = $1", [p.id, refund.id]);
+      await syncInvoice(c, crypto, m.businessId, invoiceId.data, m.userId);
       await c.query("COMMIT");
       await recordAudit(db, { action: "invoice.card_refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: invoiceId.data, ip: req.ip, metadata: { paymentId: p.id, amountCents: p.amount_cents, feeCents: p.fee_cents } });
       // Stripe gives back the whole card payment, surcharge included.

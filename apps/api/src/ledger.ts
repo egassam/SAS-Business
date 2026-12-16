@@ -3,8 +3,10 @@
 import {
   defaultChart,
   giftEntries,
+  invoiceEntries,
   isBalanced,
   packageEntries,
+  postCreditEntry,
   postGiftRefundCash,
   ledgerMethod,
   postExpense,
@@ -12,6 +14,8 @@ import {
   postSaleParts,
   refundParts,
   saleParts,
+  softwareBalanceEntry,
+  softwareInvoiceEntries,
   type EntityType,
   type ExpenseCategory,
   type ExpenseMethod,
@@ -59,7 +63,7 @@ export async function ensureChart(db: Q, businessId: string, owners: string[] = 
  */
 export async function saveEntry(
   db: Q,
-  crypto: FieldCrypto,
+  crypto: FieldCrypto | null,
   businessId: string,
   e: JournalEntry,
   meta: { source: string; sourceId?: string | null; memo?: string; userId?: string | null },
@@ -78,12 +82,29 @@ export async function saveEntry(
   const ins = await db.query<{ id: string }>(
     `INSERT INTO journal_entries (business_id, entry_date, basis, source, source_id, memo_enc, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id`,
-    [businessId, e.date, e.basis, meta.source, meta.sourceId ?? null, meta.memo ? crypto.encrypt(meta.memo) : null, meta.userId ?? null],
+    [businessId, e.date, e.basis, meta.source, meta.sourceId ?? null, meta.memo ? encryptMemo(crypto, meta.memo) : null, meta.userId ?? null],
   );
   const id = ins.rows[0]?.id;
   if (!id) return null;
   for (const l of e.lines) await db.query("INSERT INTO journal_lines (entry_id, account_id, debit_cents, credit_cents) VALUES ($1, $2, $3, $4)", [id, accounts.get(l.account), l.debit, l.credit]);
   return id;
+}
+
+function encryptMemo(crypto: FieldCrypto | null, memo: string): string {
+  if (!crypto) throw new Error("A memo needs encryption.");
+  return crypto.encrypt(memo);
+}
+
+/**
+ * Puts one account credit entry in the books (entries are never changed, so once is enough; posting it again
+ * does nothing). Run in the same transaction that adds it.
+ */
+export async function syncCredit(db: Q, businessId: string, entryId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const x = (await db.query("SELECT entry_date, kind, amount_cents, method FROM client_credit_entries WHERE id = $1 AND business_id = $2", [entryId, businessId])).rows[0];
+  if (!x) return;
+  const e = postCreditEntry(x.entry_date, x.kind, Number(x.amount_cents), x.method ? ledgerMethod(x.method) : null);
+  if (e) await saveEntry(db, null, businessId, e, { source: "credit", sourceId: entryId, userId });
 }
 
 export interface TrialBalanceRow {
@@ -141,7 +162,7 @@ export async function assertOpen(db: Q, businessId: string, ...dates: Array<stri
  * Brings the books in line with one expense: posts it, or (if it changed or was removed) reverses the old entry
  * and posts the new one. Running it again changes nothing.
  */
-export async function syncExpense(db: Q, crypto: FieldCrypto, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
+export async function syncExpense(db: Q, crypto: FieldCrypto | null, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
   const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
   const { entityType } = await ledgerSettings(db, businessId);
@@ -153,7 +174,7 @@ export async function syncExpense(db: Q, crypto: FieldCrypto, businessId: string
  * Makes the books hold exactly `want` for one thing recorded (or nothing, when null): leaves a matching entry
  * alone, otherwise reverses the current one and posts the new one.
  */
-async function syncSource(db: Q, crypto: FieldCrypto, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
+async function syncSource(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
   const current = (
     await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id = $3 AND reversed_by IS NULL", [businessId, source, sourceId])
   ).rows[0];
@@ -204,7 +225,7 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
 }
 
 /** Keeps a set of entries for one thing (ids "<prefix>:<key>") exactly as wanted: new ones posted, changed ones reposted, gone ones reversed. */
-async function syncSet(db: Q, crypto: FieldCrypto, businessId: string, source: string, prefix: string, want: Map<string, JournalEntry>, userId?: string | null): Promise<void> {
+async function syncSet(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, prefix: string, want: Map<string, JournalEntry>, userId?: string | null): Promise<void> {
   const posted = (
     await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id LIKE $3 AND reversed_by IS NULL", [businessId, source, `${prefix}:%`])
   ).rows.map((r) => r.source_id);
@@ -253,6 +274,50 @@ export async function syncPackage(db: Q, crypto: FieldCrypto, businessId: string
     want = packageEntries({ createdDate: p.created_date, priceCents: Number(p.price_cents), opening: p.source === "opening", closedDate: p.closed_date ?? null, keptCents: Number(p.kept_cents) }, corrections, refunds);
   }
   await syncSet(db, crypto, businessId, "package", packageId, want, userId);
+}
+
+/** Brings the books in line with one invoice and its payments (drafts post nothing; removed payments are reversed). */
+export async function syncInvoice(db: Q, crypto: FieldCrypto, businessId: string, invoiceId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const i = (
+    await db.query(
+      `SELECT number, invoice_date, voided_date, subtotal_cents, tax_cents, total_cents, opening,
+              COALESCE((SELECT SUM(amount_cents) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.visit_outcome_id IS NOT NULL), 0)::bigint AS fee_cents
+         FROM invoices i WHERE id = $1 AND business_id = $2`,
+      [invoiceId, businessId],
+    )
+  ).rows[0];
+  let want = new Map<string, JournalEntry>();
+  if (i) {
+    const payments = (await db.query("SELECT id, paid_date, amount_cents, fee_cents, method FROM invoice_payments WHERE invoice_id = $1 AND removed_at IS NULL", [invoiceId])).rows.map((p) => ({
+      id: p.id as string, date: p.paid_date as string, cents: Number(p.amount_cents), feeCents: Number(p.fee_cents ?? 0), method: ledgerMethod(p.method),
+    }));
+    want = invoiceEntries(
+      {
+        number: i.number ?? null, invoiceDate: i.invoice_date, voidedDate: i.voided_date ?? null, subtotalCents: Number(i.subtotal_cents), taxCents: Number(i.tax_cents), totalCents: Number(i.total_cents),
+        feeCents: Math.min(Number(i.fee_cents), Number(i.subtotal_cents)), opening: !!i.opening,
+      },
+      payments,
+    );
+  }
+  await syncSet(db, crypto, businessId, "invoice", invoiceId, want, userId);
+}
+
+/** Brings the books in line with a software company's subscriptions read from its Stripe account (after each read). */
+export async function syncSoftwareBooks(db: Q, businessId: string): Promise<void> {
+  await ensureChart(db, businessId);
+  const want = new Map<string, JournalEntry>();
+  const invoices = (
+    await db.query("SELECT stripe_id, paid_on::text, period_start::text, period_end::text, subtotal_cents, tax_cents FROM software_invoices WHERE business_id = $1 AND status = 'paid' AND paid_on IS NOT NULL", [businessId])
+  ).rows;
+  for (const i of invoices) {
+    for (const [k, e] of softwareInvoiceEntries({ paidOn: i.paid_on, periodStart: i.period_start, periodEnd: i.period_end, subtotalCents: Number(i.subtotal_cents), taxCents: Number(i.tax_cents) })) want.set(`inv:${i.stripe_id}:${k}`, e);
+  }
+  for (const b of (await db.query("SELECT stripe_id, kind, on_date::text AS d, cents FROM software_balance WHERE business_id = $1", [businessId])).rows) {
+    const e = softwareBalanceEntry(b.kind, b.d, Number(b.cents));
+    if (e) want.set(`${b.kind}:${b.stripe_id}`, e);
+  }
+  await syncSet(db, null, businessId, "software", businessId, want);
 }
 
 /**

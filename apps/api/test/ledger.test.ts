@@ -242,4 +242,103 @@ describe("ledger storage", () => {
     await syncSale(db, crypto, businessId, sold.id);
     expect(await count()).toBe(before);
   });
+
+  it("keeps account credit in the books: paid ahead, used, paid back, brought over, corrected and rewards", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Credit Books Spa", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const ok = async (method: "POST" | "PUT", url: string, payload: object) => {
+      const r = await req(method, url, payload);
+      expect(r.statusCode, `${url} ${r.body}`).toBeLessThan(300);
+      return r.json();
+    };
+    const day = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const clientId = (await ok("POST", "/clients", { name: "Fake Client Brooks" })).id as string;
+    const other = (await ok("POST", "/clients", { name: "Fake Client Dale" })).id as string;
+    await ok("PUT", "/reward-settings", { loyaltyVisits: 2, loyaltyCreditCents: 500, referralCreditCents: null });
+    await ok("POST", `/clients/${clientId}/credit`, { kind: "received", amountCents: 10000, method: "cash" });
+    await ok("POST", "/sales", { clientId, lines: [{ kind: "service", name: "Fake massage", unitCents: 6000, quantity: 1, taxable: false }], payments: [{ method: "credit", amountCents: 6000 }] });
+    await ok("POST", "/sales", { clientId, lines: [{ kind: "service", name: "Fake massage", unitCents: 3000, quantity: 1, taxable: false }], payments: [{ method: "cash", amountCents: 3000 }] });
+    await ok("POST", `/clients/${clientId}/credit`, { kind: "paid_back", amountCents: 2000, method: "venmo" });
+    await ok("POST", `/clients/${clientId}/credit`, { kind: "adjusted", amountCents: -1000, note: "Fake correction" });
+    await ok("POST", "/credits/import", { asOf: day, entries: [{ clientId: other, amountCents: 5000 }] });
+
+    const t = (await req("GET", `/ledger/trial-balance?through=${day}&basis=cash`)).json() as { debitCents: number; creditCents: number; rows: Array<{ name: string; type: string; debitCents: number; creditCents: number }> };
+    expect(t.debitCents).toBe(t.creditCents);
+    const bal = (name: string) => {
+      const r = t.rows.find((x) => x.name === name);
+      return r ? r.creditCents - r.debitCents : 0;
+    };
+    const onAccount = Number((await db.query("SELECT COALESCE(SUM(amount_cents), 0) AS c FROM client_credit_entries WHERE business_id = $1", [businessId])).rows[0].c);
+    // 100 in - 60 used - 20 back - 10 corrected + 5 reward (second visit) + 50 brought over.
+    expect(onAccount).toBe(6500);
+    expect(bal("Account credit and deposits owed")).toBe(onAccount);
+    expect(bal("Cash drawer")).toBe(-13000);
+    expect(bal("Checking")).toBe(2000);
+    expect(bal("Discounts")).toBe(-500);
+    const income = t.rows.filter((r) => r.type === "income").reduce((x, r) => x + r.creditCents - r.debitCents, 0);
+    const pl = ((await req("GET", `/reports/profit-loss?from=${day}&to=${day}`)).json().summary as Array<{ label: string; cents: number }>).find((x) => x.label === "Income")!.cents;
+    expect(income).toBe(pl);
+  });
+
+  it("keeps invoices, their payments, repeating expenses and software subscriptions in the books, matching Profit and loss", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Invoice Books Spa", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const ok = async (method: "POST" | "PUT" | "DELETE", url: string, payload?: object) => {
+      const r = await req(method, url, payload);
+      expect(r.statusCode, `${url} ${r.body}`).toBeLessThan(300);
+      return r.json();
+    };
+    const day = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const monthStart = `${day.slice(0, 8)}01`;
+    const org = (await ok("POST", "/clients", { name: "Fake Lakeside Center" })).id as string;
+    const inv = (lines: Array<{ unitCents: number }>) => ({ clientId: org, invoiceDate: day, termsDays: 15, billTo: "", note: "", lines: lines.map((l, i) => ({ description: `Fake line ${i}`, quantityHundredths: 100, unitCents: l.unitCents, taxable: false })) });
+    // Invoice 1: sent, $500; $200 paid by check, a $100 payment entered by mistake and removed.
+    const one = (await ok("POST", "/invoices", inv([{ unitCents: 30000 }, { unitCents: 20000 }]))).id as string;
+    await ok("POST", `/invoices/${one}/send`, { how: "mark" });
+    await ok("POST", `/invoices/${one}/payments`, { paidDate: day, amountCents: 20000, method: "check" });
+    const wrong = (await ok("POST", `/invoices/${one}/payments`, { paidDate: day, amountCents: 10000, method: "cash" })).id as string;
+    await ok("DELETE", `/invoices/${one}/payments/${wrong}`);
+    // Invoice 2: sent for $80, edited to $90 (no payments yet), then voided. Invoice 3: a draft (nothing in the books).
+    const two = (await ok("POST", "/invoices", inv([{ unitCents: 8000 }]))).id as string;
+    await ok("POST", `/invoices/${two}/send`, { how: "mark" });
+    await ok("PUT", `/invoices/${two}`, inv([{ unitCents: 9000 }]));
+    await ok("POST", `/invoices/${two}/void`);
+    await ok("POST", "/invoices", inv([{ unitCents: 5000 }]));
+    // A balance brought over from QuickBooks: owed, not income.
+    await ok("POST", "/balances/import-owed", { asOf: day, entries: [{ clientId: org, amountCents: 4500 }] });
+    // A repeating expense due today.
+    await ok("POST", "/expense-repeats", { frequency: "monthly", category: "rent", amountCents: 70000, method: "bank", vendor: "Fake Properties", note: "", startDate: day });
+    await req("GET", `/expenses?from=${monthStart}&to=${day}`);
+    // Software subscriptions read from Stripe: a monthly plan paid today, a yearly plan paid today, a fee and a refund.
+    await db.query(
+      `INSERT INTO software_invoices (business_id, stripe_id, status, subtotal_cents, tax_cents, paid_cents, created_on, paid_on, period_start, period_end)
+       VALUES ($1, 'in_fake_1', 'paid', 4900, 0, 4900, $2, $2, $2, ($2::date + interval '1 month')::date), ($1, 'in_fake_2', 'paid', 49000, 0, 49000, $2, $2, $2, ($2::date + interval '1 year')::date)`,
+      [businessId, day],
+    );
+    await db.query("INSERT INTO software_balance (business_id, stripe_id, kind, on_date, cents, created_ts) VALUES ($1, 'txn_fake_1', 'fee', $2, 180, 1), ($1, 'txn_fake_2', 'refund', $2, 1000, 2)", [businessId, day]);
+    const { syncSoftwareBooks } = await import("../src/ledger.js");
+    await syncSoftwareBooks(db, businessId);
+
+    for (const basis of ["cash", "accrual"] as const) {
+      await ok("PUT", "/accounting-basis", { basis });
+      const t = (await req("GET", `/ledger/trial-balance?through=${day}&basis=${basis}`)).json() as { debitCents: number; creditCents: number; rows: Array<{ name: string; type: string; debitCents: number; creditCents: number }> };
+      expect(t.debitCents, basis).toBe(t.creditCents);
+      const bal = (name: string) => {
+        const r = t.rows.find((x) => x.name === name);
+        return r ? r.debitCents - r.creditCents : 0;
+      };
+      // Owed: invoice 1's $300 still open plus the $45 brought over.
+      expect(bal("Money clients owe"), basis).toBe(30000 + 4500);
+      expect(bal("Rent or space"), basis).toBe(70000);
+      const doc = (await req("GET", `/reports/profit-loss?from=${monthStart}&to=${day}`)).json().summary as Array<{ label: string; cents: number }>;
+      const income = t.rows.filter((r) => r.type === "income").reduce((x, r) => x + r.creditCents - r.debitCents, 0);
+      const expenses = t.rows.filter((r) => r.type === "expense").reduce((x, r) => x + r.debitCents - r.creditCents, 0);
+      expect(income, basis).toBe(doc.find((x) => x.label === "Income")!.cents);
+      expect(expenses, basis).toBe(doc.find((x) => x.label === "Expenses")!.cents);
+    }
+  });
 });

@@ -2,6 +2,7 @@
 // Pure functions only: the default chart of accounts and the rules that turn what the app records into balanced
 // journal entries. Nothing here touches the database yet. All amounts are whole cents.
 import { EXPENSE_CATEGORIES, type ExpenseCategory, type ExpenseMethod, type RefundParts, type SaleParts } from "./accounting.js";
+import { incomeSchedule } from "./software.js";
 
 export const ENTITY_TYPES = ["sole_owner", "single_llc", "partnership", "s_corp", "c_corp"] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
@@ -460,6 +461,92 @@ export function postCredit(date: string, what: "in" | "kept" | "back", cents: nu
   if (what === "in") return entry(date, "both", [dr(receivedInto(method), cents), cr("credit_owed", cents)]);
   if (what === "kept") return entry(date, "both", [dr("credit_owed", cents), cr("fees", cents)]);
   return entry(date, "both", [dr("credit_owed", cents), cr(receivedInto(method), cents)]);
+}
+
+/**
+ * One account credit entry. Credit used at checkout or given back on a refund is already part of that sale or
+ * refund (and on invoices, part of the invoice payment), so "used" and "returned" post nothing here. A reward is
+ * a discount the day it's given (as in Profit and loss); a balance brought over or a correction is not income.
+ */
+export function postCreditEntry(date: string, kind: string, cents: number, method: PayMethod | null): JournalEntry | null {
+  switch (kind) {
+    case "opening":
+      return move(date, "both", "opening_equity", "credit_owed", cents);
+    case "adjusted":
+      return cents ? move(date, "both", "opening_equity", "credit_owed", cents) : null;
+    case "received":
+      return move(date, "both", receivedInto(method ?? "other"), "credit_owed", cents);
+    case "paid_back":
+      return move(date, "both", "credit_owed", receivedInto(method ?? "other"), -cents);
+    case "reward":
+      return move(date, "both", "discounts", "credit_owed", cents);
+    default:
+      return null;
+  }
+}
+
+export interface LedgerInvoice {
+  /** Given when sent; drafts post nothing. */
+  number: number | null;
+  invoiceDate: string;
+  voidedDate: string | null;
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  /** No-show and late-cancel fees billed on it (the rest is service income). */
+  feeCents: number;
+  /** A balance brought over from QuickBooks: owed, but it was income in the old books. */
+  opening: boolean;
+}
+
+/**
+ * An invoice's entries, as Profit and loss counts it (on both bases): income on its invoice date, taken back on
+ * the day it's voided; each payment (not removed) takes it off what the client owes, with any card surcharge as
+ * income the day it's paid.
+ */
+export function invoiceEntries(inv: LedgerInvoice, payments: Array<{ id: string; date: string; cents: number; feeCents: number; method: PayMethod }>): Map<string, JournalEntry> {
+  const out = new Map<string, JournalEntry>();
+  if (inv.number !== null && inv.totalCents > 0) {
+    const lines = inv.opening
+      ? [dr("receivable", inv.totalCents), cr("opening_equity", inv.totalCents)]
+      : [dr("receivable", inv.totalCents), cr("fees", inv.feeCents), cr("sales_services", inv.subtotalCents - inv.feeCents), cr("sales_tax", inv.taxCents)];
+    const sent = entry(inv.invoiceDate, "both", lines);
+    out.set("sent", sent);
+    if (inv.voidedDate) out.set("void", entry(inv.voidedDate, "both", sent.lines.map((l) => ({ account: l.account, debit: l.credit, credit: l.debit }))));
+  }
+  for (const p of payments) {
+    if (p.cents + p.feeCents <= 0) continue;
+    out.set(`pay:${p.id}`, entry(p.date, "both", [dr(receivedInto(p.method), p.cents + p.feeCents), cr("receivable", p.cents), cr("surcharges", p.feeCents)]));
+  }
+  return out;
+}
+
+/**
+ * A paid software subscription invoice (software company type), as the software books count it: cash basis,
+ * income the day it's paid; accrual, a plan longer than a month is earned month by month (paid ahead until then).
+ * Card payments wait in Card payments on the way.
+ */
+export function softwareInvoiceEntries(p: { paidOn: string; periodStart: string | null; periodEnd: string | null; subtotalCents: number; taxCents: number }): Map<string, JournalEntry> {
+  const out = new Map<string, JournalEntry>();
+  const total = p.subtotalCents + p.taxCents;
+  if (total <= 0) return out;
+  out.set("cash", entry(p.paidOn, "cash", [dr("card_clearing", total), cr("software", p.subtotalCents), cr("sales_tax", p.taxCents)]));
+  const sched = incomeSchedule({ paidDate: p.paidOn, periodStart: p.periodStart, periodEnd: p.periodEnd, amountCents: p.subtotalCents }, "accrual");
+  if (sched.length === 1 && sched[0]!.d === p.paidOn) {
+    out.set("accrual", entry(p.paidOn, "accrual", [dr("card_clearing", total), cr("software", p.subtotalCents), cr("sales_tax", p.taxCents)]));
+    return out;
+  }
+  out.set("accrual:paid", entry(p.paidOn, "accrual", [dr("card_clearing", total), cr("dues_ahead", p.subtotalCents), cr("sales_tax", p.taxCents)]));
+  sched.forEach((s, i) => {
+    if (s.c) out.set(`accrual:earn:${i}`, entry(s.d, "accrual", [dr("dues_ahead", s.c), cr("software", s.c)]));
+  });
+  return out;
+}
+
+/** Stripe's fees and refunds on software subscriptions (both books, on the day Stripe made them). */
+export function softwareBalanceEntry(kind: "fee" | "refund", date: string, cents: number): JournalEntry | null {
+  if (cents <= 0) return null;
+  return kind === "fee" ? entry(date, "both", [dr("payment_fees", cents), cr("card_clearing", cents)]) : entry(date, "both", [dr("refunds", cents), cr("card_clearing", cents)]);
 }
 
 export interface InvoiceLine {

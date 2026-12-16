@@ -11,6 +11,7 @@ import {
   type ExpenseFrequency,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { syncExpense } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -46,6 +47,7 @@ export async function postDueRepeats(db: Db, businessId: string, today: string):
       );
       if (ins.rows[0]) {
         added++;
+        await syncExpense(db, null, businessId, ins.rows[0].id).catch(() => undefined);
         await recordAudit(db, { action: "expense.create", outcome: "success", businessId, resourceType: "expense", resourceId: ins.rows[0].id, metadata: { amountCents: r.amount_cents, category: r.category, repeat: true } });
       }
     }

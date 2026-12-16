@@ -29,6 +29,7 @@ import { returnCredit, useCredit } from "../credit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailErrorText, mailSettings, sendMail } from "../email.js";
 import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
@@ -181,9 +182,10 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       );
     }
     await syncInvoicedFees(q, (await q.query<{ business_id: string }>("SELECT business_id FROM invoices WHERE id = $1", [invoiceId])).rows[0]!.business_id);
-    await q.query("UPDATE invoices SET subtotal_cents = $2, taxable_cents = $3, tax_cents = $4, total_cents = $5, tax_rate_bps = $6, updated_at = now() WHERE id = $1", [
+    const biz = (await q.query("UPDATE invoices SET subtotal_cents = $2, taxable_cents = $3, tax_cents = $4, total_cents = $5, tax_rate_bps = $6, updated_at = now() WHERE id = $1 RETURNING business_id", [
       invoiceId, t.subtotalCents, t.taxableCents, t.taxCents, t.totalCents, taxRateBps,
-    ]);
+    ])).rows[0]!.business_id as string;
+    await syncInvoice(q, crypto, biz, invoiceId);
     return t;
   }
 
@@ -287,6 +289,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     const n = Math.max(next, used + 1);
     await q.query("UPDATE businesses SET invoice_next_number = $2 WHERE id = $1", [businessId, n + 1]);
     await q.query("UPDATE invoices SET state = 'sent', number = $2, sent_at = now(), updated_at = now() WHERE id = $1", [id, n]);
+    await syncInvoice(q, crypto, businessId, id);
     return n;
   }
 
@@ -450,6 +453,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       await q.query("UPDATE invoices SET client_id = $2, invoice_date = $3, terms_days = $4, due_date = $5, bill_to_enc = $6, note_enc = $7 WHERE id = $1", [
         id, b.clientId, b.invoiceDate, b.termsDays, addDays(b.invoiceDate, b.termsDays), enc(b.billTo), enc(b.note),
       ]);
+      await syncInvoice(q, crypto, m.businessId, id, m.userId);
       const t = await writeLines(q, id, b.lines, rate);
       await recordAudit(db, { action: "invoice.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { clientId: b.clientId, totalCents: t.totalCents, lines: b.lines.length } });
     });
@@ -568,6 +572,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       if (i.paid_cents > 0) throw new HttpError(409, "invoice_paid", "This invoice has payments. Remove them first (for example, if you gave the money back), then void it.");
       await q.query("UPDATE invoices SET state = 'void', voided_at = now(), voided_date = $2, updated_at = now() WHERE id = $1", [id, t]);
       await syncInvoicedFees(q, m.businessId);
+      await syncInvoice(q, crypto, m.businessId, id, m.userId);
     });
     await recordAudit(db, { action: "invoice.void", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip });
     return { ok: true };
@@ -601,6 +606,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       ).rows[0]!.id;
       // Paid from the client's account credit: spent from their balance (refused if not enough).
       if (b.method === "credit") await useCredit(q, { businessId: m.businessId, clientId: i.client_id, amountCents: b.amountCents, date: b.paidDate, userId: m.userId, invoicePaymentId: pid });
+      await syncInvoice(q, crypto, m.businessId, id, m.userId);
       return pid;
     });
     await recordAudit(db, { action: "invoice.payment", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { paymentId, amountCents: b.amountCents, method: b.method } });
@@ -625,6 +631,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       if (p.method === "card_online") throw new HttpError(400, "invalid_input", "A card payment made online is given back with Refund through Stripe.");
       // A payment made with account credit goes back on the client's account.
       if (p.method === "credit") await returnCredit(q, { businessId: m.businessId, clientId: i.client_id, amountCents: p.amount_cents, date: t, userId: m.userId, invoicePaymentId: paymentId });
+      await syncInvoice(q, crypto, m.businessId, id, m.userId);
     });
     await recordAudit(db, { action: "invoice.payment_remove", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { paymentId } });
     return { ok: true };

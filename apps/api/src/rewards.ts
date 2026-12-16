@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { loyaltyEarned } from "@sas/core";
 import { lockCredit } from "./credit.js";
 import type { FieldCrypto } from "./crypto.js";
+import { syncCredit } from "./ledger.js";
 
 type Q = Pick<PoolClient, "query">;
 
@@ -48,6 +49,7 @@ export async function grantRewards(
         [v.businessId, clientId, v.date, cents, v.saleId, crypto.encrypt(note), v.userId],
       )
     ).rows[0]!;
+    await syncCredit(q, v.businessId, entry.id, v.userId);
     await q.query("INSERT INTO client_rewards (business_id, client_id, kind, occasion, sale_id, credit_entry_id) VALUES ($1,$2,$3,$4,$5,$6)", [
       v.businessId, clientId, kind, occasion, v.saleId, entry.id,
     ]);

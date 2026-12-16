@@ -3,7 +3,7 @@ import { lockCredit, useCredit } from "./credit.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import type { StripeApi } from "./stripe.js";
-import { syncSale } from "./ledger.js";
+import { syncCredit, syncSale } from "./ledger.js";
 
 /**
  * Deposits for online booking (owner, 2026-12-14). A deposit is paid by card when the client
@@ -117,10 +117,11 @@ export async function refundDeposit(db: Db, crypto: FieldCrypto, stripe: StripeA
       if (!secret || !dep.payment_intent_id) throw new Error("no card to refund");
       const r = await stripe.refund(crypto.decrypt(secret), { paymentIntentId: dep.payment_intent_id, orderId: dep.id, amountCents: back, idempotencyKey: `deposit-refund-${dep.id}` });
       if (r.status === "failed" || r.status === "canceled") throw new Error("refund refused");
-      await c.query(
-        "INSERT INTO client_credit_entries (business_id, client_id, entry_date, kind, amount_cents, method, created_by) VALUES ($1,$2,$3,'paid_back',$4,'card_online',$5)",
+      const paidBack = await c.query<{ id: string }>(
+        "INSERT INTO client_credit_entries (business_id, client_id, entry_date, kind, amount_cents, method, created_by) VALUES ($1,$2,$3,'paid_back',$4,'card_online',$5) RETURNING id",
         [dep.business_id, dep.client_id, v.today, -back, v.userId],
       );
+      await syncCredit(c, dep.business_id, paidBack.rows[0]!.id, v.userId);
     }
     await c.query("UPDATE booking_deposits SET status = 'refunded', settled_cents = $2, settled_at = now() WHERE id = $1", [dep.id, back]);
     await c.query("COMMIT");
@@ -159,6 +160,7 @@ export async function recordDepositPaid(db: Db, depositId: string, intent: { id:
         [d.business_id, d.client_id, today, d.amount_cents],
       )
     ).rows[0]!.id;
+    await syncCredit(c, d.business_id, entry);
     await c.query("UPDATE booking_deposits SET status = 'paid', credit_entry_id = $2 WHERE id = $1", [d.id, entry]);
     await c.query("COMMIT");
     return d.cancelled ? "cancelled" : "paid";

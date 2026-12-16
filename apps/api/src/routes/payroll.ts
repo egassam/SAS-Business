@@ -32,6 +32,7 @@ import {
   type PayWork,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { syncExpense } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -558,9 +559,10 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       const note = crypto.encrypt(`Payroll, paid ${r.pay_date}`);
       for (const [category, amount] of [["wages", wages], ["contract_labor", contract], ["taxes", v.totals.employerTaxesCents]] as const) {
         if (amount > 0) {
-          await c.query("INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, note_enc, created_by, pay_run_id) VALUES ($1,$2,$3,$4,'bank',$5,$6,$7)", [
+          const x = await c.query<{ id: string }>("INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, note_enc, created_by, pay_run_id) VALUES ($1,$2,$3,$4,'bank',$5,$6,$7) RETURNING id", [
             m.businessId, r.pay_date, category, amount, note, m.userId, r.id,
           ]);
+          await syncExpense(c, crypto, m.businessId, x.rows[0]!.id, m.userId);
         }
       }
       return v;
@@ -577,7 +579,8 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       if (!r) throw new HttpError(404, "not_found");
       if (r.status !== "approved") throw new HttpError(409, "invalid_state", "Only an approved pay run can be voided. A draft can be deleted.");
       await c.query("UPDATE pay_runs SET status = 'void', voided_at = now() WHERE id = $1", [r.id]);
-      await c.query("UPDATE expenses SET deleted_at = now() WHERE pay_run_id = $1 AND deleted_at IS NULL", [r.id]);
+      const gone = await c.query<{ id: string }>("UPDATE expenses SET deleted_at = now() WHERE pay_run_id = $1 AND deleted_at IS NULL RETURNING id", [r.id]);
+      for (const x of gone.rows) await syncExpense(c, crypto, m.businessId, x.id, m.userId);
     });
     await recordAudit(db, { action: "payroll.run_void", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "pay_run", resourceId: id, ip: req.ip });
     return { ok: true };
