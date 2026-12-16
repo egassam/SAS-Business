@@ -2,7 +2,7 @@
  * Role-based access control. HIPAA's "minimum necessary" rule: each role gets
  * only the permissions its job needs. Health information needs `phi:read`.
  */
-export type Role = "owner" | "admin" | "manager" | "staff" | "bookkeeper" | "front_desk";
+export type Role = "owner" | "admin" | "manager" | "staff" | "bookkeeper" | "accountant" | "front_desk";
 
 export type Permission =
   | "business:manage"
@@ -43,13 +43,16 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   // Staff add and edit their own clients (each provider sees only their own clients, see client_access).
   staff: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use", "notes:write"],
   bookkeeper: ["finance:read", "finance:write", "ai:use", "payroll:taxes", "software:read"],
+  // Accountant (Replace QuickBooks part 7, owner 2026-12-16): looks only. Every report, the books, bank
+  // lines, bills, assets, loans and downloads; changes nothing; never client names or health information.
+  accountant: ["finance:read", "software:read"],
   // Front desk: books, reminds and checks out for every provider. After signing the
   // confidentiality agreement they see every client's name and contact, never notes or forms.
   front_desk: ["phi:read", "phi:write", "schedule:read", "schedule:write", "sales:write", "ai:use"],
 };
 
 /** Roles that are not providers (never booked with, never a client's provider). */
-export const NON_PROVIDER_ROLES: readonly Role[] = ["bookkeeper", "front_desk"];
+export const NON_PROVIDER_ROLES: readonly Role[] = ["bookkeeper", "accountant", "front_desk"];
 
 /**
  * The default confidentiality agreement for front desk staff, with the business's name in it.

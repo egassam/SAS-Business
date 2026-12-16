@@ -9,7 +9,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { payroll, tablesToApprove, type TaxTable, type TaxTableKeep, type TaxTables as Data } from "../lib/payroll";
 
 const whenText = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-const byText = (a: { byYou: boolean; role: string }) => (a.byYou ? "you" : a.role === "bookkeeper" ? "your accountant" : a.role === "owner" ? "the owner" : a.role);
+const byText = (a: { byYou: boolean; role: string }) => (a.byYou ? "you" : a.role === "bookkeeper" || a.role === "accountant" ? "your accountant" : a.role === "owner" ? "the owner" : a.role);
 const money = (c: number | null) => (c === null ? "Not worked out" : formatCents(c));
 
 /** The tax tables payroll uses: what's in each version, where it came from, its examples rerun live, and approval by the owner or their accountant. */

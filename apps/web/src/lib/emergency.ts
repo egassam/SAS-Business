@@ -13,7 +13,7 @@ export const EMERGENCY_REASONS: Array<{ id: EmergencyReason; label: string }> = 
 export const reasonLabel = (r: EmergencyReason) => EMERGENCY_REASONS.find((x) => x.id === r)?.label ?? r;
 
 /** Only providers can use it (not the front desk or a bookkeeper). */
-export const mayUseEmergency = (role: string | undefined, permissions: string[]) => permissions.includes("phi:read") && role !== "front_desk" && role !== "bookkeeper";
+export const mayUseEmergency = (role: string | undefined, permissions: string[]) => permissions.includes("phi:read") && role !== "front_desk" && role !== "bookkeeper" && role !== "accountant";
 
 export interface FoundClient {
   id: string;

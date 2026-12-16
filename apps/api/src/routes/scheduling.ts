@@ -273,7 +273,7 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
       `SELECT u.id, u.name_enc, m.role, m.specialty FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at`,
+        WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','accountant','front_desk') ORDER BY m.created_at`,
       [m.businessId],
     );
     return { staff: rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), role: r.role, specialty: r.specialty })) };
@@ -318,7 +318,7 @@ export async function registerScheduling(
     let provider = m.userId;
     if (m.role === "front_desk") {
       if (!providerId) throw new HttpError(400, "invalid_input", "Choose which provider this client is for.");
-      const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')`, [m.businessId, providerId]);
+      const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','accountant','front_desk')`, [m.businessId, providerId]);
       if (!ok.rowCount) throw new HttpError(400, "invalid_input", "Choose a provider from this business.");
       provider = providerId;
     }
@@ -334,7 +334,7 @@ export async function registerScheduling(
 
   /** A provider of this business (not a bookkeeper or front desk), or a 400. */
   async function requireProvider(businessId: string, userId: string) {
-    const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')`, [businessId, userId]);
+    const ok = await db.query(`SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','accountant','front_desk')`, [businessId, userId]);
     if (!ok.rowCount) throw new HttpError(400, "invalid_input", "Choose a provider from this business.");
   }
 
@@ -515,7 +515,7 @@ export async function registerScheduling(
   async function assertBelongs(businessId: string, staffUserId: string, clientId: string, serviceId: string | null | undefined) {
     const { rows } = await db.query(
       `SELECT
-         EXISTS(SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','front_desk')) AS staff_ok,
+         EXISTS(SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2 AND role NOT IN ('bookkeeper','accountant','front_desk')) AS staff_ok,
          EXISTS(SELECT 1 FROM clients WHERE business_id = $1 AND id = $3 AND archived_at IS NULL) AS client_ok,
          ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM services WHERE business_id = $1 AND id = $4)) AS service_ok`,
       [businessId, staffUserId, clientId, serviceId ?? null],

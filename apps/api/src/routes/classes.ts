@@ -327,7 +327,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   async function instructors(businessId: string) {
     const rows = (
       await db.query<{ id: string; name_enc: string }>(
-        "SELECT u.id, u.name_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at",
+        "SELECT u.id, u.name_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','accountant','front_desk') ORDER BY m.created_at",
         [businessId],
       )
     ).rows;

@@ -10,9 +10,9 @@ import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 
 const INVITE_DAYS = 14;
-const roleSchema = z.enum(["admin", "manager", "staff", "bookkeeper", "front_desk"], { message: "Choose a role." });
+const roleSchema = z.enum(["admin", "manager", "staff", "bookkeeper", "accountant", "front_desk"], { message: "Choose a role." });
 /** Roles without a specialty (not providers). */
-const noSpecialty = (role: string) => role === "bookkeeper" || role === "front_desk";
+const noSpecialty = (role: string) => role === "bookkeeper" || role === "accountant" || role === "front_desk";
 const specialtySchema = z.enum(SPECIALTY_IDS as [string, ...string[]], { message: "Choose what they do." });
 const uuidParam = (v: string) => {
   const r = z.uuid().safeParse(v);
@@ -182,7 +182,7 @@ export async function registerTeam(
   app.put<{ Params: { id: string; userId: string } }>("/api/businesses/:id/team/members/:userId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "members:manage");
     const userId = uuidParam(req.params.userId);
-    const b = z.object({ role: z.enum(["owner", "admin", "manager", "staff", "bookkeeper", "front_desk"]), specialty: specialtySchema.nullable() }).parse(req.body);
+    const b = z.object({ role: z.enum(["owner", "admin", "manager", "staff", "bookkeeper", "accountant", "front_desk"]), specialty: specialtySchema.nullable() }).parse(req.body);
     const cur = (await db.query<{ role: string }>("SELECT role FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId])).rows[0];
     if (!cur) throw new HttpError(404, "not_found");
     if ((cur.role === "owner") !== (b.role === "owner")) throw new HttpError(400, "invalid_input", "The owner stays the owner.");

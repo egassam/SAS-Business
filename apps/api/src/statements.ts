@@ -63,7 +63,7 @@ export async function buildStatement(db: Q, crypto: FieldCrypto, businessId: str
         await db.query("SELECT u.name_enc, m.license_number, m.provider_npi, m.role FROM users u LEFT JOIN memberships m ON m.user_id = u.id AND m.business_id = $2 WHERE u.id = $1", [userId, businessId])
       ).rows[0];
       // The front desk or a bookkeeper who rang up a sale is not the provider.
-      const isProvider = p && p.role && !["front_desk", "bookkeeper"].includes(p.role);
+      const isProvider = p && p.role && !["front_desk", "bookkeeper", "accountant"].includes(p.role);
       providers.set(userId, isProvider ? { name: dec(p.name_enc), license: p.license_number ?? "", npi: p.provider_npi ?? "" } : { name: "", license: "", npi: "" });
     }
     return providers.get(userId)!;

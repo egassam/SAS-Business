@@ -32,7 +32,7 @@ export function Accounting() {
     return (
       <div className="stack">
         <PageTitle>Accounting</PageTitle>
-        <Alert kind="info">Only the owner, managers and bookkeepers can see the books.</Alert>
+        <Alert kind="info">Only the owner, managers, bookkeepers and accountants can see the books.</Alert>
       </div>
     );
   }

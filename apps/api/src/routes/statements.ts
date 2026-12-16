@@ -19,7 +19,7 @@ export function registerStatementSettings(app: FastifyInstance, { db, crypto }: 
     const b = (await db.query("SELECT statement_tax_id_enc, statement_npi, invoice_from_enc FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     const providers = (
       await db.query(
-        "SELECT u.id, u.name_enc, m.license_number, m.provider_npi FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk') ORDER BY m.created_at",
+        "SELECT u.id, u.name_enc, m.license_number, m.provider_npi FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','accountant','front_desk') ORDER BY m.created_at",
         [m.businessId],
       )
     ).rows;

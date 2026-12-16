@@ -94,7 +94,7 @@ export function Team() {
   async function saveChange(m: TeamMember) {
     if (!changing) return;
     try {
-      const r = await team.update(business!.id, m.userId, { role: changing.role, specialty: changing.role === "bookkeeper" || changing.role === "front_desk" ? null : changing.specialty });
+      const r = await team.update(business!.id, m.userId, { role: changing.role, specialty: changing.role === "bookkeeper" || changing.role === "accountant" || changing.role === "front_desk" ? null : changing.specialty });
       setMessage({ kind: "success", text: `Saved for ${m.name}.${r.servicesAdded ? ` ${r.servicesAdded} services were added: set their prices in Services.` : ""}` });
       setChanging(null);
       load();
@@ -173,6 +173,18 @@ export function Team() {
             )}
             <Field label="Their name (optional)" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
             <Field label="Their email" type="email" hint="They sign in with this email." value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" />
+            {pick.kind === "bookkeeper" && (
+              <div className="field">
+                <label htmlFor="invite-role">What they can do in No SAS Business</label>
+                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Exclude<TeamRole, "owner">)}>
+                  {(["bookkeeper", "accountant"] as const).map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {pick.kind === "specialty" && (
               <div className="field">
                 <label htmlFor="invite-role">What they can do in No SAS Business</label>
@@ -327,7 +339,7 @@ export function Team() {
                       <div className="field">
                         <label htmlFor={`role-${m.userId}`}>What they can do</label>
                         <select id={`role-${m.userId}`} value={changing.role} onChange={(e) => setChanging({ ...changing, role: e.target.value as TeamRole })}>
-                          {(["admin", "manager", "staff", "front_desk", "bookkeeper"] as const).map((r) => (
+                          {(["admin", "manager", "staff", "front_desk", "bookkeeper", "accountant"] as const).map((r) => (
                             <option key={r} value={r}>
                               {ROLE_LABELS[r]}
                             </option>
@@ -335,7 +347,7 @@ export function Team() {
                         </select>
                       </div>
                     )}
-                    {changing.role !== "bookkeeper" && changing.role !== "front_desk" && (
+                    {changing.role !== "bookkeeper" && changing.role !== "accountant" && changing.role !== "front_desk" && (
                       <div className="field">
                         <label htmlFor={`spec-${m.userId}`}>What they do</label>
                         <select id={`spec-${m.userId}`} value={changing.specialty ?? ""} onChange={(e) => setChanging({ ...changing, specialty: e.target.value || null })}>

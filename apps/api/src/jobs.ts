@@ -27,6 +27,7 @@ import { syncAllSoftware } from "./software-sync.js";
 import { syncAllPayouts } from "./bank.js";
 import { syncAllAssets } from "./assets.js";
 import { postAllBillRepeats, remindBills } from "./bills.js";
+import { remindEstimatedTax } from "./estimated-tax.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
 
@@ -139,6 +140,9 @@ export function startJobs(opts: {
       if (publicUrl) {
         const br = await remindBills(db, crypto, publicUrl);
         if (br.sent) log.info({ sent: br.sent }, "bill reminders");
+        // Estimated taxes (books part 7): the owner's email 7 days before each due date.
+        const et = await remindEstimatedTax(db, crypto, publicUrl);
+        if (et.sent) log.info({ sent: et.sent }, "estimated tax reminders");
       }
       // Assets (books part 5): each month's depreciation once the month has ended; checked hourly.
       if (Date.now() - lastAssetRun > 60 * 60 * 1000) {

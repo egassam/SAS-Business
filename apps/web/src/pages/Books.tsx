@@ -28,6 +28,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { shortDate, todayIn } from "../lib/dates";
 import { BankView } from "./BooksBank";
 import { AssetsView, LoansView } from "./BooksAssets";
+import { EstTaxView } from "./BooksEstTax";
 import { BillAgingView, BillsView, Vendor1099View, VendorsView } from "./BooksBills";
 import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
 
@@ -58,6 +59,7 @@ const VIEWS = [
   { id: "vendor-1099", title: "1099 totals", sub: "What each 1099 vendor was paid in a year, and who needs a 1099-NEC." },
   { id: "assets", title: "Equipment and other assets", sub: "Things that last for years: depreciated every month, and sold or thrown out." },
   { id: "loans", title: "Loans", sub: "What you owe, the payment schedule, and each payment split into interest and principal." },
+  { id: "estimated-tax", title: "Quarterly estimated taxes", sub: "What to pay each quarter, when it's due, and what's paid. An estimate, not tax advice." },
   { id: "balance-sheet", title: "Balance sheet", sub: "What the business owns, what it owes, and the owners' share, on any date." },
   { id: "owner-money", title: "Owner money", sub: "Money you put into the business, or took out for yourself." },
   { id: "tax-lines", title: "Profit and loss by tax line", sub: "Your income and expenses as they go on your tax return." },
@@ -115,7 +117,7 @@ export function Books() {
       <div className="stack">
         {back("/accounting", "Accounting")}
         <PageTitle>Books</PageTitle>
-        <Alert kind="info">Only the owner, managers and bookkeepers can see the books.</Alert>
+        <Alert kind="info">Only the owner, managers, bookkeepers and accountants can see the books.</Alert>
       </div>
     );
   }
@@ -162,6 +164,7 @@ export function Books() {
     "vendor-1099": <Vendor1099View businessId={business.id} today={props.today} canWrite={canWrite} />,
     assets: <AssetsView businessId={business.id} today={props.today} canWrite={canWrite} />,
     loans: <LoansView businessId={business.id} today={props.today} canWrite={canWrite} />,
+    "estimated-tax": <EstTaxView businessId={business.id} today={props.today} canWrite={canWrite} />,
     bank: <BankView businessId={business.id} today={props.today} accounts={data.accounts} entityType={data.settings.entityType} canWrite={canWrite} />,
     "balance-sheet": <BalanceSheetView {...props} />,
     "owner-money": <OwnerMoneyView {...props} />,

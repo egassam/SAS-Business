@@ -94,7 +94,7 @@ export async function registerBusinessPage(app: FastifyInstance, { db }: { db: D
     const hours = (
       await db.query(
         `SELECT h.weekday, h.start_minute, h.end_minute FROM staff_hours h JOIN memberships m ON m.user_id = h.user_id AND m.business_id = h.business_id
-          WHERE h.business_id = $1 AND m.role NOT IN ('bookkeeper','front_desk')`,
+          WHERE h.business_id = $1 AND m.role NOT IN ('bookkeeper','accountant','front_desk')`,
         [b.id],
       )
     ).rows;

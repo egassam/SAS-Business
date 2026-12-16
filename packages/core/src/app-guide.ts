@@ -190,8 +190,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "accounting",
     title: "Accounting, expenses and reports",
     paths: ["/accounting", "/accounting/expenses", "/accounting/mileage", "/accounting/reports/:reportId"],
-    keywords: ["accounting", "report", "reports", "profit", "loss", "expense", "expenses", "receipt photo", "mileage", "tax", "sales tax", "tips", "bookkeeping", "cash basis", "accrual", "export", "quickbooks"],
-    text: `Accounting has the reports: Profit and loss, Month by month, Money in and out, Sales by service and product, Expenses by category, Sales tax, Tips, What you owe clients, Top clients and Mileage log. Each opens in one tap with a period to choose, and can be downloaded. Add expense (amount, date, category, paid to, a receipt photo) and repeating expenses are under Accounting, Expenses; Log a trip is under Mileage. Cash or accrual (how reports count income) is chosen on the Accounting screen by an owner or admin; use the method you file taxes with. For tax decisions, ask an accountant.`,
+    keywords: ["accounting", "report", "reports", "profit", "loss", "expense", "expenses", "receipt photo", "mileage", "tax", "sales tax", "tips", "bookkeeping", "cash basis", "accrual", "export", "quickbooks", "estimated tax", "quarterly tax", "irs"],
+    text: `Accounting has the reports: Profit and loss, Month by month, Money in and out, Sales by service and product, Expenses by category, Sales tax, Tips, What you owe clients, Top clients and Mileage log. Each opens in one tap with a period to choose, and can be downloaded. Add expense (amount, date, category, paid to, a receipt photo) and repeating expenses are under Accounting, Expenses; Log a trip is under Mileage. Cash or accrual (how reports count income) is chosen on the Accounting screen by an owner or admin; use the method you file taxes with. Accounting, The books, Quarterly estimated taxes works out what to pay each quarter (from this year's profit so far, or the safe harbor from last year's tax), shows the due dates and keeps the payments made; once saved, the owner gets an email 7 days before each due date and a home-screen card until it's paid. It is an estimate, not tax advice. For tax decisions, ask an accountant.`,
   },
   {
     id: "retention-marketing",
@@ -204,8 +204,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "team",
     title: "Team and roles",
     paths: ["/team", "/agreement"],
-    keywords: ["team", "staff", "employee", "invite", "add someone", "role", "roles", "permission", "front desk", "bookkeeper", "manager", "admin", "remove"],
-    text: `Team, Add someone: their email, name and what they do; they get an invitation and join with their own account (and sign the confidentiality agreement). Roles: Owner and Admin see everything; Manager runs daily work and reports; Staff (providers) see their own clients, schedule and checkout; Front desk books, checks out and keeps client contact details (but can't read or write SOAP notes); Bookkeeper sees money only, never health details. Give each person the lowest role that fits. An unfinished sign-up can be removed so they can start again from the same link.`,
+    keywords: ["team", "staff", "employee", "invite", "add someone", "role", "roles", "permission", "front desk", "bookkeeper", "accountant", "manager", "admin", "remove"],
+    text: `Team, Add someone: their email, name and what they do; they get an invitation and join with their own account (and sign the confidentiality agreement). Roles: Owner and Admin see everything; Manager runs daily work and reports; Staff (providers) see their own clients, schedule and checkout; Front desk books, checks out and keeps client contact details (but can't read or write SOAP notes); Bookkeeper sees money only, never health details; Accountant (pick Bookkeeper or accountant, then Accountant) only looks: every report, the books and downloads, changing nothing and never seeing client names or health details. Give each person the lowest role that fits. An unfinished sign-up can be removed so they can start again from the same link.`,
   },
   {
     id: "account-security",

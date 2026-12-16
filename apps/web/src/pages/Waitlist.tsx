@@ -48,7 +48,7 @@ export function Waitlist() {
     if (!business || !adding) return;
     scheduling.clients(business.id).then((r) => setClients(r.clients)).catch(() => setClients([]));
     scheduling.services(business.id).then((r) => setServices(r.services)).catch(() => setServices([]));
-    scheduling.staff(business.id).then((r) => setStaff(r.staff.filter((s) => s.role !== "bookkeeper" && s.role !== "front_desk"))).catch(() => setStaff([]));
+    scheduling.staff(business.id).then((r) => setStaff(r.staff.filter((s) => s.role !== "bookkeeper" && s.role !== "accountant" && s.role !== "front_desk"))).catch(() => setStaff([]));
     addRef.current?.focus();
   }, [business, adding]);
 
