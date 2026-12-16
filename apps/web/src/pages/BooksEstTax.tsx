@@ -47,8 +47,8 @@ export function EstTaxView({ businessId, today, canWrite }: { businessId: string
   return (
     <>
       <Alert kind="info">
-        An estimate, not tax advice. It leaves out credits and most deductions, so check the amounts with your accountant before you pay. Pay the IRS at
-        irs.gov/payments (Direct Pay or EFTPS).
+        An estimate, not tax advice. It leaves out credits and most deductions, so check the amounts with your accountant before you pay. Pay the IRS online
+        with Direct Pay or EFTPS.
       </Alert>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <div className="field">

@@ -399,4 +399,11 @@ QuickBooks reports are read on the person's device; only what they import is sen
 encrypted as in Bills (names, emails, phones, addresses, tax IDs, bill numbers); unpaid invoices are matched to
 clients on the device and sent as client ids and amounts, with QuickBooks' invoice number kept plain (`invoices.import_ref`,
 a number, not about the client). Owner and bookkeeper (finance:write); unpaid invoices also need phi:read (owner).
-Each import and undo is audited with ids and counts only (`qb_import.*`).
+Each import and undo is audited with ids and counts only (`qb_import.*`). 2026-12-16 (part 7): the Accountant role is
+look-only (finance:read and software:read; no phi:read, no finance:write): every report, the books and downloads,
+never client names or health information; not a provider, so never booked or given clients. Quarterly estimated
+taxes: each owner's filing status, other income, deductions, last year's tax and income are encrypted
+(`est_tax_settings.people_enc`); payments are amounts and dates only. Seeing it needs finance:read, changing it
+finance:write; views, saves and payments are audited with ids, the year, the quarter and amounts only (`est_tax.*`).
+The reminder email goes to the owners only, 7 days before each due date, with the date and suggested amounts and no
+names.
