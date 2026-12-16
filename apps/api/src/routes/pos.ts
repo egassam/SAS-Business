@@ -38,7 +38,8 @@ import QRCode from "qrcode";
 import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
-import { syncSale } from "../ledger.js";
+import { syncPackage, syncSale } from "../ledger.js";
+import { inTransaction } from "./scheduling.js";
 import { onlineOrderProblem } from "./online-gifts.js";
 import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
 import type { StripeApi } from "../stripe.js";
@@ -1132,6 +1133,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [id, sessionsBefore, b.sessionsLeft, valueBefore, b.valueLeftCents, nameChanged, servicesChanged, await businessToday(m.businessId), m.userId],
       );
+      await syncPackage(client, crypto, m.businessId, id, m.userId);
       await client.query("COMMIT");
       change = { sessionsLeftBefore: sessionsBefore, sessionsLeftAfter: b.sessionsLeft, valueLeftBefore: valueBefore, valueLeftAfter: b.valueLeftCents, nameChanged, servicesChanged };
     } catch (err) {
@@ -1165,11 +1167,16 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const serviceIds = b.packageTypeId
       ? ((await db.query("SELECT service_ids FROM package_types WHERE id = $1 AND business_id = $2", [b.packageTypeId, m.businessId])).rows[0]?.service_ids ?? [])
       : [];
-    const { rows } = await db.query<{ id: string }>(
-      `INSERT INTO client_packages (business_id, client_id, package_type_id, name_enc, sessions_total, price_cents, service_ids, source, created_by, created_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9) RETURNING id`,
-      [m.businessId, clientId, b.packageTypeId ?? null, crypto.encrypt(b.name), b.sessionsLeft, b.valueLeftCents, serviceIds, m.userId, await businessToday(m.businessId)],
-    );
+    const day = await businessToday(m.businessId);
+    const rows = await inTransaction(db, async (c) => {
+      const r = await c.query<{ id: string }>(
+        `INSERT INTO client_packages (business_id, client_id, package_type_id, name_enc, sessions_total, price_cents, service_ids, source, created_by, created_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9) RETURNING id`,
+        [m.businessId, clientId, b.packageTypeId ?? null, crypto.encrypt(b.name), b.sessionsLeft, b.valueLeftCents, serviceIds, m.userId, day],
+      );
+      await syncPackage(c, crypto, m.businessId, r.rows[0]!.id, m.userId);
+      return r.rows;
+    });
     await recordAudit(db, { action: "package.opening_balance", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client_package", resourceId: rows[0]!.id, ip: req.ip, metadata: { valueCents: b.valueLeftCents } });
     return reply.status(201).send({ id: rows[0]!.id });
   });
@@ -1199,6 +1206,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       const today = await businessToday(m.businessId);
       await client.query("INSERT INTO package_refunds (client_package_id, method, amount_cents, refund_date, created_by) VALUES ($1,$2,$3,$4,$5)", [id, b.method, b.amountCents, today, m.userId]);
       await client.query("UPDATE client_packages SET closed_at = now(), closed_date = $2, refunded_cents = $3, kept_cents = $4 WHERE id = $1", [id, today, b.amountCents, left - b.amountCents]);
+      await syncPackage(client, crypto, m.businessId, id, m.userId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

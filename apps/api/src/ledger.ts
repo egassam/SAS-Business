@@ -2,7 +2,10 @@
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
 import {
   defaultChart,
+  giftEntries,
   isBalanced,
+  packageEntries,
+  postGiftRefundCash,
   ledgerMethod,
   postExpense,
   postRefundParts,
@@ -179,7 +182,11 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
     const payments = (await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [saleId])).rows.map((p) => ({ method: ledgerMethod(p.method), cents: Number(p.amount_cents) }));
     if (s.total_cents > 0 || payments.length) saleEntry = postSaleParts(s.sale_date, parts, s.total_cents, payments);
     for (const r of (await db.query("SELECT id, method, amount_cents, refund_date FROM sale_refunds WHERE sale_id = $1", [saleId])).rows) {
-      refundsNow.set(`${saleId}:${r.id}`, postRefundParts(r.refund_date, parts, refundParts(parts, s.total_cents, r.amount_cents), ledgerMethod(r.method)));
+      const rp = refundParts(parts, s.total_cents, r.amount_cents);
+      refundsNow.set(`${saleId}:${r.id}`, postRefundParts(r.refund_date, parts, rp, ledgerMethod(r.method), s.total_cents));
+      // Cash basis counted the gift certificates as income the day they were sold: their share comes off income.
+      const giftBack = postGiftRefundCash(r.refund_date, parts, s.total_cents, rp);
+      if (giftBack) refundsNow.set(`${saleId}:${r.id}:gift`, giftBack);
     }
   }
   await syncSource(db, crypto, businessId, "sale", saleId, saleEntry, userId);
@@ -187,6 +194,99 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
     await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = 'sale_refund' AND source_id LIKE $2 AND reversed_by IS NULL", [businessId, `${saleId}:%`])
   ).rows.map((r) => r.source_id);
   for (const id of new Set([...posted, ...refundsNow.keys()])) await syncSource(db, crypto, businessId, "sale_refund", id, refundsNow.get(id) ?? null, userId);
+  // Gift certificates and packages sold or used on this sale.
+  for (const r of (
+    await db.query<{ id: string }>("SELECT id FROM gift_certificates WHERE sale_id = $1 UNION SELECT gift_id FROM gift_redemptions WHERE sale_id = $1", [saleId])
+  ).rows) await syncGift(db, crypto, businessId, r.id, userId);
+  for (const r of (
+    await db.query<{ id: string }>("SELECT id FROM client_packages WHERE sale_id = $1 UNION SELECT client_package_id FROM package_redemptions WHERE sale_id = $1", [saleId])
+  ).rows) await syncPackage(db, crypto, businessId, r.id, userId);
+}
+
+/** Keeps a set of entries for one thing (ids "<prefix>:<key>") exactly as wanted: new ones posted, changed ones reposted, gone ones reversed. */
+async function syncSet(db: Q, crypto: FieldCrypto, businessId: string, source: string, prefix: string, want: Map<string, JournalEntry>, userId?: string | null): Promise<void> {
+  const posted = (
+    await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id LIKE $3 AND reversed_by IS NULL", [businessId, source, `${prefix}:%`])
+  ).rows.map((r) => r.source_id);
+  const wanted = new Map([...want].map(([k, e]) => [`${prefix}:${k}`, e]));
+  for (const id of new Set([...posted, ...wanted.keys()])) await syncSource(db, crypto, businessId, source, id, wanted.get(id) ?? null, userId);
+}
+
+/** Business's own today, for gift certificates counted as income once they expire. */
+async function businessToday(db: Q, businessId: string): Promise<string> {
+  return (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE timezone, 'YYYY-MM-DD') AS d FROM businesses WHERE id = $1", [businessId])).rows[0]?.d ?? new Date().toISOString().slice(0, 10);
+}
+
+/** Brings the books in line with one gift certificate (removed: its entries are reversed). */
+export async function syncGift(db: Q, crypto: FieldCrypto, businessId: string, giftId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const g = (
+    await db.query("SELECT created_date, expires_on, initial_cents, voided_date, void_refund_cents, void_method, voided_by_order_refund, opening FROM gift_certificates WHERE id = $1 AND business_id = $2", [giftId, businessId])
+  ).rows[0];
+  let want = new Map<string, JournalEntry>();
+  if (g) {
+    const uses = (await db.query("SELECT id, redeemed_date, amount_cents FROM gift_redemptions WHERE gift_id = $1", [giftId])).rows.map((u) => ({ id: u.id as string, date: u.redeemed_date as string, cents: Number(u.amount_cents) }));
+    want = giftEntries(
+      {
+        createdDate: g.created_date, expiresOn: g.expires_on ?? null, initialCents: Number(g.initial_cents), voidedDate: g.voided_date ?? null, voidRefundCents: Number(g.void_refund_cents ?? 0),
+        voidMethod: g.void_method ? ledgerMethod(g.void_method) : null, voidedByOrderRefund: !!g.voided_by_order_refund, opening: !!g.opening,
+      },
+      uses,
+      await businessToday(db, businessId),
+    );
+  }
+  await syncSet(db, crypto, businessId, "gift", giftId, want, userId);
+}
+
+/** Brings the books in line with one package (refunds, corrections, kept when closed). */
+export async function syncPackage(db: Q, crypto: FieldCrypto, businessId: string, packageId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const p = (await db.query("SELECT created_date, price_cents, source, closed_date, kept_cents FROM client_packages WHERE id = $1 AND business_id = $2", [packageId, businessId])).rows[0];
+  let want = new Map<string, JournalEntry>();
+  if (p) {
+    const corrections = (
+      await db.query("SELECT id, corrected_date, value_left_after - value_left_before AS delta FROM package_corrections WHERE client_package_id = $1", [packageId])
+    ).rows.map((c) => ({ id: c.id as string, date: c.corrected_date as string, deltaCents: Number(c.delta) }));
+    const refunds = (await db.query("SELECT id, refund_date, amount_cents, method FROM package_refunds WHERE client_package_id = $1", [packageId])).rows.map((r) => ({
+      id: r.id as string, date: r.refund_date as string, cents: Number(r.amount_cents), method: ledgerMethod(r.method),
+    }));
+    want = packageEntries({ createdDate: p.created_date, priceCents: Number(p.price_cents), opening: p.source === "opening", closedDate: p.closed_date ?? null, keptCents: Number(p.kept_cents) }, corrections, refunds);
+  }
+  await syncSet(db, crypto, businessId, "package", packageId, want, userId);
+}
+
+/**
+ * Gift certificates that expired since the books last looked (accrual basis counts what's unused as income the
+ * day after they expire). Run by the background jobs; returns how many were brought up to date.
+ */
+export async function syncExpiredGifts(db: Db, crypto: FieldCrypto, limit = 200): Promise<number> {
+  const due = (
+    await db.query<{ id: string; business_id: string }>(
+      `SELECT g.id, g.business_id FROM gift_certificates g JOIN businesses b ON b.id = g.business_id
+        WHERE b.closed_at IS NULL AND g.expires_on IS NOT NULL AND g.expires_on < to_char(now() AT TIME ZONE b.timezone, 'YYYY-MM-DD')
+          AND (g.voided_date IS NULL OR g.voided_date > g.expires_on)
+          AND g.initial_cents <> COALESCE((SELECT SUM(r.amount_cents) FROM gift_redemptions r WHERE r.gift_id = g.id AND r.redeemed_date <= g.expires_on), 0)
+          AND NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.business_id = g.business_id AND e.source = 'gift' AND e.source_id = g.id::text || ':accrual:count')
+          AND NOT EXISTS (SELECT 1 FROM ledger_settings s WHERE s.business_id = g.business_id AND s.closed_through >= g.expires_on)
+        LIMIT $1`,
+      [limit],
+    )
+  ).rows;
+  let n = 0;
+  for (const g of due) {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      await syncGift(c, crypto, g.business_id, g.id);
+      await c.query("COMMIT");
+      n++;
+    } catch {
+      await c.query("ROLLBACK").catch(() => {});
+    } finally {
+      c.release();
+    }
+  }
+  return n;
 }
 
 async function sameEntry(db: Q, entryId: string, want: JournalEntry): Promise<boolean> {

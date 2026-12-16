@@ -16,6 +16,7 @@ import { requireClient } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { inTransaction } from "./scheduling.js";
+import { syncGift, syncPackage } from "../ledger.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01.");
 const cents = z.number().int().min(0).max(10_000_000);
@@ -125,11 +126,12 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
         }
         seen.add(k);
         const type = types.get(key(p.name));
-        await c.query(
+        const pkg = await c.query<{ id: string }>(
           `INSERT INTO client_packages (business_id, client_id, package_type_id, name_enc, sessions_total, price_cents, service_ids, source, created_by, created_date)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'opening',$8,$9) RETURNING id`,
           [m.businessId, p.clientId, type?.id ?? null, crypto.encrypt(p.name), p.sessionsLeft, p.valueLeftCents, type?.service_ids ?? [], m.userId, day],
         );
+        await syncPackage(c, crypto, m.businessId, pkg.rows[0]!.id, m.userId);
         created++;
       }
     });
@@ -178,12 +180,13 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
         const sold = g.purchasedOn && g.purchasedOn <= day ? g.purchasedOn : day;
         // Its own expiry from the file, else the business's rule from the day it was bought.
         const expires = g.expiresOn ?? giftExpiresOn(sold, years);
-        await c.query(
+        const gift = await c.query<{ id: string }>(
           `INSERT INTO gift_certificates (business_id, code_lookup, code_enc, initial_cents, recipient_name_enc, recipient_email_enc, from_name_enc,
              design, deliver_method, created_by, created_date, expires_on, opening)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,'classic','print',$8,$9,$10,true)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'classic','print',$8,$9,$10,true) RETURNING id`,
           [m.businessId, crypto.lookup(code), crypto.encrypt(code), g.balanceCents, crypto.encrypt(g.recipient), g.email ? crypto.encrypt(g.email) : null, crypto.encrypt(g.from), m.userId, sold, expires],
         );
+        await syncGift(c, crypto, m.businessId, gift.rows[0]!.id, m.userId);
         created++;
       }
     });

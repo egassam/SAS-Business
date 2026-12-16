@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENTITY_TYPES, accountLabel, balances, defaultChart, isBalanced, netIncome, postCredit, postDues, postDuesEarned, postExpense, postInvoicePayment, postInvoiceSent, postMileage, postOwnerMoney, postPayout, postPrepaidKept, postRefund, ledgerMethod, postRefundParts, postSale, postSaleParts, splitProportional, type JournalEntry } from "../src/ledger.js";
+import { ENTITY_TYPES, accountLabel, balances, defaultChart, isBalanced, netIncome, postCredit, postDues, postDuesEarned, postExpense, postInvoicePayment, postInvoiceSent, postMileage, postOwnerMoney, postPayout, postPrepaidKept, postRefund, giftEntries, ledgerMethod, packageEntries, postRefundParts, postSale, postSaleParts, splitProportional, type JournalEntry } from "../src/ledger.js";
 import { refundParts, saleParts, type SaleFact } from "../src/accounting.js";
 
 // Fake data only.
@@ -132,5 +132,31 @@ describe("ledger: sales from the reports' own numbers", () => {
     expect(on(refund, "cash")).toBe(10000);
     expect(ledgerMethod("card_online")).toBe("card");
     expect(ledgerMethod("something_new")).toBe("other");
+  });
+});
+
+describe("ledger: gift certificates and packages", () => {
+  const gift = { createdDate: "2027-01-05", expiresOn: "2032-01-05" as string | null, initialCents: 10000, voidedDate: null as string | null, voidRefundCents: 0, voidMethod: null, voidedByOrderRefund: false, opening: false };
+  it("counts gift certificates when Profit and loss does: cash on the sale day, accrual after expiry, never if it never expires", () => {
+    const uses = [{ id: "u1", date: "2027-02-01", cents: 4000 }];
+    const soon = giftEntries(gift, uses, "2027-03-01");
+    expect([...soon.keys()].sort()).toEqual(["cash:count", "cash:use:u1"]);
+    expect(soon.get("cash:count")!.lines).toEqual([{ account: "gifts_owed", debit: 10000, credit: 0 }, { account: "prepaid_kept", debit: 0, credit: 10000 }]);
+    const later = giftEntries(gift, uses, "2032-01-06");
+    expect(later.get("accrual:count")!.lines[0]).toEqual({ account: "gifts_owed", debit: 6000, credit: 0 });
+    expect(giftEntries({ ...gift, expiresOn: null }, uses, "2099-01-01").has("accrual:count")).toBe(false);
+    // Voided before it expired, with $20 handed back: accrual keeps the rest; both books show the money going back.
+    const voided = giftEntries({ ...gift, voidedDate: "2027-03-01", voidRefundCents: 2000, voidMethod: "cash" }, uses, "2027-03-02");
+    expect(voided.get("accrual:kept")!.lines[0]).toEqual({ account: "gifts_owed", debit: 4000, credit: 0 });
+    expect(voided.get("void_refund")!.basis).toBe("both");
+    expect(voided.get("cash:back")!.lines[0]).toEqual({ account: "prepaid_kept", debit: 2000, credit: 0 });
+    for (const e of [...soon.values(), ...later.values(), ...voided.values()]) expect(isBalanced(e)).toBe(true);
+  });
+  it("posts a package's opening value, corrections, refunds and what was kept", () => {
+    const m = packageEntries({ createdDate: "2027-01-02", priceCents: 20000, opening: true, closedDate: "2027-05-01", keptCents: 1500 }, [{ id: "c1", date: "2027-02-01", deltaCents: -5000 }], [{ id: "r1", date: "2027-05-01", cents: 3000, method: "cash" }]);
+    expect(m.get("open")!.lines[1]).toEqual({ account: "packages_owed", debit: 0, credit: 25000 });
+    expect(m.get("corr:c1")!.lines[0]).toEqual({ account: "packages_owed", debit: 5000, credit: 0 });
+    expect(m.get("refund:r1")!.lines[1]).toEqual({ account: "cash", debit: 0, credit: 3000 });
+    expect(m.get("kept")!.lines[1]).toEqual({ account: "prepaid_kept", debit: 0, credit: 1500 });
   });
 });

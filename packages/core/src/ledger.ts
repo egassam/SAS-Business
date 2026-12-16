@@ -326,9 +326,101 @@ export function postSaleParts(date: string, p: SaleParts, totalCents: number, pa
  * A refund of part or all of a sale, split as the reports split it (`refundParts`): the income part is a Refunds
  * line; the prepaid part comes off packages and gift certificates owed (in proportion to what the sale sold of each).
  */
-export function postRefundParts(date: string, sale: SaleParts, r: RefundParts, to: PayMethod): JournalEntry {
-  const [packageCents, giftCents] = splitProportional(r.prepaidCents, [sale.packagesCents, sale.giftsCents]);
-  return postRefund({ date, incomeCents: r.incomeCents, taxCents: r.taxCents, tipCents: r.tipCents, packageCents, giftCents, to });
+export function postRefundParts(date: string, sale: SaleParts, r: RefundParts, to: PayMethod, totalCents = totalOf(sale)): JournalEntry {
+  const giftCents = Math.min(r.prepaidCents, refundGiftShare(sale, totalCents, r));
+  return postRefund({ date, incomeCents: r.incomeCents, taxCents: r.taxCents, tipCents: r.tipCents, packageCents: r.prepaidCents - giftCents, giftCents, to });
+}
+
+const totalOf = (p: SaleParts) => p.incomeCents + p.packagesCents + p.giftsCents + p.taxCents + p.tipCents;
+
+/** The gift certificates' share of a refund, worked out as Profit and loss does (rounded down). */
+function refundGiftShare(sale: SaleParts, totalCents: number, r: RefundParts): number {
+  const amount = r.incomeCents + r.prepaidCents + r.taxCents + r.tipCents;
+  return totalCents > 0 && sale.giftsCents ? Math.floor((amount * sale.giftsCents) / totalCents) : 0;
+}
+
+/** A refund's gift certificate share on cash basis: it was counted as income the day it was sold, so it comes off income. */
+export function postGiftRefundCash(date: string, sale: SaleParts, totalCents: number, r: RefundParts): JournalEntry | null {
+  const share = refundGiftShare(sale, totalCents, r);
+  return share > 0 ? entry(date, "cash", [dr("prepaid_kept", share), cr("gifts_owed", share)]) : null;
+}
+
+/** Moves an amount from one account to another; a negative amount moves it the other way. */
+function move(date: string, basis: JournalEntry["basis"], debitAccount: string, creditAccount: string, cents: number): JournalEntry {
+  return cents >= 0 ? entry(date, basis, [dr(debitAccount, cents), cr(creditAccount, cents)]) : entry(date, basis, [dr(creditAccount, -cents), cr(debitAccount, -cents)]);
+}
+
+export interface LedgerGift {
+  createdDate: string;
+  expiresOn: string | null;
+  initialCents: number;
+  voidedDate: string | null;
+  voidRefundCents: number;
+  voidMethod: PayMethod | null;
+  voidedByOrderRefund: boolean;
+  /** Brought over from another program (no sale here). */
+  opening: boolean;
+}
+
+/**
+ * A gift certificate's own entries, keyed so each can be kept in step (selling it and paying with it are part of
+ * the sales). Follows Profit and loss exactly: on cash basis it is income the day it's sold, on accrual the day after
+ * it expires (never, if it never expires); a use after that day comes off income again (the visit was income),
+ * and so does money handed back. Voided before that day, what wasn't handed back is kept. Brought over from
+ * another program: owed from opening balance equity on accrual; on cash basis it was income in the old books, so
+ * each use here comes off income.
+ */
+export function giftEntries(g: LedgerGift, uses: Array<{ id: string; date: string; cents: number }>, today: string): Map<string, JournalEntry> {
+  const out = new Map<string, JournalEntry>();
+  const sum = (xs: Array<{ cents: number }>) => xs.reduce((a, u) => a + u.cents, 0);
+  if (g.opening && g.initialCents > 0) out.set("accrual:open", entry(g.createdDate, "accrual", [dr("opening_equity", g.initialCents), cr("gifts_owed", g.initialCents)]));
+  if (g.voidedDate && g.voidRefundCents > 0) out.set("void_refund", entry(g.voidedDate, "both", [dr("gifts_owed", g.voidRefundCents), cr(receivedInto(g.voidMethod ?? "other"), g.voidRefundCents)]));
+  for (const basis of ["cash", "accrual"] as const) {
+    const incomeOn = g.opening && basis === "cash" ? "0000-00-00" : basis === "cash" ? g.createdDate : g.expiresOn;
+    const after = (d: string) => incomeOn !== null && (basis === "cash" ? d >= incomeOn : d > incomeOn);
+    if (g.voidedDate && !after(g.voidedDate)) {
+      const kept = g.initialCents - g.voidRefundCents - sum(uses);
+      if (!g.voidedByOrderRefund && kept > 0) out.set(`${basis}:kept`, entry(g.voidedDate, basis, [dr("gifts_owed", kept), cr("prepaid_kept", kept)]));
+      continue;
+    }
+    const due = incomeOn !== null && (basis === "cash" ? incomeOn <= today : incomeOn < today);
+    if (due && !(g.opening && basis === "cash")) {
+      const unused = g.initialCents - sum(uses.filter((u) => !after(u.date)));
+      if (unused) out.set(`${basis}:count`, move(incomeOn!, basis, "gifts_owed", "prepaid_kept", unused));
+    }
+    for (const u of uses) if (after(u.date) && u.cents) out.set(`${basis}:use:${u.id}`, move(u.date, basis, "prepaid_kept", "gifts_owed", u.cents));
+    if (g.voidedDate && g.voidRefundCents > 0) out.set(`${basis}:back`, entry(g.voidedDate, basis, [dr("prepaid_kept", g.voidRefundCents), cr("gifts_owed", g.voidRefundCents)]));
+  }
+  return out;
+}
+
+export interface LedgerPackage {
+  createdDate: string;
+  priceCents: number;
+  opening: boolean;
+  closedDate: string | null;
+  keptCents: number;
+}
+
+/**
+ * A package's own entries (selling it and using its sessions are part of the sales): one brought over from before
+ * is owed from opening balance equity, at its value before any corrections, with each correction of the value on
+ * its own date; money refunded on the package; what was kept when it closed is income that day.
+ */
+export function packageEntries(
+  p: LedgerPackage,
+  corrections: Array<{ id: string; date: string; deltaCents: number }>,
+  refunds: Array<{ id: string; date: string; cents: number; method: PayMethod }>,
+): Map<string, JournalEntry> {
+  const out = new Map<string, JournalEntry>();
+  if (p.opening) {
+    const original = p.priceCents - corrections.reduce((a, c) => a + c.deltaCents, 0);
+    if (original) out.set("open", move(p.createdDate, "both", "opening_equity", "packages_owed", original));
+    for (const c of corrections) if (c.deltaCents) out.set(`corr:${c.id}`, move(c.date, "both", "opening_equity", "packages_owed", c.deltaCents));
+  }
+  for (const r of refunds) if (r.cents > 0) out.set(`refund:${r.id}`, entry(r.date, "both", [dr("packages_owed", r.cents), cr(receivedInto(r.method), r.cents)]));
+  if (p.closedDate && p.keptCents > 0) out.set("kept", entry(p.closedDate, "both", [dr("packages_owed", p.keptCents), cr("prepaid_kept", p.keptCents)]));
+  return out;
 }
 
 export interface LedgerRefundInput {

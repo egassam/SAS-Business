@@ -18,7 +18,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
-import { syncSale } from "../ledger.js";
+import { syncGift, syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
 import { sendGiftEmail } from "../gifts.js";
@@ -226,6 +226,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       // Lines, payments and refunds go with the sale.
       await c.query("DELETE FROM sales WHERE id = $1", [saleId.data]);
       await syncSale(c, crypto, m.businessId, saleId.data, m.userId);
+      await syncGift(c, crypto, m.businessId, o.gift_id, m.userId);
       await c.query("COMMIT");
     } catch (err) {
       await c.query("ROLLBACK").catch(() => {});

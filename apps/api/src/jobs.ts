@@ -24,6 +24,7 @@ import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRen
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
+import { syncExpiredGifts } from "./ledger.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -132,6 +133,9 @@ export function startJobs(opts: {
         const mr = await sendMembershipRenewals(db, crypto, publicUrl);
         if (mr.sent || mr.failed) log.info({ sent: mr.sent, failed: mr.failed }, "membership renewal reminders");
       }
+      // Gift certificates that just expired: unused money becomes income in the accrual books.
+      const eg = await syncExpiredGifts(db, crypto);
+      if (eg) log.info({ synced: eg }, "expired gift certificates put in the books");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
       if (stripe) {

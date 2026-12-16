@@ -177,4 +177,69 @@ describe("ledger storage", () => {
     const sources = (await db.query("SELECT source FROM journal_entries WHERE business_id = $1 ORDER BY created_at, source", [businessId])).rows.map((r) => r.source);
     expect(sources.sort()).toEqual(["reversal", "sale", "sale_refund"]);
   });
+
+  it("keeps packages and gift certificates in the books, matching Profit and loss on cash and on accrual", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Prepaid Books Spa", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const ok = async (method: "POST" | "PUT", url: string, payload: object) => {
+      const r = await req(method, url, payload);
+      expect(r.statusCode, `${url} ${r.body}`).toBeLessThan(300);
+      return r.json();
+    };
+    const day = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const yesterday = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago' - interval '1 day', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const clientId = (await ok("POST", "/clients", { name: "Fake Client Rivera" })).id as string;
+    const threePack = (await ok("POST", "/package-types", { name: "Fake 3-pack", sessions: 3, priceCents: 10000 })).id as string;
+    const giftLine = (cents: number, name: string) => ({ kind: "gift", name: "Gift certificate", unitCents: cents, quantity: 1, taxable: false, gift: { recipientName: name, fromName: "Fake Sender", design: "classic", deliver: "print" } });
+    const service = (cents: number) => ({ kind: "service", name: "Fake massage", unitCents: cents, quantity: 1, taxable: false });
+
+    // Three gift certificates sold together, and a package.
+    const sold = await ok("POST", "/sales", { clientId, lines: [giftLine(10000, "Fake A"), giftLine(5000, "Fake B"), giftLine(2500, "Fake C")], payments: [{ method: "cash", amountCents: 17500 }] });
+    await ok("POST", "/sales", { clientId, lines: [{ kind: "package", name: "Fake 3-pack", unitCents: 10000, quantity: 1, taxable: false, packageTypeId: threePack }], payments: [{ method: "venmo", amountCents: 10000 }] });
+    const gifts = (await db.query("SELECT id, initial_cents, code_enc FROM gift_certificates WHERE sale_id = $1 ORDER BY initial_cents DESC", [sold.id])).rows;
+    const [a, b, c] = gifts.map((g) => ({ id: g.id as string, code: crypto.decrypt(g.code_enc) }));
+    // Gift A pays $40 of a visit; gift B is voided with $20 handed back; gift C expired yesterday unused.
+    await ok("POST", "/sales", { clientId, lines: [service(4000)], payments: [{ method: "gift", amountCents: 4000, giftCode: a!.code }] });
+    await ok("POST", `/gift-certificates/${b!.id}/void`, { method: "cash", amountCents: 2000 });
+    await db.query("UPDATE gift_certificates SET expires_on = $2 WHERE id = $1", [c!.id, yesterday]);
+    const { syncExpiredGifts } = await import("../src/ledger.js");
+    expect(await syncExpiredGifts(db, crypto)).toBeGreaterThanOrEqual(1);
+    // Part of the first sale refunded ($30).
+    await ok("POST", `/sales/${sold.id}/refund`, { method: "cash", amountCents: 3000 });
+    // The package: one session used, then $30 of what's left refunded and the rest kept.
+    const pkg = (await req("GET", `/clients/${clientId}/packages`)).json().packages[0];
+    await ok("POST", "/sales", { clientId, lines: [service(3333)], payments: [{ method: "package", amountCents: 3333, clientPackageId: pkg.id }] });
+    await ok("POST", `/client-packages/${pkg.id}/refund`, { method: "cash", amountCents: 3000 });
+    // A package brought over from before, then its value corrected.
+    const opening = (await ok("POST", `/clients/${clientId}/packages`, { name: "Fake old 5-pack", sessionsLeft: 5, valueLeftCents: 25000 })).id as string;
+    await ok("PUT", `/client-packages/${opening}`, { name: "Fake old 5-pack", sessionsLeft: 4, valueLeftCents: 20000, serviceIds: [] });
+
+    for (const basis of ["cash", "accrual"] as const) {
+      await ok("PUT", "/accounting-basis", { basis });
+      const t = (await req("GET", `/ledger/trial-balance?through=${day}&basis=${basis}`)).json() as { debitCents: number; creditCents: number; rows: Array<{ name: string; type: string; debitCents: number; creditCents: number }> };
+      expect(t.debitCents, basis).toBe(t.creditCents);
+      const income = t.rows.filter((r) => r.type === "income").reduce((x, r) => x + r.creditCents - r.debitCents, 0);
+      const pl = ((await req("GET", `/reports/profit-loss?from=${yesterday}&to=${day}`)).json().summary as Array<{ label: string; cents: number }>).find((x) => x.label === "Income")!.cents;
+      expect(income, basis).toBe(pl);
+      const owed = (name: string) => {
+        const r = t.rows.find((x) => x.name === name);
+        return r ? r.creditCents - r.debitCents : 0;
+      };
+      // The old package is owed at its corrected value; the sold package is closed.
+      expect(owed("Packages owed to clients"), basis).toBe(20000);
+      if (basis === "accrual") expect(owed("Gift certificates owed"), basis).toBeGreaterThan(0);
+      else expect(owed("Gift certificates owed"), basis).toBe(0);
+    }
+    // Looking again changes nothing.
+    const count = async () => Number((await db.query("SELECT count(*) FROM journal_entries WHERE business_id = $1", [businessId])).rows[0].count);
+    const before = await count();
+    const { syncGift, syncPackage, syncSale } = await import("../src/ledger.js");
+    for (const g of [a, b, c]) await syncGift(db, crypto, businessId, g!.id);
+    await syncPackage(db, crypto, businessId, pkg.id);
+    await syncPackage(db, crypto, businessId, opening);
+    await syncSale(db, crypto, businessId, sold.id);
+    expect(await count()).toBe(before);
+  });
 });

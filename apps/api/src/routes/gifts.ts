@@ -7,6 +7,8 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { giftPdf, giftPdfName } from "../gift-pdf.js";
 import { giftCardData, sendGiftEmail } from "../gifts.js";
+import { syncGift } from "../ledger.js";
+import { inTransaction } from "./scheduling.js";
 
 /** The business's own date today (YYYY-MM-DD), in SQL, for a query that joins businesses as `b`. */
 export const BUSINESS_TODAY_SQL = "to_char(now() AT TIME ZONE b.timezone, 'YYYY-MM-DD')";
@@ -198,9 +200,12 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const tz = (await db.query("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0].timezone;
     // Its sale was refunded in full: that refund was the money back, so none of it counts as earned.
     const bySale = g.sale_id !== null && g.sale_refunded >= g.sale_total;
-    await db.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = $3, void_method = $4, voided_by_order_refund = $5 WHERE id = $1", [
-      g.id, utcToZoned(Date.now(), tz).date, b.amountCents, b.amountCents > 0 ? b.method : null, bySale,
-    ]);
+    await inTransaction(db, async (c) => {
+      await c.query("UPDATE gift_certificates SET voided_at = now(), voided_date = $2, void_refund_cents = $3, void_method = $4, voided_by_order_refund = $5 WHERE id = $1", [
+        g.id, utcToZoned(Date.now(), tz).date, b.amountCents, b.amountCents > 0 ? b.method : null, bySale,
+      ]);
+      await syncGift(c, crypto, m.businessId, g.id, m.userId);
+    });
     await recordAudit(db, { action: "gift.void", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip, metadata: { refundCents: b.amountCents } });
     return { ok: true };
   });
@@ -214,10 +219,13 @@ export async function registerGifts(app: FastifyInstance, { db, crypto }: { db: 
     const g = await load(m.businessId, req.params.giftId);
     if (!g.voided_at || g.void_refund_cents <= 0) throw new HttpError(400, "invalid_input", "No money was given back when this certificate was voided.");
     const bySale = g.sale_id !== null && g.sale_refunded >= g.sale_total;
-    await db.query(
-      "UPDATE gift_certificates SET void_refund_undone_cents = void_refund_cents, void_refund_cents = 0, void_method = NULL, voided_by_order_refund = $2 WHERE id = $1",
-      [g.id, bySale],
-    );
+    await inTransaction(db, async (c) => {
+      await c.query(
+        "UPDATE gift_certificates SET void_refund_undone_cents = void_refund_cents, void_refund_cents = 0, void_method = NULL, voided_by_order_refund = $2 WHERE id = $1",
+        [g.id, bySale],
+      );
+      await syncGift(c, crypto, m.businessId, g.id, m.userId);
+    });
     await recordAudit(db, { action: "gift.void_refund_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gift", resourceId: g.id, ip: req.ip, metadata: { refundCents: g.void_refund_cents } });
     return { ok: true };
   });
