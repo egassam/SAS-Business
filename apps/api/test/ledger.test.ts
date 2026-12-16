@@ -341,4 +341,102 @@ describe("ledger storage", () => {
       expect(expenses, basis).toBe(doc.find((x) => x.label === "Expenses")!.cents);
     }
   });
+
+  it("fills in the books from past records once, checks them against the reports, and serves the Books screens", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Backfill Books Spa", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PATCH", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const ok = async (method: "POST" | "PATCH", url: string, payload: object) => {
+      const r = await req(method, url, payload);
+      expect(r.statusCode, `${url} ${r.body}`).toBeLessThan(300);
+      return r.json();
+    };
+    const day = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const yearStart = `${day.slice(0, 4)}-01-01`;
+    const service = (cents: number) => ({ kind: "service", name: "Fake massage", unitCents: cents, quantity: 1, taxable: false });
+    const saleId = (await ok("POST", "/sales", { lines: [service(9000)], tipCents: 1000, payments: [{ method: "cash", amountCents: 10000 }] })).id as string;
+    await ok("POST", `/sales/${saleId}/refund`, { method: "cash", amountCents: 2000, reason: "Fake" });
+    await ok("POST", "/expenses", { date: day, category: "supplies", amountCents: 2500, method: "cash" });
+
+    // As if these were made before the books existed: no entries yet.
+    const count = async () => Number((await db.query("SELECT count(*) FROM journal_entries WHERE business_id = $1", [businessId])).rows[0].count);
+    const before = await count();
+    expect(before).toBeGreaterThan(0);
+    await db.query("DELETE FROM journal_entries WHERE business_id = $1", [businessId]);
+    expect((await req("GET", "/ledger/accounts")).json().status.filledIn).toBe(false);
+    const { backfillDueBusinesses, syncBusinessBooks } = await import("../src/ledger.js");
+    const { checkDueBooks } = await import("../src/routes/accounting.js");
+    // Other test businesses may be waiting too: run until this one is done.
+    for (let i = 0; i < 100 && !(await req("GET", "/ledger/accounts")).json().status.filledIn; i++) await backfillDueBusinesses(db, crypto, 20);
+    expect(await count()).toBe(before);
+    // Running it again changes nothing.
+    expect(await syncBusinessBooks(db, crypto, businessId)).toBe(0);
+    expect(await count()).toBe(before);
+
+    // The check: the books equal Profit and loss.
+    const check = (await req("GET", `/ledger/check?from=${yearStart}&to=${day}`)).json();
+    expect(check.ok, JSON.stringify(check.rows)).toBe(true);
+    expect(check.rows.find((r: { label: string }) => r.label === "Tips").books).toBe(800); // the refund takes its share of the tip
+    for (let i = 0; i < 100 && !(await req("GET", "/ledger/accounts")).json().status.checkedOn; i++) await checkDueBooks(db, crypto, 20);
+    const status = (await req("GET", "/ledger/accounts")).json().status;
+    expect(status.checkedOn).toBe(day);
+    expect(status.checkOk).toBe(true);
+
+    // Chart of accounts: add, rename, renumber, hide; the app's own accounts can only be renamed.
+    const chart = (await req("GET", "/ledger/accounts")).json().accounts as Array<{ id: string; key: string | null; code: string; name: string; type: string }>;
+    const acct = (key: string) => chart.find((a) => a.key === key)!;
+    expect((await req("POST", "/ledger/accounts", { code: "4000", name: "Fake clash", type: "income" })).statusCode).toBe(409);
+    const savings = (await ok("POST", "/ledger/accounts", { code: "1020", name: "Fake savings", type: "asset" })).id as string;
+    await ok("PATCH", `/ledger/accounts/${savings}`, { code: "1025", name: "Fake savings account" });
+    await ok("PATCH", `/ledger/accounts/${acct("sales_services").id}`, { name: "Massage sales" });
+    expect((await req("PATCH", `/ledger/accounts/${acct("sales_services").id}`, { code: "4005" })).statusCode).toBe(409);
+    expect((await req("PATCH", `/ledger/accounts/${acct("cash").id}`, { hidden: true })).statusCode).toBe(409);
+    const loan = (await ok("POST", "/ledger/accounts", { code: "2710", name: "Fake equipment loan", type: "liability" })).id as string;
+
+    // Opening balances: $1,500 in savings, $400 owed on the loan; the rest goes to Opening balance equity.
+    const opening = (await ok("POST", "/ledger/opening", { date: yearStart, lines: [{ accountId: savings, cents: 150000 }, { accountId: loan, cents: 40000 }] })).id as string;
+    const tb = (await req("GET", `/ledger/trial-balance?through=${day}&basis=cash`)).json();
+    expect(tb.debitCents).toBe(tb.creditCents);
+    expect(tb.rows.find((r: { code: string }) => r.code === "3950").creditCents).toBe(110000);
+    expect(tb.rows.find((r: { code: string }) => r.code === "2710").creditCents).toBe(40000);
+
+    // A manual entry: move $200 from savings to the cash drawer, with a memo.
+    const moved = (await ok("POST", "/ledger/entries", { date: day, memo: "Fake float for the drawer", lines: [{ accountId: acct("cash").id, debitCents: 20000, creditCents: 0 }, { accountId: savings, debitCents: 0, creditCents: 20000 }] })).id as string;
+
+    // Journal: entries newest first, typed ones marked, memo shown to the person allowed to see it.
+    const journal = (await req("GET", `/ledger/entries?from=${yearStart}&to=${day}&basis=cash`)).json();
+    expect(journal.rows.length).toBe(before + 2);
+    const m = journal.rows.find((r: { id: string }) => r.id === moved);
+    expect(m.manual).toBe(true);
+    expect(m.memo).toBe("Fake float for the drawer");
+    expect(journal.rows.find((r: { source: string }) => r.source === "sale").manual).toBe(false);
+    expect(journal.rows.find((r: { source: string }) => r.source === "sale").lines.some((l: { name: string }) => l.name === "Massage sales")).toBe(true);
+
+    // General ledger for savings: running balance.
+    const gl = (await req("GET", `/ledger/entries?from=${yearStart}&to=${day}&basis=cash&accountId=${savings}`)).json();
+    expect(gl.openingCents).toBe(0);
+    expect(gl.rows.map((r: { balanceCents: number }) => r.balanceCents)).toEqual([150000, 130000]);
+    // From today on, the opening balance carries in (unless the books started today).
+    if (day !== yearStart) {
+      const g2 = (await req("GET", `/ledger/entries?from=${day}&to=${day}&basis=cash&accountId=${savings}`)).json();
+      expect(g2.openingCents).toBe(150000);
+      expect(g2.rows.length).toBe(1);
+    }
+
+    // Reversing: typed entries only, once.
+    const saleEntry = journal.rows.find((r: { source: string }) => r.source === "sale").id as string;
+    expect((await req("POST", `/ledger/entries/${saleEntry}/reverse`, {})).statusCode).toBe(409);
+    await ok("POST", `/ledger/entries/${moved}/reverse`, {});
+    expect((await req("POST", `/ledger/entries/${moved}/reverse`, {})).statusCode).toBe(404);
+    await ok("POST", `/ledger/entries/${opening}/reverse`, {});
+    const after = (await req("GET", `/ledger/trial-balance?through=${day}&basis=cash`)).json();
+    expect(after.rows.find((r: { code: string }) => r.code === "1025")).toBeUndefined();
+    expect((await req("GET", `/ledger/check?from=${yearStart}&to=${day}`)).json().ok).toBe(true);
+
+    // Audit: ids and counts only, never the memo.
+    const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'ledger.%'", [businessId])).rows;
+    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(["ledger.journal_view", "ledger.ledger_view", "ledger.entry_reverse", "ledger.opening_create", "ledger.account_create", "ledger.account_update"]));
+    expect(JSON.stringify(audit)).not.toContain("Fake float");
+  });
 });

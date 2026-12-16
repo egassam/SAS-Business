@@ -361,3 +361,76 @@ async function sameEntry(db: Q, entryId: string, want: JournalEntry): Promise<bo
   const norm = (rows: Array<{ k: string; d: number; c: number }>) => rows.map((r) => `${r.k}:${r.d}:${r.c}`).sort().join("|");
   return norm(have.map((r) => ({ k: r.key, d: Number(r.debit_cents), c: Number(r.credit_cents) }))) === norm(want.lines.map((l) => ({ k: l.account, d: l.debit, c: l.credit })));
 }
+
+/**
+ * Puts everything a business has recorded into its books (sales and refunds, expenses, gift certificates,
+ * packages, account credit, invoices, software subscriptions). Each thing in its own transaction; safe to run
+ * again (what's already right is left alone). Things dated in closed books are skipped. Returns how many failed.
+ */
+export async function syncBusinessBooks(db: Db, crypto: FieldCrypto, businessId: string): Promise<number> {
+  await ensureChart(db, businessId);
+  const ids = async (sql: string) => (await db.query<{ id: string }>(sql, [businessId])).rows.map((r) => r.id);
+  const jobs: Array<[(c: Q, id: string) => Promise<void>, string[]]> = [
+    [(c, id) => syncSale(c, crypto, businessId, id), await ids("SELECT id FROM sales WHERE business_id = $1 ORDER BY sale_date")],
+    [(c, id) => syncExpense(c, crypto, businessId, id), await ids("SELECT id FROM expenses WHERE business_id = $1 AND deleted_at IS NULL")],
+    [(c, id) => syncGift(c, crypto, businessId, id), await ids("SELECT id FROM gift_certificates WHERE business_id = $1")],
+    [(c, id) => syncPackage(c, crypto, businessId, id), await ids("SELECT id FROM client_packages WHERE business_id = $1")],
+    [(c, id) => syncCredit(c, businessId, id), await ids("SELECT id FROM client_credit_entries WHERE business_id = $1")],
+    [(c, id) => syncInvoice(c, crypto, businessId, id), await ids("SELECT id FROM invoices WHERE business_id = $1 AND number IS NOT NULL")],
+    [(c) => syncSoftwareBooks(c, businessId), (await db.query("SELECT 1 FROM software_invoices WHERE business_id = $1 UNION SELECT 1 FROM software_balance WHERE business_id = $1 LIMIT 1", [businessId])).rowCount ? [businessId] : []],
+  ];
+  let failed = 0;
+  for (const [run, list] of jobs) {
+    for (const id of list) {
+      const c = await db.connect();
+      try {
+        await c.query("BEGIN");
+        await run(c, id);
+        await c.query("COMMIT");
+      } catch {
+        await c.query("ROLLBACK").catch(() => {});
+        failed++;
+      } finally {
+        c.release();
+      }
+    }
+  }
+  return failed;
+}
+
+/** The background job: brings one business at a time whose books haven't been filled in yet up to date. */
+export async function backfillDueBusinesses(db: Db, crypto: FieldCrypto, limit = 1): Promise<{ done: number; failed: number }> {
+  const due = (
+    await db.query<{ id: string }>(
+      `SELECT b.id FROM businesses b LEFT JOIN ledger_settings s ON s.business_id = b.id
+        WHERE b.closed_at IS NULL AND s.backfilled_at IS NULL ORDER BY b.created_at LIMIT $1`,
+      [limit],
+    )
+  ).rows;
+  let failed = 0;
+  for (const b of due) {
+    failed += await syncBusinessBooks(db, crypto, b.id).catch(() => 1);
+    await db.query("UPDATE ledger_settings SET backfilled_at = now() WHERE business_id = $1", [b.id]);
+  }
+  return { done: due.length, failed };
+}
+
+/** Income, expenses, sales tax and tips in the books for a period and basis, to compare with the reports. */
+export async function booksTotals(db: Q, businessId: string, from: string, to: string, basis: "cash" | "accrual"): Promise<{ income: number; expenses: number; tax: number; tips: number }> {
+  const rows = (
+    await db.query<{ type: string; key: string | null; d: string; c: string }>(
+      `SELECT a.type, a.key, COALESCE(SUM(l.debit_cents), 0)::bigint AS d, COALESCE(SUM(l.credit_cents), 0)::bigint AS c
+         FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN ledger_accounts a ON a.id = l.account_id
+        WHERE e.business_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND e.basis IN ('both', $4)
+        GROUP BY a.type, a.key`,
+      [businessId, from, to, basis],
+    )
+  ).rows;
+  const net = (r: { d: string; c: string }) => Number(r.c) - Number(r.d);
+  return {
+    income: rows.filter((r) => r.type === "income").reduce((t, r) => t + net(r), 0),
+    expenses: rows.filter((r) => r.type === "expense").reduce((t, r) => t - net(r), 0),
+    tax: rows.filter((r) => r.key === "sales_tax").reduce((t, r) => t + net(r), 0),
+    tips: rows.filter((r) => r.key === "tips_owed").reduce((t, r) => t + net(r), 0),
+  };
+}

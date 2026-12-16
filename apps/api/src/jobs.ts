@@ -24,7 +24,8 @@ import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRen
 import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
-import { syncExpiredGifts } from "./ledger.js";
+import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
+import { checkDueBooks } from "./routes/accounting.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -136,6 +137,11 @@ export function startJobs(opts: {
       // Gift certificates that just expired: unused money becomes income in the accrual books.
       const eg = await syncExpiredGifts(db, crypto);
       if (eg) log.info({ synced: eg }, "expired gift certificates put in the books");
+      // Records made before the books existed: one business per run, then the daily books-equal-reports check.
+      const bf = await backfillDueBusinesses(db, crypto);
+      if (bf.done || bf.failed) log.info({ businesses: bf.done, failed: bf.failed }, "past records put in the books");
+      const bad = await checkDueBooks(db, crypto);
+      if (bad.length) log.error({ businessIds: bad }, "books don't match the reports");
       const g = await sendDueGifts(db, crypto);
       if (g.sent || g.failed) log.info({ sent: g.sent, failed: g.failed }, "scheduled gift certificates");
       if (stripe) {

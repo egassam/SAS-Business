@@ -63,6 +63,9 @@ export function Accounting() {
         <Link className="btn btn-secondary" to="/accounting/mileage">
           Mileage log
         </Link>
+        <Link className="btn btn-secondary" to="/accounting/books">
+          Books
+        </Link>
       </div>
 
       <BasisSetting />

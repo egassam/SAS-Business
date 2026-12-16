@@ -367,4 +367,8 @@ General ledger (2026-12-14, Replace QuickBooks part 1). The books hold amounts, 
 Memos people type on journal entries are encrypted (`journal_entries.memo_enc`); client names are never put in
 account names or automatic memos. Audits (`ledger.settings_update`, `ledger.entry_create`) record ids and
 counts only. Reading needs finance:read; entries need finance:write; business type and closing the books are
-owner only.
+owner only. 2026-12-16 (Books screens): the journal and general ledger show typed memos decrypted to finance:read
+roles, so each read is audited (`ledger.journal_view`, `ledger.ledger_view`, ids and counts only); account changes,
+undoing an entry and opening balances are audited too (`ledger.account_create`, `ledger.account_update`,
+`ledger.entry_reverse`, `ledger.opening_create`). CSV downloads are made in the browser from what was shown. The
+nightly books check logs only business ids when the books and reports disagree.

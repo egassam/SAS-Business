@@ -29,7 +29,7 @@ import {
 } from "@sas/core";
 import { softwareBooks } from "../software-books.js";
 import { recordAudit } from "../audit.js";
-import { assertOpen, syncExpense } from "../ledger.js";
+import { assertOpen, booksTotals, syncExpense } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import { storedName } from "../encrypt-names.js";
@@ -66,52 +66,15 @@ interface Expense {
 
 const formatMilesText = (tenths: number) => formatMiles(tenths);
 
-export async function registerAccounting(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
-  /** Reports need finance:read; changing expenses needs finance:write (owner, bookkeeper). */
-  async function member(req: FastifyRequest, businessId: string, need: "read" | "write") {
-    const m = await requireMembership(db, req, businessId, null);
-    if (!can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden");
-    return m;
-  }
-
-  /** Runs work in one database transaction, so an expense and its books entry are saved together or not at all. */
-  async function inTx<T>(work: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
-    const c = await db.connect();
-    try {
-      await c.query("BEGIN");
-      const out = await work(c);
-      await c.query("COMMIT");
-      return out;
-    } catch (err) {
-      await c.query("ROLLBACK");
-      throw err;
-    } finally {
-      c.release();
-    }
-  }
-
+/**
+ * The money math behind the reports (Profit and loss and the rest), outside the routes so the books' check can
+ * run it too (also in the background worker).
+ */
+export function accountingCore(db: Db, crypto: FieldCrypto) {
   async function businessToday(businessId: string): Promise<string> {
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
     return utcToZoned(Date.now(), tz).date;
   }
-
-  function period(q: { from?: string; to?: string }) {
-    const from = date.parse(q.from);
-    const to = date.parse(q.to);
-    if (toDay(to) < toDay(from) || toDay(to) - toDay(from) > 731) throw new HttpError(400, "invalid_input", "Choose up to two years at a time.");
-    return { from, to };
-  }
-
-  // ---- Expenses ----------------------------------------------------------------------
-
-  const expenseBody = z.object({
-    date,
-    category: z.enum(EXPENSE_CATEGORY_IDS as [string, ...string[]], { message: "Choose a category." }),
-    amountCents: z.number().int().min(1, "Enter the amount.").max(100_000_000),
-    method: z.enum(EXPENSE_METHODS, { message: "Choose how it was paid." }),
-    vendor: z.string().trim().max(120).default(""),
-    note: z.string().trim().max(500).default(""),
-  });
 
   async function loadExpenses(businessId: string, from: string, to: string): Promise<Expense[]> {
     // Repeating expenses (rent, subscriptions) are added up to today first.
@@ -141,65 +104,6 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       receipts: receipts.get(r.id) ?? [],
     }));
   }
-
-  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/expenses", async (req) => {
-    const m = await member(req, req.params.id, "read");
-    const { from, to } = period(req.query);
-    const expenses = await loadExpenses(m.businessId, from, to);
-    await recordAudit(db, { action: "expense.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", ip: req.ip, metadata: { from, to, count: expenses.length } });
-    return { expenses, totalCents: expenses.reduce((t, e) => t + e.amountCents, 0) };
-  });
-
-  app.post<{ Params: { id: string } }>("/api/businesses/:id/expenses", async (req, reply) => {
-    const m = await member(req, req.params.id, "write");
-    const b = expenseBody.parse(req.body);
-    const rows = await inTx(async (c) => {
-      await assertOpen(c, m.businessId, b.date);
-      const ins = await c.query<{ id: string }>(
-        `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
-      );
-      await syncExpense(c, crypto, m.businessId, ins.rows[0]!.id, m.userId);
-      return ins.rows;
-    });
-    await recordAudit(db, { action: "expense.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: rows[0]!.id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
-    return reply.status(201).send({ id: rows[0]!.id });
-  });
-
-  app.put<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
-    const m = await member(req, req.params.id, "write");
-    const id = z.uuid().parse(req.params.expenseId);
-    const b = expenseBody.parse(req.body);
-    await inTx(async (c) => {
-      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
-      if (!was) throw new HttpError(404, "not_found");
-      await assertOpen(c, m.businessId, was.expense_date, b.date);
-      await c.query(
-        `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
-          WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
-        [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
-      );
-      await syncExpense(c, crypto, m.businessId, id, m.userId);
-    });
-    await recordAudit(db, { action: "expense.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
-    return { ok: true };
-  });
-
-  app.delete<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
-    const m = await member(req, req.params.id, "write");
-    const id = z.uuid().parse(req.params.expenseId);
-    // Kept in the database (marked deleted) so the books can always be traced.
-    await inTx(async (c) => {
-      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
-      if (!was) throw new HttpError(404, "not_found");
-      await assertOpen(c, m.businessId, was.expense_date);
-      await c.query("UPDATE expenses SET deleted_at = now() WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id]);
-      await syncExpense(c, crypto, m.businessId, id, m.userId);
-    });
-    await recordAudit(db, { action: "expense.delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip });
-    return { ok: true };
-  });
 
   // ---- Facts the reports are built from ---------------------------------------------------
 
@@ -395,6 +299,156 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       saleCount: sales.length,
     };
   }
+
+  return { businessToday, loadExpenses, salesWhere, giftIncome, facts, pl };
+}
+
+export interface BooksCheck {
+  from: string;
+  to: string;
+  basis: "cash" | "accrual";
+  rows: Array<{ label: string; books: number; reports: number }>;
+  ok: boolean;
+}
+
+/** The books against Profit and loss for a period, on the business's basis: income, expenses, sales tax and tips must agree to the cent. */
+export async function booksCheck(db: Db, crypto: FieldCrypto, businessId: string, from: string, to: string): Promise<BooksCheck> {
+  const core = accountingCore(db, crypto);
+  const f = await core.facts(businessId, from, to);
+  const p = core.pl(f);
+  const basis = f.gifts.basis === "cash" ? "cash" : "accrual";
+  const b = await booksTotals(db, businessId, from, to, basis);
+  const rows = [
+    { label: "Income", books: b.income, reports: p.income },
+    { label: "Expenses", books: b.expenses, reports: p.expenseTotal },
+    { label: "Sales tax", books: b.tax, reports: p.tax },
+    { label: "Tips", books: b.tips, reports: p.tips },
+  ];
+  return { from, to, basis, rows, ok: rows.every((r) => r.books === r.reports) };
+}
+
+/** The daily check: a few businesses each run, this year so far; the result is kept (numbers only). Returns the ids that didn't agree. */
+export async function checkDueBooks(db: Db, crypto: FieldCrypto, limit = 5): Promise<string[]> {
+  const due = (
+    await db.query<{ id: string; today: string }>(
+      `SELECT b.id, ${BUSINESS_TODAY_SQL} AS today FROM businesses b JOIN ledger_settings s ON s.business_id = b.id
+        WHERE b.closed_at IS NULL AND s.backfilled_at IS NOT NULL AND (s.checked_on IS NULL OR s.checked_on < ${BUSINESS_TODAY_SQL}) LIMIT $1`,
+      [limit],
+    )
+  ).rows;
+  const bad: string[] = [];
+  for (const b of due) {
+    // One business's trouble never stops the others: it counts as not agreeing (and is tried again tomorrow).
+    const ok = await booksCheck(db, crypto, b.id, `${b.today.slice(0, 4)}-01-01`, b.today).then((r) => r.ok, () => false);
+    await db.query("UPDATE ledger_settings SET checked_on = $2, check_ok = $3 WHERE business_id = $1", [b.id, b.today, ok]);
+    if (!ok) bad.push(b.id);
+  }
+  return bad;
+}
+
+export async function registerAccounting(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
+  /** Reports need finance:read; changing expenses needs finance:write (owner, bookkeeper). */
+  async function member(req: FastifyRequest, businessId: string, need: "read" | "write") {
+    const m = await requireMembership(db, req, businessId, null);
+    if (!can(m.role, need === "write" ? "finance:write" : "finance:read")) throw new HttpError(403, "forbidden");
+    return m;
+  }
+
+  /** Runs work in one database transaction, so an expense and its books entry are saved together or not at all. */
+  async function inTx<T>(work: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      const out = await work(c);
+      await c.query("COMMIT");
+      return out;
+    } catch (err) {
+      await c.query("ROLLBACK");
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
+  function period(q: { from?: string; to?: string }) {
+    const from = date.parse(q.from);
+    const to = date.parse(q.to);
+    if (toDay(to) < toDay(from) || toDay(to) - toDay(from) > 731) throw new HttpError(400, "invalid_input", "Choose up to two years at a time.");
+    return { from, to };
+  }
+
+  // ---- Expenses ----------------------------------------------------------------------
+
+  const expenseBody = z.object({
+    date,
+    category: z.enum(EXPENSE_CATEGORY_IDS as [string, ...string[]], { message: "Choose a category." }),
+    amountCents: z.number().int().min(1, "Enter the amount.").max(100_000_000),
+    method: z.enum(EXPENSE_METHODS, { message: "Choose how it was paid." }),
+    vendor: z.string().trim().max(120).default(""),
+    note: z.string().trim().max(500).default(""),
+  });
+
+
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/expenses", async (req) => {
+    const m = await member(req, req.params.id, "read");
+    const { from, to } = period(req.query);
+    const expenses = await loadExpenses(m.businessId, from, to);
+    await recordAudit(db, { action: "expense.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", ip: req.ip, metadata: { from, to, count: expenses.length } });
+    return { expenses, totalCents: expenses.reduce((t, e) => t + e.amountCents, 0) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/expenses", async (req, reply) => {
+    const m = await member(req, req.params.id, "write");
+    const b = expenseBody.parse(req.body);
+    const rows = await inTx(async (c) => {
+      await assertOpen(c, m.businessId, b.date);
+      const ins = await c.query<{ id: string }>(
+        `INSERT INTO expenses (business_id, expense_date, category, amount_cents, method, vendor_enc, note_enc, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [m.businessId, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null, m.userId],
+      );
+      await syncExpense(c, crypto, m.businessId, ins.rows[0]!.id, m.userId);
+      return ins.rows;
+    });
+    await recordAudit(db, { action: "expense.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: rows[0]!.id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
+    return reply.status(201).send({ id: rows[0]!.id });
+  });
+
+  app.put<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = z.uuid().parse(req.params.expenseId);
+    const b = expenseBody.parse(req.body);
+    await inTx(async (c) => {
+      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
+      if (!was) throw new HttpError(404, "not_found");
+      await assertOpen(c, m.businessId, was.expense_date, b.date);
+      await c.query(
+        `UPDATE expenses SET expense_date = $3, category = $4, amount_cents = $5, method = $6, vendor_enc = $7, note_enc = $8, updated_at = now()
+          WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL`,
+        [m.businessId, id, b.date, b.category, b.amountCents, b.method, b.vendor ? crypto.encrypt(b.vendor) : null, b.note ? crypto.encrypt(b.note) : null],
+      );
+      await syncExpense(c, crypto, m.businessId, id, m.userId);
+    });
+    await recordAudit(db, { action: "expense.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip, metadata: { amountCents: b.amountCents, category: b.category } });
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string; expenseId: string } }>("/api/businesses/:id/expenses/:expenseId", async (req) => {
+    const m = await member(req, req.params.id, "write");
+    const id = z.uuid().parse(req.params.expenseId);
+    // Kept in the database (marked deleted) so the books can always be traced.
+    await inTx(async (c) => {
+      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
+      if (!was) throw new HttpError(404, "not_found");
+      await assertOpen(c, m.businessId, was.expense_date);
+      await c.query("UPDATE expenses SET deleted_at = now() WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id]);
+      await syncExpense(c, crypto, m.businessId, id, m.userId);
+    });
+    await recordAudit(db, { action: "expense.delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", resourceId: id, ip: req.ip });
+    return { ok: true };
+  });
+
+  const { businessToday, loadExpenses, salesWhere, facts, pl } = accountingCore(db, crypto);
 
   const pct = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((part * 1000) / whole));
   const moneyTable = (caption: string, first: string, rows: ReportTable["rows"], more: string[] = ["Amount"]): ReportTable => ({
