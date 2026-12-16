@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ENTITY_TYPES, accountLabel, balances, defaultChart, isBalanced, netIncome, postCredit, postDues, postDuesEarned, postExpense, postInvoicePayment, postInvoiceSent, postMileage, postOwnerMoney, postPayout, postPrepaidKept, postRefund, postSale, splitProportional, type JournalEntry } from "../src/ledger.js";
+import { ENTITY_TYPES, accountLabel, balances, defaultChart, isBalanced, netIncome, postCredit, postDues, postDuesEarned, postExpense, postInvoicePayment, postInvoiceSent, postMileage, postOwnerMoney, postPayout, postPrepaidKept, postRefund, ledgerMethod, postRefundParts, postSale, postSaleParts, splitProportional, type JournalEntry } from "../src/ledger.js";
+import { refundParts, saleParts, type SaleFact } from "../src/accounting.js";
 
 // Fake data only.
 describe("ledger: chart of accounts", () => {
@@ -94,5 +95,42 @@ describe("ledger: posting rules", () => {
     expect(postMileage("2027-01-01", 100, "partnership", 1).lines[1]!.account).toBe("capital_1");
     expect(() => postExpense("2027-01-01", "rent", -5, "bank", "sole_owner")).toThrow();
     expect(() => postExpense("2027-01-01", "rent", 1.5, "bank", "sole_owner")).toThrow();
+  });
+});
+
+describe("ledger: sales from the reports' own numbers", () => {
+  it("posts a sale and a part refund exactly as saleParts and refundParts split them", () => {
+    const fact: SaleFact = {
+      id: "s1", date: "2027-01-10", taxCents: 300, tipCents: 1000, totalCents: 0, orderDiscountCents: 0,
+      lines: [
+        { kind: "service", name: "Fake massage", unitCents: 9000, quantity: 1, discountCents: 1000, taxable: false },
+        { kind: "product", name: "Fake lotion", unitCents: 3000, quantity: 1, discountCents: 0, taxable: true },
+        { kind: "package", name: "Fake 5-pack", unitCents: 40000, quantity: 1, discountCents: 0, taxable: false },
+        { kind: "custom", name: "Fake drop-in", unitCents: 2000, quantity: 1, discountCents: 0, taxable: false },
+        { kind: "surcharge", name: "Credit card surcharge (3%)", unitCents: 1650, quantity: 1, discountCents: 0, taxable: false },
+      ],
+    };
+    const parts = saleParts(fact);
+    const total = parts.incomeCents + parts.packagesCents + parts.giftsCents + parts.taxCents + parts.tipCents;
+    const sale = postSaleParts("2027-01-10", parts, total, [{ method: ledgerMethod("cash"), cents: 5000 }, { method: ledgerMethod("card_external"), cents: total - 5000 }]);
+    expect(isBalanced(sale)).toBe(true);
+    const on = (e: JournalEntry, account: string) => e.lines.filter((l) => l.account === account).reduce((a, l) => a + l.credit - l.debit, 0);
+    expect(on(sale, "sales_services")).toBe(9000);
+    expect(on(sale, "discounts")).toBe(-1000);
+    expect(on(sale, "sales_other")).toBe(2000);
+    expect(on(sale, "surcharges")).toBe(1650);
+    expect(on(sale, "packages_owed")).toBe(40000);
+    expect(on(sale, "card_clearing")).toBe(-(total - 5000));
+    // Short of the total: the rest is owed by the client.
+    expect(on(postSaleParts("2027-01-10", parts, total, [{ method: "cash", cents: total - 100 }]), "receivable")).toBe(-100);
+
+    const r = refundParts(parts, total, 10000);
+    const refund = postRefundParts("2027-01-12", parts, r, ledgerMethod("cash"));
+    expect(isBalanced(refund)).toBe(true);
+    expect(on(refund, "refunds")).toBe(-r.incomeCents);
+    expect(on(refund, "packages_owed")).toBe(-r.prepaidCents);
+    expect(on(refund, "cash")).toBe(10000);
+    expect(ledgerMethod("card_online")).toBe("card");
+    expect(ledgerMethod("something_new")).toBe("other");
   });
 });

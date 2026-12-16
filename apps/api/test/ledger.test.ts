@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { postSale } from "@sas/core";
+import { computeTotals, postSale } from "@sas/core";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
 import { saveEntry } from "../src/ledger.js";
@@ -117,5 +117,64 @@ describe("ledger storage", () => {
     expect(Number((await db.query("SELECT count(*) FROM expenses WHERE business_id = $1 AND deleted_at IS NULL", [businessId])).rows[0].count)).toBe(0);
     expect((await req("POST", "/expenses", { date: "2027-02-01", category: "supplies", amountCents: 1000, method: "cash" })).statusCode).toBe(201);
     expect(row(await tb(), "Cash drawer")?.creditCents).toBe(1000);
+  });
+
+  it("records sales and refunds in the books, matching Profit and loss; an undone refund is reversed", async () => {
+    const { cookie } = await signUp(app);
+    const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Sales Books Massage", templateId: "massage", timezone: "America/Chicago" } })).json().id as string;
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
+    const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
+    await db.query("UPDATE businesses SET tax_rate_bps = 800 WHERE id = $1", [businessId]);
+    const day = (await db.query<{ d: string }>("SELECT to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS d")).rows[0]!.d;
+    const tb = async () => (await req("GET", `/ledger/trial-balance?through=${day}&basis=cash`)).json() as { debitCents: number; creditCents: number; rows: Array<{ name: string; type: string; debitCents: number; creditCents: number }> };
+    const bal = (t: Awaited<ReturnType<typeof tb>>, name: string) => {
+      const r = t.rows.find((x) => x.name === name);
+      return r ? r.creditCents - r.debitCents : 0;
+    };
+    const ledgerIncome = (t: Awaited<ReturnType<typeof tb>>) => t.rows.filter((r) => r.type === "income").reduce((a, r) => a + r.creditCents - r.debitCents, 0);
+    const plIncome = async () => ((await req("GET", `/reports/profit-loss?from=${day}&to=${day}`)).json().summary as Array<{ label: string; cents: number }>).find((x) => x.label === "Income")!.cents;
+
+    const lines = [
+      { kind: "service" as const, name: "Fake deep tissue", unitCents: 10000, quantity: 1, taxable: false, discountCents: 1000 },
+      { kind: "product" as const, name: "Fake oil", unitCents: 2000, quantity: 2, taxable: true },
+    ];
+    const { totalCents } = computeTotals({ lines, orderDiscountCents: 500, tipCents: 1500, taxRateBps: 800 });
+    const sale = await req("POST", "/sales", { lines, orderDiscountCents: 500, tipCents: 1500, payments: [{ method: "cash", amountCents: 5000 }, { method: "card_external", amountCents: totalCents - 5000 }] });
+    expect(sale.statusCode, sale.body).toBe(201);
+    const saleId = sale.json().id as string;
+    let t = await tb();
+    expect(t.debitCents).toBe(t.creditCents);
+    expect(bal(t, "Service sales")).toBe(10000);
+    expect(bal(t, "Product sales")).toBe(4000);
+    expect(bal(t, "Discounts")).toBe(-1500);
+    expect(bal(t, "Tips owed to staff")).toBe(1500);
+    expect(bal(t, "Cash drawer")).toBe(-5000);
+    expect(ledgerIncome(t)).toBe(await plIncome());
+    const taxBefore = bal(t, "Sales tax to pay");
+    expect(taxBefore).toBeGreaterThan(0);
+
+    // Saving the books again for the same sale changes nothing.
+    const { syncSale } = await import("../src/ledger.js");
+    await syncSale(db, crypto, businessId, saleId);
+    expect(Number((await db.query("SELECT count(*) FROM journal_entries WHERE business_id = $1", [businessId])).rows[0].count)).toBe(1);
+
+    // A part refund: its own entry, split like the reports split it.
+    expect((await req("POST", `/sales/${saleId}/refund`, { method: "cash", amountCents: 3000, reason: "Fake short session" })).statusCode).toBe(201);
+    t = await tb();
+    expect(t.debitCents).toBe(t.creditCents);
+    expect(bal(t, "Cash drawer")).toBe(-2000);
+    expect(bal(t, "Refunds")).toBeLessThan(0);
+    expect(bal(t, "Sales tax to pay")).toBeLessThan(taxBefore);
+    expect(ledgerIncome(t)).toBe(await plIncome());
+
+    // Undoing the refund reverses its entry.
+    const refundId = (await req("GET", `/sales/${saleId}`)).json().refunds[0].id as string;
+    expect((await req("POST", `/sales/${saleId}/refunds/${refundId}/undo`)).statusCode).toBe(200);
+    t = await tb();
+    expect(bal(t, "Refunds")).toBe(0);
+    expect(bal(t, "Cash drawer")).toBe(-5000);
+    expect(ledgerIncome(t)).toBe(await plIncome());
+    const sources = (await db.query("SELECT source FROM journal_entries WHERE business_id = $1 ORDER BY created_at, source", [businessId])).rows.map((r) => r.source);
+    expect(sources.sort()).toEqual(["reversal", "sale", "sale_refund"]);
   });
 });

@@ -17,6 +17,7 @@ import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import { invoicePayable, invoicePayToken } from "./invoice-pay.js";
 import type { PortalBusiness, PortalClient, PortalMailer } from "./portal.js";
+import { syncSale } from "../ledger.js";
 
 /**
  * Client portal, part 2 (owner, 2026-12-13: "Start 1"). Signed-in clients:
@@ -146,6 +147,7 @@ export function portalFeeBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, pu
           }
           await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(intent.id)]);
           await c.query("UPDATE portal_fee_payments SET status = 'paid', sale_id = $2, finished_at = now() WHERE id = $1", [attemptId, saleId]);
+          await syncSale(c, crypto, a.business_id, saleId, null);
           outcome = { kind: "new", saleId };
         }
       }

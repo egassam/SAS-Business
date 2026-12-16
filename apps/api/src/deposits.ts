@@ -3,6 +3,7 @@ import { lockCredit, useCredit } from "./credit.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import type { StripeApi } from "./stripe.js";
+import { syncSale } from "./ledger.js";
 
 /**
  * Deposits for online booking (owner, 2026-12-14). A deposit is paid by card when the client
@@ -89,6 +90,7 @@ export async function keepDeposit(
         WHERE appointment_id = $1 AND visit_date = $2 AND fee_status = 'owed'`,
       [v.appointmentId, v.visitDate, kept],
     );
+    await syncSale(c, crypto, v.businessId, saleId, v.userId);
   }
   await c.query("UPDATE booking_deposits SET status = 'kept', settled_cents = $2, sale_id = $3, settled_at = now() WHERE id = $1", [dep.id, kept, saleId]);
   return kept;

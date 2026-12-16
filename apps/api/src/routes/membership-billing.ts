@@ -25,6 +25,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { grantProvider, visibleSql } from "../client-access.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailSettings, membershipEmail, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
@@ -299,6 +300,7 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
         await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(got.id)]);
       }
       await c.query("UPDATE membership_payments SET status = 'paid', finished_at = now(), sale_id = $2, account_id = $3, charge_ids = $4 WHERE id = $1", [paymentId, saleId, accountId, chargeIds]);
+      if (saleId) await syncSale(c, crypto, p.business_id, saleId, null);
       await c.query("COMMIT");
     } catch (err) {
       await c.query("ROLLBACK").catch(() => {});

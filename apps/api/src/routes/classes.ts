@@ -32,6 +32,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { classBlocks, dayBefore } from "../class-times.js";
 import { grantProvider, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { classEmail, mailSettings, sendMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
@@ -409,6 +410,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       await c.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,'card_online',$2,$3,$4,$5)", [
         b.sale_id, total, crypto.encrypt("Class drop-in refunded through Stripe"), nowIn(s.timezone).date, owner,
       ]);
+      if (b.sale_id) await syncSale(c, crypto, b.business_id, b.sale_id, actorUserId);
     });
     await recordAudit(db, { action: "class.refund", outcome: "success", actorUserId, businessId: b.business_id, resourceType: "class_booking", resourceId: b.id, metadata: { amountCents: total } });
     return true;
@@ -1140,6 +1142,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(intent.id)]);
       // Paid: the spot is theirs (even if the 30-minute hold ran out while the bank checked).
       await c.query("UPDATE class_bookings SET status = CASE WHEN status IN ('paying','failed') THEN 'booked' ELSE status END, sale_id = $2 WHERE id = $1", [bookingId, saleId]);
+      await syncSale(c, crypto, businessId, saleId, null);
       return true;
     });
     const row = (await db.query<{ status: string }>("SELECT status FROM class_bookings WHERE id = $1", [bookingId])).rows[0]!;

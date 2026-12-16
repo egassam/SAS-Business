@@ -5,6 +5,7 @@ import { formatCents, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
+import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 import { emailReceipt } from "./portal-pay.js";
@@ -83,6 +84,7 @@ export function registerPortalRefunds(app: FastifyInstance, deps: { db: Db; cryp
         "INSERT INTO sale_refunds (id, sale_id, method, amount_cents, reason_enc, refund_date, created_by, stripe_refund_id, portal_fee_payment_id) VALUES ($1,$2,'card_online',$3,$4,$5,$6,$7,$8)",
         [rowId, saleId, refunded, crypto.encrypt(body.reason || "Client portal payment refunded through Stripe"), today, m.userId, refund.id, r.payment.id],
       );
+      await syncSale(c, crypto, m.businessId, saleId, m.userId);
       // All of it back: the fees are waived, so they aren't owed again.
       whole = refunded === r.leftTotal;
       if (whole) {

@@ -1,6 +1,20 @@
 // General ledger storage (Replace QuickBooks, part 1; docs/LEDGER_DESIGN.md). The posting rules are in
 // @sas/core ledger.ts; this file keeps the chart of accounts and saves entries. Amounts and ids only in audits.
-import { defaultChart, isBalanced, postExpense, type EntityType, type ExpenseCategory, type ExpenseMethod, type JournalEntry } from "@sas/core";
+import {
+  defaultChart,
+  isBalanced,
+  ledgerMethod,
+  postExpense,
+  postRefundParts,
+  postSaleParts,
+  refundParts,
+  saleParts,
+  type EntityType,
+  type ExpenseCategory,
+  type ExpenseMethod,
+  type JournalEntry,
+  type SaleLineFact,
+} from "@sas/core";
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -127,16 +141,52 @@ export async function assertOpen(db: Q, businessId: string, ...dates: Array<stri
 export async function syncExpense(db: Q, crypto: FieldCrypto, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
   const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
-  const current = (
-    await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = 'expense' AND source_id = $2 AND reversed_by IS NULL", [businessId, expenseId])
-  ).rows[0];
   const { entityType } = await ledgerSettings(db, businessId);
   const want = x && !x.deleted_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
+  await syncSource(db, crypto, businessId, "expense", expenseId, want, userId);
+}
+
+/**
+ * Makes the books hold exactly `want` for one thing recorded (or nothing, when null): leaves a matching entry
+ * alone, otherwise reverses the current one and posts the new one.
+ */
+async function syncSource(db: Q, crypto: FieldCrypto, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
+  const current = (
+    await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id = $3 AND reversed_by IS NULL", [businessId, source, sourceId])
+  ).rows[0];
   if (current) {
     if (want && (await sameEntry(db, current.id, want))) return;
     await reverseEntry(db, businessId, current.id, userId);
   }
-  if (want) await saveEntry(db, crypto, businessId, want, { source: "expense", sourceId: expenseId, userId });
+  if (want) await saveEntry(db, crypto, businessId, want, { source, sourceId, userId });
+}
+
+/**
+ * Brings the books in line with one sale and its refunds (run in the same transaction as the change): the sale
+ * on its sale date, each refund on its refund date ("sale_refund", id "<sale id>:<refund id>"). A refund that was
+ * undone, or a sale that was removed, is reversed. Running it again changes nothing.
+ */
+export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, saleId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const s = (await db.query("SELECT sale_date, tax_cents, tip_cents, total_cents, order_discount_cents FROM sales WHERE id = $1 AND business_id = $2", [saleId, businessId])).rows[0];
+  const refundsNow = new Map<string, JournalEntry>();
+  let saleEntry: JournalEntry | null = null;
+  if (s) {
+    const lines = (await db.query("SELECT kind, unit_cents, quantity, discount_cents, taxable FROM sale_lines WHERE sale_id = $1 ORDER BY position", [saleId])).rows.map(
+      (l): SaleLineFact => ({ kind: l.kind, name: "", unitCents: l.unit_cents, quantity: l.quantity, discountCents: l.discount_cents, taxable: l.taxable }),
+    );
+    const parts = saleParts({ id: saleId, date: s.sale_date, taxCents: s.tax_cents, tipCents: s.tip_cents, totalCents: s.total_cents, orderDiscountCents: s.order_discount_cents, lines });
+    const payments = (await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [saleId])).rows.map((p) => ({ method: ledgerMethod(p.method), cents: Number(p.amount_cents) }));
+    if (s.total_cents > 0 || payments.length) saleEntry = postSaleParts(s.sale_date, parts, s.total_cents, payments);
+    for (const r of (await db.query("SELECT id, method, amount_cents, refund_date FROM sale_refunds WHERE sale_id = $1", [saleId])).rows) {
+      refundsNow.set(`${saleId}:${r.id}`, postRefundParts(r.refund_date, parts, refundParts(parts, s.total_cents, r.amount_cents), ledgerMethod(r.method)));
+    }
+  }
+  await syncSource(db, crypto, businessId, "sale", saleId, saleEntry, userId);
+  const posted = (
+    await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = 'sale_refund' AND source_id LIKE $2 AND reversed_by IS NULL", [businessId, `${saleId}:%`])
+  ).rows.map((r) => r.source_id);
+  for (const id of new Set([...posted, ...refundsNow.keys()])) await syncSource(db, crypto, businessId, "sale_refund", id, refundsNow.get(id) ?? null, userId);
 }
 
 async function sameEntry(db: Q, entryId: string, want: JournalEntry): Promise<boolean> {

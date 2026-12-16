@@ -38,6 +38,7 @@ import QRCode from "qrcode";
 import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
+import { syncSale } from "../ledger.js";
 import { onlineOrderProblem } from "./online-gifts.js";
 import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
 import type { StripeApi } from "../stripe.js";
@@ -550,6 +551,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         businessId: m.businessId, clientId: clientId ?? null, saleId, date: saleDate, userId: m.userId,
         isVisit: !!b.appointmentId || b.lines.some((l) => l.kind === "service"),
       });
+      await syncSale(client, crypto, m.businessId, saleId, m.userId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -728,6 +730,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         saleId, b.method, b.amountCents, b.reason ? crypto.encrypt(b.reason) : null, await businessToday(m.businessId), m.userId,
       ]);
       await voidGiftsOfRefundedSale(client, saleId, await businessToday(m.businessId));
+      await syncSale(client, crypto, m.businessId, saleId, m.userId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -804,6 +807,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         "UPDATE client_packages SET closed_at = NULL, closed_date = NULL, refunded_cents = 0, kept_cents = 0, closed_by_sale_refund = false WHERE sale_id = $1 AND closed_by_sale_refund",
         [saleId.data],
       );
+      await syncSale(client, crypto, m.businessId, saleId.data, m.userId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -867,6 +871,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         );
       }
       await voidGiftsOfRefundedSale(client, saleId, today);
+      await syncSale(client, crypto, m.businessId, saleId, m.userId);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

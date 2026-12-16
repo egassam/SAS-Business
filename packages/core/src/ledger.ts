@@ -1,7 +1,7 @@
 // General ledger, part 1 core (Replace QuickBooks; design: docs/LEDGER_DESIGN.md, owner's answers 2026-12-14).
 // Pure functions only: the default chart of accounts and the rules that turn what the app records into balanced
 // journal entries. Nothing here touches the database yet. All amounts are whole cents.
-import { EXPENSE_CATEGORIES, type ExpenseCategory, type ExpenseMethod } from "./accounting.js";
+import { EXPENSE_CATEGORIES, type ExpenseCategory, type ExpenseMethod, type RefundParts, type SaleParts } from "./accounting.js";
 
 export const ENTITY_TYPES = ["sole_owner", "single_llc", "partnership", "s_corp", "c_corp"] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
@@ -102,6 +102,7 @@ export function defaultChart(entity: EntityType, owners: string[] = []): Account
     { code: "4500", name: "Credit card surcharges", type: "income", key: "surcharges" },
     { code: "4600", name: "Gift certificates and packages kept", type: "income", key: "prepaid_kept" },
     { code: "4700", name: "Software subscriptions", type: "income", key: "software" },
+    { code: "4800", name: "Other sales", type: "income", key: "sales_other" },
     { code: "4900", name: "Discounts", type: "income", key: "discounts", contra: true },
     { code: "4910", name: "Refunds", type: "income", key: "refunds", contra: true },
     ...expenseAccounts,
@@ -273,6 +274,61 @@ export function postSale(s: LedgerSaleInput): JournalEntry {
   if (s.tipCents) lines.push(cr("tips_owed", s.tipCents));
   if (s.surchargeCents) lines.push(cr("surcharges", s.surchargeCents));
   return entry(s.date, "both", lines);
+}
+
+/** The ledger's name for how the app recorded a payment or refund (cards, in the app or on another machine, wait as card payments on the way). */
+export function ledgerMethod(appMethod: string): PayMethod {
+  switch (appMethod) {
+    case "card_online":
+    case "card_external":
+      return "card";
+    case "cash":
+    case "check":
+    case "venmo":
+    case "cashapp":
+    case "zelle":
+    case "bank":
+    case "credit":
+    case "package":
+    case "gift":
+      return appMethod;
+    default:
+      return "other";
+  }
+}
+
+/**
+ * A sale, from the same parts the reports use (`saleParts`), so the books and Profit and loss agree to the cent.
+ * Income lines before discounts, Discounts as its own line, packages and gift certificates sold owed to the client.
+ * If the payments don't cover the total, the rest is money the client owes (more than the total: owed back as credit).
+ */
+export function postSaleParts(date: string, p: SaleParts, totalCents: number, payments: Array<{ method: PayMethod; cents: number }>): JournalEntry {
+  const paid = payments.reduce((a, x) => a + x.cents, 0);
+  return entry(date, "both", [
+    ...payments.map((x) => dr(receivedInto(x.method), x.cents)),
+    dr("receivable", Math.max(totalCents - paid, 0)),
+    cr("credit_owed", Math.max(paid - totalCents, 0)),
+    cr("sales_services", p.servicesCents),
+    cr("sales_products", p.productsCents),
+    cr("fees", p.feesCents),
+    cr("memberships", p.membershipsCents),
+    cr("surcharges", p.surchargesCents),
+    cr("sales_other", p.otherCents),
+    dr("discounts", p.discountCents),
+    cr("packages_owed", p.packagesCents),
+    cr("gifts_owed", p.giftsCents),
+    cr("sales_tax", p.taxCents),
+    cr("tips_owed", p.tipCents),
+  ]);
+}
+
+/**
+ * A refund of part or all of a sale, split as the reports split it (`refundParts`): the income part is a Refunds
+ * line; the prepaid part comes off packages and gift certificates owed (in proportion to what the sale sold of each).
+ */
+export function postRefundParts(date: string, sale: SaleParts, r: RefundParts, to: PayMethod): JournalEntry {
+  const [packageCents, giftCents] = splitProportional(r.prepaidCents, [sale.packagesCents, sale.giftsCents]);
+  return postRefund({ date, incomeCents: r.incomeCents, taxCents: r.taxCents, tipCents: r.tipCents, packageCents, giftCents, to });
 }
 
 export interface LedgerRefundInput {
