@@ -75,6 +75,7 @@ const schema = z.object({
   KISI_API_BASE: z.url().default("https://api.kisi.io"),
   /** Tests only: a stand-in for Plaid (online, the address follows the sandbox or production choice on the admin page). */
   PLAID_API_BASE: z.url().optional(),
+  META_API_BASE: z.url().optional(),
   /** Online bookings per IP address per minute (spam guard on the public booking page). */
   BOOKING_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(5),
   /** Intake forms sent per IP address per minute (the client's form page). */
@@ -119,6 +120,7 @@ export function hostedProblems(config: Config): string[] {
   if (config.STRIPE_API_BASE !== "https://api.stripe.com") problems.push("STRIPE_API_BASE is for tests only; leave it out online.");
   if (config.KISI_API_BASE !== "https://api.kisi.io") problems.push("KISI_API_BASE is for tests only; leave it out online.");
   if (config.PLAID_API_BASE) problems.push("PLAID_API_BASE is for tests only; leave it out online.");
+  if (config.META_API_BASE) problems.push("META_API_BASE is for tests only; leave it out online.");
   if (config.AUDIT_ARCHIVE_AFTER_MONTHS === 0) problems.push("AUDIT_ARCHIVE_AFTER_MONTHS must be set (e.g. 12) so the activity log is archived and kept 6 years.");
   return problems;
 }

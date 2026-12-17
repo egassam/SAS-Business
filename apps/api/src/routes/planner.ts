@@ -33,6 +33,18 @@ export async function registerPlanner(app: FastifyInstance, { db, crypto }: { db
     notes: r.notes_enc ? crypto.decrypt(r.notes_enc as string) : "",
     designId: (r.design_id as string | null) ?? null,
     designKind: (r.design_kind as string | null) ?? null,
+    /** Posting straight to Facebook and Instagram: scheduled, publishing, published or failed (null: not set up). */
+    publish: r.publish_status
+      ? {
+          status: r.publish_status as string,
+          to: r.publish_to as string[],
+          at: r.publish_at ? (r.publish_at as Date).toISOString() : null,
+          publishedAt: r.published_at ? (r.published_at as Date).toISOString() : null,
+          error: r.publish_error_enc ? crypto.decrypt(r.publish_error_enc as string) : null,
+          facebookDone: !!r.fb_post_id,
+          instagramDone: !!r.ig_media_id,
+        }
+      : null,
   });
   const check = async (businessId: string, b: z.infer<typeof postBody>) => {
     const problem = postProblem(b);

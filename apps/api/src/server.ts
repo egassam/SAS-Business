@@ -34,6 +34,7 @@ const stopJobs =
         publicUrl: config.PUBLIC_URL,
         stripe: stripeApi(config.STRIPE_API_BASE),
         plaidApiBase: config.PLAID_API_BASE,
+        metaApiBase: config.META_API_BASE,
         sms: createSmsSender(config),
         systemMail: systemMailSettings(config),
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),

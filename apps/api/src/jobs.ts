@@ -11,6 +11,7 @@ import type { SmsSender } from "./sms.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendPortalInviteBatch } from "./routes/portal-invite.js";
+import { publishDuePosts } from "./social.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
@@ -85,8 +86,9 @@ export function startJobs(opts: {
   sms?: SmsSender | null;
   /** Tests only: a stand-in for Plaid. */
   plaidApiBase?: string;
+  metaApiBase?: string;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms, plaidApiBase } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms, plaidApiBase, metaApiBase } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -132,6 +134,9 @@ export function startJobs(opts: {
       if (r.texts && (r.texts.sent || r.texts.failed)) log.info({ sent: r.texts.sent, failed: r.texts.failed }, "text reminders");
       const c = await sendCampaignBatch(db, crypto);
       if (c.sent || c.failed) log.info({ sent: c.sent, failed: c.failed }, "campaign emails");
+      // Planner posts scheduled for Facebook and Instagram.
+      const sp = await publishDuePosts(db, crypto, { metaApiBase, publicUrl });
+      if (sp.published || sp.failed) log.info({ published: sp.published, failed: sp.failed }, "social posts");
       const pi = await sendPortalInviteBatch(db, crypto);
       if (pi.sent || pi.failed) log.info({ sent: pi.sent, failed: pi.failed }, "client portal invitations");
       const a = await sendAutoEmails(db, crypto, Date.now(), 40, publicUrl);

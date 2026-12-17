@@ -59,6 +59,7 @@ import { registerAutoEmails } from "./routes/auto-emails.js";
 import { registerCampaigns } from "./routes/campaigns.js";
 import { registerBusinessPage } from "./routes/business-page.js";
 import { registerPlanner } from "./routes/planner.js";
+import { registerSocial } from "./routes/social.js";
 import { registerTeam } from "./routes/team.js";
 import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
@@ -837,6 +838,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerCampaigns(app, { db, crypto });
   await registerBusinessPage(app, { db });
   await registerPlanner(app, { db, crypto });
+  registerSocial(app, { db, crypto, metaApiBase: config.META_API_BASE, publicUrl: config.PUBLIC_URL });
   await registerTeam(app, {
     db,
     crypto,
