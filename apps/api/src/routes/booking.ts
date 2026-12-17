@@ -742,7 +742,7 @@ export function registerBooking(
         // Free the old time first (same as a move by staff), then book the new one with the full checks.
         if (v.appointment.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [v.appointment.id, v.date]);
         else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [v.appointment.id]);
-        const conflicts = await conflictsFor(c, v.business.id, v.staff.id, v.appointment.client_id, moved);
+        const conflicts = await conflictsFor(c, v.business.id, v.staff.id, v.appointment.client_id, moved, undefined, { online: true });
         if (conflicts.length) throw conflictError(conflicts);
         const problem = await availabilityProblem(c, v.business.id, v.staff.id, moved);
         if (problem) throw problem;
