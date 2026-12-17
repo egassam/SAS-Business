@@ -71,12 +71,15 @@ export async function exportPlan(db: Pick<Db, "query">): Promise<TablePlan[]> {
   const pkOf = new Map(pks.map((p) => [p.table_name, p.columns]));
   const fks = (
     await db.query<{ child: string; column: string; parent: string; parent_column: string }>(
+      // The owning link first (ON DELETE CASCADE): a sale line belongs to its sale, not to the service or
+      // membership charge it also points at (found 2026-12-17: the download left out most sale lines, and
+      // deleting a closed business with sales failed).
       `SELECT c.conrelid::regclass::text AS child, a.attname AS column, c.confrelid::regclass::text AS parent, pa.attname AS parent_column
          FROM pg_constraint c
          JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
          JOIN pg_attribute pa ON pa.attrelid = c.confrelid AND pa.attnum = c.confkey[1]
         WHERE c.contype = 'f' AND array_length(c.conkey, 1) = 1 AND c.connamespace = 'public'::regnamespace
-        ORDER BY 1, 2`,
+        ORDER BY 1, (c.confdeltype = 'c') DESC, 2`,
     )
   ).rows;
 

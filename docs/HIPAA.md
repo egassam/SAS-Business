@@ -207,6 +207,11 @@ Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived 
 by their content, shown only to roles with finance access, and every view is audited. Mileage trip purposes
 ("home visit") can point to a client, so they are encrypted like expense vendors and notes.
 
+## Practice business (testers, 2026-12-17)
+- A separate business with fake data only (fake names, example.com emails, 555-01xx phones, test SSNs), made by the No SAS Business admin; testers join it as owners and never see any other business. It never becomes the admin's never-billed business (plan status `practice`), so testers get no admin rights.
+- Nothing leaves it: `mailSettings` returns nothing for it and reminders skip it (no email or texts to anyone), and `practiceGuard` refuses email settings, card payments, the live bank connection, social posting, door, calendar links and plan checkout there (`apps/api/src/practice.ts`).
+- Audited with ids only: `practice.create`, `practice.seed` (a count of anything that didn't go in), `practice.reset` (the old business's id). Reset deletes the old practice business at once with `deleteBusiness`; its activity log stays, as for any deleted business.
+
 ## Team invitations
 
 Invitation links carry a random token after `#` (never sent to the server or logged); only its SHA-256 is

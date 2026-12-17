@@ -31,11 +31,12 @@ export interface MailSettings {
 export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: string): Promise<MailSettings | null> {
   const b = (
     await db.query(
-      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, name, display_name FROM businesses WHERE id = $1",
+      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, name, display_name, plan_status FROM businesses WHERE id = $1",
       [businessId],
     )
   ).rows[0];
-  if (!b?.smtp_host || !b.smtp_port || !b.email_from_address) return null;
+  // The practice business never sends email.
+  if (!b?.smtp_host || !b.smtp_port || !b.email_from_address || b.plan_status === "practice") return null;
   return {
     host: b.smtp_host,
     port: b.smtp_port,
@@ -258,7 +259,7 @@ export async function sendDueReminders(
       `SELECT id, timezone, reminder_hours, name, display_name, contact_phone, phone_contact,
               (reminders_enabled AND smtp_host IS NOT NULL) AS email_on, text_reminders AS text_on
          FROM businesses
-        WHERE closed_at IS NULL AND ((reminders_enabled AND smtp_host IS NOT NULL)${sms ? " OR text_reminders" : ""})${opts.businessId ? " AND id = $1" : ""}`,
+        WHERE closed_at IS NULL AND plan_status <> 'practice' AND ((reminders_enabled AND smtp_host IS NOT NULL)${sms ? " OR text_reminders" : ""})${opts.businessId ? " AND id = $1" : ""}`,
       opts.businessId ? [opts.businessId] : [],
     )
   ).rows;

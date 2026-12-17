@@ -2,7 +2,7 @@ import type { PlanLine, PlanTerm, SubscriptionPrices } from "@sas/core";
 import { api } from "./api";
 
 export interface PlanInfo {
-  status: "none" | "active" | "past_due" | "canceled" | "comped";
+  status: "none" | "active" | "past_due" | "canceled" | "comped" | "practice";
   trialEndsAt: string;
   periodEnd: string | null;
   subscribed: boolean;

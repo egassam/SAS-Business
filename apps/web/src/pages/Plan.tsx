@@ -76,7 +76,7 @@ export function Plan() {
   const chosen: PlanTerm = term ?? (p?.introAvailable ? "intro" : "monthly");
   const status = !p
     ? ""
-    : p.status === "comped"
+    : p.status === "comped" || p.status === "practice"
       ? "This business is never billed."
       : p.status === "active"
         ? [

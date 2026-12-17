@@ -82,13 +82,14 @@ export function More() {
     earlyListEnabled().then(setEarly);
   }, []);
   const perms = business?.permissions ?? [];
-  const payrollLinks = PAYROLL_LINKS_FOR_ALL || business?.plan?.status === "comped";
+  // Payroll shows in the owner's own business and in the practice business (for testers, 2026-12-17).
+  const payrollLinks = PAYROLL_LINKS_FOR_ALL || business?.plan?.status === "comped" || business?.plan?.status === "practice";
   const base = !payrollLinks ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
   const owner = perms.includes("business:manage");
   const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...base] : base;
   const withEarly = early && owner ? [...withSoftware.slice(0, 4), EARLY_LIST, ...withSoftware.slice(4)] : withSoftware;
   // Your data goes just before Account and security (the last item).
-  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
+  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" && business?.plan?.status !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
   // Emergency access goes just before Activity log.
   const activity = withData.findIndex((i) => i.to === "/activity");
   const withEmergency = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;

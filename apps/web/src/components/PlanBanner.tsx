@@ -5,7 +5,7 @@ import { useCurrentBusiness } from "../lib/business";
 export function PlanBanner() {
   const { business } = useCurrentBusiness();
   const p = business?.plan;
-  if (!business || !p || p.status === "comped" || p.status === "active") return null;
+  if (!business || !p || p.status === "comped" || p.status === "practice" || p.status === "active") return null;
   const manager = business.permissions.includes("business:manage");
   const soon = !p.readOnly && p.daysLeft !== null && p.daysLeft <= 7;
   if (!p.readOnly && !soon) return null;

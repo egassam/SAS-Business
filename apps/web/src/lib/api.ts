@@ -90,7 +90,7 @@ export interface BusinessDetail extends BusinessSummary {
   hipaa: boolean;
   branding: Branding;
   /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
-  plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
+  plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped" | "practice"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
 }
 
 /**

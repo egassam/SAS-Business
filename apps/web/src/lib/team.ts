@@ -49,7 +49,7 @@ const b = (id: string) => `/api/businesses/${id}`;
 
 export const team = {
   list: (businessId: string) => api<{ members: TeamMember[]; invites: TeamInvite[] }>(`${b(businessId)}/team`),
-  invite: (businessId: string, body: { name: string; email: string; role: Exclude<TeamRole, "owner">; specialty: string | null; emailTo?: { base: string } }) =>
+  invite: (businessId: string, body: { name: string; email: string; /** "owner" only in the practice business. */ role: TeamRole; specialty: string | null; emailTo?: { base: string } }) =>
     api<{ id: string; token: string; expiresAt: string; servicesAdded: number; emailed: boolean }>(`${b(businessId)}/team/invites`, { body }),
   cancelInvite: (businessId: string, inviteId: string) => api(`${b(businessId)}/team/invites/${inviteId}/cancel`, { body: {} }),
   removeUnfinished: (businessId: string, inviteId: string) => api(`${b(businessId)}/team/invites/${inviteId}/remove-unfinished`, { body: {} }),
