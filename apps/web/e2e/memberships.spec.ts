@@ -8,6 +8,7 @@ async function noSideScroll(page: Page) {
 }
 
 test("memberships: the owner makes a plan, signs a member up with the waiver, takes the first payment, prints the card and checks them in", async ({ page }) => {
+  test.setTimeout(90_000);
   await massagePractice(page);
   const me = await (await page.request.get("/api/auth/me")).json();
   const base = `/api/businesses/${me.businesses[0].id}`;

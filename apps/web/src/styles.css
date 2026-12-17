@@ -871,3 +871,7 @@ h1 { overflow-wrap: break-word; }
 .journal-lines li > span { min-width: 0; overflow-wrap: anywhere; }
 .journal-credit { padding-left: 1.5rem; }
 .report-table tr.is-heading th { text-align: left; font-weight: 800; padding-top: 1rem; }
+
+/* Client page: a long name, email or heading wraps instead of pushing the page sideways at 320px or 200% text. */
+.client-page :is(h1, h2, h3, p, li, dt, dd, label, legend, .btn) { overflow-wrap: anywhere; }
+.client-page .btn { max-width: 100%; }

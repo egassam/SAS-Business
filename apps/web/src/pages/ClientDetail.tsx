@@ -53,7 +53,7 @@ export function ClientDetail() {
   }
 
   return (
-    <div className="stack" key={version}>
+    <div className="stack client-page" key={version}>
       <PageTitle sub={[client.phone, client.email].filter(Boolean).join(" · ") || undefined}>{client.name}</PageTitle>
       {client.emergency && (
         <section className="card stack emergency-banner" aria-labelledby="emergency-banner-title">
