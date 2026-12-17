@@ -31,6 +31,7 @@ import { postAllBillRepeats, remindBills } from "./bills.js";
 import { remindEstimatedTax } from "./estimated-tax.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
+import { checkWaitingPackPayments, expirePacks, sendClassReminders, sendPackNotices, syncAllPackUses } from "./class-packs.js";
 
 export interface JobLog {
   info: (obj: object, msg: string) => void;
@@ -147,6 +148,15 @@ export function startJobs(opts: {
         const et = await remindEstimatedTax(db, crypto, publicUrl);
         if (et.sent) log.info({ sent: et.sent }, "estimated tax reminders");
       }
+      // Group classes: reminder emails, class packs' classes used (and kept when a pack expires), and pack notices.
+      const crm = await sendClassReminders(db, crypto, publicUrl);
+      if (crm.sent || crm.failed) log.info({ sent: crm.sent, failed: crm.failed }, "class reminders");
+      const pu = await syncAllPackUses(db, crypto);
+      if (pu) log.info({ synced: pu }, "class pack classes put in the books");
+      const pe = await expirePacks(db, crypto);
+      if (pe) log.info({ closed: pe }, "expired class packs closed");
+      const pn = await sendPackNotices(db, crypto, publicUrl);
+      if (pn.sent) log.info({ sent: pn.sent }, "class pack notices");
       // Assets (books part 5): each month's depreciation once the month has ended; checked hourly.
       if (Date.now() - lastAssetRun > 60 * 60 * 1000) {
         lastAssetRun = Date.now();
@@ -179,6 +189,8 @@ export function startJobs(opts: {
         if (dh.paid || dh.released) log.info({ paid: dh.paid, released: dh.released }, "online booking deposits checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
+        const pw = await checkWaitingPackPayments(db, crypto, stripe, publicUrl);
+        if (pw.paid || pw.failed) log.info({ paid: pw.paid, closed: pw.failed }, "class pack card payments checked");
         const mw = await checkWaitingMembershipPayments(db, crypto, stripe, publicUrl);
         if (mw.paid || mw.failed) log.info({ paid: mw.paid, closed: mw.failed }, "membership card payments checked");
         // Dues come up by the day: saved cards are charged every 15 minutes at most.

@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
-import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
   MAX_CANCEL_HOURS,
@@ -40,6 +39,7 @@ import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import { memberLink } from "./membership-billing.js";
+import { addSale, dropinBookingLink, emailPackBought, packLeft, packLink, packOwedCents, settlePack, syncPackUse, type PackRow } from "../class-packs.js";
 import { ACCOUNT_COLS, catchUp, statusOf, type AccountRow, type PlanRow } from "./memberships.js";
 
 /**
@@ -80,13 +80,13 @@ interface SessionRow { id: string; class_id: string; class_date: string; instruc
 
 interface BookingRow {
   id: string; business_id: string; session_id: string; client_id: string; account_id: string | null; member_id: string | null; kind: "member" | "dropin"; status: string;
-  uses_visit: boolean; price_cents: number; pay: "none" | "card" | "desk"; payment_intent_id: string | null; fee_bps: number; fee_cents: number; sale_id: string | null;
-  refunded_at: Date | null; checkin_id: string | null; charge_id: string | null; created_at: Date;
+  uses_visit: boolean; price_cents: number; pay: "none" | "card" | "desk" | "pack"; payment_intent_id: string | null; fee_bps: number; fee_cents: number; sale_id: string | null;
+  refunded_at: Date | null; checkin_id: string | null; charge_id: string | null; created_at: Date; pack_id: string | null; pack_waived: boolean; use_sale_id: string | null;
 }
 
 interface Settings {
   name: string; display_name: string | null; timezone: string; hipaa: boolean; booking_slug: string | null; member_grace_days: number;
-  class_cancel_hours: number; class_late_action: LateAction; class_late_fee_cents: number; class_days_ahead: number; class_max_booked: number; classes_online: boolean;
+  class_cancel_hours: number; class_late_action: LateAction; class_late_fee_cents: number; class_days_ahead: number; class_max_booked: number; classes_online: boolean; class_reminder_hours: number;
   stripe_publishable_key: string | null; stripe_secret_enc: string | null; brand_color: string | null; logo_mime: string | null; logo_version: number; contact_phone: string | null;
 }
 
@@ -103,7 +103,7 @@ async function settingsOf(q: Q, businessId: string): Promise<Settings> {
   return (
     await q.query<Settings>(
       `SELECT name, display_name, timezone, hipaa, booking_slug, member_grace_days, class_cancel_hours, class_late_action, class_late_fee_cents, class_days_ahead,
-              class_max_booked, classes_online, stripe_publishable_key, stripe_secret_enc, brand_color, logo_mime, logo_version, contact_phone
+              class_max_booked, classes_online, class_reminder_hours, stripe_publishable_key, stripe_secret_enc, brand_color, logo_mime, logo_version, contact_phone
          FROM businesses WHERE id = $1`,
       [businessId],
     )
@@ -293,7 +293,7 @@ async function fillSpots(q: Q, s: Settings, cls: ClassRow, session: SessionRow):
       }
       await q.query("UPDATE class_bookings SET status = 'booked', uses_visit = $2, changed_at = now() WHERE id = $1", [next.id, usesVisit(ctx!.plan)]);
     } else {
-      await q.query("UPDATE class_bookings SET status = 'booked', pay = $2, changed_at = now() WHERE id = $1", [next.id, next.price_cents > 0 ? "desk" : "none"]);
+      await q.query("UPDATE class_bookings SET status = 'booked', pay = $2, changed_at = now() WHERE id = $1", [next.id, next.pay === "pack" ? "pack" : next.price_cents > 0 ? "desk" : "none"]);
     }
     got.push(next.id);
   }
@@ -337,22 +337,13 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
 
   // ---- Emails ------------------------------------------------------------------------------
   /** The private link to a drop-in's booking (made the first time). */
-  async function dropinLink(q: Q, businessId: string, bookingId: string): Promise<string | null> {
-    const base = await publicBase(db, businessId, publicUrl);
-    const row = (await q.query<{ link_token_enc: string | null }>("SELECT link_token_enc FROM class_bookings WHERE id = $1", [bookingId])).rows[0];
-    let token = row?.link_token_enc ? crypto.decrypt(row.link_token_enc) : null;
-    if (!token) {
-      token = randomBytes(32).toString("base64url");
-      await q.query("UPDATE class_bookings SET link_token_enc = $2, link_token_lookup = $3 WHERE id = $1", [bookingId, crypto.encrypt(token), crypto.lookup(token)]);
-    }
-    return base ? `${base}/class-booking#${token}` : null;
-  }
+  const dropinLink = (q: Q, businessId: string, bookingId: string) => dropinBookingLink(q, crypto, businessId, bookingId, publicUrl);
 
   /** Emails the person booked (best effort, logged). */
   async function emailBooking(bookingId: string, kind: "booked" | "spot" | "cancelled", refundCents = 0): Promise<void> {
     const r = (
-      await db.query<{ business_id: string; client_id: string; account_id: string | null; kind: string; pay: string; price_cents: number; email_enc: string | null; name_enc: string; class_id: string; class_date: string }>(
-        `SELECT cb.business_id, cb.client_id, cb.account_id, cb.kind, cb.pay, cb.price_cents, c.email_enc, c.name_enc, s.class_id, s.class_date
+      await db.query<{ business_id: string; client_id: string; account_id: string | null; kind: string; pay: string; price_cents: number; pack_id: string | null; email_enc: string | null; name_enc: string; class_id: string; class_date: string }>(
+        `SELECT cb.business_id, cb.client_id, cb.account_id, cb.kind, cb.pay, cb.price_cents, cb.pack_id, c.email_enc, c.name_enc, s.class_id, s.class_date
            FROM class_bookings cb JOIN clients c ON c.id = cb.client_id JOIN class_sessions s ON s.id = cb.session_id WHERE cb.id = $1`,
         [bookingId],
       )
@@ -367,6 +358,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const link =
       kind === "cancelled"
         ? r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : s.classes_online && s.booking_slug ? `${await publicBase(db, r.business_id, publicUrl)}/book-class/${s.booking_slug}` : null
+        : r.pack_id ? await packLink(db, crypto, r.business_id, r.pack_id, publicUrl)
         : r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : await dropinLink(db, r.business_id, bookingId);
     const msg = classEmail(kind, {
       name: crypto.decrypt(r.name_enc), business: s.display_name || s.name, className: s.hipaa ? null : cls.name, date: r.class_date, minute: effective(cls, session).startMinute,
@@ -422,7 +414,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const s = await settingsOf(db, m.businessId);
     return {
       cancelHours: s.class_cancel_hours, lateAction: s.class_late_action, lateFeeCents: s.class_late_fee_cents, daysAhead: s.class_days_ahead, maxBooked: s.class_max_booked,
-      online: s.classes_online, publicPath: s.booking_slug ? `/book-class/${s.booking_slug}` : null, cardPayments: !!(s.stripe_secret_enc && s.stripe_publishable_key),
+      online: s.classes_online, reminderHours: s.class_reminder_hours, publicPath: s.booking_slug ? `/book-class/${s.booking_slug}` : null, cardPayments: !!(s.stripe_secret_enc && s.stripe_publishable_key),
       instructors: await instructors(m.businessId), rooms: await rooms(m.businessId), canManage: can(m.role, "business:manage"),
     };
   });
@@ -437,13 +429,14 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
         daysAhead: z.number().int().min(1).max(MAX_CLASS_DAYS_AHEAD),
         maxBooked: z.number().int().min(0).max(MAX_CLASSES_BOOKED),
         online: z.boolean(),
+        reminderHours: z.number().int().min(0).max(168).optional(),
       })
       .parse(req.body);
     if (b.lateAction === "fee" && b.lateFeeCents <= 0) throw new HttpError(400, "invalid_input", "Enter the fee for a late cancel or no-show.");
     if (b.online && !(await settingsOf(db, m.businessId)).booking_slug) throw new HttpError(400, "invalid_input", "Turn on online booking first: the class page uses its web address.");
     await db.query(
-      "UPDATE businesses SET class_cancel_hours = $2, class_late_action = $3, class_late_fee_cents = $4, class_days_ahead = $5, class_max_booked = $6, classes_online = $7 WHERE id = $1",
-      [m.businessId, b.cancelHours, b.lateAction, b.lateAction === "fee" ? b.lateFeeCents : 0, b.daysAhead, b.maxBooked, b.online],
+      "UPDATE businesses SET class_cancel_hours = $2, class_late_action = $3, class_late_fee_cents = $4, class_days_ahead = $5, class_max_booked = $6, classes_online = $7, class_reminder_hours = COALESCE($8, class_reminder_hours) WHERE id = $1",
+      [m.businessId, b.cancelHours, b.lateAction, b.lateAction === "fee" ? b.lateFeeCents : 0, b.daysAhead, b.maxBooked, b.online, b.reminderHours ?? null],
     );
     await recordAudit(db, { action: "class.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, metadata: { ...b } });
     return { ok: true };
@@ -645,6 +638,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       people: people.map((p) => ({
         id: p.id, clientId: p.sees ? p.client_id : null, name: p.sees ? crypto.decrypt(p.name_enc) : "Private client", kind: p.kind, status: p.status, pay: p.pay, priceCents: p.price_cents,
         refunded: !!p.refunded_at, refundDue: p.pay === "card" && !!p.sale_id && !p.refunded_at && ["cancelled", "gym_cancelled"].includes(p.status), feeCharged: !!p.charge_id, visitUsed: !!p.checkin_id,
+        fromPack: !!p.pack_id, packWaived: p.pack_waived,
       })),
     };
   });
@@ -691,12 +685,15 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       const attended = await c.query("SELECT 1 FROM class_bookings WHERE session_id = $1 AND status = 'attended' LIMIT 1", [session.id]);
       if (attended.rowCount) throw new HttpError(409, "attended", "People are already checked in to this class, so it can't be cancelled.");
       await c.query("UPDATE class_sessions SET cancelled_at = now(), cancelled_by = $2 WHERE id = $1", [session.id, m.userId]);
-      return (
-        await c.query<{ id: string }>(
-          "UPDATE class_bookings SET status = 'gym_cancelled', changed_at = now(), changed_by = $2 WHERE session_id = $1 AND status IN ('paying','booked','waitlist') RETURNING id",
+      const gone = (
+        await c.query<{ id: string; pack_id: string | null }>(
+          "UPDATE class_bookings SET status = 'gym_cancelled', changed_at = now(), changed_by = $2 WHERE session_id = $1 AND status IN ('paying','booked','waitlist') RETURNING id, pack_id",
           [session.id, m.userId],
         )
-      ).rows.map((r) => r.id);
+      ).rows;
+      // Classes booked from a pack go back to the pack.
+      for (const g of gone) if (g.pack_id) await syncPackUse(c, crypto, g.id, m.userId);
+      return gone.map((r) => r.id);
     });
     let refundFailed = 0;
     for (const id of ids) {
@@ -760,6 +757,42 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     return { id, status: full ? ("waitlist" as const) : ("booked" as const), sessionId: session.id };
   }
 
+  /** The client's active pack with a class left that can be used on `day` (the one that expires first), locked. */
+  async function usablePack(c: Q, businessId: string, clientId: string, day: string): Promise<string | null> {
+    const packs = (
+      await c.query<{ id: string }>(
+        `SELECT id FROM class_packs WHERE business_id = $1 AND client_id = $2 AND status = 'active' AND (expires_on IS NULL OR expires_on >= $3)
+          ORDER BY expires_on NULLS LAST, created_at FOR UPDATE`,
+        [businessId, clientId, day],
+      )
+    ).rows;
+    for (const p of packs) if ((await packLeft(c, p.id)) > 0) return p.id;
+    return null;
+  }
+
+  /** Books (or waitlists) a class from a pack; the pack must be locked and have a class left. */
+  async function bookFromPack(c: Q, s: Settings, cls: ClassRow, day: string, packId: string, o: { waitlist: boolean; actorUserId: string | null }) {
+    const p = (await c.query<PackRow>("SELECT * FROM class_packs WHERE id = $1 FOR UPDATE", [packId])).rows[0]!;
+    if (p.status !== "active") throw new HttpError(409, "pack_closed", "This class pack is closed.");
+    if (p.expires_on && day > p.expires_on) throw new HttpError(409, "pack_expired", `This class pack can be used for classes up to ${p.expires_on}.`);
+    if ((await packLeft(c, p.id)) <= 0) throw new HttpError(409, "pack_empty", "There are no classes left in this pack.");
+    const now = nowIn(s.timezone);
+    const session = await ensureSession(c, cls.business_id, cls, day);
+    if (session.cancelled_at) throw new HttpError(409, "cancelled", "This class is cancelled that day.");
+    if (minutesUntil(day, effective(cls, session).startMinute, now) <= 0) throw new HttpError(409, "started", "This class has already started.");
+    const mine = await c.query("SELECT 1 FROM class_bookings WHERE session_id = $1 AND client_id = $2 AND status = ANY($3)", [session.id, p.client_id, ACTIVE]);
+    if (mine.rowCount) throw new HttpError(409, "already_booked", "Already booked (or waiting) for this class.");
+    const full = (await takenSpots(c, session.id)) >= cls.capacity;
+    if (full && !o.waitlist) throw new HttpError(409, "full", "This class is full. You can join the waitlist.");
+    const id = (
+      await c.query<{ id: string }>(
+        "INSERT INTO class_bookings (business_id, session_id, client_id, kind, status, price_cents, pay, pack_id, created_by) VALUES ($1,$2,$3,'dropin',$4,0,'pack',$5,$6) RETURNING id",
+        [cls.business_id, session.id, p.client_id, full ? "waitlist" : "booked", p.id, o.actorUserId],
+      )
+    ).rows[0]!.id;
+    return { id, status: full ? ("waitlist" as const) : ("booked" as const), sessionId: session.id };
+  }
+
   /** The member (household person) of this client who can book classes, if any. */
   async function memberOfClient(q: Q, businessId: string, clientId: string, today: string) {
     return (
@@ -786,6 +819,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     if (memberId) classes = (await db.query<{ classes: PlanClasses }>("SELECT p.classes FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id JOIN membership_plans p ON p.id = a.plan_id WHERE mm.id = $1", [memberId])).rows[0]!.classes;
     const out = await inTx(db, async (c) => {
       if (memberId && classes !== "none") return { ...(await bookMember(c, s, cls, day, memberId, { waitlist: b.waitlist, override: b.override, actorUserId: m.userId })), kind: "member" as const };
+      // Next, a class pack of theirs with a class left (the one that expires first).
+      const pack = b.asDropin ? null : await usablePack(c, m.businessId, b.clientId, day);
+      if (pack) return { ...(await bookFromPack(c, s, cls, day, pack, { waitlist: b.waitlist, actorUserId: m.userId })), kind: "pack" as const };
       const session = await ensureSession(c, m.businessId, cls, day);
       if (session.cancelled_at) throw new HttpError(409, "cancelled", "This class is cancelled that day.");
       const mine = await c.query("SELECT 1 FROM class_bookings WHERE session_id = $1 AND client_id = $2 AND status = ANY($3)", [session.id, b.clientId, ACTIVE]);
@@ -819,6 +855,11 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       const late = o.late && fresh.status === "booked";
       await c.query("UPDATE class_bookings SET status = $2, changed_at = now(), changed_by = $3 WHERE id = $1", [b.id, late ? "late_cancel" : "cancelled", o.actorUserId]);
       const rule = late && !o.waive ? await applyLateRule(c, s, fresh, locked.class_date, o.actorUserId) : null;
+      // A late cancel uses a class from a pack, unless staff waive it.
+      if (fresh.pack_id) {
+        if (late && o.waive) await c.query("UPDATE class_bookings SET pack_waived = true WHERE id = $1", [b.id]);
+        await syncPackUse(c, crypto, b.id, o.actorUserId);
+      }
       const got = await fillSpots(c, s, cls, locked);
       return { late, rule, got, refund: !late && fresh.pay === "card" && !!fresh.sale_id };
     });
@@ -855,14 +896,15 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
         if (action === "attended") {
           if (!["booked", "no_show"].includes(fresh.status)) throw new HttpError(409, "not_booked", "Only people booked for the class can be checked in.");
           if (fresh.status === "no_show") await undoPenalty(c, fresh);
-          await c.query("UPDATE class_bookings SET status = 'attended', changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
+          if (fresh.pack_waived) await packHasRoom(c, fresh);
+          await c.query("UPDATE class_bookings SET status = 'attended', pack_waived = false, changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
           if (fresh.uses_visit) await countVisit(c, { ...fresh, checkin_id: null }, session.class_date, m.userId);
         } else if (action === "no-show") {
           if (!["booked", "attended"].includes(fresh.status)) throw new HttpError(409, "not_booked", "Only people booked for the class can be marked as a no-show.");
           const cls = (await c.query<ClassRow>(`SELECT ${CLASS_COLS} FROM gym_classes WHERE id = $1`, [session.class_id])).rows[0]!;
           if (minutesUntil(session.class_date, effective(cls, session).startMinute, nowIn(s.timezone)) > 0) throw new HttpError(409, "not_started", "The class hasn't started yet.");
           if (fresh.status === "attended") await undoPenalty(c, fresh);
-          await c.query("UPDATE class_bookings SET status = 'no_show', changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
+          await c.query("UPDATE class_bookings SET status = 'no_show', pack_waived = $3, changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId, !!fresh.pack_id && body.waive]);
           if (!body.waive) await applyLateRule(c, s, { ...fresh, checkin_id: null, charge_id: null }, session.class_date, m.userId);
         } else {
           // Undo: back to booked (a late cancel only while the class still has room), with any visit or unpaid fee taken off.
@@ -872,13 +914,22 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
             if ((await takenSpots(c, session.id)) >= cls.capacity) throw new HttpError(409, "full", "The spot was given to someone else.");
           }
           await undoPenalty(c, fresh);
-          await c.query("UPDATE class_bookings SET status = 'booked', changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
+          if (fresh.pack_waived) await packHasRoom(c, fresh);
+          await c.query("UPDATE class_bookings SET status = 'booked', pack_waived = false, changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
         }
+        if (fresh.pack_id) await syncPackUse(c, crypto, b.id, m.userId);
       });
     }
     await recordAudit(db, { action: `class.${action}`, outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_booking", resourceId: b.id, ip: req.ip, metadata: { waive: body.waive } });
     return out;
   });
+
+  /** A waived pack class was given back; taking the waiver off needs a class left in the pack. */
+  async function packHasRoom(c: Q, b: BookingRow): Promise<void> {
+    if (!b.pack_id) return;
+    await c.query("SELECT 1 FROM class_packs WHERE id = $1 FOR UPDATE", [b.pack_id]);
+    if ((await packLeft(c, b.pack_id)) <= 0) throw new HttpError(409, "pack_empty", "The class given back was already used from the pack.");
+  }
 
   /** Takes off a visit counted and an unpaid fee added for a booking. */
   async function undoPenalty(c: Q, b: BookingRow): Promise<void> {
@@ -900,6 +951,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       for (const b of rest) {
         await c.query("UPDATE class_bookings SET status = 'no_show', changed_at = now(), changed_by = $2 WHERE id = $1", [b.id, m.userId]);
         await applyLateRule(c, s, b, day, m.userId);
+        if (b.pack_id) await syncPackUse(c, crypto, b.id, m.userId);
       }
       // Nobody left waiting gets a spot now.
       await c.query("UPDATE class_bookings SET status = 'cancelled', changed_at = now() WHERE session_id = $1 AND status = 'waitlist'", [session.id]);
@@ -1017,6 +1069,13 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       feeBps: surcharge.bpsToday,
       surchargeNotice: surcharge.notice,
       joinPath: `/join/${req.params.slug}`,
+      // Class packs sold online (only when the business takes cards).
+      packs: s.stripe_secret_enc && s.stripe_publishable_key
+        ? (await db.query<{ id: string; name: string; classes: number; price_cents: number; valid_days: number | null }>(
+            "SELECT id, name, classes, price_cents, valid_days FROM class_pack_types WHERE business_id = $1 AND active AND online AND price_cents > 0 ORDER BY classes, price_cents",
+            [id],
+          )).rows.map((t) => ({ id: t.id, name: t.name, classes: t.classes, priceCents: t.price_cents, validDays: t.valid_days }))
+        : [],
       sessions: list.map((x) => ({
         classId: x.cls.id, date: x.date, name: x.cls.name, description: x.cls.description, startMinute: x.startMinute, durationMinutes: x.cls.duration_minutes,
         instructor: names.get(x.instructorId) ?? "", spotsLeft: spotsLeft(x.cls.capacity, x.session?.booked ?? 0), priceCents: x.cls.dropin_cents,
@@ -1201,5 +1260,354 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: "dropin" } });
     const after = (await db.query<{ refunded_at: Date | null }>("SELECT refunded_at FROM class_bookings WHERE id = $1", [row.id])).rows[0]!;
     return { ok: true, refundedCents: after.refunded_at ? row.price_cents + row.fee_cents : 0 };
+  });
+
+  // ---- Class packs (owner, 2026-12-17) ---------------------------------------------------------------
+  const packTypeBody = z.object({
+    name: z.string().trim().min(1, "Name the pack.").max(80),
+    classes: z.number().int().min(1, "A pack has at least 1 class.").max(200, "A pack can have up to 200 classes."),
+    priceCents: z.number().int().min(0).max(10_000_000),
+    validDays: z.number().int().min(1, "Enter how many days the pack lasts, or choose that it never expires.").max(3650).nullable(),
+    online: z.boolean().default(true),
+    active: z.boolean().default(true),
+  });
+  type PackTypeRow = { id: string; name: string; classes: number; price_cents: number; valid_days: number | null; online: boolean; active: boolean };
+  const packTypeView = (t: PackTypeRow) => ({ id: t.id, name: t.name, classes: t.classes, priceCents: t.price_cents, validDays: t.valid_days, online: t.online, active: t.active });
+
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/class-pack-types", async (req) => {
+    const m = await staff(req, req.params.id, "sell");
+    const rows = (await db.query<PackTypeRow>("SELECT id, name, classes, price_cents, valid_days, online, active FROM class_pack_types WHERE business_id = $1 ORDER BY active DESC, classes, price_cents, created_at", [m.businessId])).rows;
+    return { types: rows.map(packTypeView), canManage: can(m.role, "business:manage") };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/class-pack-types", async (req, reply) => {
+    const m = await staff(req, req.params.id, "manage");
+    const b = packTypeBody.parse(req.body);
+    const id = (
+      await db.query<{ id: string }>("INSERT INTO class_pack_types (business_id, name, classes, price_cents, valid_days, online, active) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id", [
+        m.businessId, b.name, b.classes, b.priceCents, b.validDays, b.online, b.active,
+      ])
+    ).rows[0]!.id;
+    await recordAudit(db, { action: "class_pack_type.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack_type", resourceId: id, ip: req.ip });
+    return reply.status(201).send({ id });
+  });
+
+  app.put<{ Params: { id: string; typeId: string } }>("/api/businesses/:id/class-pack-types/:typeId", async (req) => {
+    const m = await staff(req, req.params.id, "manage");
+    if (!z.uuid().safeParse(req.params.typeId).success) throw new HttpError(404, "not_found");
+    const b = packTypeBody.parse(req.body);
+    // Packs already bought keep what they were bought with.
+    const r = await db.query("UPDATE class_pack_types SET name = $3, classes = $4, price_cents = $5, valid_days = $6, online = $7, active = $8 WHERE id = $1 AND business_id = $2", [
+      req.params.typeId, m.businessId, b.name, b.classes, b.priceCents, b.validDays, b.online, b.active,
+    ]);
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "class_pack_type.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack_type", resourceId: req.params.typeId, ip: req.ip });
+    return { ok: true };
+  });
+
+  /** Packs bought (names follow the client privacy rules where HIPAA applies). `clientId` narrows to one client. */
+  app.get<{ Params: { id: string }; Querystring: { clientId?: string; all?: string } }>("/api/businesses/:id/class-packs", async (req) => {
+    const m = await staff(req, req.params.id, "sell");
+    const clientId = z.uuid().safeParse(req.query.clientId).success ? req.query.clientId! : null;
+    const all = req.query.all === "1";
+    const today = nowIn((await settingsOf(db, m.businessId)).timezone).date;
+    const rows = (
+      await db.query<PackRow & { name_enc: string; sees: boolean }>(
+        `SELECT p.*, c.name_enc, (NOT b.hipaa OR ${visibleSql("c", 2)}) AS sees FROM class_packs p JOIN clients c ON c.id = p.client_id JOIN businesses b ON b.id = p.business_id
+          WHERE p.business_id = $1 AND p.status IN ('active','closed') AND ($3::uuid IS NULL OR p.client_id = $3) AND ($4 OR p.status = 'active' OR p.closed_on >= to_char(now() - interval '60 days', 'YYYY-MM-DD'))
+          ORDER BY p.status, p.created_at DESC LIMIT 300`,
+        [m.businessId, m.userId, clientId, all],
+      )
+    ).rows.filter((p) => p.sees);
+    const out = [];
+    for (const p of rows) {
+      // Used: classes whose date has come (booked, attended, a late cancel or no-show not waived).
+      const used = (
+        await db.query<{ n: number }>(
+          "SELECT COUNT(*)::int AS n FROM class_bookings cb JOIN class_sessions s ON s.id = cb.session_id WHERE cb.pack_id = $1 AND NOT cb.pack_waived AND cb.status = ANY($2) AND s.class_date <= $3",
+          [p.id, ["booked", "attended", "late_cancel", "no_show"], today],
+        )
+      ).rows[0]!.n;
+      out.push({
+        id: p.id, clientId: p.client_id, client: crypto.decrypt(p.name_enc), name: p.name, classes: p.classes, left: p.status === "active" ? await packLeft(db, p.id) : 0, used,
+        priceCents: p.price_cents, paidCents: p.price_cents + p.fee_cents, pay: p.pay, boughtOn: p.bought_on, expiresOn: p.expires_on, status: p.status,
+        refundedClasses: p.refunded_classes, refundCents: p.refund_cents, keptClasses: p.kept_classes, closedOn: p.closed_on,
+      });
+    }
+    await recordAudit(db, { action: "class_pack.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack", resourceId: clientId ?? undefined, ip: req.ip, metadata: { count: out.length } });
+    return { packs: out, canRefund: can(m.role, "members:manage") };
+  });
+
+  const DESK_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
+
+  /** Sells a pack at the desk (paid there; free packs need no payment). */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/class-packs", async (req, reply) => {
+    const m = await staff(req, req.params.id, "sell");
+    const b = z.object({ clientId: z.uuid({ message: "Choose the client." }), typeId: z.uuid({ message: "Choose the pack." }), method: z.enum(DESK_METHODS).default("cash") }).parse(req.body);
+    const seen = await db.query(`SELECT 1 FROM clients c JOIN businesses b ON b.id = c.business_id WHERE c.id = $1 AND c.business_id = $2 AND c.archived_at IS NULL AND (NOT b.hipaa OR ${visibleSql("c", 3)})`, [b.clientId, m.businessId, m.userId]);
+    if (!seen.rowCount) throw new HttpError(400, "invalid_input", "Choose a client from this business.");
+    const t = (await db.query<PackTypeRow>("SELECT id, name, classes, price_cents, valid_days, online, active FROM class_pack_types WHERE id = $1 AND business_id = $2 AND active", [b.typeId, m.businessId])).rows[0];
+    if (!t) throw new HttpError(400, "invalid_input", "Choose one of your class packs.");
+    const s = await settingsOf(db, m.businessId);
+    const today = nowIn(s.timezone).date;
+    const id = await inTx(db, async (c) => {
+      const packId = (
+        await c.query<{ id: string }>(
+          `INSERT INTO class_packs (business_id, type_id, client_id, name, classes, price_cents, bought_on, expires_on, status, pay, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active','desk',$9) RETURNING id`,
+          [m.businessId, t.id, b.clientId, t.name, t.classes, t.price_cents, today, t.valid_days ? addDays(today, t.valid_days - 1) : null, m.userId],
+        )
+      ).rows[0]!.id;
+      if (t.price_cents > 0) {
+        const saleId = await addSale(c, crypto, m.businessId, {
+          clientId: b.clientId, date: today, userId: m.userId,
+          lines: [{ kind: "package", name: `Class pack: ${t.name}`, cents: t.price_cents }], payments: [{ method: b.method, cents: t.price_cents }],
+        });
+        await c.query("UPDATE class_packs SET sale_id = $2 WHERE id = $1", [packId, saleId]);
+      }
+      return packId;
+    });
+    await recordAudit(db, { action: "class_pack.buy", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack", resourceId: id, ip: req.ip, metadata: { by: "desk", method: b.method } });
+    const emailed = await emailPackBought(db, crypto, id, publicUrl).catch(() => false);
+    return reply.status(201).send({ id, emailed });
+  });
+
+  async function staffPack(businessId: string, packId: string): Promise<PackRow> {
+    if (!z.uuid().safeParse(packId).success) throw new HttpError(404, "not_found");
+    const p = (await db.query<PackRow>("SELECT * FROM class_packs WHERE id = $1 AND business_id = $2", [packId, businessId])).rows[0];
+    if (!p) throw new HttpError(404, "not_found");
+    return p;
+  }
+
+  /** Emails the pack's private link again. */
+  app.post<{ Params: { id: string; packId: string } }>("/api/businesses/:id/class-packs/:packId/send-link", limit(20), async (req) => {
+    const m = await staff(req, req.params.id, "sell");
+    const p = await staffPack(m.businessId, req.params.packId);
+    if (p.status !== "active") throw new HttpError(409, "pack_closed", "This class pack is closed.");
+    const sent = await emailPackBought(db, crypto, p.id, publicUrl).catch(() => false);
+    if (!sent) throw new HttpError(409, "not_sent", "The email couldn't be sent. Check that the client has an email address and that email is set up.");
+    await recordAudit(db, { action: "class_pack.send_link", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack", resourceId: p.id, ip: req.ip });
+    return { ok: true };
+  });
+
+  /**
+   * The owner or an admin refunds the unused classes at their share of the price (back to the card when paid
+   * online), and the pack closes. Classes booked that haven't started are cancelled first.
+   */
+  app.post<{ Params: { id: string; packId: string } }>("/api/businesses/:id/class-packs/:packId/refund", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, null);
+    if (!can(m.role, "members:manage")) throw new HttpError(403, "forbidden", "Only the owner or an admin can refund a class pack.");
+    const b = z.object({ method: z.enum(DESK_METHODS).optional() }).parse(req.body ?? {});
+    const p = await staffPack(m.businessId, req.params.packId);
+    if (p.status !== "active") throw new HttpError(409, "pack_closed", "This class pack is closed.");
+    if (!p.sale_id) throw new HttpError(409, "nothing_paid", "Nothing was paid for this pack, so there's nothing to refund.");
+    if (p.pay === "desk" && !b.method) throw new HttpError(400, "invalid_input", "Choose how the money is handed back.");
+    const s = await settingsOf(db, m.businessId);
+    const now = nowIn(s.timezone);
+    // Classes booked from the pack that haven't started are cancelled (their spots go to the waitlist).
+    const upcoming = (
+      await db.query<BookingRow & { class_id: string; class_date: string; start_minute: number | null }>(
+        "SELECT cb.*, s.class_id, s.class_date, s.start_minute FROM class_bookings cb JOIN class_sessions s ON s.id = cb.session_id WHERE cb.pack_id = $1 AND cb.status IN ('booked','waitlist')",
+        [p.id],
+      )
+    ).rows;
+    for (const u of upcoming) {
+      const cls = await classOf(db, m.businessId, u.class_id);
+      if (minutesUntil(u.class_date, u.start_minute ?? cls.start_minute, now) > 0) await cancelBooking(u, { late: false, waive: false, actorUserId: m.userId });
+    }
+    const plan = await inTx(db, async (c) => {
+      await c.query("SELECT 1 FROM class_packs WHERE id = $1 FOR UPDATE", [p.id]);
+      for (const x of (await c.query<{ id: string }>("SELECT id FROM class_bookings WHERE pack_id = $1", [p.id])).rows) await syncPackUse(c, crypto, x.id, m.userId);
+      const held = (await c.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM class_bookings WHERE pack_id = $1 AND NOT pack_waived AND status = ANY($2)", [p.id, ["booked", "attended", "late_cancel", "no_show"]])).rows[0]!.n;
+      return { unused: Math.max(0, p.classes - held), cents: await packOwedCents(c, p.id) };
+    });
+    if (plan.unused <= 0 || plan.cents <= 0) throw new HttpError(409, "nothing_left", "All of this pack's classes are used, so there's nothing to refund.");
+    const feeCents = Math.round((p.fee_cents * plan.unused) / p.classes);
+    const total = plan.cents + feeCents;
+    if (p.pay === "card") {
+      if (!p.payment_intent_id || !s.stripe_secret_enc) throw new HttpError(409, "no_stripe", "Card payments aren't set up, so the card can't be refunded.");
+      try {
+        await stripe.refund(crypto.decrypt(s.stripe_secret_enc), { paymentIntentId: p.payment_intent_id, orderId: p.id, idempotencyKey: `class-pack-refund-${p.id}-${total}`, amountCents: total });
+      } catch {
+        await recordAudit(db, { action: "class_pack.refund", outcome: "failure", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack", resourceId: p.id, ip: req.ip });
+        throw new HttpError(502, "stripe_refused", "Stripe didn't refund it. Check the payment in your Stripe account, then try again.");
+      }
+    }
+    await inTx(db, async (c) => {
+      const fresh = (await c.query<PackRow>("SELECT * FROM class_packs WHERE id = $1 FOR UPDATE", [p.id])).rows[0]!;
+      if (fresh.status !== "active") return;
+      await c.query("INSERT INTO sale_refunds (sale_id, method, amount_cents, reason_enc, refund_date, created_by) VALUES ($1,$2,$3,$4,$5,$6)", [
+        p.sale_id, p.pay === "card" ? "card_online" : b.method, total, crypto.encrypt(`Class pack: ${plan.unused} unused class${plan.unused === 1 ? "" : "es"} refunded`), now.date, m.userId,
+      ]);
+      await c.query("UPDATE class_packs SET status = 'closed', refunded_classes = $2, refund_cents = $3, closed_on = $4 WHERE id = $1", [p.id, plan.unused, plan.cents, now.date]);
+      await syncSale(c, crypto, m.businessId, p.sale_id!, m.userId);
+    });
+    await recordAudit(db, { action: "class_pack.refund", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_pack", resourceId: p.id, ip: req.ip, metadata: { classes: plan.unused, amountCents: total } });
+    return { ok: true, classes: plan.unused, refundedCents: total };
+  });
+
+  // ---- Class packs bought online, on the public class page ---------------------------------------------
+  async function onlinePackType(businessId: string, typeId: string) {
+    const t = (
+      await db.query<PackTypeRow>("SELECT id, name, classes, price_cents, valid_days, online, active FROM class_pack_types WHERE id = $1 AND business_id = $2 AND active AND online AND price_cents > 0", [typeId, businessId])
+    ).rows[0];
+    if (!t) throw new HttpError(404, "not_found", "This class pack isn't sold online.");
+    return t;
+  }
+
+  app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/quote", limit(30), async (req) => {
+    const { id, s } = await publicBusiness(req.params.slug);
+    const b = z.object({ typeId: z.uuid(), confirmationTokenId: ctoken }).parse(req.body);
+    const t = await onlinePackType(id, b.typeId);
+    if (!s.stripe_secret_enc) throw new HttpError(400, "no_stripe", "Card payments aren't set up here.");
+    const bps = (await loadSurcharge(db, id)).bpsToday;
+    const fee = await surchargeForCard(stripe, crypto.decrypt(s.stripe_secret_enc), b.confirmationTokenId, t.price_cents, bps);
+    return quoteView(t.price_cents, fee, bps);
+  });
+
+  type PackPaid = { status: "active"; link: string | null } | { status: "action"; packId: string; clientSecret: string } | { status: "failed"; message: string };
+
+  app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/buy", limit(10), async (req): Promise<PackPaid> => {
+    const { id, s } = await publicBusiness(req.params.slug);
+    const b = z
+      .object({
+        typeId: z.uuid(),
+        name: z.string().trim().min(2, "Enter your name.").max(120),
+        email: z.email({ message: "Enter your email." }).max(200),
+        phone: z.string().trim().max(40).default(""),
+        confirmationTokenId: ctoken,
+      })
+      .parse(req.body);
+    const t = await onlinePackType(id, b.typeId);
+    if (!s.stripe_secret_enc || !s.stripe_publishable_key) throw new HttpError(400, "no_stripe", "Card payments aren't set up here.");
+    const secret = crypto.decrypt(s.stripe_secret_enc);
+    const bps = (await loadSurcharge(db, id)).bpsToday;
+    const feeCents = await surchargeForCard(stripe, secret, b.confirmationTokenId, t.price_cents, bps);
+    const today = nowIn(s.timezone).date;
+    const packId = await inTx(db, async (c) => {
+      const clientId = await dropinClient(c, crypto, id, b);
+      return (
+        await c.query<{ id: string }>(
+          `INSERT INTO class_packs (business_id, type_id, client_id, name, classes, price_cents, fee_bps, fee_cents, bought_on, expires_on, status, pay)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'paying','card') RETURNING id`,
+          [id, t.id, clientId, t.name, t.classes, t.price_cents, feeCents ? bps : 0, feeCents, today, t.valid_days ? addDays(today, t.valid_days - 1) : null],
+        )
+      ).rows[0]!.id;
+    });
+    await recordAudit(db, { action: "class_pack.start", outcome: "success", actorUserId: null, businessId: id, resourceType: "class_pack", resourceId: packId, ip: req.ip });
+    let intent: StripeIntent;
+    try {
+      intent = await stripe.charge(secret, {
+        amountCents: t.price_cents + feeCents, confirmationTokenId: b.confirmationTokenId, returnUrl: `${(await publicBase(db, id, publicUrl)) ?? ""}/book-class/${req.params.slug}?pack=${packId}`,
+        orderId: packId, idempotencyKey: `class-pack-${packId}`, surchargeCents: feeCents,
+      });
+    } catch (err) {
+      await db.query("UPDATE class_packs SET status = 'failed' WHERE id = $1", [packId]);
+      const refused = surchargeRefused(err, feeCents);
+      if (refused) throw refused;
+      if (err instanceof StripeError && err.type === "card_error") return { status: "failed", message: err.message || "The card was declined. Nothing was charged." };
+      throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Nothing was charged. Please try again.");
+    }
+    await db.query("UPDATE class_packs SET payment_intent_id = $2 WHERE id = $1", [packId, intent.id]);
+    return packResult(id, packId, intent);
+  });
+
+  app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/finish", limit(20), async (req): Promise<PackPaid> => {
+    const { id, s } = await publicBusiness(req.params.slug);
+    const b = z.object({ packId: z.uuid() }).parse(req.body);
+    const p = (await db.query<PackRow>("SELECT * FROM class_packs WHERE id = $1 AND business_id = $2 AND pay = 'card'", [b.packId, id])).rows[0];
+    if (!p?.payment_intent_id || !s.stripe_secret_enc) throw new HttpError(404, "not_found");
+    return packResult(id, p.id, await stripe.intent(crypto.decrypt(s.stripe_secret_enc), p.payment_intent_id));
+  });
+
+  async function packResult(businessId: string, packId: string, intent: StripeIntent): Promise<PackPaid> {
+    const out = await settlePack(db, crypto, packId, intent, publicUrl);
+    if (out === "action") return { status: "action", packId, clientSecret: intent.client_secret ?? "" };
+    if (out === "failed") return { status: "failed", message: intent.last_payment_error?.message ?? "The card didn't go through. Nothing was charged." };
+    return { status: "active", link: await packLink(db, crypto, businessId, packId, publicUrl) };
+  }
+
+  // ---- The pack's own page (private link from the purchase email) --------------------------------------
+  async function packByToken(token: string) {
+    const t = LINK_TOKEN.parse(token);
+    const p = (
+      await db.query<PackRow>(
+        "SELECT p.* FROM class_packs p JOIN businesses b ON b.id = p.business_id WHERE p.link_token_lookup = ANY($1) AND b.closed_at IS NULL AND p.status IN ('active','closed')",
+        [crypto.lookups(t)],
+      )
+    ).rows[0];
+    if (!p) throw new HttpError(404, "not_found", "This link doesn't work anymore. Ask the front desk for a new one.");
+    return p;
+  }
+
+  app.post("/api/class-pack/view", limit(30), async (req) => {
+    const { token } = tokenBody.parse(req.body);
+    const p = await packByToken(token);
+    const s = await settingsOf(db, p.business_id);
+    const now = nowIn(s.timezone);
+    let to = addDays(now.date, s.class_days_ahead);
+    if (p.expires_on && p.expires_on < to) to = p.expires_on;
+    const list = p.status === "active" && to >= now.date ? (await sessionsBetween(p.business_id, now.date, to)).filter((x) => !x.session?.cancelled_at && minutesUntil(x.date, x.startMinute, now) > 0) : [];
+    const mine = (
+      await db.query<{ id: string; status: string; class_id: string; class_date: string; start_minute: number | null; cancelled_at: Date | null }>(
+        `SELECT cb.id, cb.status, s.class_id, s.class_date, s.start_minute, s.cancelled_at FROM class_bookings cb JOIN class_sessions s ON s.id = cb.session_id
+          WHERE cb.pack_id = $1 ORDER BY s.class_date DESC, cb.created_at DESC LIMIT 200`,
+        [p.id],
+      )
+    ).rows;
+    const classes = new Map<string, ClassRow>();
+    for (const b of mine) if (!classes.has(b.class_id)) classes.set(b.class_id, await classOf(db, p.business_id, b.class_id));
+    const names = new Map((await instructors(p.business_id)).map((i) => [i.id, i.name.split(" ")[0] ?? ""]));
+    await recordAudit(db, { action: "class_pack.view", outcome: "success", actorUserId: null, businessId: p.business_id, resourceType: "class_pack", resourceId: p.id, ip: req.ip });
+    return {
+      business: s.display_name || s.name, palette: s.brand_color ? brandPalette(s.brand_color) : null, phone: s.contact_phone ?? "",
+      name: p.name, classes: p.classes, left: p.status === "active" ? await packLeft(db, p.id) : 0, expiresOn: p.expires_on, status: p.status, today: now.date,
+      refundedClasses: p.refunded_classes, keptClasses: p.kept_classes, cancelHours: s.class_cancel_hours,
+      classesPath: s.classes_online && s.booking_slug ? `/book-class/${s.booking_slug}` : null,
+      bookings: mine.map((b) => {
+        const cls = classes.get(b.class_id)!;
+        const start = b.start_minute ?? cls.start_minute;
+        const upcoming = minutesUntil(b.class_date, start, now) > 0;
+        return {
+          id: b.id, className: cls.name, date: b.class_date, startMinute: start, status: b.cancelled_at ? "gym_cancelled" : b.status, upcoming,
+          canCancel: upcoming && !b.cancelled_at && (b.status === "waitlist" || (b.status === "booked" && !pastCancelCutoff(b.class_date, start, now, s.class_cancel_hours))),
+        };
+      }),
+      sessions: list.map((x) => ({
+        classId: x.cls.id, date: x.date, name: x.cls.name, description: x.cls.description, startMinute: x.startMinute, durationMinutes: x.cls.duration_minutes,
+        instructor: names.get(x.instructorId) ?? "", spotsLeft: spotsLeft(x.cls.capacity, x.session?.booked ?? 0),
+        booked: mine.some((b) => b.class_id === x.cls.id && b.class_date === x.date && ["booked", "waitlist"].includes(b.status)),
+      })),
+    };
+  });
+
+  app.post("/api/class-pack/book", limit(20), async (req) => {
+    const b = tokenBody.extend({ classId: z.uuid(), date, waitlist: z.boolean().default(false) }).parse(req.body);
+    const p = await packByToken(b.token);
+    if (p.status !== "active") throw new HttpError(409, "pack_closed", "This class pack is closed.");
+    const cls = await classOf(db, p.business_id, b.classId);
+    const s = await settingsOf(db, p.business_id);
+    if (b.date > addDays(nowIn(s.timezone).date, s.class_days_ahead)) throw new HttpError(400, "invalid_input", `Classes can be booked up to ${s.class_days_ahead} days ahead.`);
+    const out = await inTx(db, (c) => bookFromPack(c, s, cls, b.date, p.id, { waitlist: b.waitlist, actorUserId: null }));
+    await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: null, businessId: p.business_id, resourceType: "class_booking", resourceId: out.id, ip: req.ip, metadata: { kind: "pack", status: out.status, by: "pack" } });
+    if (out.status === "booked") await emailBooking(out.id, "booked").catch(() => {});
+    return { id: out.id, status: out.status, left: await packLeft(db, p.id) };
+  });
+
+  /** Cancels a class booked from the pack, before the cutoff (the class goes back to the pack). */
+  app.post("/api/class-pack/cancel", limit(20), async (req) => {
+    const b = tokenBody.extend({ bookingId: z.uuid() }).parse(req.body);
+    const p = await packByToken(b.token);
+    const row = (await db.query<BookingRow>("SELECT * FROM class_bookings WHERE id = $1 AND pack_id = $2", [b.bookingId, p.id])).rows[0];
+    if (!row) throw new HttpError(404, "not_found");
+    const s = await settingsOf(db, p.business_id);
+    const session = (await db.query<SessionRow>("SELECT * FROM class_sessions WHERE id = $1", [row.session_id])).rows[0]!;
+    const cls = await classOf(db, p.business_id, session.class_id);
+    if (row.status === "booked" && pastCancelCutoff(session.class_date, effective(cls, session).startMinute, nowIn(s.timezone), s.class_cancel_hours)) {
+      throw new HttpError(409, "past_cutoff", `It's less than ${s.class_cancel_hours} hour${s.class_cancel_hours === 1 ? "" : "s"} before class, so it can't be cancelled online. Please call.`);
+    }
+    await cancelBooking(row, { late: false, waive: false, actorUserId: null });
+    await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: p.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: "pack" } });
+    return { ok: true, left: await packLeft(db, p.id) };
   });
 }

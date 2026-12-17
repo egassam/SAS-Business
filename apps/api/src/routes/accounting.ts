@@ -886,6 +886,16 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         [m.businessId],
       );
       const giftOwed = await outstandingGiftsCents(db, m.businessId);
+      // Class packs (owner, 2026-12-17): the price less classes used and refunds, for packs still open.
+      const packOwed = await q(
+        `SELECT COALESCE(SUM(GREATEST(0, p.price_cents - p.refund_cents - COALESCE((SELECT SUM(s.total_cents) FROM class_bookings cb JOIN sales s ON s.id = cb.use_sale_id WHERE cb.pack_id = p.id), 0))), 0) AS c
+           FROM class_packs p WHERE p.business_id = $1 AND p.status = 'active'`,
+        [m.businessId],
+      );
+      const packSold = await q(`SELECT COALESCE(SUM(p.price_cents), 0) AS c FROM class_packs p JOIN sales s ON s.id = p.sale_id WHERE p.business_id = $1 AND s.sale_date BETWEEN $2 AND $3`);
+      const packUsed = await q(`SELECT COALESCE(SUM(s.total_cents), 0) AS c FROM class_bookings cb JOIN sales s ON s.id = cb.use_sale_id WHERE cb.business_id = $1 AND s.sale_date BETWEEN $2 AND $3`);
+      const packBack = await q(`SELECT COALESCE(SUM(refund_cents), 0) AS c FROM class_packs WHERE business_id = $1 AND refunded_classes > 0 AND closed_on BETWEEN $2 AND $3`);
+      const packKept = await q(`SELECT COALESCE(SUM(s.total_cents), 0) AS c FROM class_packs p JOIN sales s ON s.id = p.kept_sale_id WHERE p.business_id = $1 AND s.sale_date BETWEEN $2 AND $3`);
       const f = await facts(m.businessId, from, to);
       const p = pl(f);
       const pkgEntered = await q(`SELECT COALESCE(SUM(price_cents), 0) AS c FROM client_packages WHERE business_id = $1 AND source = 'opening' AND created_date BETWEEN $2 AND $3`);
@@ -900,8 +910,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       const creditBack = -(await creditSum(["paid_back"]));
       const creditFixed = await creditSum(["adjusted"]);
       doc.summary = [
-        { label: "Owed now, total", cents: pkgOwed + giftOwed + creditOwed },
+        { label: "Owed now, total", cents: pkgOwed + packOwed + giftOwed + creditOwed },
         { label: "Unused packages", cents: pkgOwed },
+        ...(packOwed || packSold ? [{ label: "Unused class packs", cents: packOwed }] : []),
         { label: "Gift certificate balances", cents: giftOwed },
         { label: "Account credit", cents: creditOwed },
       ];
@@ -910,7 +921,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
           "During this period",
           "",
           [
-            { cells: ["Packages", p.packagesSold + pkgEntered, pkgUsed, pkgBack, p.packageKept] },
+            { cells: ["Packages", p.packagesSold - packSold + pkgEntered, pkgUsed, pkgBack, p.packageKept] },
+            ...(packSold || packUsed || packBack || packKept ? [{ cells: ["Class packs", packSold, packUsed, packBack, packKept] as ReportTable["rows"][number]["cells"] }] : []),
             { cells: ["Gift certificates", p.giftsSold, giftUsed, giftBack, p.giftKept + p.giftCounted] },
             { cells: [creditFixed ? `Account credit (corrections ${creditFixed > 0 ? "+" : "-"}${formatCents(Math.abs(creditFixed))})` : "Account credit", creditIn, creditUsed, creditBack, 0] },
           ],

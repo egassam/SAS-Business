@@ -481,3 +481,61 @@ export function classEmail(
   const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${v.link ? `<p><a href="${esc(v.link)}">${esc(button)}</a></p>` : ""}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
+
+/**
+ * Class reminder (owner, 2026-12-17): sent the owner's hours before class to everyone booked. The class's name
+ * is left out where HIPAA applies (className null).
+ */
+export function classReminderEmail(v: { name: string; business: string; className: string | null; date: string; minute: number; link: string | null; cancelHours: number; fromPack: boolean }) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const what = v.className ? `${v.className} class` : "class";
+  const subject = `Reminder: class on ${longDate(v.date)}`;
+  const lines = [`This is a reminder that you're booked for the ${what} at ${v.business} on ${longDate(v.date)} at ${formatMinute(v.minute)}.`];
+  lines.push(
+    v.cancelHours > 0
+      ? `Can't make it? Please cancel at least ${v.cancelHours} hour${v.cancelHours === 1 ? "" : "s"} before class so someone else can have the spot.${v.fromPack ? " A late cancel or no-show uses a class from your pack." : ""}`
+      : "Can't make it? Please cancel so someone else can have the spot.",
+  );
+  const button = "See or cancel my booking";
+  const text = `Hi ${first},\n\n${lines.join("\n\n")}${v.link ? `\n\n${button}:\n${v.link}` : ""}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${v.link ? `<p><a href="${esc(v.link)}">${esc(button)}</a></p>` : ""}<p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
+/**
+ * Class pack emails (owner, 2026-12-17): the purchase (with the private link to the pack's page), 1 class
+ * left, and 7 days before it expires (with a link to buy another). The pack's name is left out where HIPAA
+ * applies (packName null).
+ */
+export function classPackEmail(
+  kind: "bought" | "low" | "expiring",
+  v: { name: string; business: string; packName: string | null; classes: number; left: number; expiresOn: string | null; link: string | null; buyLink: string | null; paidCents?: number },
+) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const pack = v.packName ? `${v.packName} class pack` : "class pack";
+  const classes = (n: number) => `${n} class${n === 1 ? "" : "es"}`;
+  let subject: string;
+  const lines: string[] = [];
+  switch (kind) {
+    case "bought":
+      subject = `Your class pack from ${v.business}`;
+      lines.push(`Thank you! Your ${pack} has ${classes(v.classes)}${v.expiresOn ? ` to use by ${longDate(v.expiresOn)}` : ""}.`);
+      if (v.paidCents) lines.push(`You paid ${formatCents(v.paidCents)}.`);
+      lines.push("Use the private link below to book classes from your pack, see how many are left and cancel. Please keep it to yourself: anyone with the link can book with your pack.");
+      break;
+    case "low":
+      subject = "1 class left in your pack";
+      lines.push(`You have 1 class left in your ${pack} at ${v.business}${v.expiresOn ? `, to use by ${longDate(v.expiresOn)}` : ""}.`);
+      break;
+    case "expiring":
+      subject = `Your class pack expires ${longDate(v.expiresOn ?? "")}`;
+      lines.push(`Your ${pack} at ${v.business} expires on ${longDate(v.expiresOn ?? "")} with ${classes(v.left)} left. Classes not used by then can't be used after.`);
+      break;
+  }
+  const parts: Array<{ label: string; url: string }> = [];
+  if (v.link) parts.push({ label: kind === "bought" ? "Open my class pack" : "Book a class from my pack", url: v.link });
+  if (kind !== "bought" && v.buyLink) parts.push({ label: "Buy another pack", url: v.buyLink });
+  const text = `Hi ${first},\n\n${lines.join("\n\n")}${parts.map((p) => `\n\n${p.label}:\n${p.url}`).join("")}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${parts.map((p) => `<p><a href="${esc(p.url)}">${esc(p.label)}</a></p>`).join("")}<p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
