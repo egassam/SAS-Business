@@ -164,7 +164,7 @@ async function rekeyTable(db: Db, crypto: FieldCrypto, t: Table, counts: { value
 
 /** Redoes the keyed lookup hashes with the current key, from the encrypted values they stand for. */
 async function rekeyLookups(db: Db, crypto: FieldCrypto): Promise<number> {
-  const targets = [
+  const targets: Array<{ table: string; source: string; lookup: string; where: string; key?: string }> = [
     // Closed accounts keep "closed:<id>" (no email left to hash).
     { table: "users", source: "email_enc", lookup: "email_lookup", where: "email_lookup NOT LIKE 'closed:%'" },
     { table: "team_invitations", source: "email_enc", lookup: "email_lookup", where: "true" },
@@ -175,14 +175,17 @@ async function rekeyLookups(db: Db, crypto: FieldCrypto): Promise<number> {
     { table: "class_packs", source: "link_token_enc", lookup: "link_token_lookup", where: "link_token_enc IS NOT NULL" },
     { table: "bank_connections", source: "item_enc", lookup: "item_lookup", where: "item_enc IS NOT NULL" },
     { table: "bank_connection_accounts", source: "account_enc", lookup: "account_lookup", where: "true" },
+    // The Facebook person who connected a business's Page (for Meta's data deletion requests).
+    { table: "social_accounts", source: "fb_user_enc", lookup: "fb_user_lookup", where: "fb_user_enc IS NOT NULL", key: "business_id" },
   ];
   let changed = 0;
   for (const t of targets) {
+    const key = `${t.key ?? "id"}::text`;
     let after: string | null = null;
     for (;;) {
       const rows: Array<{ id: string; src: string; lk: string }> = (
         await db.query(
-          `SELECT id::text AS id, ${t.source} AS src, ${t.lookup} AS lk FROM ${t.table} WHERE ${t.where} ${after ? "AND id::text > $1" : ""} ORDER BY id::text LIMIT ${BATCH}`,
+          `SELECT ${key} AS id, ${t.source} AS src, ${t.lookup} AS lk FROM ${t.table} WHERE ${t.where} ${after ? `AND ${key} > $1` : ""} ORDER BY ${key} LIMIT ${BATCH}`,
           after ? [after] : [],
         )
       ).rows;
@@ -201,7 +204,7 @@ async function rekeyLookups(db: Db, crypto: FieldCrypto): Promise<number> {
       if (updates.length) {
         await inTransaction(db, async (client) => {
           for (const u of updates) {
-            const r = await client.query(`UPDATE ${t.table} SET ${t.lookup} = $2 WHERE id::text = $1 AND ${t.lookup} = $3`, [u.id, u.next, u.old]);
+            const r = await client.query(`UPDATE ${t.table} SET ${t.lookup} = $2 WHERE ${key} = $1 AND ${t.lookup} = $3`, [u.id, u.next, u.old]);
             changed += r.rowCount ?? 0;
           }
         });

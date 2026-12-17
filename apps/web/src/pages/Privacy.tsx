@@ -11,7 +11,7 @@ import { PLATFORM_CONTACT } from "./SmsTerms";
 export function Privacy() {
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
-      <PageTitle sub="Last updated December 10, 2026">No SAS Business privacy policy</PageTitle>
+      <PageTitle sub="Last updated December 17, 2026">No SAS Business privacy policy</PageTitle>
       <p>
         No SAS Business (&quot;the app&quot;) is scheduling, client records and checkout software for small wellness businesses, such as massage therapists. This policy explains what information the app keeps, why, and who
         can see it. Questions: <a href={`mailto:${PLATFORM_CONTACT}`}>{PLATFORM_CONTACT}</a>.
@@ -79,8 +79,21 @@ export function Privacy() {
         <p>Information may also be shared when the law requires it.</p>
       </section>
 
+      <section className="stack" aria-labelledby="p-facebook">
+        <h2 id="p-facebook">6. Facebook and Instagram</h2>
+        <p>
+          A business&apos;s owner can connect the business&apos;s Facebook Page, and the Instagram account linked to it, to post the business&apos;s own marketing posts from the app. For that connection the app keeps the
+          Page&apos;s and Instagram account&apos;s names and ids, the Page&apos;s sign-in key from Facebook, and the id Facebook gives the person who connected it, all encrypted. It uses them only to post what the business
+          chooses, when it chooses. Posts never contain client or health information.
+        </p>
+        <p>
+          The app doesn&apos;t read anyone&apos;s Facebook profile, friends or messages, and doesn&apos;t use anything from Facebook or Instagram for advertising. Facebook and Instagram (Meta) receive only the posts the
+          business sends. To delete this data, see <Link to="/data-deletion">deleting your Facebook and Instagram data</Link>.
+        </p>
+      </section>
+
       <section className="stack" aria-labelledby="p-keep">
-        <h2 id="p-keep">6. How long it&apos;s kept</h2>
+        <h2 id="p-keep">7. How long it&apos;s kept</h2>
         <p>
           Information is kept while the business uses the app. When a business closes, it has 30 days to reopen or download its data; after that its information is deleted. Security records are kept for 6 years, as HIPAA
           requires.
@@ -88,12 +101,12 @@ export function Privacy() {
       </section>
 
       <section className="stack" aria-labelledby="p-changes">
-        <h2 id="p-changes">7. Changes</h2>
+        <h2 id="p-changes">8. Changes</h2>
         <p>If this policy changes, the new version is posted here with a new date. Businesses are emailed about important changes.</p>
       </section>
 
       <section className="stack" aria-labelledby="p-contact">
-        <h2 id="p-contact">8. Contact</h2>
+        <h2 id="p-contact">9. Contact</h2>
         <p>
           Email <a href={`mailto:${PLATFORM_CONTACT}`}>{PLATFORM_CONTACT}</a> with any questions about this policy.
         </p>

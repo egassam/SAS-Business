@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
-import type { FieldCrypto } from "../crypto.js";
+import { sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { isPlatformAdmin } from "../platform-billing.js";
 import {
@@ -11,7 +11,9 @@ import {
   SOCIAL_NETWORKS,
   SOCIAL_SCOPES,
   SocialError,
+  deleteFacebookUserData,
   dialogUrl,
+  facebookUserFromSignedRequest,
   graph,
   imageFor,
   instagramShapeOk,
@@ -56,6 +58,44 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
     ).rows[0];
     return r ? { hash: r.state_hash, pages: JSON.parse(crypto.decrypt(r.pages_enc)) as PageChoice[] } : null;
   };
+
+  /**
+   * Meta's data deletion request (owner, 2026-12-17): sent when someone removes No SAS Business in their Facebook
+   * settings. Its signed_request (form data, signed with the app secret) names the person; every business
+   * connection they made is deleted. Meta shows them the returned code and status page. Under /api/webhooks/ as
+   * it comes from Meta's servers, not a browser; a form parser for this route only.
+   */
+  app.register(async (scope) => {
+    scope.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string", bodyLimit: 16_384 }, (_req, body, done) => {
+      done(null, Object.fromEntries(new URLSearchParams(body as string)));
+    });
+    scope.post("/api/webhooks/meta/data-deletion", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+      const body = z.object({ signed_request: z.string().min(3).max(8000) }).safeParse(req.body ?? {});
+      const s = await metaSettings(db, crypto);
+      const fbUserId = body.success && s.appSecret ? facebookUserFromSignedRequest(body.data.signed_request, s.appSecret) : null;
+      if (!fbUserId) {
+        await recordAudit(db, { action: "social.data_deletion", outcome: "failure", ip: req.ip, metadata: { reason: "bad_signed_request" } });
+        return reply.code(400).send({ error: "invalid_request" });
+      }
+      const removed = await deleteFacebookUserData(db, crypto, fbUserId);
+      const code = randomBytes(10).toString("hex").toUpperCase();
+      await db.query("INSERT INTO social_deletion_requests (code_hash, completed_at, removed) VALUES ($1, now(), $2)", [sha256(code), removed.length]);
+      for (const r of removed) {
+        await recordAudit(db, { action: "social.data_deletion", outcome: "success", businessId: r.businessId, ip: req.ip, metadata: { stopped: r.stopped } });
+      }
+      if (!removed.length) await recordAudit(db, { action: "social.data_deletion", outcome: "success", ip: req.ip, metadata: { removed: 0 } });
+      return { url: `${originOf(req)}/data-deletion?code=${code}`, confirmation_code: code };
+    });
+  });
+
+  /** The status of a data deletion request, by its confirmation code (public: the page Meta links to). */
+  app.get("/api/social/data-deletion", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
+    const { code } = z.object({ code: z.string().trim().max(64).default("") }).parse(req.query ?? {});
+    if (!/^[0-9A-Fa-f]{20}$/.test(code)) return { found: false };
+    const r = (await db.query("SELECT requested_at, completed_at, removed FROM social_deletion_requests WHERE code_hash = $1", [sha256(code.toUpperCase())])).rows[0];
+    if (!r) return { found: false };
+    return { found: true, requestedAt: (r.requested_at as Date).toISOString(), completedAt: r.completed_at ? (r.completed_at as Date).toISOString() : null, removed: r.removed as number };
+  });
 
   /** Whether posting is available, and what's connected. */
   app.get<{ Params: { id: string } }>("/api/businesses/:id/social", async (req) => {

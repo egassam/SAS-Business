@@ -63,6 +63,7 @@ import { CheckIn } from "./pages/CheckIn";
 import { BookingPage } from "./pages/BookingPage";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
+import { DataDeletion } from "./pages/DataDeletion";
 import { SmsTerms } from "./pages/SmsTerms";
 import { GiftBuyPage } from "./pages/GiftBuyPage";
 import { PayInvoicePage } from "./pages/PayInvoicePage";
@@ -232,6 +233,15 @@ export function App() {
     return (
       <Layout showNav={false}>
         {location.pathname === "/privacy" ? <Privacy /> : <SmsTerms />}
+      </Layout>
+    );
+  }
+
+  // Deleting Facebook and Instagram data: public (Meta's data deletion instructions URL and status page).
+  if (location.pathname === "/data-deletion") {
+    return (
+      <Layout showNav={false}>
+        <DataDeletion />
       </Layout>
     );
   }

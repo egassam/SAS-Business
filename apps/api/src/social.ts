@@ -97,6 +97,8 @@ export interface PageChoice {
   name: string;
   token: string;
   instagram: { id: string; username: string } | null;
+  /** The Facebook person who signed in (app-scoped id), for Meta's data deletion requests. */
+  fbUserId?: string | null;
 }
 
 /** After Facebook's sign-in: a long-lived sign-in, then the Pages this person manages (each with its own token). */
@@ -115,20 +117,25 @@ export async function pagesFromCode(d: SocialDeps, s: MetaSettings, code: string
     { fields: "id,name,access_token,instagram_business_account{id,username}", limit: "100", access_token: long.access_token },
     s.appSecret,
   );
+  // Who signed in, so a later deletion request from Meta finds this connection. Not having it never stops a connection.
+  const me = await graph<{ id?: string }>(d, "GET", "/me", { fields: "id", access_token: long.access_token }, s.appSecret).catch(() => ({ id: undefined }));
+  const fbUserId = typeof me.id === "string" && me.id ? me.id : null;
   return (pages.data ?? []).map((p) => ({
     id: p.id,
     name: p.name,
     token: p.access_token,
     instagram: p.instagram_business_account ? { id: p.instagram_business_account.id, username: p.instagram_business_account.username ?? "" } : null,
+    fbUserId,
   }));
 }
 
 export async function saveAccount(db: Db, crypto: FieldCrypto, businessId: string, userId: string, p: PageChoice): Promise<void> {
   await db.query(
-    `INSERT INTO social_accounts (business_id, page_id_enc, page_name_enc, page_token_enc, ig_user_id_enc, ig_username_enc, status, connected_by, connected_at)
-     VALUES ($1,$2,$3,$4,$5,$6,'active',$7,now())
+    `INSERT INTO social_accounts (business_id, page_id_enc, page_name_enc, page_token_enc, ig_user_id_enc, ig_username_enc, status, connected_by, connected_at, fb_user_enc, fb_user_lookup)
+     VALUES ($1,$2,$3,$4,$5,$6,'active',$7,now(),$8,$9)
      ON CONFLICT (business_id) DO UPDATE SET page_id_enc = EXCLUDED.page_id_enc, page_name_enc = EXCLUDED.page_name_enc, page_token_enc = EXCLUDED.page_token_enc,
-       ig_user_id_enc = EXCLUDED.ig_user_id_enc, ig_username_enc = EXCLUDED.ig_username_enc, status = 'active', connected_by = EXCLUDED.connected_by, connected_at = now()`,
+       ig_user_id_enc = EXCLUDED.ig_user_id_enc, ig_username_enc = EXCLUDED.ig_username_enc, status = 'active', connected_by = EXCLUDED.connected_by, connected_at = now(),
+       fb_user_enc = EXCLUDED.fb_user_enc, fb_user_lookup = EXCLUDED.fb_user_lookup`,
     [
       businessId,
       crypto.encrypt(p.id),
@@ -137,6 +144,8 @@ export async function saveAccount(db: Db, crypto: FieldCrypto, businessId: strin
       p.instagram ? crypto.encrypt(p.instagram.id) : null,
       p.instagram ? crypto.encrypt(p.instagram.username) : null,
       userId,
+      p.fbUserId ? crypto.encrypt(p.fbUserId) : null,
+      p.fbUserId ? crypto.lookup(p.fbUserId) : null,
     ],
   );
 }
@@ -353,4 +362,48 @@ export async function publishDuePosts(db: Db, crypto: FieldCrypto, d: SocialDeps
   } finally {
     await db.query("DELETE FROM job_leases WHERE name = 'social-poster' AND holder = $1", [holder]);
   }
+}
+
+// ---- Data deletion (Meta's request when someone removes the app in their Facebook settings) -------------
+
+/**
+ * Reads Meta's signed_request: "<signature>.<payload>", both base64url, the signature an HMAC-SHA256 of the payload
+ * text with the app secret. Returns the app-scoped Facebook id, or null if anything doesn't check out.
+ */
+export function facebookUserFromSignedRequest(signedRequest: string, appSecret: string): string | null {
+  const parts = signedRequest.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  const [sig, payload] = parts as [string, string];
+  const want = createHmac("sha256", appSecret).update(payload).digest();
+  const got = Buffer.from(sig, "base64url");
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { algorithm?: string; user_id?: unknown };
+    if (String(data.algorithm ?? "").toUpperCase() !== "HMAC-SHA256") return null;
+    return typeof data.user_id === "string" && /^\d{1,40}$/.test(data.user_id) ? data.user_id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Deletes what No SAS Business keeps from Facebook for this person: each business connection they made (the Page's
+ * sign-in key, Page and Instagram names and ids). Posts waiting to go out are stopped, as with Disconnect; the
+ * business's own posts stay. Returns the businesses whose connection was removed.
+ */
+export async function deleteFacebookUserData(db: Db, crypto: FieldCrypto, fbUserId: string): Promise<{ businessId: string; stopped: number }[]> {
+  const gone = (await db.query("DELETE FROM social_accounts WHERE fb_user_lookup = ANY($1) RETURNING business_id", [crypto.lookups(fbUserId)])).rows.map((r) => r.business_id as string);
+  const out: { businessId: string; stopped: number }[] = [];
+  for (const businessId of gone) {
+    await db.query("DELETE FROM social_connect_states WHERE business_id = $1", [businessId]);
+    const stopped =
+      (
+        await db.query("UPDATE marketing_posts SET publish_status = 'failed', publish_error_enc = $2 WHERE business_id = $1 AND publish_status = 'scheduled'", [
+          businessId,
+          crypto.encrypt("Facebook was disconnected, so this didn't go out. Connect again, then try again."),
+        ])
+      ).rowCount ?? 0;
+    out.push({ businessId, stopped });
+  }
+  return out;
 }

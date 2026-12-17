@@ -322,6 +322,13 @@ through a link with a 24-byte secret, and it is deleted once posted. Every Meta 
 choosing a Page, disconnecting, posting, scheduling, stopping and each result are audited with ids and which networks only
 (`social.*`, `post.*`), never the caption. Failure emails to the owner name the reason, not the caption.
 
+Data deletion (2026-12-17): the Facebook person who connected a Page is kept as their app-scoped id, encrypted, with a
+keyed lookup hash (`fb_user_lookup`, redone on a data key change). Meta's data deletion request
+(`/api/webhooks/meta/data-deletion`) is accepted only with a valid HMAC-SHA256 signature made with the App Secret; it
+deletes that person's connections as Disconnect does. Only a SHA-256 of the random confirmation code, the times and a count
+are kept (`social_deletion_requests`): no Facebook id, business or person. Audited as `social.data_deletion` with the
+business id and the number of stopped posts only. The public page `/data-deletion` explains it and checks a code.
+
 ## Payroll
 
 - Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs, and a sole owner's own Social Security number used as the business tax ID), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.

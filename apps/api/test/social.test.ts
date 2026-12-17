@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
@@ -15,6 +16,8 @@ const meta = {
   calls: [] as Array<{ method: string; path: string; params: URLSearchParams }>,
   pages: [] as object[],
   failNext: null as null | { path: RegExp; code: number; message: string },
+  /** The Facebook person who signs in (app-scoped id); null makes /me fail. */
+  userId: "10001" as string | null,
 };
 let metaServer: Server;
 let metaBase = "";
@@ -52,6 +55,7 @@ beforeAll(async () => {
         return send(200, { access_token: "short-user-token" });
       }
       if (url.pathname === "/me/accounts") return send(200, { data: meta.pages });
+      if (url.pathname === "/me") return meta.userId ? send(200, { id: meta.userId }) : send(400, { error: { message: "Unsupported get request.", code: 100 } });
       if (!params.get("access_token")?.startsWith("page-token")) return send(400, { error: { message: "Invalid OAuth access token.", code: 190 } });
       if (/^\/page-\d+\/photos$/.test(url.pathname)) return send(200, { id: "photo-1", post_id: "page_post-photo" });
       if (/^\/page-\d+\/feed$/.test(url.pathname)) return send(200, { id: "page_post-text" });
@@ -305,5 +309,87 @@ describe("posting straight to Facebook and Instagram (owner, 2026-12-17)", () =>
     expect((await t.req("GET", `${t.base}/social`)).json().account).toBeNull();
     expect((await t.list()).find((x) => x.id === id)!.publish).toMatchObject({ status: "failed", error: expect.stringMatching(/disconnected/) });
     expect((await t.req("POST", `${t.base}/posts/${id}/publish`, { to: ["facebook"], when: "now", image: null })).json().error).toBe("not_connected");
+  });
+});
+
+/** Meta's signed_request for this person: base64url(HMAC-SHA256 of the payload text).base64url(payload). */
+function signedRequest(userId: string, secret = APP_SECRET, algorithm = "HMAC-SHA256"): string {
+  const payload = Buffer.from(JSON.stringify({ algorithm, issued_at: Math.floor(Date.now() / 1000), user_id: userId })).toString("base64url");
+  return `${createHmac("sha256", secret).update(payload).digest("base64url")}.${payload}`;
+}
+const deletionRequest = (sr: string) =>
+  app.inject({ method: "POST", url: "/api/webhooks/meta/data-deletion", headers: { "content-type": "application/x-www-form-urlencoded" }, payload: `signed_request=${encodeURIComponent(sr)}` });
+const status = async (code: string) => (await app.inject({ method: "GET", url: `/api/social/data-deletion?code=${encodeURIComponent(code)}` })).json();
+
+describe("Meta's data deletion requests (owner, 2026-12-17)", () => {
+  const keys = () => db.query("UPDATE platform_settings SET meta_app_id = $1, meta_app_secret_enc = $2", [APP_ID, crypto.encrypt(APP_SECRET)]);
+
+  it("connecting keeps who signed in on Facebook, encrypted with a lookup hash; without it, connecting still works", async () => {
+    await keys();
+    const t = await setup();
+    meta.userId = "20001";
+    expect(await connect(t, [page1])).toMatchObject({ result: "connected" });
+    const row = (await db.query("SELECT fb_user_enc, fb_user_lookup FROM social_accounts WHERE business_id = $1", [t.businessId])).rows[0];
+    expect(row.fb_user_enc).not.toContain("20001");
+    expect(crypto.decrypt(row.fb_user_enc)).toBe("20001");
+    expect(row.fb_user_lookup).toBe(crypto.lookup("20001"));
+    const u = await setup();
+    meta.userId = null;
+    expect(await connect(u, [page1])).toMatchObject({ result: "connected" });
+    expect((await db.query("SELECT fb_user_enc FROM social_accounts WHERE business_id = $1", [u.businessId])).rows[0].fb_user_enc).toBeNull();
+    meta.userId = "10001";
+  });
+
+  it("a signed request deletes that person's connections (stopping scheduled posts), returns a code and a status page; others stay", async () => {
+    await keys();
+    const t = await setup();
+    meta.userId = "30001";
+    await connect(t, [page1]);
+    const id = await t.post("Later.");
+    const when = new Date(Date.now() + 86400_000).toLocaleString("sv-SE", { timeZone: "America/Chicago" }).slice(0, 16).replace(" ", "T");
+    await t.req("POST", `${t.base}/posts/${id}/publish`, { to: ["facebook"], when, image: null });
+    const other = await setup();
+    meta.userId = "30002";
+    await connect(other, [page1]);
+    meta.userId = "10001";
+
+    const res = await deletionRequest(signedRequest("30001"));
+    expect(res.statusCode).toBe(200);
+    const { url, confirmation_code: code } = res.json() as { url: string; confirmation_code: string };
+    expect(code).toMatch(/^[0-9A-F]{20}$/);
+    expect(url).toMatch(new RegExp(`/data-deletion\\?code=${code}$`));
+    expect((await t.req("GET", `${t.base}/social`)).json().account).toBeNull();
+    expect((await t.list()).find((x) => x.id === id)!.publish).toMatchObject({ status: "failed", error: expect.stringMatching(/disconnected/) });
+    expect((await other.req("GET", `${other.base}/social`)).json().account).not.toBeNull();
+    // The post itself stays in the planner (the business's own).
+    expect((await t.list()).some((x) => x.id === id)).toBe(true);
+
+    expect(await status(code)).toMatchObject({ found: true, removed: 1, completedAt: expect.any(String) });
+    expect(await status(code.toLowerCase())).toMatchObject({ found: true });
+    // Only the code's hash is kept, never the Facebook id or the business.
+    const kept = (await db.query("SELECT * FROM social_deletion_requests WHERE code_hash = encode(sha256($1::bytea), 'hex')", [code])).rows[0];
+    expect(Object.keys(kept).sort()).toEqual(["code_hash", "completed_at", "removed", "requested_at"]);
+    const audit = (await db.query("SELECT outcome, metadata::text AS m FROM audit_events WHERE action = 'social.data_deletion' AND business_id = $1", [t.businessId])).rows;
+    expect(audit).toEqual([{ outcome: "success", m: expect.stringContaining('"stopped": 1') }]);
+    expect(audit[0].m).not.toContain("30001");
+  });
+
+  it("refuses a request that isn't signed with the app secret or uses another algorithm; an unknown person gets a code with nothing removed", async () => {
+    await keys();
+    const t = await setup();
+    meta.userId = "40001";
+    await connect(t, [page1]);
+    meta.userId = "10001";
+    expect((await deletionRequest(signedRequest("40001", "not-the-secret"))).statusCode).toBe(400);
+    expect((await deletionRequest(signedRequest("40001", APP_SECRET, "HMAC-MD5"))).statusCode).toBe(400);
+    expect((await deletionRequest("garbage")).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/api/webhooks/meta/data-deletion", headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "" })).statusCode).toBe(400);
+    expect((await t.req("GET", `${t.base}/social`)).json().account).not.toBeNull();
+
+    const res = await deletionRequest(signedRequest("49999"));
+    expect(res.statusCode).toBe(200);
+    expect(await status(res.json().confirmation_code)).toMatchObject({ found: true, removed: 0 });
+    expect(await status("0000000000000000000A")).toEqual({ found: false });
+    expect(await status("not a code")).toEqual({ found: false });
   });
 });

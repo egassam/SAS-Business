@@ -41,7 +41,7 @@ Left menu: **App settings → Basic**.
 - **Terms of service URL:** `https://app.nosasbusiness.com/terms`
 - **Category:** Business and pages.
 - **App domains:** `app.nosasbusiness.com`
-- **User data deletion:** leave it empty for now. (Meta requires it before other businesses can connect. No SAS Business doesn't have this page yet; noted in ROADMAP.)
+- **User data deletion:** choose **Data deletion callback URL** and enter `https://app.nosasbusiness.com/api/webhooks/meta/data-deletion`. (If it asks for an instructions URL instead: `https://app.nosasbusiness.com/data-deletion`.)
 - **Save changes**.
 - On the same page, copy the **App ID** and tap **Show** next to **App Secret** to copy it (Facebook asks for your password).
 
@@ -64,7 +64,7 @@ While the app is in development mode, only people with a role on the app can con
 ## Step 7: Let other businesses connect (Meta's approval)
 Only needed for businesses whose people have no role on your app.
 1. **Business verification:** app dashboard → **App settings → Basic → Verification → Start verification** (it opens Business Manager). You need the business's legal name, address, phone, website and a document such as a business license, EIN letter or utility bill. Meta's guide: https://www.facebook.com/business/help/2058515294227817
-2. **Before asking for review:** No SAS Business needs a user data deletion page and the privacy policy needs a section on Facebook and Instagram data (see ROADMAP). Ask Claude to build these first.
+2. **Before asking for review:** make sure step 4's User data deletion is filled in, and in **Facebook Login for Business → Settings**, put the same address `https://app.nosasbusiness.com/api/webhooks/meta/data-deletion` in **Data Deletion Request URL** and save. The privacy policy already covers Facebook and Instagram (built 2026-12-17), and https://app.nosasbusiness.com/data-deletion explains how to delete the data.
 3. **App Review:** left menu **App Review → Permissions and features**. Ask for **Advanced Access** to:
    `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, `instagram_basic`, `instagram_content_publish`.
    For each, Meta asks how it's used and for a short screen recording. Record on the phone: Connect → choose a Page → make a post → Post now → the post on Facebook and Instagram.

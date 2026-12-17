@@ -55,3 +55,7 @@ export const instagramShapeOk = (w: number, h: number) => w / h >= 0.795 && w / 
 
 export const networkLabel = (n: SocialNetwork) => (n === "facebook" ? "Facebook" : "Instagram");
 export const networksText = (ns: SocialNetwork[]) => (["facebook", "instagram"] as const).filter((n) => ns.includes(n)).map(networkLabel).join(" and ");
+
+/** A Meta data deletion request, by the confirmation code Facebook showed (public). */
+export type DeletionStatus = { found: false } | { found: true; requestedAt: string; completedAt: string | null; removed: number };
+export const deletionStatus = (code: string) => api<DeletionStatus>(`/api/social/data-deletion?code=${encodeURIComponent(code)}`);
