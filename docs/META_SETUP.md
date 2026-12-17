@@ -55,6 +55,7 @@ While the app is in development mode, only people with a role on the app can con
 1. Open https://app.nosasbusiness.com/marketing/social (Marketing → Facebook and Instagram).
 2. Tap **Connect**, sign in with Facebook, and allow every Page, Instagram account and permission it asks for.
 3. Choose your Page. It should show your Page and your Instagram account as connected.
+   - If the business's Instagram isn't in Facebook's list, it isn't linked to the business's Facebook Page (being a professional account isn't enough). Close Facebook's window; in the Instagram app (as that business): Profile → Edit profile → Public business information → Page → Connect existing Page → pick the Page. Then tap Connect again.
 4. In the post planner, make a test post and choose **Post now**. Check it on Facebook and Instagram, then delete it there if you like.
 5. To let your wife or staff connect a Page before Meta approves the app: app dashboard → **App roles → Roles → Add people** → **Testers**, enter their Facebook name. They accept the invite at https://developers.facebook.com/requests/
 
