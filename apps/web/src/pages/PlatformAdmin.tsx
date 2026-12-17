@@ -6,6 +6,7 @@ import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { dayIn, shortDate } from "../lib/dates";
 import { plan, type AdminView } from "../lib/plan";
+import { bankLink, type BankLinkAdmin } from "../lib/bank-link";
 
 const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
   none: "Free trial",
@@ -67,6 +68,8 @@ export function PlatformAdmin() {
             </button>
           </form>
 
+          <BankLinkSettings />
+
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
             <p className="hint" style={{ margin: 0 }}>Each month, for up to {v.prices.baseUsers} users and 1 location:</p>
@@ -84,6 +87,10 @@ export function PlatformAdmin() {
               <dd>+{formatCents(v.prices.userTierCents)}</dd>
               <dt>Each extra location</dt>
               <dd>+{formatCents(v.prices.extraLocationCents)}</dd>
+              <dt>Live bank connection, up to {v.prices.bankLinkAccounts} accounts</dt>
+              <dd>+{formatCents(v.prices.bankLinkCents)}</dd>
+              <dt>Each connected account after that</dt>
+              <dd>+{formatCents(v.prices.bankLinkExtraCents)}</dd>
             </dl>
             <dl className="totals">
               <dt>Free trial</dt>
@@ -126,5 +133,90 @@ export function PlatformAdmin() {
         </>
       )}
     </div>
+  );
+}
+
+/** Which bank partner businesses connect their banks with, and Plaid's keys. */
+function BankLinkSettings() {
+  const [v, setV] = useState<BankLinkAdmin | null>(null);
+  const [provider, setProvider] = useState<"plaid" | "stripe" | "">("");
+  const [env, setEnv] = useState<"sandbox" | "production">("sandbox");
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const load = useCallback(() => {
+    bankLink
+      .admin()
+      .then((a) => {
+        setV(a);
+        setProvider(a.provider ?? "");
+        setEnv(a.plaid.env);
+        setClientId(a.plaid.clientId);
+      })
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load." }));
+  }, []);
+  useEffect(load, [load]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    setBusy(true);
+    try {
+      await bankLink.saveAdmin({ provider: provider || null, plaidEnv: env, plaidClientId: clientId.trim(), plaidSecret: secret.trim() });
+      setSecret("");
+      setMessage({ kind: "success", text: provider ? "Saved. Businesses can connect their banks." : "Saved. The live bank connection is off." });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!v) return message ? <Alert kind={message.kind}>{message.text}</Alert> : null;
+  const counts = Object.entries(v.connections).map(([p, n]) => `${n} with ${p === "plaid" ? "Plaid" : "Stripe"}`);
+  return (
+    <form className="card stack" onSubmit={save} noValidate aria-labelledby="platform-bank-link">
+      <h2 id="platform-bank-link">Live bank connection</h2>
+      <p className="hint" style={{ margin: 0 }}>
+        The bank partner businesses connect with. Only businesses where HIPAA doesn&rsquo;t apply can connect. {counts.length ? `Connected now: ${counts.join(", ")}.` : "No banks connected yet."}
+      </p>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
+        <legend>Bank partner</legend>
+        {(
+          [
+            ["", "Off"],
+            ["plaid", "Plaid"],
+            ["stripe", `Stripe Financial Connections${v.stripeReady ? "" : " (connect Stripe above first)"}`],
+          ] as const
+        ).map(([value, text]) => (
+          <label key={value} className="choice">
+            <input type="radio" name="bank-provider" value={value} checked={provider === value} onChange={() => setProvider(value)} disabled={value === "stripe" && !v.stripeReady} />
+            {text}
+          </label>
+        ))}
+      </fieldset>
+      <div className="field">
+        <label htmlFor="plaid-env">Plaid environment</label>
+        <select id="plaid-env" value={env} onChange={(e) => setEnv(e.target.value as "sandbox" | "production")}>
+          <option value="sandbox">Sandbox (fake banks, for trying it)</option>
+          <option value="production">Production (real banks)</option>
+        </select>
+      </div>
+      <Field label="Plaid client ID" autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+      <Field
+        label="Plaid secret"
+        hint={v.plaid.connected ? "Saved. Leave empty to keep it. Stored encrypted; never shown again." : "From Plaid's dashboard (Developers, then Keys). Stored encrypted; never shown again."}
+        type="password"
+        autoComplete="off"
+        value={secret}
+        onChange={(e) => setSecret(e.target.value)}
+      />
+      <button className="btn" type="submit" disabled={busy}>
+        {busy ? "Checking…" : "Save"}
+      </button>
+    </form>
   );
 }

@@ -166,6 +166,9 @@ describe("live bank connection", () => {
     const view = (await req("GET", "/bank/link")).json();
     expect(view).toMatchObject({ blocked: null, provider: "plaid", providerName: "Plaid" });
     expect(view.months).toHaveLength(24);
+    // Only the sign-in page may load Plaid's or Stripe's window.
+    expect((await app.inject({ method: "GET", url: "/bank-connect?month=2026-01" })).headers["content-security-policy"]).toContain("https://cdn.plaid.com");
+    expect((await app.inject({ method: "GET", url: "/accounting/books/bank" })).headers["content-security-policy"]).not.toContain("plaid");
 
     // A statement uploaded earlier already has the rent line.
     const accounts = (await req("GET", "/ledger/accounts")).json().accounts as Array<{ id: string; key: string; code: string; name: string }>;

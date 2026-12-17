@@ -12,6 +12,7 @@ import { books, sourceLabel, type LedgerAccount, type Owner } from "../lib/books
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
 import { readSpreadsheet } from "./Import";
+import { BankLinkSection } from "./BooksBankLink";
 
 type Msg = { kind: "success" | "error" | "info"; text: string } | null;
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
@@ -80,6 +81,7 @@ export function BankView({ businessId, today, accounts, entityType, canWrite }: 
           <ReconcileSection key={`rec-${account.id}`} stamp={stamp} businessId={businessId} account={account} today={today} canWrite={canWrite} onChange={changed} />
         </>
       )}
+      <BankLinkSection businessId={businessId} bankAccounts={overview.accounts} canWrite={canWrite} onChange={changed} />
       <PayoutsSection businessId={businessId} payouts={overview.payouts} bankAccounts={overview.accounts.filter((a) => a.type === "asset")} canWrite={canWrite} onChange={changed} />
       <RulesSection stamp={stamp} businessId={businessId} accounts={accounts} canWrite={canWrite} />
     </>

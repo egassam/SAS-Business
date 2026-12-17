@@ -114,6 +114,8 @@ export async function startLink(db: Q, crypto: FieldCrypto, deps: BankLinkDeps, 
       user: { client_user_id: p.businessId },
     };
     if (deps.publicUrl) body.webhook = `${deps.publicUrl.replace(/\/$/, "")}/api/webhooks/plaid`;
+    // Banks with their own sign-in page (OAuth) send the person back here; Plaid needs this address registered.
+    if (deps.publicUrl?.startsWith("https://")) body.redirect_uri = `${deps.publicUrl.replace(/\/$/, "")}/bank-connect`;
     if (p.reconnect) body.access_token = p.reconnect.access;
     else {
       body.products = ["transactions"];

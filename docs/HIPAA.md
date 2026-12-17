@@ -42,6 +42,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [x] Bedrock enabled for the AI coach under the BAA (2026-12-10, Claude Haiku 4.5) (or the coach stays on built-in guidance). 2026-12-10: policy `sas-bedrock` on the server role; owner to submit Anthropic's use-case form and switch the server (AWS_SETUP step 16b). The coach gets redacted text only (`redactPhi` on the question and on each earlier turn), the screen as a pattern with ids removed (`/clients/:id`) and the role; conversations are kept on screen only, never stored; audit `ai.coach` records provider and the redaction count.
 - [ ] Email/SMS provider covered by a BAA, and messages carry no PHI (2026-12-07: email by Amazon SES; 2026-12-10: texts by AWS End User Messaging; both under the AWS BAA. Texts start once the toll-free registration is approved. Still open: emails carry client and service names, allowed with the BAA'd provider; review what each message says)
 - [ ] Payment processor (Stripe/Square) for POS, so card data never touches our servers (PCI). 2026-12-07: Stripe chosen; used for gift certificates sold online. Card numbers are typed into Stripe's own form (Stripe.js, loaded only on the `/gift/` page, which alone has a Content-Security-Policy allowing Stripe); the app sends Stripe amounts and its order id only (no names, emails, messages or health details). Processing a payment doesn't need a BAA (HIPAA's payment exemption, section 1179), and a gift certificate purchase carries no health information. Each business connects its own Stripe account; the secret key is encrypted with FieldCrypto and never sent back. In-person card payments at checkout still to do.
+- [ ] Live bank connection (2026-12-17): Plaid and Stripe Financial Connections have no BAA with us, so it is off for every business where HIPAA applies (statement upload instead). Before turning it on for health businesses: a provider that signs a BAA, or a written decision that bank lines carry no PHI.
 - [x] Log retention ≥ 6 years for audit and security records (2026-12-07: archive bucket Object Lock compliance 6 years; CloudTrail bucket kept 6 years; app logs 90 days, no PHI) (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
 - [ ] Penetration test and vulnerability scanning
 - [x] Written risk analysis (164.308(a)(1)): version 1 signed by the owner (security and privacy officer) 2026-12-06, on paper and in the private doc; keep 6 years, review yearly (next 2027-12-07)
@@ -406,4 +407,18 @@ taxes: each owner's filing status, other income, deductions, last year's tax and
 (`est_tax_settings.people_enc`); payments are amounts and dates only. Seeing it needs finance:read, changing it
 finance:write; views, saves and payments are audited with ids, the year, the quarter and amounts only (`est_tax.*`).
 The reminder email goes to the owners only, 7 days before each due date, with the date and suggested amounts and no
-names.
+names. 2026-12-17 (part 8, live bank connection): **only for businesses where HIPAA doesn't apply** (owner's
+choice), because bank lines can name clients and neither Plaid nor Stripe Financial Connections is under a BAA with
+us. The server refuses to start, finish or read a connection while the business's HIPAA setting is Yes, and the
+daily job skips such businesses; health businesses keep using statement upload. What the provider sends is
+encrypted: the bank's name, the item and account ids, account names and last four digits, the access token and the
+read cursor (`bank_connections.*_enc`, `bank_connection_accounts.*_enc`; keyed hashes for looking up by id); line
+descriptions as for statements. The provider's own line id is kept plain on the line (`bank_lines.provider_ref`,
+e.g. `plaid:<id>`) to skip repeats; it says nothing about anyone. Seeing connections needs finance:read; connecting,
+choosing accounts, refreshing and removing need finance:write; each is audited with ids and counts only
+(`bank_link.view`, `.start`, `.connect`, `.accounts`, `.refresh`, `.reconnect`, `.disconnect`). Plaid's webhook is
+unsigned, so it only marks the connection to be read with our own keys; it changes nothing else and tells nothing
+back. No client data is sent to the provider: the Plaid user id and the Stripe customer reference are the business id.
+The bank's sign-in runs on its own page (`/bank-connect`) with its own content security policy that allows only
+Plaid's and Stripe's scripts and windows; every other signed-in page keeps the strict policy. The No SAS Business
+admin chooses the provider and enters Plaid's keys (secret encrypted, `platform_settings.plaid_secret_enc`).

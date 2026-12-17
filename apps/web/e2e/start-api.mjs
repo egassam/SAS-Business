@@ -166,6 +166,45 @@ createServer((req, res) => {
   });
 }).listen(3196, "127.0.0.1");
 
+// A stand-in for Plaid (live bank connection): client "plaid_e2e_client" with secret "plaid_e2e_secret". Every
+// connection has a fake checking account and a fake card, with one line each; later reads bring nothing new.
+createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const send = (status, json) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+    const body = JSON.parse(raw || "{}");
+    if (body.client_id !== "plaid_e2e_client" || body.secret !== "plaid_e2e_secret") return send(400, { error_code: "INVALID_API_KEYS", error_message: "invalid client_id or secret provided" });
+    const day = new Date().toISOString().slice(0, 10);
+    switch (req.url) {
+      case "/institutions/get":
+        return send(200, { institutions: [] });
+      case "/link/token/create":
+        return send(200, { link_token: "link-sandbox-e2e" });
+      case "/item/public_token/exchange":
+        return send(200, { access_token: `access-sandbox-${Math.random().toString(36).slice(2)}`, item_id: `item-${Math.random().toString(36).slice(2)}` });
+      case "/accounts/get":
+        return send(200, { accounts: [{ account_id: "e2e-checking", name: "Fake Checking", mask: "1111", type: "depository" }, { account_id: "e2e-card", name: "Fake Card", mask: "2222", type: "credit" }] });
+      case "/transactions/sync":
+        return send(200, {
+          added: body.cursor
+            ? []
+            : [
+                { transaction_id: `t-in-${body.access_token}`, account_id: "e2e-checking", amount: -150, date: day, name: "FAKE MOBILE DEPOSIT", merchant_name: null, pending: false, iso_currency_code: "USD" },
+                { transaction_id: `t-card-${body.access_token}`, account_id: "e2e-card", amount: 42.5, date: day, name: "FAKE OFFICE STORE", merchant_name: "Fake Office Store", pending: false, iso_currency_code: "USD" },
+              ],
+          modified: [],
+          removed: [],
+          next_cursor: "c1",
+          has_more: false,
+        });
+      case "/item/remove":
+        return send(200, {});
+    }
+    send(404, { error_code: "NOT_FOUND", error_message: "not found" });
+  });
+}).listen(3195, "127.0.0.1");
+
 const admin = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
 const name = "sas_business_e2e";
 const client = new pg.Client({ connectionString: admin });
@@ -178,7 +217,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", SMS_PROVIDER: "mock" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", PLAID_API_BASE: "http://127.0.0.1:3195", SMS_PROVIDER: "mock" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

@@ -189,7 +189,21 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     "form-action 'self'",
     "frame-ancestors 'none'",
   ].join("; ");
+  // The bank sign-in page is the only signed-in page that loads the bank partner's window (Plaid's or Stripe's).
+  const BANK_CSP = [
+    "default-src 'self'",
+    "script-src 'self' https://cdn.plaid.com https://js.stripe.com https://*.js.stripe.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://*.plaid.com https://*.stripe.com",
+    "connect-src 'self' https://production.plaid.com https://sandbox.plaid.com https://api.stripe.com",
+    "frame-src https://cdn.plaid.com https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
   app.addHook("onSend", async (req, reply, payload) => {
+    if (req.method === "GET" && /^\/bank-connect\/?(\?|$)/.test(req.url)) reply.header("content-security-policy", BANK_CSP);
     if (req.method === "GET" && (/^\/(gift|join)\/[a-z0-9-]+\/?(\?|$)/.test(req.url) || /^\/(pay|card)\/[A-Za-z0-9_-]+\/?(\?|$)/.test(req.url) || /^\/member\/?(\?|$)/.test(req.url))) reply.header("content-security-policy", STRIPE_CSP);
     return payload;
   });

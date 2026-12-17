@@ -7,6 +7,7 @@ import { MembershipJoinLink } from "./pages/MembershipJoinLink";
 import { Team } from "./pages/Team";
 import { Mileage } from "./pages/Mileage";
 import { Books } from "./pages/Books";
+import { BankConnect } from "./pages/BankConnect";
 import { BankReport } from "./pages/BooksBank";
 import { IntakeFormView } from "./pages/IntakeFormView";
 import { IntakePage } from "./pages/IntakePage";
@@ -372,6 +373,7 @@ export function App() {
         <Route path="/accounting/books" element={<Books />} />
         <Route path="/accounting/books/:view" element={<Books />} />
         <Route path="/accounting/books/bank/report/:rid" element={<BankReport />} />
+        <Route path="/bank-connect" element={<BankConnect />} />
         <Route path="/accounting/reports/:reportId" element={<Report />} />
         <Route path="/intake-forms/:formId" element={<IntakeFormView />} />
         <Route path="/intake-settings" element={<IntakeSettingsPage />} />
