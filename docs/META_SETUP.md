@@ -4,6 +4,11 @@ No SAS Business has one Meta app for every business. You make it once; each busi
 
 Written 2026-12-17. Meta changes its screens often: where a step says "if you see …", use that instead.
 
+## Which account is which (owner asked 2026-12-17)
+- **The Meta app belongs to No SAS Business** (the software). Make it with your own Facebook login. In step 2, pick No SAS Business's business portfolio if it has one, never BCS Wellness's. Business verification in step 7 is for No SAS Business, the company that owns the app.
+- **The Page and Instagram you connect belong to the business doing the posting.** For BCS Wellness posts: sign in to No SAS Business as BCS Wellness and connect BCS Wellness's Facebook Page and Instagram in step 6. No SAS Business needs no Instagram of its own for this, unless you want to post as No SAS Business. Then connect No SAS Business's own Page and Instagram from the No SAS Business business in the app.
+- "Before you start" below is about the Page you connect (BCS Wellness for your first test).
+
 ## Before you start
 - Use the Facebook account that is an admin of your business's Facebook Page.
 - Your Instagram must be a **professional** account (Business or Creator) **linked to that Facebook Page**. In the Instagram app: Profile → menu → Settings → Account type and tools → Switch to professional account. Then on Facebook: your Page → Settings → Linked accounts → Instagram → Connect.
