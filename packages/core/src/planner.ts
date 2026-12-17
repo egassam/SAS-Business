@@ -159,3 +159,57 @@ export function postProblem(p: { date: string; caption: string; channels: string
   if (!p.channels.length) return "Choose where it goes (for example Instagram).";
   return null;
 }
+
+// ---- Quick links in captions (owner, 2026-12-17) ---------------------------------------------------
+
+/** The business's own public pages a post can link to, with the line put before the link. */
+export const POST_LINKS = [
+  { id: "booking", label: "Booking page", line: "Book online:" },
+  { id: "gift", label: "Gift certificates", line: "Gift certificates:" },
+  { id: "classes", label: "Group classes", line: "Book a class:" },
+  { id: "join", label: "Memberships", line: "Become a member:" },
+] as const;
+export type PostLinkId = (typeof POST_LINKS)[number]["id"];
+
+const LINK_RE = /https?:\/\/[^\s<>"]+/g;
+/** A link's end without the punctuation that usually follows it in a sentence. */
+const trimLink = (u: string) => u.replace(/[.,!?;:)\]'"]+$/, "");
+
+/** Each web address in a caption, once, in order. */
+export function captionLinks(caption: string): string[] {
+  return [...new Set((caption.match(LINK_RE) ?? []).map(trimLink).filter((u) => u.length > 8))];
+}
+
+/** Splits a caption into text and links, for showing links that can be opened. */
+export function captionParts(caption: string): Array<{ text: string; link?: true }> {
+  const out: Array<{ text: string; link?: true }> = [];
+  let at = 0;
+  for (const m of caption.matchAll(LINK_RE)) {
+    const url = trimLink(m[0]);
+    if (url.length <= 8) continue;
+    if (m.index > at) out.push({ text: caption.slice(at, m.index) });
+    out.push({ text: url, link: true });
+    at = m.index + url.length;
+  }
+  if (at < caption.length) out.push({ text: caption.slice(at) });
+  return out;
+}
+
+/** Instagram doesn't open links in captions: each web address becomes "link in bio". */
+export function instagramCaption(caption: string): string {
+  return captionParts(caption)
+    .map((p) => (p.link ? "link in bio" : p.text))
+    .join("");
+}
+
+/** Adds a line (such as "Book online: https://...") at the cursor, on a line of its own. Returns the text and where the cursor goes. */
+export function addCaptionLine(caption: string, start: number, end: number, line: string): { caption: string; cursor: number } {
+  const s = Math.max(0, Math.min(start, caption.length));
+  const e = Math.max(s, Math.min(end, caption.length));
+  const before = caption.slice(0, s);
+  const after = caption.slice(e);
+  const lead = before === "" || before.endsWith("\n") ? "" : "\n";
+  const tail = after === "" || after.startsWith("\n") ? "" : "\n";
+  const text = `${before}${lead}${line}${tail}${after}`;
+  return { caption: text, cursor: before.length + lead.length + line.length };
+}

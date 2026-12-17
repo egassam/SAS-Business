@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { POST_CHANNELS, POST_LIMITS, POST_STATUSES, holidaysIn, postProblem, type PostChannel, type PostStatus } from "@sas/core";
+import { POST_CHANNELS, POST_LIMITS, POST_STATUSES, addCaptionLine, holidaysIn, postProblem, type PostChannel, type PostStatus } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
+import { CaptionText, LinkCheck, QuickLinks, type PostLink } from "../components/PostLinks";
 import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -42,6 +43,11 @@ export function Planner() {
   const [socialStatus, setSocialStatus] = useState<SocialStatus | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const formRef = useRef<HTMLHeadingElement>(null);
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+  /** Where the cursor was in the caption (null: not yet in it, so a link goes at the end). */
+  const captionSel = useRef<{ start: number; end: number } | null>(null);
+  const [links, setLinks] = useState<PostLink[] | null>(null);
+  const [linkNote, setLinkNote] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const businessId = business?.id;
   const [y, m] = month.split("-").map(Number) as [number, number];
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -56,6 +62,10 @@ export function Planner() {
   useEffect(() => {
     if (businessId) designsApi.list(businessId).then((r) => setDesigns(r.designs)).catch(() => setDesigns([]));
     if (businessId) social.status(businessId).then(setSocialStatus).catch(() => setSocialStatus(null));
+    if (businessId)
+      api<{ links: PostLink[] }>(`/api/businesses/${businessId}/posts/links`)
+        .then((r) => setLinks(r.links))
+        .catch(() => setLinks([]));
   }, [businessId]);
 
   if (!business) return <p role="status">Loading…</p>;
@@ -87,7 +97,29 @@ export function Planner() {
     }
   }
 
+  /** Adds "Book online: <link>" and the like where the cursor is, on its own line (owner, 2026-12-17). */
+  function addLink(line: string, label: string) {
+    if (!draft) return;
+    const sel = captionSel.current ?? { start: draft.caption.length, end: draft.caption.length };
+    const next = addCaptionLine(draft.caption, sel.start, sel.end, line);
+    if (next.caption.length > POST_LIMITS.caption) {
+      setLinkNote({ kind: "error", text: `There isn't room for the ${label.toLowerCase()} link. Shorten the caption first.` });
+      return;
+    }
+    setDraft({ ...draft, caption: next.caption });
+    captionSel.current = { start: next.cursor, end: next.cursor };
+    setLinkNote({ kind: "ok", text: `Added the ${label.toLowerCase()} link.` });
+    requestAnimationFrame(() => {
+      const el = captionRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.cursor, next.cursor);
+    });
+  }
+
   function edit(p: Post | null) {
+    captionSel.current = null;
+    setLinkNote(null);
     setMessage(null);
     setDraft(p ? { id: p.id, date: p.date, channels: p.channels, status: p.status, caption: p.caption, notes: p.notes, designId: p.designId } : { id: null, date: today.startsWith(month) ? today : `${month}-01`, channels: ["instagram", "facebook"], status: "planned", caption: "", notes: "", designId: null });
     setTimeout(() => formRef.current?.focus(), 0);
@@ -242,8 +274,18 @@ export function Planner() {
             rows={6}
             value={draft.caption}
             maxLength={POST_LIMITS.caption}
-            onChange={(e) => setDraft({ ...draft, caption: e.target.value })}
+            ref={captionRef}
+            onSelect={(e) => (captionSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd })}
+            onChange={(e) => {
+              captionSel.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+              setDraft({ ...draft, caption: e.target.value });
+            }}
           />
+          <QuickLinks links={links} onAdd={addLink} />
+          <p role="status" className={linkNote?.kind === "error" ? "error-text" : "hint"} style={{ margin: 0 }}>
+            {linkNote?.text ?? ""}
+          </p>
+          <LinkCheck caption={draft.caption} instagram={draft.channels.includes("instagram")} links={links} />
           <div className="field">
             <label htmlFor="post-design">Picture (optional)</label>
             <span id="post-design-hint" className="hint">
@@ -300,7 +342,7 @@ export function Planner() {
                     <span className={`badge${p.status === "posted" ? " badge-done" : p.status === "idea" ? " badge-idea" : ""}`}>{statusLabel(p.status)}</span>
                   </div>
                   <p className="pre-line post-caption" style={{ margin: 0 }}>
-                    {p.caption}
+                    <CaptionText caption={p.caption} />
                   </p>
                   {p.notes && <p className="hint" style={{ margin: 0 }}>Note: {p.notes}</p>}
                   <p className="hint" style={{ margin: 0 }}>

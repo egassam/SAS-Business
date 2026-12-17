@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { instagramCaption } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -263,7 +264,8 @@ export async function publishClaimed(db: Db, crypto: FieldCrypto, d: SocialDeps,
     if (to.includes("instagram") && !igId) {
       if (!acct.igUserId) throw new SocialError("No Instagram account is linked to your Facebook Page. Link a Business or Creator account to the Page, then connect again.");
       if (!imageUrl) throw new SocialError("Instagram posts need a picture. Choose a social post design.");
-      const container = await graph<{ id: string }>(d, "POST", `/${acct.igUserId}/media`, { image_url: imageUrl, caption, access_token: acct.token }, s.appSecret);
+      // Instagram doesn't open links in captions: each web address becomes "link in bio" (owner, 2026-12-17).
+      const container = await graph<{ id: string }>(d, "POST", `/${acct.igUserId}/media`, { image_url: imageUrl, caption: instagramCaption(caption), access_token: acct.token }, s.appSecret);
       // Instagram fetches the picture first; wait until it's ready (a few seconds at most).
       for (let i = 0; i < 10; i++) {
         const st = await graph<{ status_code?: string }>(d, "GET", `/${container.id}`, { fields: "status_code", access_token: acct.token }, s.appSecret);

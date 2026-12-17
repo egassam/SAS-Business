@@ -54,6 +54,28 @@ export async function registerPlanner(app: FastifyInstance, { db, crypto }: { db
     }
   };
 
+  /**
+   * The business's own public pages a post can link to (owner, 2026-12-17): the booking page, gift certificates,
+   * group classes and memberships, each with whether it's turned on now (a link to a page that's off opens a closed page).
+   */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/posts/links", async (req) => {
+    const m = await member(req, req.params.id);
+    const b = (
+      await db.query(
+        `SELECT booking_slug, booking_enabled, classes_online,
+                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online,
+                (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
+           FROM businesses WHERE id = $1`,
+        [m.businessId],
+      )
+    ).rows[0]!;
+    const slug = b.booking_slug as string | null;
+    const link = (id: string, prefix: string, on: boolean) => ({ id, path: slug ? `/${prefix}/${slug}` : null, on: !!slug && on });
+    return {
+      links: [link("booking", "book", b.booking_enabled), link("gift", "gift", b.gifts_online), link("classes", "book-class", b.classes_online), link("join", "join", b.join_online)],
+    };
+  });
+
   /** Posts between two dates (a month on screen). */
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/posts", async (req) => {
     const m = await member(req, req.params.id);

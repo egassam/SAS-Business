@@ -181,12 +181,15 @@ describe("posting straight to Facebook and Instagram (owner, 2026-12-17)", () =>
   it("posts now to Facebook and Instagram with the picture; the planner marks it Posted", async () => {
     const t = await setup();
     await connect(t, [page1]);
-    const id = await t.post("New year, new you. Book your first massage. #massage #selfcare");
+    const id = await t.post("New year, new you. Book your first massage. #massage #selfcare\nBook online: https://app.example/book/bcs.");
     meta.calls = [];
     const r = await t.mgr("POST", `${t.base}/posts/${id}/publish`, { to: ["facebook", "instagram"], when: "now", image: fakeJpeg(1080, 1080) });
     expect(r.json()).toEqual({ status: "published" });
     const photo = meta.calls.find((c) => c.path === "/page-1/photos")!;
     expect(photo.params.get("caption")).toContain("New year, new you.");
+    // The link stays on Facebook; Instagram, which doesn't open links in captions, says "link in bio" (owner, 2026-12-17).
+    expect(photo.params.get("caption")).toContain("Book online: https://app.example/book/bcs.");
+    expect(meta.calls.find((c) => c.path === "/ig-1/media")!.params.get("caption")).toBe("New year, new you. Book your first massage. #massage #selfcare\nBook online: link in bio.");
     expect(photo.params.get("appsecret_proof")).toMatch(/^[0-9a-f]{64}$/);
     const imageUrl = photo.params.get("url")!;
     expect(imageUrl).toMatch(new RegExp(`/api/social-image/${id}/[A-Za-z0-9_-]+\\.jpg$`));

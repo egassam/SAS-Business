@@ -875,3 +875,8 @@ h1 { overflow-wrap: break-word; }
 /* Client page: a long name, email or heading wraps instead of pushing the page sideways at 320px or 200% text. */
 .client-page :is(h1, h2, h3, p, li, dt, dd, label, legend, .btn) { overflow-wrap: anywhere; }
 .client-page .btn { max-width: 100%; }
+
+/* Post planner: test your links (owner, 2026-12-17). Long web addresses wrap on a phone. */
+.link-check { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem; background: var(--bg); }
+.link-check a { display: inline-block; min-height: 24px; }
+.instagram-preview { border-inline-start: 4px solid var(--border); padding-inline-start: 0.6rem; }

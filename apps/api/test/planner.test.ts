@@ -67,3 +67,26 @@ describe("post planner", () => {
     }
   });
 });
+
+describe("quick links for posts (owner, 2026-12-17)", () => {
+  it("lists the four public pages with whether each is on; staff without marketing can't see them", async () => {
+    const t = await setup();
+    const slug = `quick-${Date.now()}`;
+    await db.query("UPDATE businesses SET booking_slug = $2, booking_enabled = true, classes_online = false, online_gifts_enabled = true, stripe_secret_enc = NULL WHERE id = $1", [t.businessId, slug]);
+    expect((await t.req("GET", "/posts/links")).json()).toEqual({
+      links: [
+        { id: "booking", path: `/book/${slug}`, on: true },
+        // Gift certificates are on, but without card payments the page is closed.
+        { id: "gift", path: `/gift/${slug}`, on: false },
+        { id: "classes", path: `/book-class/${slug}`, on: false },
+        { id: "join", path: `/join/${slug}`, on: false },
+      ],
+    });
+    await db.query("UPDATE businesses SET booking_enabled = false, classes_online = true WHERE id = $1", [t.businessId]);
+    const links = (await t.req("GET", "/posts/links")).json().links;
+    expect(links.find((l: { id: string }) => l.id === "booking").on).toBe(false);
+    expect(links.find((l: { id: string }) => l.id === "classes").on).toBe(true);
+    const staff = await t.member("staff");
+    expect((await t.req("GET", "/posts/links", undefined, staff)).statusCode).toBe(403);
+  });
+});
