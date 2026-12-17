@@ -21,6 +21,7 @@ import { registerPortalInvites } from "./routes/portal-invite.js";
 import { registerPortalRefunds } from "./routes/portal-refund.js";
 import { registerLedger } from "./routes/ledger.js";
 import { registerBank } from "./routes/bank.js";
+import { registerBankLink } from "./routes/bank-link.js";
 import { registerBills } from "./routes/bills.js";
 import { registerAssets } from "./routes/assets.js";
 import { registerQbImport } from "./routes/qb-import.js";
@@ -200,7 +201,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
 
   app.addHook("onRequest", async (req) => {
     // Cross-site request forgery guard: browsers cannot add this header cross-origin without CORS, which we never enable.
-    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-sas-request"] !== "1") {
+    // Providers' notices (/api/webhooks/...) come from their servers; they only ask for a read with our own keys.
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-sas-request"] !== "1" && !req.url.startsWith("/api/webhooks/")) {
       throw new HttpError(403, "missing_request_header");
     }
     const session = await resolveSession(db, config, req.cookies[SESSION_COOKIE]);
@@ -834,6 +836,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerStatementSettings(app, { db, crypto });
   registerLedger(app, { db, crypto });
   registerBank(app, { db, crypto, stripe });
+  registerBankLink(app, { db, crypto, stripe, plaidApiBase: config.PLAID_API_BASE, publicUrl: config.PUBLIC_URL });
   registerBills(app, { db, crypto });
   registerAssets(app, { db, crypto });
   registerQbImport(app, { db, crypto });

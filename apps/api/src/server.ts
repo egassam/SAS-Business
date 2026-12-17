@@ -33,6 +33,7 @@ const stopJobs =
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,
         stripe: stripeApi(config.STRIPE_API_BASE),
+        plaidApiBase: config.PLAID_API_BASE,
         sms: createSmsSender(config),
         systemMail: systemMailSettings(config),
         ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),

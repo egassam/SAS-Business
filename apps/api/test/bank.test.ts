@@ -7,7 +7,9 @@ import { H, setupApp, signUp } from "./helpers.js";
 
 // A stand-in for the business's own Stripe account: one paid payout. Fake keys and fake data only.
 const KEY = "sk_test_bank";
-const noonToday = Math.floor(Date.parse(`${new Date().toISOString().slice(0, 10)}T18:00:00Z`) / 1000);
+// Noon on today's date in the business's time zone (Chicago), so the test passes at any hour.
+const chicagoToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const noonToday = Math.floor(Date.parse(`${chicagoToday}T18:00:00Z`) / 1000);
 const payouts = [
   { id: "po_fake_1", amount: 9420, arrival_date: noonToday, status: "paid", created: noonToday - 86400 },
   { id: "po_fake_2", amount: 5000, arrival_date: noonToday + 3 * 86400, status: "in_transit", created: noonToday },

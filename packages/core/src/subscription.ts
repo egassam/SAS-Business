@@ -32,6 +32,11 @@ export const SUBSCRIPTION_PRICES = {
   tierUsers: 5,
   /** Each location after the first, each month. */
   extraLocationCents: 2000,
+  /** The live bank connection add-on (owner, 2026-12-14: "$9 option please"), each month, for up to bankLinkAccounts connected accounts. */
+  bankLinkCents: 900,
+  bankLinkAccounts: 5,
+  /** Each connected account after bankLinkAccounts, each month. */
+  bankLinkExtraCents: 200,
   /** Free days for a new business. */
   trialDays: 30,
   /** Days a failed card keeps everything working before the business becomes read-only. */
@@ -41,7 +46,7 @@ export const SUBSCRIPTION_PRICES = {
 } as const;
 
 export interface PlanLine {
-  kind: "base" | "user_tiers" | "extra_locations";
+  kind: "base" | "user_tiers" | "extra_locations" | "bank_link" | "bank_link_extra";
   label: string;
   quantity: number;
   unitCents: number;
@@ -67,8 +72,11 @@ export function tierMaxUsers(tiers: number, p: SubscriptionPrices = SUBSCRIPTION
   return tiers <= 0 ? p.baseUsers : p.firstTierMaxUsers + (tiers - 1) * p.tierUsers;
 }
 
-/** What a business pays each month for this many users and locations (at least one of each). */
-export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES, term: PlanTerm = "monthly"): { lines: PlanLine[]; totalCents: number } {
+/**
+ * What a business pays each month for this many users and locations (at least one of each), plus the live
+ * bank connection add-on when it has connected accounts.
+ */
+export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES, term: PlanTerm = "monthly", bankAccounts = 0): { lines: PlanLine[]; totalCents: number } {
   const l = Math.max(1, Math.floor(locations));
   const base = term === "intro" ? p.introBaseCents : p.baseCents;
   const label = `No SAS Business${term === "intro" ? ", first-year price" : ""} (up to ${p.baseUsers} users, 1 location)`;
@@ -79,6 +87,12 @@ export function planPrice(users: number, locations: number, p: SubscriptionPrice
     lines.push({ kind: "user_tiers", label: `Users ${from} to ${tierMaxUsers(t, p)}`, quantity: t, unitCents: p.userTierCents, cents: t * p.userTierCents });
   }
   if (l > 1) lines.push({ kind: "extra_locations", label: `${l - 1} more ${l - 1 === 1 ? "location" : "locations"}`, quantity: l - 1, unitCents: p.extraLocationCents, cents: (l - 1) * p.extraLocationCents });
+  const b = Math.max(0, Math.floor(bankAccounts));
+  if (b > 0) lines.push({ kind: "bank_link", label: `Live bank connection (up to ${p.bankLinkAccounts} accounts)`, quantity: 1, unitCents: p.bankLinkCents, cents: p.bankLinkCents });
+  if (b > p.bankLinkAccounts) {
+    const extra = b - p.bankLinkAccounts;
+    lines.push({ kind: "bank_link_extra", label: `${extra} more connected ${extra === 1 ? "account" : "accounts"}`, quantity: extra, unitCents: p.bankLinkExtraCents, cents: extra * p.bankLinkExtraCents });
+  }
   return { lines, totalCents: lines.reduce((t2, x) => t2 + x.cents, 0) };
 }
 

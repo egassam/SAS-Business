@@ -18,18 +18,24 @@ export const PRICE_KEYS: Record<PriceName, string> = {
   base_intro: "sas_base_intro_monthly",
   user_tiers: "sas_user_tier_monthly",
   extra_locations: "sas_extra_location_monthly",
+  bank_link: "sas_bank_link_monthly",
+  bank_link_extra: "sas_bank_link_extra_monthly",
 };
 const PRICE_NAMES: Record<PriceName, string> = {
   base: "No SAS Business",
   base_intro: "No SAS Business, first-year price",
   user_tiers: "No SAS Business, each user tier",
   extra_locations: "No SAS Business, each more location",
+  bank_link: "No SAS Business, live bank connection",
+  bank_link_extra: "No SAS Business, each more connected bank account",
 };
 const UNIT: Record<PriceName, number> = {
   base: SUBSCRIPTION_PRICES.baseCents,
   base_intro: SUBSCRIPTION_PRICES.introBaseCents,
   user_tiers: SUBSCRIPTION_PRICES.userTierCents,
   extra_locations: SUBSCRIPTION_PRICES.extraLocationCents,
+  bank_link: SUBSCRIPTION_PRICES.bankLinkCents,
+  bank_link_extra: SUBSCRIPTION_PRICES.bankLinkExtraCents,
 };
 const BASE_KEYS = new Set([PRICE_KEYS.base, PRICE_KEYS.base_intro]);
 /** The Stripe price for a line of the plan. */
@@ -51,9 +57,17 @@ export async function isPlatformAdmin(db: Q, userId: string): Promise<boolean> {
 }
 
 /** Users and locations counted for the price. Locations: one each until the app has locations. */
-export async function planCounts(db: Q, businessId: string): Promise<{ users: number; locations: number }> {
+export async function planCounts(db: Q, businessId: string): Promise<{ users: number; locations: number; bankAccounts: number }> {
   const u = (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM memberships WHERE business_id = $1", [businessId])).rows[0]!.n;
-  return { users: Math.max(1, u), locations: 1 };
+  // Live bank connection: accounts brought into the books from a connection that's still on.
+  const b = (
+    await db.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM bank_connection_accounts a JOIN bank_connections c ON c.id = a.connection_id
+        WHERE a.business_id = $1 AND a.ledger_account_id IS NOT NULL AND c.disconnected_at IS NULL`,
+      [businessId],
+    )
+  ).rows[0]!.n;
+  return { users: Math.max(1, u), locations: 1, bankAccounts: b };
 }
 
 export interface PlanView {
@@ -101,8 +115,8 @@ export async function planOf(db: Q, businessId: string, now = Date.now()): Promi
 }
 
 /** The price this business pays now (the regular price until it subscribes). */
-export function currentPrice(plan: Pick<PlanView, "term">, users: number, locations: number) {
-  return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term === "intro" ? "intro" : "monthly");
+export function currentPrice(plan: Pick<PlanView, "term">, users: number, locations: number, bankAccounts = 0) {
+  return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term === "intro" ? "intro" : "monthly", bankAccounts);
 }
 
 interface StripePrice { id: string; unit_amount: number; lookup_key: string | null; recurring?: { interval: string } | null; active: boolean }
@@ -153,7 +167,7 @@ export async function startCheckout(
   }
   const prices = await ensurePrices(stripe, secret);
   const counts = await planCounts(db, p.businessId);
-  const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term);
+  const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term, counts.bankAccounts);
   const form: Record<string, string> = {
     mode: "subscription",
     client_reference_id: p.businessId,
@@ -225,7 +239,7 @@ export async function sendSubscribedEmail(db: Q, crypto: FieldCrypto, system: Ma
   const email = subscribedEmail({
     business: b.display_name || b.name,
     term: plan.term ?? "monthly",
-    totalCents: currentPrice(plan, counts.users, counts.locations).totalCents,
+    totalCents: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts).totalCents,
     firstPaymentOn: trialLeft ? plan.trialEndsAt : (plan.periodEnd ?? new Date().toISOString()),
     introEndsAt: plan.introEndsAt,
     termsUrl: `${base}/terms`,
@@ -293,7 +307,7 @@ export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, bu
   if (status === "active" || status === "past_due") {
     if (introOver) term = "monthly";
     const counts = await planCounts(db, businessId);
-    const want = new Map(planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term).lines.map((l) => [PRICE_KEYS[priceName(l, term)], l.quantity]));
+    const want = new Map(planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts).lines.map((l) => [PRICE_KEYS[priceName(l, term)], l.quantity]));
     const baseKey = PRICE_KEYS[term === "intro" ? "base_intro" : "base"];
     // Moving to the regular price isn't prorated: the month already paid stays at the first-year price.
     const switching = sub.items.data.some((it) => BASE_KEYS.has(it.price.lookup_key ?? "") && it.price.lookup_key !== baseKey);
@@ -387,8 +401,8 @@ export async function sendIntroReminders(db: Db, crypto: FieldCrypto, system: Ma
     const email = introEndingEmail({
       business: b.display_name || b.name,
       endsAt: new Date(b.plan_intro_ends_at).toISOString(),
-      nowCents: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro").totalCents,
-      afterCents: planPrice(counts.users, counts.locations).totalCents,
+      nowCents: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro", counts.bankAccounts).totalCents,
+      afterCents: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly", counts.bankAccounts).totalCents,
       users: counts.users,
     });
     const owners = (await db.query("SELECT u.email_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role = 'owner'", [b.id])).rows;

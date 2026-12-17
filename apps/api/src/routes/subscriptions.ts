@@ -56,11 +56,11 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     return {
       ...plan,
       ...counts,
-      price: currentPrice(plan, counts.users, counts.locations),
+      price: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts),
       // The two ways to pay, for choosing when subscribing.
       choices: {
-        intro: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro"),
-        monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly"),
+        intro: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro", counts.bankAccounts),
+        monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly", counts.bankAccounts),
       },
       // For a first-year price chosen now: the first payment and the commitment's end.
       introPreview: introPreview(plan.trialEndsAt),
@@ -127,7 +127,8 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     const businesses = [];
     for (const r of rows) {
       const plan = await planOf(db, r.id);
-      businesses.push({ id: r.id, name: r.name, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1).totalCents, ...plan });
+      const counts = await planCounts(db, r.id);
+      businesses.push({ id: r.id, name: r.name, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1, counts.bankAccounts).totalCents, ...plan });
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });
     const secret = s?.stripe_secret_enc ? crypto.decrypt(s.stripe_secret_enc) : "";

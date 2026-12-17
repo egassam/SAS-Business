@@ -25,6 +25,7 @@ import type { StripeApi } from "./stripe.js";
 import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
 import { syncAllPayouts } from "./bank.js";
+import { syncAllConnections } from "./bank-link.js";
 import { syncAllAssets } from "./assets.js";
 import { postAllBillRepeats, remindBills } from "./bills.js";
 import { remindEstimatedTax } from "./estimated-tax.js";
@@ -81,8 +82,10 @@ export function startJobs(opts: {
   systemMail?: MailSettings | null;
   /** Text reminders, when texting is set up (SMS_PROVIDER). */
   sms?: SmsSender | null;
+  /** Tests only: a stand-in for Plaid. */
+  plaidApiBase?: string;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms, plaidApiBase } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -193,6 +196,9 @@ export function startJobs(opts: {
         // Stripe payouts into the books (and matched to bank lines), every 6 hours each.
         const po = await syncAllPayouts(db, crypto, stripe);
         if (po.synced || po.failed) log.info({ synced: po.synced, failed: po.failed }, "stripe payouts read");
+        // Live bank connections (books part 8): each about once a day, sooner when Plaid has news.
+        const bl = await syncAllConnections(db, crypto, { stripe, plaidBase: plaidApiBase, publicUrl });
+        if (bl.synced || bl.failed) log.info({ synced: bl.synced, failed: bl.failed }, "bank connections read");
       }
       // Clients billed monthly: last month's draft invoice, on or after the 1st (looked at every 15 minutes).
       if (Date.now() - lastMonthlyBillingRun > 15 * 60 * 1000) {
