@@ -26,6 +26,8 @@ export interface ClientDetail {
   /** The client agreed to text reminders. */
   textOk: boolean;
   marketingEmails: boolean;
+  /** An organization: staff may book it at overlapping times, each with a different staff member. */
+  multiBooking: boolean;
   /** "MM-DD", or "" when not added. */
   birthday: string;
   referredBy: { id: string; name: string } | null;

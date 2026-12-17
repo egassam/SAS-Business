@@ -83,17 +83,27 @@ interface ConflictReport {
 }
 
 /** The staff member's and client's appointments that could still meet the candidate (ones that ended before it starts never can). */
-async function possibleClashes(client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string): Promise<AppointmentRow[]> {
+async function possibleClashes(
+  client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string, opts: BookingOpts = {},
+): Promise<AppointmentRow[]> {
+  // An organization (a team or company, owner 2026-12-17) may be booked several times at once by staff, each with a
+  // different staff member; online booking keeps the usual rule. A staff member is never double-booked.
+  const orgOverlap = !opts.online && (await client.query("SELECT 1 FROM clients WHERE id = $1 AND multi_booking", [clientId])).rowCount! > 0;
   const { rows } = await client.query<AppointmentRow>(
     `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates
        FROM appointments
-      WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR client_id = $3)
+      WHERE business_id = $1 AND cancelled_at IS NULL AND (staff_user_id = $2 OR (client_id = $3 AND NOT $6::boolean))
         AND ($4::uuid IS NULL OR id <> $4)
         AND ${mayOccurOnOrAfter("", 5)}`,
     // Appointments that ended before the new one starts can never collide with it.
-    [businessId, staffUserId, clientId, excludeId ?? null, fromDay(toDay(candidate.startDate) - 1)],
+    [businessId, staffUserId, clientId, excludeId ?? null, fromDay(toDay(candidate.startDate) - 1), orgOverlap],
   );
   return rows;
+}
+
+/** online: the client booking or moving a visit themselves (an organization's overlap is for staff bookings only). */
+export interface BookingOpts {
+  online?: boolean;
 }
 
 /**
@@ -111,8 +121,8 @@ export interface SkipPlan {
 }
 export const MAX_SKIP_DATES = 1000;
 
-export async function skipPlan(client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string): Promise<SkipPlan> {
-  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId);
+export async function skipPlan(client: PoolClient, businessId: string, staffUserId: string, clientId: string, candidate: Schedule, excludeId?: string, opts: BookingOpts = {}): Promise<SkipPlan> {
+  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId, opts);
   const dates = new Set<string>();
   const forever: SkipPlan["forever"] = [];
   let tooMany = false;
@@ -129,10 +139,10 @@ export async function skipPlan(client: PoolClient, businessId: string, staffUser
 
 /** The double-booking error; for a repeating booking it also says which dates could be skipped. */
 async function conflictErrorWithPlan(
-  c: PoolClient, businessId: string, staffUserId: string, clientId: string, schedule: Schedule, conflicts: ConflictReport[], excludeId?: string,
+  c: PoolClient, businessId: string, staffUserId: string, clientId: string, schedule: Schedule, conflicts: ConflictReport[], excludeId?: string, opts: BookingOpts = {},
 ) {
   const err = conflictError(conflicts) as ReturnType<typeof conflictError> & { skip?: SkipPlan };
-  if (schedule.recurrence) err.skip = await skipPlan(c, businessId, staffUserId, clientId, schedule, excludeId);
+  if (schedule.recurrence) err.skip = await skipPlan(c, businessId, staffUserId, clientId, schedule, excludeId, opts);
   return err;
 }
 
@@ -149,11 +159,12 @@ export async function conflictsFor(
   clientId: string,
   candidate: Schedule,
   excludeId?: string,
+  opts: BookingOpts = {},
 ): Promise<ConflictReport[]> {
   for (const key of [`staff:${staffUserId}`, `client:${clientId}`].sort()) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
   }
-  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId);
+  const rows = await possibleClashes(client, businessId, staffUserId, clientId, candidate, excludeId, opts);
   const reports: ConflictReport[] = [];
   for (const row of rows) {
     for (const c of findConflicts(candidate, toSchedule(row), 3)) {
@@ -419,6 +430,18 @@ export async function registerScheduling(
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "client.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip });
     return { ok: true };
+  });
+
+  /** An organization (a team or company): staff may book it at overlapping times, each with a different staff member. */
+  app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/multi-booking", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const clientId = uuid.parse(req.params.clientId);
+    await requireClient(db, m, clientId);
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
+    const r = await db.query("UPDATE clients SET multi_booking = $3 WHERE id = $2 AND business_id = $1 AND archived_at IS NULL", [m.businessId, clientId, enabled]);
+    if (!r.rowCount) throw new HttpError(404, "not_found");
+    await recordAudit(db, { action: "client.multi_booking", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { enabled } });
+    return { enabled };
   });
 
   // ---- Services ---------------------------------------------------------------
@@ -728,8 +751,9 @@ export async function registerScheduling(
       }
     }
     const id = await inTransaction(db, async (c) => {
-      const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule);
-      if (conflicts.length) throw await conflictErrorWithPlan(c, m.businessId, b.staffUserId, b.clientId, schedule, conflicts);
+      const who = { online: source === "online" };
+      const conflicts = await conflictsFor(c, m.businessId, b.staffUserId, b.clientId, schedule, undefined, who);
+      if (conflicts.length) throw await conflictErrorWithPlan(c, m.businessId, b.staffUserId, b.clientId, schedule, conflicts, undefined, who);
       if (!b.allowOutsideHours) {
         const problem = await availabilityProblem(c, m.businessId, b.staffUserId, schedule);
         if (problem) throw problem;

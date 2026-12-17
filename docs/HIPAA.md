@@ -434,3 +434,7 @@ the client privacy rules (where HIPAA applies, only clients the person may see).
 booking is audited with ids, counts and amounts only (`class_pack.*`, `class.*`). Stripe gets amounts and the pack id
 only. Emails (purchase, 1 class left, 7 days before expiry, class reminders) go through the business's own mail
 settings, carry no health information, and leave out the class's and the pack's names where HIPAA applies.
+
+## Organizations booked more than once at a time (2026-12-17)
+- `clients.multi_booking` is an on/off switch, not health information, so it is stored plainly. Turning it on or off needs phi:write and access to that client, and is audited (`client.multi_booking`, ids and on/off only).
+- It only lifts the same-client clash for bookings by staff; a staff member or room is still never double-booked, and online booking keeps the usual rule.

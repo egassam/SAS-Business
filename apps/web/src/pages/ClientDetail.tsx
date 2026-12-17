@@ -153,6 +153,31 @@ export function ClientDetail() {
           </span>
         </label>
       )}
+      {business.permissions.includes("phi:write") && (
+        <label className="choice">
+          <input
+            type="checkbox"
+            checked={client.multiBooking}
+            aria-describedby="multi-booking-hint"
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              setClient({ ...client, multiBooking: enabled });
+              try {
+                await api(`/api/businesses/${business.id}/clients/${client.id}/multi-booking`, { method: "PUT", body: { enabled } });
+              } catch {
+                setClient({ ...client, multiBooking: !enabled });
+              }
+            }}
+          />
+          <span>
+            <strong>Organization: can be booked more than once at the same time</strong>
+            <span className="hint" id="multi-booking-hint">
+              For a team or company (several people at once). Your team can book it at overlapping times, each visit with a different staff member. Online booking keeps the
+              usual rule.
+            </span>
+          </span>
+        </label>
+      )}
       {business.permissions.includes("phi:read") && (
         <ClientPortalInvite businessId={business.id} clientId={client.id} clientName={client.name} email={client.email ?? ""} canSend={business.permissions.includes("phi:write")} />
       )}

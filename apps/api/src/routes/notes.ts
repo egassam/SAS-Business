@@ -171,7 +171,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     // The front desk sees name, contact and attendance; never the notes.
     const full = await seesFullClient(db, m.businessId, m.userId, clientId.data);
     const c = (
-      await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails, birthday_enc, referred_by, text_ok FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])
+      await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails, birthday_enc, referred_by, text_ok, multi_booking FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])
     ).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (
@@ -202,6 +202,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       /** The client agreed to text reminders. */
       textOk: c.text_ok,
       marketingEmails: c.marketing_emails,
+      /** An organization: staff may book it at overlapping times with different staff. */
+      multiBooking: c.multi_booking,
       /** "MM-DD", or "" when not added. */
       birthday: dec(c.birthday_enc),
       /** Who referred them (their name only if you may see that client). */

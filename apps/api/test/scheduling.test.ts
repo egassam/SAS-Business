@@ -145,6 +145,35 @@ describe("appointments that repeat forever", () => {
     expect(res.json().conflicts[0].with).toBe("client");
   });
 
+  it("an organization (a team, owner 2026-12-17) is booked several times at once, each with a different staff member", async () => {
+    const ctx = await setup();
+    const staff: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const { cookie } = await signUp(app);
+      const id = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id as string;
+      await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [ctx.businessId, id]);
+      staff.push(id);
+    }
+    await shareClient(app, ctx.cookie, ctx.businessId, ctx.clientId, staff);
+    const day = plusDays(TUE, 14);
+    expect((await book(ctx, { date: day })).statusCode).toBe(201);
+    // Switch off: the second visit at the same time is refused, as for any client.
+    expect((await book(ctx, { staffUserId: staff[0], date: day, startMinute: 615 })).json().conflicts[0].with).toBe("client");
+    const on = await app.inject({ method: "PUT", url: `/api/businesses/${ctx.businessId}/clients/${ctx.clientId}/multi-booking`, headers: { ...H, cookie: ctx.cookie }, payload: { enabled: true } });
+    expect(on.json()).toEqual({ enabled: true });
+    expect((await app.inject({ method: "GET", url: `/api/businesses/${ctx.businessId}/clients/${ctx.clientId}`, headers: { cookie: ctx.cookie } })).json().multiBooking).toBe(true);
+    // Switch on: double and triple booked with different staff.
+    expect((await book(ctx, { staffUserId: staff[0], date: day, startMinute: 615 })).statusCode).toBe(201);
+    expect((await book(ctx, { staffUserId: staff[1], date: day, startMinute: 600, recurrence: weekly([2]) })).statusCode).toBe(201);
+    expect((await visits(ctx, day, day)).length).toBe(3);
+    // A staff member is still never double-booked.
+    const same = await book(ctx, { staffUserId: staff[0], date: day, startMinute: 630 });
+    expect(same.statusCode).toBe(409);
+    expect(same.json().conflicts[0].with).toBe("staff");
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE action = 'client.multi_booking' AND resource_id = $1", [ctx.clientId])).rows;
+    expect(audit).toEqual([{ metadata: { enabled: true } }]);
+  });
+
   it("back-to-back appointments are fine", async () => {
     const ctx = await setup();
     await book(ctx, { date: TUE, recurrence: weekly([2]) });

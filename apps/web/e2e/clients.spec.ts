@@ -105,4 +105,13 @@ test("clients: add an email when booking a new client, and edit contact details 
   await expect(page.getByRole("checkbox", { name: /Email appointment reminders/ })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("region", { name: "Contact details" })).toContainText("555-010-0199");
+  // An organization (a team or company) can be booked several times at once by staff (owner, 2026-12-17).
+  const org = page.getByRole("checkbox", { name: /Organization: can be booked more than once at the same time/ });
+  await expect(org).not.toBeChecked();
+  await org.check();
+  await expect(org).toBeChecked();
+  await expectAccessible(page, "client page, organization switch");
+  await noHorizontalScroll(page);
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /Organization: can be booked more than once/ })).toBeChecked();
 });
