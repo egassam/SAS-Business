@@ -61,7 +61,7 @@ test("group classes: the owner sets up a class and rules, a member books it, a d
   await expect(page.getByRole("heading", { level: 1, name: "Group classes" })).toBeVisible();
   await page.getByRole("link", { name: "Classes and rules" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Classes and rules" })).toBeVisible();
-  await page.getByRole("button", { name: "Add a class" }).click();
+  await page.getByRole("button", { name: "Add a class", exact: true }).click();
   await page.getByLabel("Class name").fill("Spin");
   for (const d of ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]) await page.getByRole("checkbox", { name: d }).check();
   await page.getByLabel("Start time").fill("23:00");

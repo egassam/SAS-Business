@@ -7,7 +7,7 @@ import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { SurchargeReview } from "../components/SurchargeReview";
 import { ApiError } from "../lib/api";
-import { publicClasses, type DropinDone, type PublicClasses } from "../lib/classes";
+import { publicClasses, publicPacks, type DropinDone, type PackDone, type PackOffer, type PublicClasses } from "../lib/classes";
 import { longDate } from "../lib/dates";
 import { useStripeCard } from "../lib/use-stripe-card";
 
@@ -32,11 +32,15 @@ export function ClassBookPage() {
   const [busy, setBusy] = useState(false);
   const [quote, setQuote] = useState<{ tokenId: string; amountCents: number; feeCents: number; totalCents: number; feeLabel: string } | null>(null);
   const [done, setDone] = useState<Extract<DropinDone, { status: "booked" | "waitlist" }> | null>(null);
+  // A class pack (owner, 2026-12-17): bought by card; the private link to book from it is shown and emailed.
+  const [packPick, setPackPick] = useState<PackOffer | null>(null);
+  const [packDone, setPackDone] = useState<{ link: string | null } | null>(null);
   const formRef = useRef<HTMLHeadingElement>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const byCard = !!page?.cardPayments && !!pick && pick.priceCents > 0 && pick.spotsLeft > 0;
-  const card = useStripeCard(byCard ? page?.publishableKey : null, byCard ? pick!.priceCents : null, false);
+  const cardCents = packPick ? packPick.priceCents : byCard ? pick!.priceCents : null;
+  const card = useStripeCard(cardCents ? page?.publishableKey : null, cardCents, false);
 
   useEffect(() => {
     document.title = "Classes";
@@ -59,12 +63,22 @@ export function ClassBookPage() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the payment."));
   }, [slug, returning]);
 
+  // Coming back from a bank's check for a class pack.
+  const returningPack = search.get("pack");
   useEffect(() => {
-    if (pick) formRef.current?.focus();
-  }, [pick]);
+    if (!returningPack || !/^[0-9a-f-]{36}$/.test(returningPack)) return;
+    publicPacks
+      .finish(slug, returningPack)
+      .then((r) => (r.status === "active" ? setPackDone({ link: r.link }) : setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Please check your email in a few minutes.")))
+      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the payment."));
+  }, [slug, returningPack]);
+
   useEffect(() => {
-    if (done) doneRef.current?.focus();
-  }, [done]);
+    if (pick || packPick) formRef.current?.focus();
+  }, [pick, packPick]);
+  useEffect(() => {
+    if (done || packDone) doneRef.current?.focus();
+  }, [done, packDone]);
   useEffect(() => {
     if (error) errorRef.current?.focus();
   }, [error]);
@@ -129,7 +143,55 @@ export function ClassBookPage() {
     }
   }
 
+  async function finishPack(r: PackDone) {
+    if (r.status === "action") {
+      try {
+        await card.confirm(r.clientSecret);
+        return finishPack(await publicPacks.finish(slug, r.packId));
+      } catch (e) {
+        return setError(e instanceof Error ? e.message : "Your bank didn't confirm it. Your card wasn't charged.");
+      }
+    }
+    if (r.status === "failed") return setError(r.message);
+    setPackDone({ link: r.link });
+  }
+
+  async function submitPack(e: FormEvent) {
+    e.preventDefault();
+    if (!packPick) return;
+    setError(null);
+    if (name.trim().length < 2) return setError("Enter your name.");
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter your email, so we can send your pack's link.");
+    setBusy(true);
+    try {
+      const tokenId = await card.token();
+      const q = await publicPacks.quote(slug, packPick.id, tokenId);
+      if (q.feeCents > 0) {
+        setQuote({ tokenId, ...q });
+        return;
+      }
+      await finishPack(await publicPacks.buy(slug, { typeId: packPick.id, name, email, phone, confirmationTokenId: tokenId }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't buy the pack. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function payWithFee() {
+    if (packPick && quote) {
+      setBusy(true);
+      setError(null);
+      try {
+        await finishPack(await publicPacks.buy(slug, { typeId: packPick.id, name, email, phone, confirmationTokenId: quote.tokenId }));
+        setQuote(null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Couldn't buy the pack. Please try again.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!pick || !quote) return;
     setBusy(true);
     setError(null);
@@ -154,7 +216,55 @@ export function ClassBookPage() {
         {error && <Alert kind="error">{error}</Alert>}
       </div>
 
-      {done ? (
+      {packDone ? (
+        <section className="card stack" aria-labelledby="cb-done">
+          <h2 id="cb-done" ref={doneRef} tabIndex={-1}>
+            Your class pack is ready
+          </h2>
+          <p>Thank you! The private link to your pack is on its way to your email. Use it to book classes from your pack. Please keep it to yourself.</p>
+          {packDone.link && (
+            <p>
+              <a href={packDone.link}>Open my class pack and book</a>
+            </p>
+          )}
+        </section>
+      ) : packPick ? (
+        quote ? (
+          <SurchargeReview itemLabel={packPick.name} quote={quote} busy={busy} onPay={payWithFee} onBack={() => setQuote(null)} />
+        ) : (
+          <form className="card stack" onSubmit={submitPack} noValidate aria-labelledby="cb-form">
+            <h2 id="cb-form" ref={formRef} tabIndex={-1}>
+              {packPick.name}
+            </h2>
+            <p className="hint">{packWords(packPick)}</p>
+            <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+            <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} hint="Your pack's private link is sent here." />
+            <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            <div className="stack" style={{ gap: "0.5rem" }}>
+              <h3>Card</h3>
+              {page.surchargeNotice && <p className="hint">{page.surchargeNotice}</p>}
+              {card.error && <Alert kind="error">{card.error}</Alert>}
+              <div ref={card.ref} />
+            </div>
+            <p className="hint">The pack is for you only. A late cancel or no-show uses a class.</p>
+            <div className="row">
+              <button type="submit" className="btn" disabled={busy || !card.ready}>
+                Pay {formatCents(packPick.priceCents)}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setPackPick(null);
+                  setError(null);
+                }}
+              >
+                Back to classes
+              </button>
+            </div>
+          </form>
+        )
+      ) : done ? (
         <section className="card stack" aria-labelledby="cb-done">
           <h2 id="cb-done" ref={doneRef} tabIndex={-1}>
             {done.status === "waitlist" ? "You're on the waitlist" : "You're booked"}
@@ -232,6 +342,33 @@ export function ClassBookPage() {
           <p>
             Members: book from your membership page (the link in your welcome email, or ask the front desk). Not a member yet? <a href={page.joinPath}>See memberships</a>.
           </p>
+          {page.packs.length > 0 && (
+            <section className="stack" aria-labelledby="cb-packs">
+              <h2 id="cb-packs">Class packs</h2>
+              <p className="hint">Buy a set of classes and book them with your pack's private link, with no card each time.</p>
+              <ul className="plain-list stack" aria-label="Class packs">
+                {page.packs.map((x) => (
+                  <li key={x.id} className="card stack" style={{ gap: "0.25rem" }}>
+                    <strong>{x.name}</strong>
+                    <span className="hint">{packWords(x)}</span>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          setPackPick(x);
+                          setPick(null);
+                          setError(null);
+                        }}
+                      >
+                        Buy<span className="visually-hidden"> {x.name}</span>
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {days.length === 0 && <p className="muted">No classes coming up.</p>}
           {days.map((d) => (
             <section key={d} className="stack" aria-labelledby={`cb-${d}`}>
@@ -276,3 +413,6 @@ export function ClassBookPage() {
     </main>
   );
 }
+
+const packWords = (x: PackOffer) =>
+  `${x.classes} class${x.classes === 1 ? "" : "es"} for ${formatCents(x.priceCents)}${x.validDays ? ` · use within ${x.validDays} day${x.validDays === 1 ? "" : "s"}` : " · never expires"}`;

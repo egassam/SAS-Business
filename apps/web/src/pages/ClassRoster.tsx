@@ -71,7 +71,8 @@ export function ClassRoster() {
       const res = await classes.act(business!.id, p.id, action, waive);
       const spot = res.gaveSpot ? ` The spot went to the next person on the waitlist, who was emailed.` : "";
       if (action === "attended") return `${p.name} is checked in.`;
-      if (action === "no-show") return `${p.name} is marked as a no-show.${res.rule === "fee" ? " The fee was added." : ""}`;
+      if (action === "no-show") return `${p.name} is marked as a no-show.${res.rule === "fee" ? " The fee was added." : p.fromPack ? (waive ? " The class went back to their pack." : " It used a class from their pack.") : ""}`;
+      if (action === "late-cancel" && p.fromPack) return `${p.name}'s booking is a late cancel.${waive ? " The class went back to their pack." : " It used a class from their pack."}${spot}`;
       if (action === "late-cancel") return `${p.name}'s booking is a late cancel.${res.rule === "fee" ? " The fee was added to their membership." : res.rule === "visit" ? " It used one of their visits." : ""}${spot}`;
       if (action === "cancel") return `${p.name}'s booking is cancelled.${p.pay === "card" ? " Their card payment is refunded." : ""}${spot}`;
       if (action === "refund") return `${p.name}'s card payment is refunded.`;
@@ -87,7 +88,10 @@ export function ClassRoster() {
       const name = clients.find((c) => c.id === addId)?.name ?? "They";
       setMessage({
         kind: "success",
-        text: res.status === "waitlist" ? `${name} is on the waitlist.` : `${name} is booked${res.kind === "dropin" && r!.dropinCents > 0 ? `, as a drop-in who pays ${formatCents(r!.dropinCents)} at the desk` : ""}.`,
+        text:
+          res.status === "waitlist"
+            ? `${name} is on the waitlist${res.kind === "pack" ? " (from their class pack)" : ""}.`
+            : `${name} is booked${res.kind === "pack" ? " from their class pack" : res.kind === "dropin" && r!.dropinCents > 0 ? `, as a drop-in who pays ${formatCents(r!.dropinCents)} at the desk` : ""}.`,
       });
       setAddId("");
       setAskWaitlist(false);
@@ -187,7 +191,7 @@ export function ClassRoster() {
                 </option>
               ))}
             </select>
-            <span className="hint">Members whose plan includes classes are booked as members; anyone else as a drop-in who pays at the desk.</span>
+            <span className="hint">Members whose plan includes classes are booked as members; then anyone with a class pack, from their pack; anyone else as a drop-in who pays at the desk.</span>
           </div>
           {askWaitlist && <Alert kind="info">The class is full. Add them to the waitlist?</Alert>}
           {askOverride && <Alert kind="info">{askOverride} Book them anyway?</Alert>}
@@ -306,7 +310,7 @@ export function ClassRoster() {
 function Person({ p, r, busy, lateWord, act }: { p: RosterPerson; r: Roster; busy: boolean; lateWord: string; act: (p: RosterPerson, a: Parameters<typeof classes.act>[2], waive?: boolean) => void }) {
   const who = <span className="visually-hidden"> {p.name}</span>;
   const extra = [
-    p.kind === "dropin" ? (p.priceCents > 0 ? (p.pay === "card" ? `Drop-in, paid by card${p.refunded ? ", refunded" : ""}` : `Drop-in, pays ${formatCents(p.priceCents)} at the desk`) : "Drop-in") : "Member",
+    p.fromPack ? `Class pack${p.packWaived ? ", class given back" : ""}` : p.kind === "dropin" ? (p.priceCents > 0 ? (p.pay === "card" ? `Drop-in, paid by card${p.refunded ? ", refunded" : ""}` : `Drop-in, pays ${formatCents(p.priceCents)} at the desk`) : "Drop-in") : "Member",
     p.feeCharged ? "fee added" : null,
     p.visitUsed && p.status !== "attended" ? "visit used" : null,
   ].filter(Boolean);
@@ -325,13 +329,29 @@ function Person({ p, r, busy, lateWord, act }: { p: RosterPerson; r: Roster; bus
           )}
           {p.status === "booked" && r.started && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "no-show")}>
-              No-show{who}
+              No-show{p.fromPack ? " (uses a class)" : ""}
+              {who}
+            </button>
+          )}
+          {p.status === "booked" && r.started && p.fromPack && (
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "no-show", true)}>
+              No-show, give the class back{who}
             </button>
           )}
           {(p.status === "booked" || p.status === "waitlist") && !r.started && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "cancel")}>
               Cancel{who}
             </button>
+          )}
+          {p.status === "booked" && !r.started && p.fromPack && (
+            <>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "late-cancel")}>
+                Late cancel (uses a class){who}
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "late-cancel", true)}>
+                Late cancel, give the class back{who}
+              </button>
+            </>
           )}
           {p.status === "booked" && !r.started && p.kind === "member" && r.lateAction !== "none" && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "late-cancel")}>

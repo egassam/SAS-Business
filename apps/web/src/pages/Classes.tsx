@@ -45,6 +45,9 @@ export function Classes() {
             Classes and rules
           </Link>
         )}
+        <Link className="btn btn-secondary" to="/classes/packs">
+          Class packs
+        </Link>
         {reports && (
           <Link className="btn btn-secondary" to="/member-reports">
             Member reports

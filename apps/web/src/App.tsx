@@ -106,6 +106,8 @@ import { ClassSetup } from "./pages/ClassSetup";
 import { ClassRoster } from "./pages/ClassRoster";
 import { ClassBookPage } from "./pages/ClassBookPage";
 import { ClassBookingPage } from "./pages/ClassBookingPage";
+import { ClassPacks } from "./pages/ClassPacks";
+import { ClassPackPage } from "./pages/ClassPackPage";
 import { Services } from "./pages/Services";
 import { Register } from "./pages/Register";
 import { Setup } from "./pages/Setup";
@@ -234,11 +236,12 @@ export function App() {
   }
 
   // Booking a group class online as a drop-in, and a drop-in's own booking link: no sign-in, no app menus.
-  if (location.pathname.startsWith("/book-class/") || location.pathname === "/class-booking") {
+  if (location.pathname.startsWith("/book-class/") || location.pathname === "/class-booking" || location.pathname === "/class-pack") {
     return (
       <Routes>
         <Route path="/book-class/:slug" element={<ClassBookPage />} />
         <Route path="/class-booking" element={<ClassBookingPage />} />
+        <Route path="/class-pack" element={<ClassPackPage />} />
       </Routes>
     );
   }
@@ -392,6 +395,7 @@ export function App() {
         <Route path="/member-reports" element={<MemberReports />} />
         <Route path="/software" element={<Software />} />
         <Route path="/classes/setup" element={<ClassSetup />} />
+        <Route path="/classes/packs" element={<ClassPacks />} />
         <Route path="/classes/:classId/:date" element={<ClassRoster />} />
         <Route path="/memberships" element={<Memberships />} />
         <Route path="/memberships/join-link" element={<MembershipJoinLink />} />

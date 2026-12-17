@@ -16,6 +16,7 @@ export const MOVED_TABLES = [
   "email_log",
   "text_log",
   "client_packages",
+  "class_packs",
   "visit_outcomes",
   "intake_requests",
   "intake_forms",

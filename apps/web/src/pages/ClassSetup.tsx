@@ -9,6 +9,7 @@ import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { classes, type ClassBody, type ClassSettings, type GymClass } from "../lib/classes";
 import { minuteToTime, shortDate, timeToMinute } from "../lib/dates";
+import { ClassPackTypes } from "./ClassPacks";
 
 interface Form {
   name: string;
@@ -27,6 +28,7 @@ interface Form {
 const dollars = (c: number) => (c ? (c / 100).toFixed(2) : "");
 const CANCEL_HOURS = [0, 1, 2, 3, 4, 6, 8, 12, 24, 48, 72].filter((h) => h <= MAX_CANCEL_HOURS);
 const DAYS_AHEAD = [1, 2, 3, 7, 14, 21, 30, 60, 90].filter((d) => d <= MAX_CLASS_DAYS_AHEAD);
+const REMINDER_HOURS = [0, 1, 2, 3, 4, 6, 12, 24, 48, 72];
 const MAX_BOOKED = [0, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30].filter((d) => d <= MAX_CLASSES_BOOKED);
 
 /** Classes and rules (owner): weekly classes with an instructor and room, and the booking rules. */
@@ -37,7 +39,7 @@ export function ClassSetup() {
   const [today, setToday] = useState("");
   const [editing, setEditing] = useState<"new" | string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
-  const [rules, setRules] = useState<{ cancelHours: number; lateAction: LateAction; lateFee: string; daysAhead: number; maxBooked: number; online: boolean } | null>(null);
+  const [rules, setRules] = useState<{ cancelHours: number; lateAction: LateAction; lateFee: string; daysAhead: number; maxBooked: number; online: boolean; reminderHours: number } | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const formHeading = useRef<HTMLHeadingElement>(null);
@@ -49,7 +51,7 @@ export function ClassSetup() {
       .settings(business.id)
       .then((r) => {
         setS(r);
-        setRules({ cancelHours: r.cancelHours, lateAction: r.lateAction, lateFee: dollars(r.lateFeeCents), daysAhead: r.daysAhead, maxBooked: r.maxBooked, online: r.online });
+        setRules({ cancelHours: r.cancelHours, lateAction: r.lateAction, lateFee: dollars(r.lateFeeCents), daysAhead: r.daysAhead, maxBooked: r.maxBooked, online: r.online, reminderHours: r.reminderHours });
       })
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load the settings." }));
     classes
@@ -145,7 +147,7 @@ export function ClassSetup() {
     setBusy(true);
     setMessage(null);
     try {
-      await classes.saveSettings(business!.id, { cancelHours: next.cancelHours, lateAction: next.lateAction, lateFeeCents: fee, daysAhead: next.daysAhead, maxBooked: next.maxBooked, online: next.online });
+      await classes.saveSettings(business!.id, { cancelHours: next.cancelHours, lateAction: next.lateAction, lateFeeCents: fee, daysAhead: next.daysAhead, maxBooked: next.maxBooked, online: next.online, reminderHours: next.reminderHours });
       setMessage({ kind: "success", text: "Rules saved." });
       load();
     } catch (err) {
@@ -338,6 +340,17 @@ export function ClassSetup() {
           </div>
         </fieldset>
         {rules.lateAction === "fee" && <Field label="Fee" inputMode="decimal" value={rules.lateFee} onChange={(e) => setRules({ ...rules, lateFee: e.target.value })} />}
+        <div className="field">
+          <label htmlFor="cs-remind">Reminder email before class</label>
+          <select id="cs-remind" value={rules.reminderHours} onChange={(e) => setRules({ ...rules, reminderHours: Number(e.target.value) })}>
+            {(REMINDER_HOURS.includes(rules.reminderHours) ? REMINDER_HOURS : [...REMINDER_HOURS, rules.reminderHours].sort((a, b) => a - b)).map((h) => (
+              <option key={h} value={h}>
+                {h === 0 ? "No reminders" : `${h} hour${h === 1 ? "" : "s"} before`}
+              </option>
+            ))}
+          </select>
+          <span className="hint">Sent to everyone booked (members, drop-ins and class packs), with a link to cancel. Not to the waitlist.</span>
+        </div>
         <label className="choice">
           <input type="checkbox" checked={rules.online} onChange={(e) => setRules({ ...rules, online: e.target.checked })} />
           <span>
@@ -360,6 +373,8 @@ export function ClassSetup() {
         </div>
         {rules.lateAction === "fee" && s.lateFeeCents > 0 && <p className="hint">Now: {formatCents(s.lateFeeCents)} for a late cancel or no-show.</p>}
       </section>
+
+      <ClassPackTypes businessId={business.id} cardPayments={s.cardPayments} />
     </div>
   );
 }

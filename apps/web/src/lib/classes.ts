@@ -8,6 +8,7 @@ export interface ClassSettings {
   daysAhead: number;
   maxBooked: number;
   online: boolean;
+  reminderHours: number;
   publicPath: string | null;
   cardPayments: boolean;
   instructors: Array<{ id: string; name: string }>;
@@ -58,12 +59,14 @@ export interface RosterPerson {
   name: string;
   kind: "member" | "dropin";
   status: "paying" | "booked" | "waitlist" | "cancelled" | "late_cancel" | "attended" | "no_show" | "gym_cancelled";
-  pay: "none" | "card" | "desk";
+  pay: "none" | "card" | "desk" | "pack";
   priceCents: number;
   refunded: boolean;
   refundDue: boolean;
   feeCharged: boolean;
   visitUsed: boolean;
+  fromPack: boolean;
+  packWaived: boolean;
 }
 
 export interface Roster {
@@ -102,7 +105,7 @@ export const STATUS_LABEL: Record<RosterPerson["status"], string> = {
 const b = (id: string) => `/api/businesses/${id}`;
 export const classes = {
   settings: (id: string) => api<ClassSettings>(`${b(id)}/classes/settings`),
-  saveSettings: (id: string, body: { cancelHours: number; lateAction: LateAction; lateFeeCents: number; daysAhead: number; maxBooked: number; online: boolean }) =>
+  saveSettings: (id: string, body: { cancelHours: number; lateAction: LateAction; lateFeeCents: number; daysAhead: number; maxBooked: number; online: boolean; reminderHours: number }) =>
     api(`${b(id)}/classes/settings`, { method: "PUT", body }),
   list: (id: string) => api<{ today: string; classes: GymClass[] }>(`${b(id)}/classes`),
   add: (id: string, body: ClassBody) => api<{ id: string }>(`${b(id)}/classes`, { body }),
@@ -115,7 +118,7 @@ export const classes = {
   cancelDate: (id: string, classId: string, date: string) => api<{ ok: true; told: number; refundFailed: number }>(`${b(id)}/class-sessions/${classId}/${date}/cancel`, { body: {} }),
   restoreDate: (id: string, classId: string, date: string) => api(`${b(id)}/class-sessions/${classId}/${date}/restore`, { body: {} }),
   book: (id: string, classId: string, date: string, body: { clientId: string; waitlist?: boolean; override?: boolean; asDropin?: boolean }) =>
-    api<{ id: string; status: "booked" | "waitlist"; kind: "member" | "dropin" }>(`${b(id)}/class-sessions/${classId}/${date}/bookings`, { body }),
+    api<{ id: string; status: "booked" | "waitlist"; kind: "member" | "dropin" | "pack" }>(`${b(id)}/class-sessions/${classId}/${date}/bookings`, { body }),
   act: (id: string, bookingId: string, action: "cancel" | "late-cancel" | "attended" | "no-show" | "undo" | "refund", waive = false) =>
     api<{ ok: true; rule?: "fee" | "visit" | null; gaveSpot?: number }>(`${b(id)}/class-bookings/${bookingId}/${action}`, { body: { waive } }),
   noShows: (id: string, classId: string, date: string) => api<{ ok: true; count: number }>(`${b(id)}/class-sessions/${classId}/${date}/no-shows`, { body: {} }),
@@ -172,6 +175,7 @@ export interface PublicClasses {
   feeBps: number;
   surchargeNotice: string | null;
   joinPath: string;
+  packs: PackOffer[];
   sessions: Array<{ classId: string; date: string; name: string; description: string; startMinute: number; durationMinutes: number; instructor: string; spotsLeft: number; priceCents: number; time: string }>;
 }
 
@@ -198,7 +202,7 @@ export interface DropinBooking {
   startMinute: number;
   durationMinutes: number;
   status: RosterPerson["status"] | "failed";
-  pay: "none" | "card" | "desk";
+  pay: "none" | "card" | "desk" | "pack";
   priceCents: number;
   paidCents: number;
   refunded: boolean;
@@ -210,4 +214,95 @@ export interface DropinBooking {
 export const dropinBooking = {
   view: (token: string) => api<DropinBooking>("/api/class-booking/view", { body: { token } }),
   cancel: (token: string) => api<{ ok: true; refundedCents: number }>("/api/class-booking/cancel", { body: { token } }),
+};
+
+// ---- Class packs (owner, 2026-12-17) ------------------------------------------------------------
+
+export interface PackType {
+  id: string;
+  name: string;
+  classes: number;
+  priceCents: number;
+  /** Days the pack lasts from purchase (null: never expires). */
+  validDays: number | null;
+  online: boolean;
+  active: boolean;
+}
+export type PackTypeBody = Omit<PackType, "id">;
+export type PackOffer = Pick<PackType, "id" | "name" | "classes" | "priceCents" | "validDays">;
+
+export interface ClassPack {
+  id: string;
+  clientId: string;
+  client: string;
+  name: string;
+  classes: number;
+  left: number;
+  used: number;
+  priceCents: number;
+  paidCents: number;
+  pay: "card" | "desk";
+  boughtOn: string;
+  expiresOn: string | null;
+  status: "active" | "closed";
+  refundedClasses: number;
+  refundCents: number;
+  keptClasses: number;
+  closedOn: string | null;
+}
+
+export const DESK_METHODS = [
+  { value: "cash", label: "Cash" },
+  { value: "card_external", label: "Card (card machine)" },
+  { value: "check", label: "Check" },
+  { value: "venmo", label: "Venmo" },
+  { value: "cashapp", label: "Cash App" },
+  { value: "other", label: "Other" },
+] as const;
+export type DeskMethod = (typeof DESK_METHODS)[number]["value"];
+
+export const classPacks = {
+  types: (id: string) => api<{ types: PackType[]; canManage: boolean }>(`${b(id)}/class-pack-types`),
+  addType: (id: string, body: PackTypeBody) => api<{ id: string }>(`${b(id)}/class-pack-types`, { body }),
+  saveType: (id: string, typeId: string, body: PackTypeBody) => api(`${b(id)}/class-pack-types/${typeId}`, { method: "PUT", body }),
+  list: (id: string, o: { clientId?: string; all?: boolean } = {}) =>
+    api<{ packs: ClassPack[]; canRefund: boolean }>(`${b(id)}/class-packs?${o.clientId ? `clientId=${o.clientId}&` : ""}${o.all ? "all=1" : ""}`),
+  sell: (id: string, body: { clientId: string; typeId: string; method: DeskMethod }) => api<{ id: string; emailed: boolean }>(`${b(id)}/class-packs`, { body }),
+  sendLink: (id: string, packId: string) => api(`${b(id)}/class-packs/${packId}/send-link`, { body: {} }),
+  refund: (id: string, packId: string, method?: DeskMethod) =>
+    api<{ ok: true; classes: number; refundedCents: number }>(`${b(id)}/class-packs/${packId}/refund`, { body: method ? { method } : {} }),
+};
+
+export type PackDone = { status: "active"; link: string | null } | { status: "action"; packId: string; clientSecret: string } | { status: "failed"; message: string };
+
+export const publicPacks = {
+  quote: (slug: string, typeId: string, confirmationTokenId: string) =>
+    api<{ amountCents: number; feeCents: number; totalCents: number; feeLabel: string }>(`/api/classes/${encodeURIComponent(slug)}/pack/quote`, { body: { typeId, confirmationTokenId } }),
+  buy: (slug: string, body: { typeId: string; name: string; email: string; phone: string; confirmationTokenId: string }) =>
+    api<PackDone>(`/api/classes/${encodeURIComponent(slug)}/pack/buy`, { body }),
+  finish: (slug: string, packId: string) => api<PackDone>(`/api/classes/${encodeURIComponent(slug)}/pack/finish`, { body: { packId } }),
+};
+
+export interface PackPage {
+  business: string;
+  palette: BrandPalette | null;
+  phone: string;
+  name: string;
+  classes: number;
+  left: number;
+  expiresOn: string | null;
+  status: "active" | "closed";
+  today: string;
+  refundedClasses: number;
+  keptClasses: number;
+  cancelHours: number;
+  classesPath: string | null;
+  bookings: Array<{ id: string; className: string; date: string; startMinute: number; status: RosterPerson["status"] | "failed"; upcoming: boolean; canCancel: boolean }>;
+  sessions: Array<{ classId: string; date: string; name: string; description: string; startMinute: number; durationMinutes: number; instructor: string; spotsLeft: number; booked: boolean }>;
+}
+
+export const packPage = {
+  view: (token: string) => api<PackPage>("/api/class-pack/view", { body: { token } }),
+  book: (token: string, body: { classId: string; date: string; waitlist?: boolean }) => api<{ id: string; status: "booked" | "waitlist"; left: number }>("/api/class-pack/book", { body: { token, ...body } }),
+  cancel: (token: string, bookingId: string) => api<{ ok: true; left: number }>("/api/class-pack/cancel", { body: { token, bookingId } }),
 };

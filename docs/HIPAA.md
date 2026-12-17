@@ -422,3 +422,15 @@ back. No client data is sent to the provider: the Plaid user id and the Stripe c
 The bank's sign-in runs on its own page (`/bank-connect`) with its own content security policy that allows only
 Plaid's and Stripe's scripts and windows; every other signed-in page keeps the strict policy. The No SAS Business
 admin chooses the provider and enters Plaid's keys (secret encrypted, `platform_settings.plaid_secret_enc`).
+
+2026-12-17 (group class extras: class packs and class reminder emails). A class pack belongs to one client
+(`class_packs.client_id`); the client's name and email stay encrypted on the client record. The pack's private link
+works like a drop-in's booking link: the token is encrypted (`class_packs.link_token_enc`) and found by keyed hash
+(`link_token_lookup`, redone on a data key change, as are drop-in booking links now); it is only ever in the
+purchase email and the page address after `#`, which browsers don't send to the server or in referrers. Pack names
+are the business's own (no client data); selling, sending the link and refunding need sales:write, except refunds
+(members:manage: the owner or an admin); pack types are the owner's (business:manage). The desk's pack list follows
+the client privacy rules (where HIPAA applies, only clients the person may see). Every view, sale, refund, expiry and
+booking is audited with ids, counts and amounts only (`class_pack.*`, `class.*`). Stripe gets amounts and the pack id
+only. Emails (purchase, 1 class left, 7 days before expiry, class reminders) go through the business's own mail
+settings, carry no health information, and leave out the class's and the pack's names where HIPAA applies.
