@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FEDERAL_2026,
+  FEDERAL_2027,
   estDueDates,
   estimateOwner,
   federalTableFor,
@@ -11,6 +12,7 @@ import {
   quarterPlan,
   safeHarborYear,
   selfEmploymentTax,
+  type EstFilingStatus,
 } from "../src/index.js";
 
 const T = FEDERAL_2026;
@@ -84,6 +86,22 @@ describe("estimated tax (worked by hand)", () => {
     expect(quarterDueSoon(dues, "2027-01-07")).toBe(null);
     expect(quarterDueSoon(dues, "2027-01-16")).toBe(null);
     expect(federalTableFor(2026).exact).toBe(true);
-    expect(federalTableFor(2027)).toEqual({ table: FEDERAL_2026, exact: false });
+    expect(federalTableFor(2027)).toEqual({ table: FEDERAL_2027, exact: true });
+    expect(federalTableFor(2028)).toEqual({ table: FEDERAL_2027, exact: false });
+  });
+
+  it("2027 brackets match Revenue Procedure 2026-35's printed tax at the start of each bracket", () => {
+    // "Over $X: $Y plus N% of the excess over $X": the tax at each edge is the printed $Y.
+    const printed: Record<string, Array<[number, number]>> = {
+      married_joint: [[25600, 2560], [104050, 11974], [218250, 37098], [416650, 84714], [529100, 120698], [793650, 213290.5]],
+      head_of_household: [[18250, 1825], [69650, 7993], [109100, 16672], [208300, 40480], [264550, 58480], [661350, 197360]],
+      single: [[12800, 1280], [52025, 5987], [109125, 18549], [208325, 42357], [264550, 60349], [661375, 199237.75]],
+      married_separate: [[12800, 1280], [52025, 5987], [109125, 18549], [208325, 42357], [264550, 60349], [396825, 106645.25]],
+    };
+    for (const [status, rows] of Object.entries(printed)) {
+      for (const [edge, tax] of rows) expect(incomeTax(FEDERAL_2027, status as EstFilingStatus, edge * 100), `${status} ${edge}`).toBe(Math.round(tax * 100));
+    }
+    expect(FEDERAL_2027.standardDeduction).toEqual({ single: 1_660_000, married_joint: 3_320_000, married_separate: 1_660_000, head_of_household: 2_492_500 });
+    expect(FEDERAL_2027.wageBase).toBe(19_230_000);
   });
 });

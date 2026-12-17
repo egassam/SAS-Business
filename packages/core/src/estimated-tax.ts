@@ -52,7 +52,26 @@ export const FEDERAL_2026: FederalTable = {
   addlMedicare: { single: d(200000), married_joint: d(250000), married_separate: d(125000), head_of_household: d(200000) },
 };
 
-export const FEDERAL_TABLES: readonly FederalTable[] = [FEDERAL_2026];
+/**
+ * 2027: IRS Revenue Procedure 2026-35 (tax rate tables, section .01; standard deduction, section .15), and the 2027
+ * Social Security wage base of $192,300 from the IRS's draft 2027 Publication 15 (the SSA's own notice wasn't read).
+ * The additional Medicare tax thresholds are fixed in law (not adjusted for inflation).
+ */
+export const FEDERAL_2027: FederalTable = {
+  year: 2027,
+  source: "IRS Revenue Procedure 2026-35 and the 2027 Social Security wage base",
+  standardDeduction: { single: d(16600), married_joint: d(33200), married_separate: d(16600), head_of_household: d(24925) },
+  brackets: {
+    single: { upTo: [12800, 52025, 109125, 208325, 264550, 661375].map(d), rates: RATES },
+    married_joint: { upTo: [25600, 104050, 218250, 416650, 529100, 793650].map(d), rates: RATES },
+    married_separate: { upTo: [12800, 52025, 109125, 208325, 264550, 396825].map(d), rates: RATES },
+    head_of_household: { upTo: [18250, 69650, 109100, 208300, 264550, 661350].map(d), rates: RATES },
+  },
+  wageBase: d(192300),
+  addlMedicare: { single: d(200000), married_joint: d(250000), married_separate: d(125000), head_of_household: d(200000) },
+};
+
+export const FEDERAL_TABLES: readonly FederalTable[] = [FEDERAL_2026, FEDERAL_2027];
 
 /** The table for a year: its own, or the newest earlier one (marked so the screen can say so). */
 export function federalTableFor(year: number): { table: FederalTable; exact: boolean } {
