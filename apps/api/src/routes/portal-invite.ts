@@ -194,7 +194,10 @@ export async function sendPortalInviteBatch(db: Db, crypto: FieldCrypto, limit =
   let sent = 0;
   let failed = 0;
   try {
-    await db.query("UPDATE portal_invites SET status = 'pending' WHERE status = 'sending'");
+    // Only one batch runs at a time (the lease), so its own rows left mid-send were cut off by a stop:
+    // send them again. A single invitation is sent by its request; one stuck that long never went.
+    await db.query("UPDATE portal_invites SET status = 'pending' WHERE status = 'sending' AND source = 'all'");
+    await db.query("UPDATE portal_invites SET status = 'failed' WHERE status = 'sending' AND source = 'one' AND created_at < now() - interval '10 minutes'");
     const batch = (
       await db.query<{ id: string; business_id: string; client_id: string; link: string }>(
         `UPDATE portal_invites SET status = 'sending', attempts = attempts + 1

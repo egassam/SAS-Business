@@ -150,6 +150,20 @@ describe("client portal invitations (owner, 2026-12-14)", () => {
     expect((await t.req("POST", "/portal/invite-all", {})).json()).toEqual({ queued: 0 });
   });
 
+  it("the background sender never re-sends a single invitation that is still on its way (upkeep, 2026-12-17)", async () => {
+    const t = await setup();
+    // A one-client invitation mid-send, as the request leaves it until the email is out.
+    await db.query("INSERT INTO portal_invites (business_id, client_id, source, link, status, attempts) VALUES ($1,$2,'one','https://app.example.com/x','sending',1)", [t.businessId, t.sam]);
+    await sendPortalInviteBatch(db, crypto);
+    expect(mailTo(t.samEmail)).toHaveLength(0);
+    expect((await db.query("SELECT status FROM portal_invites WHERE client_id = $1", [t.sam])).rows[0].status).toBe("sending");
+    // One stuck far longer than any send never went: it shows as failed, so it can be sent again.
+    await db.query("UPDATE portal_invites SET created_at = now() - interval '1 hour' WHERE client_id = $1", [t.sam]);
+    await sendPortalInviteBatch(db, crypto);
+    expect((await db.query("SELECT status FROM portal_invites WHERE client_id = $1", [t.sam])).rows[0].status).toBe("failed");
+    expect(mailTo(t.samEmail)).toHaveLength(0);
+  });
+
   it("only the owner invites everyone; invitations need someone who can see the client", async () => {
     const t = await setup();
     const { cookie: stranger } = await signUp(app);

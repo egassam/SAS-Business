@@ -30,7 +30,12 @@ async function snap(page: Page, info: TestInfo, name: string) {
 }
 
 const plusDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
-const FIRST = "2026-12-01"; // a Tuesday
+/** A Tuesday 8 to 14 days from today (Chicago): far enough ahead that cancelling a visit is never a late cancellation. */
+const FIRST = (() => {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const day = new Date(`${today}T00:00:00Z`).getUTCDay();
+  return plusDays(today, 7 + ((2 - day + 7) % 7 || 7));
+})();
 
 /** A massage therapist signs up, sets up the practice and turns on two-step sign-in. */
 async function massagePractice(page: Page) {
@@ -114,8 +119,7 @@ test("books an every-2-weeks appointment that repeats forever and blocks double-
   await page.getByRole("button", { name: "Cancel this visit" }).click();
   await expectAccessible(page, "visit actions");
   await page.getByRole("button", { name: /Cancel visit on/ }).click();
-  // The fixed dates above have come close to today: within 24 hours this is also recorded as a late cancellation.
-  await expect(page.getByRole("status").filter({ hasText: /^Visit cancelled/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Visit cancelled\.$/ })).toBeVisible();
   await expect(page.getByText("No appointments.")).toBeVisible();
   await page.getByRole("button", { name: /Next day/ }).click();
   await page.getByLabel("Go to date").fill(plusDays(FIRST, 28));
