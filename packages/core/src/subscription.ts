@@ -110,7 +110,8 @@ export function introEndsAt(startMs: number, p: SubscriptionPrices = SUBSCRIPTIO
 }
 
 /** Where a business's plan stands. "none": never subscribed (on its free trial, or past it). */
-export type PlanStatus = "none" | "active" | "past_due" | "canceled" | "comped";
+/** "practice": the practice business for testers (fake data, never billed, nothing leaves the app). */
+export type PlanStatus = "none" | "active" | "past_due" | "canceled" | "comped" | "practice";
 
 export interface PlanState {
   status: PlanStatus;
@@ -138,6 +139,7 @@ export function planAccess(s: PlanState, now: number, p: SubscriptionPrices = SU
   const left = (until: number): PlanAccess["daysLeft"] => Math.max(0, Math.ceil((until - now) / DAY));
   switch (s.status) {
     case "comped":
+    case "practice":
     case "active":
       return { readOnly: false, daysLeft: null, reason: null };
     case "past_due": {

@@ -68,6 +68,7 @@ import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
 import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
+import { practiceGuard, registerPractice } from "./practice.js";
 import { isPlatformAdmin, planOf, syncPlan } from "./platform-billing.js";
 import { stripeApi, type StripeApi } from "./stripe.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
@@ -229,6 +230,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
 
   // A business whose No SAS Business plan isn't paid is read-only (after its trial and grace days).
   app.addHook("preHandler", async (req) => readOnlyGuard(db, req));
+  // The practice business never reaches the outside world.
+  app.addHook("preHandler", async (req) => practiceGuard(db, req));
 
   app.addHook("onSend", async (_req, reply) => {
     // Responses may contain PHI: never let browsers or proxies cache them.
@@ -802,6 +805,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerSoftware(app, { db, crypto, stripe });
   await registerSubscriptions(app, { db, crypto, config, stripe });
+  await registerPractice(app, { db });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });
   await registerNotes(app, { db, crypto });

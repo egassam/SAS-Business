@@ -10,7 +10,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { dayIn, shortDate } from "../lib/dates";
 import { ROLE_LABELS, ROLE_SHORT, joinLink, team, type TeamInvite, type TeamMember, type TeamRole } from "../lib/team";
 
-type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" } | { kind: "front_desk" };
+type Pick = { kind: "specialty"; id: string } | { kind: "bookkeeper" } | { kind: "front_desk" } | { kind: "tester" };
 
 const specialtyTitle = (id: string | null) => getSpecialty(id)?.title ?? "";
 
@@ -22,7 +22,7 @@ export function Team() {
   const [pick, setPick] = useState<Pick | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Exclude<TeamRole, "owner">>("staff");
+  const [role, setRole] = useState<TeamRole>("staff");
   const [link, setLink] = useState<{ url: string; who: string } | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,13 +45,14 @@ export function Team() {
 
   function choose(p: Pick) {
     setPick(p);
-    setRole(p.kind === "bookkeeper" ? "bookkeeper" : p.kind === "front_desk" ? "front_desk" : "staff");
+    setRole(p.kind === "bookkeeper" ? "bookkeeper" : p.kind === "front_desk" ? "front_desk" : p.kind === "tester" ? "owner" : "staff");
     setLink(null);
     setMessage(null);
     setTimeout(() => formTitle.current?.focus(), 0);
   }
 
-  const pickTitle = pick ? (pick.kind === "bookkeeper" ? "Bookkeeper or accountant" : pick.kind === "front_desk" ? "Front desk person" : specialtyTitle(pick.id)) : "";
+  const practiceBusiness = business.plan?.status === "practice";
+  const pickTitle = pick ? (pick.kind === "bookkeeper" ? "Bookkeeper or accountant" : pick.kind === "front_desk" ? "Front desk person" : pick.kind === "tester" ? "Tester" : specialtyTitle(pick.id)) : "";
 
   async function invite(e: FormEvent, sendEmail: boolean) {
     e.preventDefault();
@@ -127,6 +128,16 @@ export function Team() {
       <section className="stack" aria-labelledby="add-title">
         <h2 id="add-title">Add someone</h2>
         <ul className="specialty-grid" aria-label="What do they do?">
+          {practiceBusiness && (
+            <li>
+              <button className="specialty-card" aria-pressed={pick?.kind === "tester"} onClick={() => choose({ kind: "tester" })}>
+                <span aria-hidden="true" className="specialty-icon">
+                  🧪
+                </span>
+                <span>Tester (owner: everything)</span>
+              </button>
+            </li>
+          )}
           {SPECIALTIES.map((s) => (
             <li key={s.id}>
               <button className="specialty-card" aria-pressed={pick?.kind === "specialty" && pick.id === s.id} onClick={() => choose({ kind: "specialty", id: s.id })}>
@@ -165,6 +176,12 @@ export function Team() {
                 Adds the usual {getSpecialty(pick.id)!.field.toLowerCase()} services ({getSpecialty(pick.id)!.services.map((s) => s.name.toLowerCase()).join(", ")}) if you do not have them yet. You set the prices.
               </p>
             )}
+            {pick.kind === "tester" && (
+              <p className="hint" style={{ margin: 0 }}>
+                They become an owner of this practice business: accounting, payroll, settings and the team, and they can reset it to fresh fake data. They never see
+                your own business.
+              </p>
+            )}
             {pick.kind === "front_desk" && (
               <p className="hint" style={{ margin: 0 }}>
                 They book, send reminders and forms, and check out for every provider. They see client names and contact details only after signing the
@@ -176,7 +193,7 @@ export function Team() {
             {pick.kind === "bookkeeper" && (
               <div className="field">
                 <label htmlFor="invite-role">What they can do in No SAS Business</label>
-                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Exclude<TeamRole, "owner">)}>
+                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as TeamRole)}>
                   {(["bookkeeper", "accountant"] as const).map((r) => (
                     <option key={r} value={r}>
                       {ROLE_LABELS[r]}
@@ -188,7 +205,7 @@ export function Team() {
             {pick.kind === "specialty" && (
               <div className="field">
                 <label htmlFor="invite-role">What they can do in No SAS Business</label>
-                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as Exclude<TeamRole, "owner">)}>
+                <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as TeamRole)}>
                   {(["staff", "manager", "admin"] as const).map((r) => (
                     <option key={r} value={r}>
                       {ROLE_LABELS[r]}
@@ -197,7 +214,7 @@ export function Team() {
                 </select>
               </div>
             )}
-            {data && business?.plan && business.plan.status !== "comped" && (() => {
+            {data && business?.plan && business.plan.status !== "comped" && !practiceBusiness && (() => {
               const now = data.members.length + data.invites.length;
               const before = planPrice(now, 1).totalCents;
               const after = planPrice(now + 1, 1).totalCents;
@@ -214,13 +231,15 @@ export function Team() {
               <button className="btn" type="submit" disabled={busy}>
                 Get an invitation link
               </button>
-              <button className="btn btn-secondary" type="button" disabled={busy} onClick={(e) => invite(e as unknown as FormEvent, true)}>
-                Email the invitation
-              </button>
+              {!practiceBusiness && (
+                <button className="btn btn-secondary" type="button" disabled={busy} onClick={(e) => invite(e as unknown as FormEvent, true)}>
+                  Email the invitation
+                </button>
+              )}
             </div>
             {link && (
               <div className="stack">
-                <label htmlFor="join-link">Link for {link.who} (works for 14 days, only for their email)</label>
+                <label htmlFor="join-link" style={{ overflowWrap: "anywhere" }}>Link for {link.who} (works for 14 days, only for their email)</label>
                 <input id="join-link" readOnly value={link.url} onFocus={(e) => e.target.select()} />
                 <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={copy}>
                   Copy link

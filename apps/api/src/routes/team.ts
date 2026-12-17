@@ -8,6 +8,7 @@ import { HttpError, requireAuth, requireMembership } from "../auth.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendMail } from "../email.js";
+import { isPractice } from "../practice.js";
 
 const INVITE_DAYS = 14;
 const roleSchema = z.enum(["admin", "manager", "staff", "bookkeeper", "accountant", "front_desk"], { message: "Choose a role." });
@@ -108,12 +109,14 @@ export async function registerTeam(
       .object({
         name: z.string().trim().max(120).default(""),
         email: z.email("Enter their email address.").max(254),
-        role: roleSchema,
+        /** "owner" only in the practice business (each tester gets everything, owner 2026-12-17). */
+        role: z.union([roleSchema, z.literal("owner")]),
         specialty: specialtySchema.nullable().optional(),
         emailTo: z.object({ base: z.url().max(300) }).optional(),
       })
       .parse(req.body);
-    if (!noSpecialty(b.role) && !b.specialty) throw new HttpError(400, "invalid_input", "Choose what they do.");
+    if (b.role === "owner" && !(await isPractice(db, m.businessId))) throw new HttpError(400, "invalid_input", "Choose a role.");
+    if (b.role !== "owner" && !noSpecialty(b.role) && !b.specialty) throw new HttpError(400, "invalid_input", "Choose what they do.");
     const email = b.email.trim().toLowerCase();
     const lookup = crypto.lookup(email);
     const already = await db.query("SELECT 1 FROM memberships ms JOIN users u ON u.id = ms.user_id WHERE ms.business_id = $1 AND u.email_lookup = ANY($2)", [m.businessId, crypto.lookups(email)]);

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { deleteBusiness, deleteDueBusinesses } from "../src/closing.js";
 import type { Db } from "../src/db.js";
+import { exportPlan } from "../src/export.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -105,6 +106,19 @@ describe("closing a business", () => {
     // The owner's account is still there, with no business.
     const me = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: t.cookie } })).json();
     expect(me.businesses.some((b: { id: string }) => b.id === t.businessId)).toBe(false);
+  });
+
+  it("deletes a business with sales of its services, and the download finds every sale line (2026-12-17)", async () => {
+    const t = await practice();
+    const svc = (await t.req("POST", "/services", { name: "60-minute massage", durationMinutes: 60 })).json().id as string;
+    const sale = await t.req("POST", "/sales", { clientId: t.clientId, lines: [{ kind: "service", name: "60-minute massage", unitCents: 9000, quantity: 1, taxable: false, serviceId: svc }], payments: [{ method: "cash", amountCents: 9000 }] });
+    expect(sale.statusCode).toBe(201);
+    const plan = (await exportPlan(db)).find((p) => p.table === "sale_lines")!;
+    expect(plan.where).toMatch(/^"sale_id" IN/);
+    expect((await db.query(`SELECT COUNT(*)::int AS n FROM sale_lines WHERE ${plan.where}`, [t.businessId])).rows[0].n).toBe(1);
+    await db.query("UPDATE businesses SET closed_at = now(), delete_after = now() WHERE id = $1", [t.businessId]);
+    await deleteBusiness(db, t.businessId);
+    expect(await rowsLeft(t.businessId)).toEqual({});
   });
 
   it("never deletes an open business", async () => {

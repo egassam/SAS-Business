@@ -8,6 +8,8 @@ import { dayIn, shortDate } from "../lib/dates";
 import { plan, type AdminView } from "../lib/plan";
 import { bankLink, type BankLinkAdmin } from "../lib/bank-link";
 import { social } from "../lib/social";
+import { rememberBusiness } from "../lib/business";
+import { practice, type PracticeInfo } from "../lib/practice";
 
 const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
   none: "Free trial",
@@ -15,6 +17,7 @@ const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
   past_due: "Payment failed",
   canceled: "Canceled",
   comped: "Never billed",
+  practice: "Practice business (fake data, never billed)",
 };
 
 /** For the No SAS Business admin only: its own Stripe account, the prices, and every business's plan. */
@@ -72,6 +75,7 @@ export function PlatformAdmin() {
           <BankLinkSettings />
 
           <SocialSettings />
+          <PracticeSettings />
 
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
@@ -122,7 +126,7 @@ export function PlatformAdmin() {
                   </p>
                   <p className="hint" style={{ margin: "0.25rem 0 0" }}>
                     {b.users} {b.users === 1 ? "user" : "users"}
-                    {b.status === "comped"
+                    {b.status === "comped" || b.status === "practice"
                       ? ""
                       : b.status === "none"
                         ? ` · will pay ${formatCents(b.monthlyCents)} a month, or less on the first-year price`
@@ -280,5 +284,71 @@ function SocialSettings() {
         {busy ? "Checking with Meta…" : "Save"}
       </button>
     </form>
+  );
+}
+
+/**
+ * The practice business (owner, 2026-12-17): a separate business with fake data where testers try accounting and
+ * payroll. Nothing in it touches BCS Wellness, and nothing leaves the app (no email, texts, payments or connections).
+ */
+function PracticeSettings() {
+  const [v, setV] = useState<PracticeInfo | null>(null);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    practice.info().then(setV).catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load." }));
+  }, []);
+  useEffect(load, [load]);
+
+  function open(id: string) {
+    rememberBusiness(id);
+    window.location.assign("/team");
+  }
+
+  async function create() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const r = await practice.create();
+      setMessage({ kind: "success", text: r.missed.length ? `The practice business is ready, but some fake records didn't go in: ${r.missed.join(", ")}.` : "The practice business is ready, filled with fake data." });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not make it." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const p = v?.practice;
+  return (
+    <section className="card stack" aria-labelledby="platform-practice">
+      <h2 id="platform-practice">Practice business</h2>
+      <p className="hint" style={{ margin: 0 }}>
+        A separate business filled with fake clients, sales, expenses, bills and payroll people, for testers to try accounting and payroll. Nothing they do there touches
+        BCS Wellness, and nothing leaves the app: no email or texts, no card payments, no bank, social or other connections. Invite each tester from its Team screen as an
+        Owner (they get everything, payroll included). Anyone who owns it can reset it to fresh fake data.
+      </p>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {v &&
+        (p ? (
+          <>
+            <p style={{ margin: 0 }}>
+              Made {shortDate(dayIn(p.createdAt))} · {p.people} {p.people === 1 ? "person" : "people"}
+            </p>
+            {p.member ? (
+              <button type="button" className="btn" onClick={() => open(p.id)}>
+                Open the practice business
+              </button>
+            ) : (
+              <p className="hint" style={{ margin: 0 }}>You&rsquo;re not in it now (a tester reset it). Ask a tester to invite you from its Team screen.</p>
+            )}
+          </>
+        ) : (
+          <button type="button" className="btn" onClick={create} disabled={busy}>
+            {busy ? "Making it and filling in fake data…" : "Make the practice business"}
+          </button>
+        ))}
+    </section>
   );
 }
