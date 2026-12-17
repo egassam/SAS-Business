@@ -205,6 +205,59 @@ createServer((req, res) => {
   });
 }).listen(3195, "127.0.0.1");
 
+// A stand-in for Meta (Facebook and Instagram). Its sign-in window sends the person straight back as if they
+// signed in; they manage two fake Pages. Posting fetches the picture from the app's link, the way Meta does,
+// and fails for a caption with "#fail-instagram" on Instagram (to show Failed and Try again). Fake data only.
+const failedOnce = new Set();
+const metaFake = createServer((req, res) => {
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", async () => {
+    const url = new URL(req.url, "http://x");
+    const p = req.method === "GET" ? url.searchParams : new URLSearchParams(raw);
+    const send = (status, json) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(json));
+    if (url.pathname === "/dialog/oauth") {
+      const back = new URL(p.get("redirect_uri"));
+      back.searchParams.set("code", "e2e-code");
+      back.searchParams.set("state", p.get("state"));
+      return res.writeHead(302, { location: back.toString() }).end();
+    }
+    if (url.pathname === "/oauth/access_token") {
+      if (p.get("client_id") !== "1234567890" || p.get("client_secret") !== "metae2esecret") return send(400, { error: { message: "Error validating client secret.", code: 1 } });
+      return send(200, { access_token: p.get("grant_type") === "client_credentials" ? "app-token" : "user-token" });
+    }
+    if (url.pathname === "/me/accounts") {
+      return send(200, {
+        data: [
+          { id: "page-1", name: "Healing Hands Massage", access_token: "page-token-1", instagram_business_account: { id: "ig-1", username: "healinghands" } },
+          { id: "page-2", name: "Fake Other Page", access_token: "page-token-2" },
+        ],
+      });
+    }
+    const picture = async (u) => {
+      const r = await fetch(u).catch(() => null);
+      const body = r ? Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+      return !!r && r.ok && r.headers.get("content-type") === "image/jpeg" && !!body && body[0] === 0xff && body[1] === 0xd8;
+    };
+    if (/\/photos$/.test(url.pathname)) return (await picture(p.get("url"))) ? send(200, { id: "photo-1", post_id: `page_${Date.now()}` }) : send(400, { error: { message: "Couldn't fetch the picture.", code: 324 } });
+    if (/\/feed$/.test(url.pathname)) return send(200, { id: `page_${Date.now()}` });
+    if (/\/media$/.test(url.pathname)) {
+      const caption = p.get("caption") ?? "";
+      if (caption.includes("#fail-instagram") && !failedOnce.has(caption)) {
+        failedOnce.add(caption);
+        return send(400, { error: { message: "The media could not be fetched.", code: 9004 } });
+      }
+      return (await picture(p.get("image_url"))) ? send(200, { id: "container-1" }) : send(400, { error: { message: "Couldn't fetch the picture.", code: 9004 } });
+    }
+    if (url.pathname === "/container-1") return send(200, { status_code: "FINISHED" });
+    if (/\/media_publish$/.test(url.pathname)) return send(200, { id: `ig-${Date.now()}` });
+    send(404, { error: { message: "Unknown path", code: 803 } });
+  });
+});
+// Connections the API reuses stay open (Node's 5 seconds can close one just as it's reused).
+metaFake.keepAliveTimeout = 120_000;
+metaFake.listen(3194, "127.0.0.1");
+
 const admin = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
 const name = "sas_business_e2e";
 const client = new pg.Client({ connectionString: admin });
@@ -217,7 +270,7 @@ url.pathname = `/${name}`;
 
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", PLAID_API_BASE: "http://127.0.0.1:3195", SMS_PROVIDER: "mock" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", PLAID_API_BASE: "http://127.0.0.1:3195", META_API_BASE: "http://127.0.0.1:3194", SMS_PROVIDER: "mock" },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

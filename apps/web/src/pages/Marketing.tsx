@@ -12,7 +12,8 @@ const TOOLS = [
   { to: "/marketing/rewards", icon: "🎁", title: "Rewards", text: "Account credit for loyal clients and for clients who refer someone.", ready: true },
   { to: "/marketing/page", icon: "🌐", title: "Business page", text: "A simple page about your business, services and prices, with online booking.", ready: true },
   { to: "/bring-back", icon: "🔁", title: "Bring clients back", text: "Who's past their usual time and hasn't booked, and how many clients come back.", ready: true },
-  { to: "/marketing/planner", icon: "🗓️", title: "Post planner", text: "What to post and when, with ready-written ideas for every month.", ready: true },
+  { to: "/marketing/planner", icon: "🗓️", title: "Post planner", text: "What to post and when, with ready-written ideas for every month. Post now or schedule it.", ready: true },
+  { to: "/marketing/social", icon: "🔗", title: "Facebook and Instagram", text: "Connect your business's Page and Instagram once, then post straight from the post planner.", ready: true },
 ];
 
 /** Marketing and advertising: the tools that help a business grow. */

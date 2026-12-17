@@ -58,10 +58,12 @@ export async function ensureChart(db: Q, businessId: string, owners: string[] = 
   const { entityType } = await ledgerSettings(db, businessId);
   for (const a of defaultChart(entityType, owners)) {
     // A number already used by the business's own account: leave the default without a number clash by skipping it.
+    // Two things filling in the chart at once (a sale and a job) skip what the other just added.
     await db.query(
       `INSERT INTO ledger_accounts (business_id, code, name, type, contra, key, owner_index)
        SELECT $1, $2, $3, $4, $5, $6, $7
-       WHERE NOT EXISTS (SELECT 1 FROM ledger_accounts WHERE business_id = $1 AND (key = $6 OR code = $2))`,
+       WHERE NOT EXISTS (SELECT 1 FROM ledger_accounts WHERE business_id = $1 AND (key = $6 OR code = $2))
+       ON CONFLICT DO NOTHING`,
       [businessId, a.code, a.name, a.type, a.contra ?? false, a.key, a.owner ?? null],
     );
   }

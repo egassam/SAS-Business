@@ -67,14 +67,17 @@ export async function graph<T = Record<string, unknown>>(
   if (p.access_token && appSecret) p.appsecret_proof = createHmac("sha256", appSecret).update(p.access_token).digest("hex");
   const qs = new URLSearchParams(p).toString();
   const url = `${graphBase(d)}${path}`;
-  let res: Response;
-  try {
-    res = await (d.fetchFn ?? fetch)(method === "GET" ? `${url}?${qs}` : url, {
+  const call = () =>
+    (d.fetchFn ?? fetch)(method === "GET" ? `${url}?${qs}` : url, {
       method,
       headers: method === "GET" ? {} : { "content-type": "application/x-www-form-urlencoded" },
       body: method === "GET" ? undefined : qs,
       signal: AbortSignal.timeout(30_000),
     });
+  let res: Response;
+  try {
+    // A read is tried twice (a dropped connection); a post isn't, so nothing goes out twice.
+    res = await call().catch((err) => (method === "GET" ? call() : Promise.reject(err)));
   } catch {
     throw new SocialError("Facebook couldn't be reached. Please try again in a few minutes.");
   }

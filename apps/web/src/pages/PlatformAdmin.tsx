@@ -7,6 +7,7 @@ import { ApiError } from "../lib/api";
 import { dayIn, shortDate } from "../lib/dates";
 import { plan, type AdminView } from "../lib/plan";
 import { bankLink, type BankLinkAdmin } from "../lib/bank-link";
+import { social } from "../lib/social";
 
 const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
   none: "Free trial",
@@ -69,6 +70,8 @@ export function PlatformAdmin() {
           </form>
 
           <BankLinkSettings />
+
+          <SocialSettings />
 
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
@@ -216,6 +219,65 @@ function BankLinkSettings() {
       />
       <button className="btn" type="submit" disabled={busy}>
         {busy ? "Checking…" : "Save"}
+      </button>
+    </form>
+  );
+}
+
+/** No SAS Business's Meta app (one for every business): its App ID and App Secret. */
+function SocialSettings() {
+  const [v, setV] = useState<{ appId: string; secretSaved: boolean; ready: boolean; connected: number } | null>(null);
+  const [appId, setAppId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const load = useCallback(() => {
+    social
+      .adminGet()
+      .then((a) => {
+        setV(a);
+        setAppId(a.appId);
+      })
+      .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not load." }));
+  }, []);
+  useEffect(load, [load]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    setBusy(true);
+    try {
+      await social.adminSave({ appId: appId.trim(), appSecret: secret.trim() });
+      setSecret("");
+      setMessage({ kind: "success", text: appId.trim() ? "Saved. Businesses can connect Facebook and Instagram." : "Saved. Posting to Facebook and Instagram is off." });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!v) return message ? <Alert kind={message.kind}>{message.text}</Alert> : null;
+  return (
+    <form className="card stack" onSubmit={save} noValidate aria-labelledby="platform-social">
+      <h2 id="platform-social">Facebook and Instagram posting</h2>
+      <p className="hint" style={{ margin: 0 }}>
+        SAS Business&rsquo;s own Meta app, from developers.facebook.com (App settings, Basic). Each business then connects its own Page with one button; they never
+        need keys. Real posting for other businesses works after Meta approves the app. {v.connected ? `Connected now: ${v.connected}.` : "No businesses connected yet."}
+      </p>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      <Field label="App ID" inputMode="numeric" autoComplete="off" value={appId} onChange={(e) => setAppId(e.target.value)} hint="Leave empty to turn posting off." />
+      <Field
+        label="App Secret"
+        hint={v.secretSaved ? "Saved. Leave empty to keep it. Stored encrypted; never shown again." : "Stored encrypted; never shown again."}
+        type="password"
+        autoComplete="off"
+        value={secret}
+        onChange={(e) => setSecret(e.target.value)}
+      />
+      <button className="btn" type="submit" disabled={busy}>
+        {busy ? "Checking with Meta…" : "Save"}
       </button>
     </form>
   );

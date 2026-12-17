@@ -196,9 +196,9 @@ export const APP_GUIDE: GuideSection[] = [
   {
     id: "retention-marketing",
     title: "Customer retention and marketing",
-    paths: ["/retention", "/bring-back", "/marketing", "/marketing/designs", "/marketing/campaigns", "/marketing/automatic", "/marketing/rewards", "/marketing/page", "/marketing/planner", "/marketing/ads"],
-    keywords: ["retention", "bring back", "come back", "rebook", "marketing", "post", "social", "flyer", "business card", "campaign", "newsletter", "birthday", "rewards", "loyalty", "referral", "review", "ads", "planner", "design"],
-    text: `Bring clients back lists who's past their usual time and hasn't booked, with one tap to book, call or text. Customer retention has the numbers, automatic emails (we miss you, first-visit thank-you, birthday) and loyalty and referral rewards. Marketing has the design studio (social posts, stories, covers, flyers, business cards with your logo and colors), email campaigns, a public business page, a post planner and ads with a code to see which bookings each ad brought. Emails go from your business email, so set up Email and reminders first.`,
+    paths: ["/retention", "/bring-back", "/marketing", "/marketing/designs", "/marketing/campaigns", "/marketing/automatic", "/marketing/rewards", "/marketing/page", "/marketing/planner", "/marketing/social", "/marketing/ads"],
+    keywords: ["retention", "bring back", "come back", "rebook", "marketing", "post", "social", "flyer", "business card", "campaign", "newsletter", "birthday", "rewards", "loyalty", "referral", "review", "ads", "planner", "design", "facebook", "instagram", "schedule post", "connect"],
+    text: `Bring clients back lists who's past their usual time and hasn't booked, with one tap to book, call or text. Customer retention has the numbers, automatic emails (we miss you, first-visit thank-you, birthday) and loyalty and referral rewards. Marketing has the design studio (social posts, stories, covers, flyers, business cards with your logo and colors), email campaigns, a public business page, a post planner and ads with a code to see which bookings each ad brought. Facebook and Instagram (Marketing): the owner connects the business's own Facebook Page and the Instagram linked to it once (Instagram must be a professional account linked to the Page); then the owner, admins and managers post a planner post now or schedule it. A post that fails shows the reason with Try again, and the owner gets an email. Emails go from your business email, so set up Email and reminders first.`,
   },
   {
     id: "team",

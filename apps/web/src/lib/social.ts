@@ -1,0 +1,57 @@
+import { api } from "./api";
+import { designs, loadImage, renderDesign, type Design } from "./designs";
+
+export type SocialNetwork = "facebook" | "instagram";
+
+export interface SocialStatus {
+  /** No SAS Business's Meta app is set up (until then, posting isn't available). */
+  ready: boolean;
+  isOwner: boolean;
+  account: { pageName: string; instagram: { username: string } | null; status: "active" | "needs_login"; connectedAt: string } | null;
+  /** After signing in with Facebook: the owner's Pages to choose from. */
+  choosePages: Array<{ id: string; name: string; instagram: string | null }> | null;
+}
+
+export interface PostPublish {
+  status: "scheduled" | "publishing" | "published" | "failed";
+  to: SocialNetwork[];
+  at: string | null;
+  publishedAt: string | null;
+  error: string | null;
+  facebookDone: boolean;
+  instagramDone: boolean;
+}
+
+export type PublishResult = { status: "published" } | { status: "failed"; error: string } | { status: "scheduled"; publishAt: string };
+export type FinishResult = { result: "connected" | "choose" | "cancelled" | "refused" | "no_pages" | "expired"; businessId?: string };
+
+const b = (id: string) => `/api/businesses/${id}`;
+export const social = {
+  status: (id: string) => api<SocialStatus>(`${b(id)}/social`),
+  connect: (id: string) => api<{ url: string }>(`${b(id)}/social/connect`, { body: {} }),
+  finish: (body: { state: string; code: string; error: string }) => api<FinishResult>("/api/social/finish", { body }),
+  choosePage: (id: string, pageId: string) => api(`${b(id)}/social/page`, { body: { pageId } }),
+  disconnect: (id: string) => api<{ ok: true; stopped: number }>(`${b(id)}/social`, { method: "DELETE" }),
+  publish: (id: string, postId: string, body: { to: SocialNetwork[]; when: string; image: string | null }) => api<PublishResult>(`${b(id)}/posts/${postId}/publish`, { body }),
+  retry: (id: string, postId: string) => api<PublishResult>(`${b(id)}/posts/${postId}/publish/retry`, { body: {} }),
+  cancel: (id: string, postId: string) => api(`${b(id)}/posts/${postId}/publish/cancel`, { body: {} }),
+  adminGet: () => api<{ appId: string; secretSaved: boolean; ready: boolean; connected: number }>("/api/platform/social"),
+  adminSave: (body: { appId: string; appSecret: string }) => api("/api/platform/social", { method: "PUT", body }),
+};
+
+/** Draws a saved design as a JPEG (what Instagram takes), the way the design studio shows it. */
+export async function designJpeg(businessId: string, d: Design): Promise<{ dataUrl: string; width: number; height: number }> {
+  const profile = await designs.profile(businessId);
+  const logo = await loadImage(profile.logoUrl);
+  const url = d.fields.qrUrl?.trim() ?? "";
+  const qr = d.fields.qr && /^https?:\/\/\S+$/i.test(url) ? (await designs.qr(businessId, url).catch(() => null))?.rows ?? null : null;
+  const canvas = document.createElement("canvas");
+  renderDesign(canvas, { format: d.format, theme: d.theme, fields: d.fields, business: profile.name, brandColor: profile.brandColor, logo, qr });
+  return { dataUrl: canvas.toDataURL("image/jpeg", 0.9), width: canvas.width, height: canvas.height };
+}
+
+/** Instagram takes pictures from 4:5 (tall) to 1.91:1 (wide). */
+export const instagramShapeOk = (w: number, h: number) => w / h >= 0.795 && w / h <= 1.915;
+
+export const networkLabel = (n: SocialNetwork) => (n === "facebook" ? "Facebook" : "Instagram");
+export const networksText = (ns: SocialNetwork[]) => (["facebook", "instagram"] as const).filter((n) => ns.includes(n)).map(networkLabel).join(" and ");

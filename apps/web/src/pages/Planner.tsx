@@ -9,6 +9,7 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { todayIn } from "../lib/dates";
 import { designs as designsApi, type Design } from "../lib/designs";
+import { designJpeg, instagramShapeOk, networksText, social, type PostPublish, type SocialNetwork, type SocialStatus } from "../lib/social";
 
 interface Post {
   id: string;
@@ -19,8 +20,9 @@ interface Post {
   notes: string;
   designId: string | null;
   designKind: string | null;
+  publish: PostPublish | null;
 }
-type Draft = Omit<Post, "id" | "designKind"> & { id: string | null };
+type Draft = Omit<Post, "id" | "designKind" | "publish"> & { id: string | null };
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const channelLabel = (c: string) => POST_CHANNELS.find((x) => x.id === c)?.label ?? c;
@@ -36,6 +38,8 @@ export function Planner() {
   const [designs, setDesigns] = useState<Design[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const [socialStatus, setSocialStatus] = useState<SocialStatus | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const formRef = useRef<HTMLHeadingElement>(null);
   const businessId = business?.id;
@@ -51,6 +55,7 @@ export function Planner() {
   useEffect(load, [load]);
   useEffect(() => {
     if (businessId) designsApi.list(businessId).then((r) => setDesigns(r.designs)).catch(() => setDesigns([]));
+    if (businessId) social.status(businessId).then(setSocialStatus).catch(() => setSocialStatus(null));
   }, [businessId]);
 
   if (!business) return <p role="status">Loading…</p>;
@@ -84,7 +89,7 @@ export function Planner() {
 
   function edit(p: Post | null) {
     setMessage(null);
-    setDraft(p ? { ...p } : { id: null, date: today.startsWith(month) ? today : `${month}-01`, channels: ["instagram", "facebook"], status: "planned", caption: "", notes: "", designId: null });
+    setDraft(p ? { id: p.id, date: p.date, channels: p.channels, status: p.status, caption: p.caption, notes: p.notes, designId: p.designId } : { id: null, date: today.startsWith(month) ? today : `${month}-01`, channels: ["instagram", "facebook"], status: "planned", caption: "", notes: "", designId: null });
     setTimeout(() => formRef.current?.focus(), 0);
   }
 
@@ -126,6 +131,27 @@ export function Planner() {
     }
   }
 
+  async function retry(p: Post) {
+    setMessage(null);
+    try {
+      const r = await social.retry(business!.id, p.id);
+      setMessage(r.status === "published" ? { kind: "success", text: "Posted." } : { kind: "error", text: `Didn't post: ${"error" in r ? r.error : ""}` });
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not post. Please try again." });
+    }
+    load();
+  }
+
+  async function stop(p: Post) {
+    try {
+      await social.cancel(business!.id, p.id);
+      setMessage({ kind: "success", text: "Stopped. The post stays in the planner and won't go out on its own." });
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not stop it." });
+    }
+    load();
+  }
+
   async function copy(p: Post) {
     try {
       await navigator.clipboard.writeText(p.caption);
@@ -139,6 +165,7 @@ export function Planner() {
   const days = [...new Set((posts ?? []).map((p) => p.date))].sort();
   const counts = { idea: 0, planned: 0, posted: 0 } as Record<PostStatus, number>;
   for (const p of posts ?? []) counts[p.status]++;
+  const canShare = (p: Post) => socialStatus?.account?.status === "active" && p.status !== "posted" && !p.publish;
   const designName = (id: string | null) => designs.find((d) => d.id === id)?.fields.headline || designs.find((d) => d.id === id)?.fields.person || "Design";
 
   return (
@@ -148,7 +175,7 @@ export function Planner() {
           <span aria-hidden="true">‹ </span>Marketing
         </Link>
       </p>
-      <PageTitle sub="Plan what to post and when. Copy each caption into Instagram, Facebook, TikTok or Google, then mark it posted.">Post planner</PageTitle>
+      <PageTitle sub="Plan what to post and when. Post straight to Facebook and Instagram, or copy each caption into TikTok or Google and mark it posted.">Post planner</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
 
       <div className="row planner-bar">
@@ -283,7 +310,13 @@ export function Planner() {
                       <Link to={`/marketing/designs/new?kind=${p.designKind ?? "special"}`}>Make a picture for it</Link>
                     )}
                   </p>
+                  <PublishState p={p} timezone={business.timezone} short={short} onRetry={() => retry(p)} onStop={() => stop(p)} />
                   <div className="row">
+                    {canShare(p) && (
+                      <button type="button" className="btn" aria-expanded={sharing === p.id} onClick={() => setSharing(sharing === p.id ? null : p.id)}>
+                        Post or schedule<span className="visually-hidden">: {short}</span>
+                      </button>
+                    )}
                     <button type="button" className="btn btn-secondary" onClick={() => copy(p)}>
                       Copy caption<span className="visually-hidden"> for {short}</span>
                     </button>
@@ -299,6 +332,21 @@ export function Planner() {
                       Delete<span className="visually-hidden"> {short}</span>
                     </button>
                   </div>
+                  {sharing === p.id && socialStatus?.account && (
+                    <PublishForm
+                      post={p}
+                      businessId={business.id}
+                      today={today}
+                      account={socialStatus.account}
+                      design={designs.find((d) => d.id === p.designId) ?? null}
+                      timezone={business.timezone}
+                      onDone={(text, kind) => {
+                        setSharing(null);
+                        setMessage({ kind, text });
+                        load();
+                      }}
+                    />
+                  )}
                   {confirm === p.id && (
                     <div className="row">
                       <span>Delete this post?</span>
@@ -315,7 +363,166 @@ export function Planner() {
             })}
         </section>
       ))}
-      <p className="hint">The app doesn't post for you yet; connecting your social accounts and an AI writer can come later.</p>
+      {socialStatus?.ready && !socialStatus.account && (
+        <p className="hint">
+          Post straight to Facebook and Instagram: {socialStatus.isOwner ? "connect them" : "the owner connects them"} in{" "}
+          <Link to="/marketing/social">Marketing, Facebook and Instagram</Link>.
+        </p>
+      )}
     </div>
+  );
+}
+
+const whenText = (iso: string, timezone: string | undefined) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+
+/** Where a post stands on Facebook and Instagram: scheduled, going out, posted or failed (with Try again). */
+function PublishState({ p, timezone, short, onRetry, onStop }: { p: Post; timezone?: string; short: string; onRetry: () => void; onStop: () => void }) {
+  const pub = p.publish;
+  if (!pub) return null;
+  const where = networksText(pub.to);
+  if (pub.status === "scheduled") {
+    return (
+      <div className="row" style={{ alignItems: "center" }}>
+        <p style={{ margin: 0 }}>
+          <span className="badge">Scheduled</span> Posts to {where} {pub.at ? `on ${whenText(pub.at, timezone)}` : "soon"}.
+        </p>
+        <button type="button" className="btn btn-secondary" onClick={onStop}>
+          Stop<span className="visually-hidden"> the scheduled post: {short}</span>
+        </button>
+      </div>
+    );
+  }
+  if (pub.status === "publishing") return <p style={{ margin: 0 }}>Posting to {where} now…</p>;
+  if (pub.status === "published") {
+    return (
+      <p className="hint" style={{ margin: 0 }}>
+        Posted to {where}
+        {pub.publishedAt ? ` on ${whenText(pub.publishedAt, timezone)}` : ""}.
+      </p>
+    );
+  }
+  const done = pub.to.filter((n) => (n === "facebook" ? pub.facebookDone : pub.instagramDone));
+  return (
+    <div className="stack" style={{ gap: "0.5rem" }}>
+      <Alert kind="error">
+        Didn&rsquo;t post to {networksText(pub.to.filter((n) => !done.includes(n)))}: {pub.error ?? "something went wrong."}
+        {done.length > 0 && ` It did go out on ${networksText(done)}; Try again only posts where it's missing.`}
+      </Alert>
+      <div className="row">
+        <button type="button" className="btn" onClick={onRetry}>
+          Try again<span className="visually-hidden">: {short}</span>
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onStop}>
+          Don&rsquo;t post it<span className="visually-hidden">: {short}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Post now, or schedule a time, to Facebook, Instagram or both. The design is sent as a picture. */
+function PublishForm({
+  post,
+  businessId,
+  today,
+  account,
+  design,
+  timezone,
+  onDone,
+}: {
+  post: Post;
+  businessId: string;
+  today: string;
+  account: NonNullable<SocialStatus["account"]>;
+  design: Design | null;
+  timezone?: string;
+  onDone: (text: string, kind: "success" | "error") => void;
+}) {
+  const hasIg = !!account.instagram;
+  const [to, setTo] = useState<SocialNetwork[]>(() => {
+    const want = post.channels.filter((c): c is SocialNetwork => c === "facebook" || (c === "instagram" && hasIg && !!design));
+    return want.length ? want : ["facebook"];
+  });
+  const [when, setWhen] = useState<"now" | "later">(post.date > today ? "later" : "now");
+  const [date, setDate] = useState(post.date >= today ? post.date : today);
+  const [time, setTime] = useState("09:00");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = `pub-${post.id}`;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!to.length) return setError("Choose Facebook, Instagram or both.");
+    if (to.includes("instagram") && !design) return setError("Instagram posts need a picture. Choose a design for this post first (Change).");
+    if (when === "later" && (!date || !time)) return setError("Choose the date and time.");
+    setBusy(true);
+    try {
+      let image: string | null = null;
+      if (design) {
+        const pic = await designJpeg(businessId, design);
+        if (to.includes("instagram") && !instagramShapeOk(pic.width, pic.height)) {
+          setBusy(false);
+          return setError("Instagram needs a square picture. Choose a social post design, or post this one to Facebook only.");
+        }
+        image = pic.dataUrl;
+      }
+      const r = await social.publish(businessId, post.id, { to, when: when === "now" ? "now" : `${date}T${time}`, image });
+      if (r.status === "published") onDone(`Posted to ${networksText(to)}.`, "success");
+      else if (r.status === "scheduled") onDone(`Scheduled. It posts to ${networksText(to)} on ${whenText(r.publishAt, timezone)}.`, "success");
+      else onDone(`Didn't post: ${r.error}`, "error");
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof ApiError ? err.message : "Could not post. Please try again.");
+    }
+  }
+
+  return (
+    <form className="stack publish-form" onSubmit={submit} noValidate aria-labelledby={`${id}-title`}>
+      <h4 id={`${id}-title`} style={{ margin: 0 }}>
+        Post to {account.pageName}
+      </h4>
+      {error && <Alert kind="error">{error}</Alert>}
+      <fieldset className="stack" style={{ gap: "0.4rem" }}>
+        <legend className="legend">Where</legend>
+        <div className="chip-row">
+          {(["facebook", "instagram"] as const).map((n) => (
+            <label key={n} className="chip choice-chip">
+              <input
+                type="checkbox"
+                checked={to.includes(n)}
+                disabled={n === "instagram" && !hasIg}
+                onChange={(e) => setTo(e.target.checked ? [...to, n] : to.filter((x) => x !== n))}
+              />
+              <span>{n === "facebook" ? "Facebook" : hasIg ? `Instagram @${account.instagram!.username}` : "Instagram (not linked)"}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <p className="hint" style={{ margin: 0 }}>
+        {design ? "The post's picture goes with it." : "No picture: Facebook only. Instagram needs a picture (choose a design with Change)."}
+      </p>
+      <fieldset className="stack" style={{ gap: "0.4rem" }}>
+        <legend className="legend">When</legend>
+        <label className="choice">
+          <input type="radio" name={`${id}-when`} checked={when === "now"} onChange={() => setWhen("now")} />
+          <span>Now</span>
+        </label>
+        <label className="choice">
+          <input type="radio" name={`${id}-when`} checked={when === "later"} onChange={() => setWhen("later")} />
+          <span>At a time I choose</span>
+        </label>
+      </fieldset>
+      {when === "later" && (
+        <div className="row">
+          <Field label="Date" type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} />
+          <Field label="Time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+        </div>
+      )}
+      <button type="submit" className="btn btn-block" disabled={busy}>
+        {busy ? (when === "now" ? "Posting…" : "Scheduling…") : when === "now" ? "Post now" : "Schedule post"}
+      </button>
+    </form>
   );
 }

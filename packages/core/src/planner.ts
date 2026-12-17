@@ -1,7 +1,7 @@
 /**
  * The post planner: what to post where, and when. Ready-written ideas for each
- * month (holidays and a steady weekly rhythm) in the business's own words. The app
- * doesn't post for you; it helps you plan, then copy and paste. No customer details.
+ * month (holidays and a steady weekly rhythm) in the business's own words. Facebook and
+ * Instagram posts can go out straight from the planner; others are copied and pasted. No customer details.
  */
 
 export const POST_CHANNELS = [

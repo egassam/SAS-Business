@@ -16,6 +16,7 @@ import { StatementSettings } from "./pages/StatementSettings";
 import { Accounting } from "./pages/Accounting";
 import { InvoiceAging } from "./pages/InvoiceAging";
 import { Marketing } from "./pages/Marketing";
+import { Social, SocialReturn } from "./pages/Social";
 import { Planner } from "./pages/Planner";
 import { BusinessPageSettings } from "./pages/BusinessPageSettings";
 import { PublicBusinessPage } from "./pages/PublicBusinessPage";
@@ -361,6 +362,8 @@ export function App() {
         <Route path="/marketing/rewards" element={<Rewards />} />
         <Route path="/marketing/page" element={<BusinessPageSettings />} />
         <Route path="/marketing/planner" element={<Planner />} />
+        <Route path="/marketing/social" element={<Social />} />
+        <Route path="/marketing/social/return" element={<SocialReturn />} />
         <Route path="/marketing/ads" element={<Ads />} />
         <Route path="/marketing/ads/new" element={<AdEditor />} />
         <Route path="/marketing/ads/:adId" element={<AdEditor />} />

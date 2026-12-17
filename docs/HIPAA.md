@@ -307,6 +307,16 @@ Ads hold business wording only (encrypted anyway, like designs). Nothing about c
 - **Wording checks** (`adWarnings` in `packages/core/src/ads.ts`): lines that say or hint the reader has a health condition (Meta's personal-attributes rule), promised cures, a client quoted by name (needs written authorization), Google's punctuation and capital-letter rules. Warnings, not hard stops.
 - Results come from what the owner types in from the platform (spend, views, clicks) and from the app's own booking counts; no platform receives anything back. Spend can be added to Accounting as an advertising expense (finance:write only); audit events hold ids, status and amounts only.
 
+## Posting straight to Facebook and Instagram (2026-12-17)
+Meta has no BAA with us, so posts hold business marketing only: what the business writes and the pictures it makes in the
+design studio, never a client's name, photo or health details. The planner and the Facebook and Instagram screen say so;
+nothing about clients is ever added to a post by the app. Each business's owner connects its own Page with Facebook's
+sign-in (the app never sees the password). The Page token, Page and Instagram ids and names, the platform's App Secret, the
+posting failure reasons and the picture waiting to go out are encrypted (the picture sealed as a file); Meta fetches the picture
+through a link with a 24-byte secret, and it is deleted once posted. Every Meta call carries the app secret proof. Connecting,
+choosing a Page, disconnecting, posting, scheduling, stopping and each result are audited with ids and which networks only
+(`social.*`, `post.*`), never the caption. Failure emails to the owner name the reason, not the caption.
+
 ## Payroll
 
 - Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs, and a sole owner's own Social Security number used as the business tax ID), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.

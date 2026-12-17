@@ -374,8 +374,13 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 
 /* ---- Post planner ---- */
 .planner-bar { justify-content: space-between; flex-wrap: nowrap; }
-.planner-month { margin: 0; text-align: center; flex: 1; }
+.planner-month { margin: 0; text-align: center; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .planner-day-title { margin: 0.5rem 0 0; font-size: 1rem; }
+.publish-form { border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.social-steps { gap: 0.4rem; margin: 0; padding-left: 1.4rem; }
+.social-steps li { overflow-wrap: anywhere; }
+.social-account { overflow-wrap: anywhere; }
+.publish-form .choice-chip { max-width: 100%; min-width: 0; overflow-wrap: anywhere; padding-block: 0.25rem; }
 .post-caption { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .badge-done { background: var(--success-bg, var(--surface-2)); }
 .badge-idea { border-style: dashed; }
