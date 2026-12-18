@@ -1,5 +1,7 @@
+import type { ModuleId } from "@sas/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { PoweredBy } from "../components/SasLogo";
 import { useCurrentBusiness } from "../lib/business";
@@ -7,7 +9,13 @@ import { earlyListEnabled } from "../lib/earlyList";
 import { mayUseEmergency } from "../lib/emergency";
 import { useSession } from "../lib/session";
 
-const ITEMS = [
+interface Item {
+  to: string;
+  label: string;
+  hint: string;
+}
+
+const ITEMS: Item[] = [
   { to: "/team", label: "Team", hint: "Add a chiropractor, trainer, stylist or anyone else in one click." },
   { to: "/accounting", label: "Accounting and reports", hint: "Profit, expenses, sales tax and more: every report is one tap." },
   { to: "/retention", label: "Customer retention", hint: "Bring clients back, automatic emails, rewards, win-back emails and reviews." },
@@ -77,40 +85,120 @@ const EMERGENCY = { to: "/emergency-access", label: "Emergency access", hint: "O
 /** Only on an install connected to the No SAS Business website, for the owner. */
 const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
 
+/**
+ * The More menu in groups, each in ABC order, groups in ABC order too (owner, 2026-12-18: "organize the
+ * menu better ... things together that belong together", "make sure the menu is in ABC order").
+ * Every screen not listed here goes in "Your business".
+ */
+const GROUPS: Array<{ title: string; items: string[] }> = [
+  { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/schedule/waitlist", "/availability"] },
+  { title: "Clients", items: ["/bring-back", "/retention", "/emergency-access", "/intake-settings", "/statement-settings"] },
+  { title: "Marketing", items: ["/early-list", "/marketing"] },
+  { title: "Memberships and classes", items: ["/check-in", "/classes", "/memberships"] },
+  { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables", "/software"] },
+  { title: "Selling", items: ["/surcharge", "/gift-certificates", "/invoices", "/packages", "/payments", "/online-gifts"] },
+  { title: "Team and HR", items: ["/hr", "/team"] },
+  { title: "You", items: ["/account", "/install", "/appearance"] },
+];
+const OTHER_GROUP = "Your business";
+
+/** Screens hidden when their tool is turned off in Modules (owner, 2026-12-18: "Hide them"). */
+const NEEDS_MODULE: Record<string, ModuleId> = {
+  "/calendar-sync": "scheduling",
+  "/online-booking": "scheduling",
+  "/rooms": "scheduling",
+  "/schedule/waitlist": "scheduling",
+  "/availability": "scheduling",
+  "/marketing": "marketing",
+  "/retention": "retention",
+  "/bring-back": "retention",
+  "/accounting": "accounting",
+  "/invoices": "accounting",
+  "/payments": "pos",
+  "/gift-certificates": "pos",
+  "/online-gifts": "pos",
+  "/surcharge": "pos",
+  "/packages": "pos",
+  "/software": "software",
+};
+
+const abc = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
+
+/** Puts the items the person may see into the groups, each sorted, leaving out empty groups. */
+export function groupMenu(items: Item[]): Array<{ title: string; items: Item[] }> {
+  const groupOf = new Map<string, string>();
+  for (const g of GROUPS) for (const to of g.items) groupOf.set(to, g.title);
+  const byGroup = new Map<string, Item[]>();
+  for (const i of items) {
+    const title = groupOf.get(i.to) ?? OTHER_GROUP;
+    byGroup.set(title, [...(byGroup.get(title) ?? []), i]);
+  }
+  return [...byGroup.entries()]
+    .map(([title, list]) => ({ title, items: list.sort((a, b) => abc(a.label, b.label)) }))
+    .sort((a, b) => abc(a.title, b.title));
+}
+
+const fold = (t: string) => t.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, "");
+
 export function More() {
   const { business } = useCurrentBusiness();
   const { me } = useSession();
   const [early, setEarly] = useState(false);
+  const [search, setSearch] = useState("");
   useEffect(() => {
     earlyListEnabled().then(setEarly);
   }, []);
   const perms = business?.permissions ?? [];
-  // Payroll shows in the owner's own business and in the practice business (for testers, 2026-12-17).
-  const payrollLinks = PAYROLL_LINKS_FOR_ALL || business?.plan?.status === "comped" || business?.plan?.status === "practice";
-  const base = !payrollLinks ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
+  const modules = business?.modules ?? [];
   const owner = perms.includes("business:manage");
-  const withHr = perms.includes("payroll:manage") ? [...base.slice(0, 1), HR, ...base.slice(1)] : base;
-  const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...withHr] : withHr;
-  const withEarly = early && owner ? [...withSoftware.slice(0, 4), EARLY_LIST, ...withSoftware.slice(4)] : withSoftware;
-  // Your data goes just before Account and security (the last item).
-  const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" && business?.plan?.status !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
-  // Emergency access goes just before Activity log.
-  const activity = withData.findIndex((i) => i.to === "/activity");
-  const withEmergency = mayUseEmergency(business?.role, perms) && activity >= 0 ? [...withData.slice(0, activity), EMERGENCY, ...withData.slice(activity)] : withData;
-  const items = me?.platformAdmin ? [...withEmergency, ADMIN] : withEmergency;
+  const plan = business?.plan?.status;
+  // Payroll shows in the owner's own business and in the practice business (for testers, 2026-12-17).
+  const payrollLinks = PAYROLL_LINKS_FOR_ALL || plan === "comped" || plan === "practice";
+  const all: Item[] = [
+    ...ITEMS,
+    ...(payrollLinks && perms.includes("payroll:manage") ? [PAYROLL] : payrollLinks && perms.includes("payroll:taxes") ? [TAX_TABLES] : []),
+    ...(perms.includes("payroll:manage") ? [HR] : []),
+    ...(perms.includes("software:read") ? [SOFTWARE] : []),
+    ...(early && owner ? [EARLY_LIST] : []),
+    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA] : []),
+    ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
+    ...(me?.platformAdmin ? [ADMIN] : []),
+  ].filter((i) => {
+    const needs = NEEDS_MODULE[i.to];
+    return !needs || modules.includes(needs);
+  });
+  const words = fold(search).split(/\s+/).filter(Boolean);
+  const shown = words.length ? all.filter((i) => words.every((w) => fold(`${i.label} ${i.hint}`).includes(w))) : all;
+  const groups = groupMenu(shown);
   return (
     <div className="stack">
       <PageTitle>More</PageTitle>
-      <ul className="visit-list">
-        {items.map((i) => (
-          <li key={i.to}>
-            <Link className="card more-link" to={i.to}>
-              <strong>{i.label}</strong>
-              <span className="hint">{i.hint}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <form role="search" onSubmit={(e) => e.preventDefault()}>
+        <Field label="Search the menu" type="search" value={search} autoComplete="off" onChange={(e) => setSearch(e.target.value)} />
+      </form>
+      <p role="status" className={words.length ? "hint" : "visually-hidden"} style={{ margin: 0 }}>
+        {words.length ? (shown.length === 0 ? "Nothing matches. Try another word." : `${shown.length} ${shown.length === 1 ? "match" : "matches"}.`) : ""}
+      </p>
+      {groups.map((g) => {
+        const id = `more-${g.title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+        return (
+          <section key={g.title} aria-labelledby={id} className="stack" style={{ gap: "0.5rem" }}>
+            <h2 id={id} style={{ margin: 0, fontSize: "1.05rem" }}>
+              {g.title}
+            </h2>
+            <ul className="visit-list">
+              {g.items.map((i) => (
+                <li key={i.to}>
+                  <Link className="card more-link" to={i.to}>
+                    <strong>{i.label}</strong>
+                    <span className="hint">{i.hint}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
       <PoweredBy />
     </div>
   );
