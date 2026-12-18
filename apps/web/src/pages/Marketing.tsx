@@ -57,8 +57,8 @@ export function Marketing() {
         ))}
       </ul>
       <Alert kind="info">
-        AI help (writing your posts and suggesting designs) turns on when you approve the AI service. Until then, the design studio has ready-written ideas for your type of
-        business.
+        The design studio has ready-written ideas for your type of business. AI that writes your posts and suggests designs isn't in the app yet; Help and gift
+        certificate ideas already use AI.
       </Alert>
     </div>
   );
