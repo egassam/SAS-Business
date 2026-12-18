@@ -19,6 +19,9 @@ const postBody = z.object({
   caption: z.string().trim().max(POST_LIMITS.caption),
   notes: z.string().trim().max(POST_LIMITS.notes).default(""),
   designId: z.uuid().nullable().default(null),
+  /** Make the picture the link on Facebook, and the caption's link it opens. Left out: unchanged. */
+  fbLinkCard: z.boolean().optional(),
+  fbLinkUrl: z.string().trim().max(600).regex(/^https?:\/\/[^\s<>"]+$/i, "Choose the link for the picture.").nullable().optional(),
 });
 
 /** The post planner. For marketing:write (owner, admins, managers); changes are audited. */
@@ -33,6 +36,8 @@ export async function registerPlanner(app: FastifyInstance, { db, crypto }: { db
     notes: r.notes_enc ? crypto.decrypt(r.notes_enc as string) : "",
     designId: (r.design_id as string | null) ?? null,
     designKind: (r.design_kind as string | null) ?? null,
+    fbLinkCard: !!r.fb_link_card,
+    fbLinkUrl: r.fb_link_url_enc ? crypto.decrypt(r.fb_link_url_enc as string) : null,
     /** Posting straight to Facebook and Instagram: scheduled, publishing, published or failed (null: not set up). */
     publish: r.publish_status
       ? {
@@ -90,8 +95,8 @@ export async function registerPlanner(app: FastifyInstance, { db, crypto }: { db
     await check(m.businessId, b);
     const id = (
       await db.query<{ id: string }>(
-        "INSERT INTO marketing_posts (business_id, post_date, channels, status, caption_enc, notes_enc, design_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
-        [m.businessId, b.date, b.channels, b.status, crypto.encrypt(b.caption), b.notes ? crypto.encrypt(b.notes) : null, b.designId, m.userId],
+        "INSERT INTO marketing_posts (business_id, post_date, channels, status, caption_enc, notes_enc, design_id, created_by, fb_link_card, fb_link_url_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+        [m.businessId, b.date, b.channels, b.status, crypto.encrypt(b.caption), b.notes ? crypto.encrypt(b.notes) : null, b.designId, m.userId, b.fbLinkCard ?? false, b.fbLinkUrl ? crypto.encrypt(b.fbLinkUrl) : null],
       )
     ).rows[0]!.id;
     await recordAudit(db, { action: "post.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "post", resourceId: id, ip: req.ip });
@@ -104,8 +109,10 @@ export async function registerPlanner(app: FastifyInstance, { db, crypto }: { db
     const b = postBody.parse(req.body);
     await check(m.businessId, b);
     const r = await db.query(
-      "UPDATE marketing_posts SET post_date = $3, channels = $4, status = $5, caption_enc = $6, notes_enc = $7, design_id = $8, updated_at = now() WHERE id = $1 AND business_id = $2",
-      [id, m.businessId, b.date, b.channels, b.status, crypto.encrypt(b.caption), b.notes ? crypto.encrypt(b.notes) : null, b.designId],
+      `UPDATE marketing_posts SET post_date = $3, channels = $4, status = $5, caption_enc = $6, notes_enc = $7, design_id = $8, updated_at = now()
+              ${b.fbLinkCard === undefined ? "" : ", fb_link_card = $9, fb_link_url_enc = $10"}
+        WHERE id = $1 AND business_id = $2`,
+      [id, m.businessId, b.date, b.channels, b.status, crypto.encrypt(b.caption), b.notes ? crypto.encrypt(b.notes) : null, b.designId, ...(b.fbLinkCard === undefined ? [] : [b.fbLinkCard, b.fbLinkUrl ? crypto.encrypt(b.fbLinkUrl) : null])],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "post.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "post", resourceId: id, ip: req.ip, metadata: { status: b.status } });

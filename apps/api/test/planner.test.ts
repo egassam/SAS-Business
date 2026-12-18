@@ -54,6 +54,21 @@ describe("post planner", () => {
     expect((await dec(t)).json().posts.some((p: { id: string }) => p.id === id)).toBe(false);
   });
 
+  it("keeps 'Make the picture the link on Facebook' with the post, its link encrypted; changes that leave it out keep it (owner, 2026-12-18)", async () => {
+    const t = await setup();
+    const base = { date: "2026-12-12", channels: ["facebook"], status: "planned", caption: "Gifts: https://app.example/gift/hh", notes: "", designId: null };
+    const id = (await t.req("POST", "/posts", { ...base, fbLinkCard: true, fbLinkUrl: "https://app.example/gift/hh" })).json().id;
+    const get = async () => (await dec(t)).json().posts.find((p: { id: string }) => p.id === id);
+    expect(await get()).toMatchObject({ fbLinkCard: true, fbLinkUrl: "https://app.example/gift/hh" });
+    expect(JSON.stringify((await db.query("SELECT fb_link_url_enc FROM marketing_posts WHERE id = $1", [id])).rows)).not.toContain("app.example");
+    // Mark posted from the list (no link fields): kept.
+    await t.req("PUT", `/posts/${id}`, { ...base, status: "posted" });
+    expect(await get()).toMatchObject({ status: "posted", fbLinkCard: true, fbLinkUrl: "https://app.example/gift/hh" });
+    await t.req("PUT", `/posts/${id}`, { ...base, fbLinkCard: false, fbLinkUrl: null });
+    expect(await get()).toMatchObject({ fbLinkCard: false, fbLinkUrl: null });
+    expect((await t.req("PUT", `/posts/${id}`, { ...base, fbLinkCard: true, fbLinkUrl: "javascript:alert(1)" })).statusCode).toBe(400);
+  });
+
   it("checks posts and who may plan", async () => {
     const t = await setup();
     expect((await t.req("POST", "/posts", { date: "2026-12-12", channels: [], caption: "Hi" })).json().message).toMatch(/Choose where/);

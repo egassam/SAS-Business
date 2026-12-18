@@ -880,7 +880,6 @@ h1 { overflow-wrap: break-word; }
 /* Post planner: test your links (owner, 2026-12-17). Long web addresses wrap on a phone. */
 .link-check { overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75rem; background: var(--bg); }
 .link-check a { display: inline-block; min-height: 24px; }
-.instagram-preview { border-inline-start: 4px solid var(--border); padding-inline-start: 0.6rem; }
 
 /* Design studio: photos, logo color swatches and the color picker (owner, 2026-12-18). */
 .photo-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.5rem), 1fr)); gap: 0.5rem; }
@@ -894,3 +893,24 @@ h1 { overflow-wrap: break-word; }
 .swatch[aria-pressed="true"] { outline: 3px solid var(--primary); outline-offset: 2px; }
 .swatch:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .color-input { width: 100%; max-width: 8rem; min-height: 44px; padding: 0.2rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+
+/* What a post will look like on Facebook and Instagram (owner, 2026-12-18). Side by side when there's room; a switch on a phone. */
+.post-preview .sp-pair { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 700px) {
+  .post-preview .sp-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+  .post-preview .sp-switch { display: none; }
+}
+@media (max-width: 699.98px) {
+  .post-preview[data-show="facebook"] .sp-instagram, .post-preview[data-show="instagram"] .sp-facebook { display: none; }
+}
+.sp-switch { border: 0; margin: 0; padding: 0; min-width: 0; }
+.sp-card { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; overflow-wrap: anywhere; max-width: 30rem; }
+.sp-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.75rem; min-width: 0; }
+.sp-head > span { display: flex; flex-direction: column; min-width: 0; }
+.sp-avatar { width: 2.25rem; height: 2.25rem; border-radius: 50%; object-fit: cover; flex: none; background: var(--surface-2); display: inline-grid; place-items: center; font-weight: 700; border: 1px solid var(--border); }
+.sp-meta { font-size: 0.85rem; }
+.sp-caption { margin: 0; padding: 0.35rem 0.75rem 0.65rem; }
+.sp-photo, .sp-linkcard img { display: block; width: 100%; height: auto; }
+.sp-linkcard-text { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem 0.75rem; background: var(--surface-2); }
+.sp-loading { padding: 2rem 1rem; text-align: center; background: var(--surface-2); }
+.sp-actions { display: flex; gap: 1.25rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--border); font-size: 0.9rem; }

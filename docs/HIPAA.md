@@ -330,6 +330,8 @@ are kept (`social_deletion_requests`): no Facebook id, business or person. Audit
 business id and the number of stopped posts only. The public page `/data-deletion` explains it and checks a code.
 
 Better designs (2026-12-18):
+- **Post link card choice** (2026-12-18): the link the Facebook picture opens is stored encrypted with the post
+  (`marketing_posts.fb_link_url_enc`); the on/off choice is a plain flag.
 - **Your photos** (`business_photos`): a photo could show a person, so each picture and its thumbnail is encrypted
   (`sealFile`). Only staff with `marketing:write` (owner, admins, managers) can list, view, add or remove them. Each is
   audited by id only (`photo.list` with a count, `photo.view`, `photo.add`, `photo.remove`). They're served with

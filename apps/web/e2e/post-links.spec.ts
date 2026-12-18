@@ -61,10 +61,27 @@ test("new post: quick links add 'Book online: <link>', and every link can be tes
   await expect(check.getByRole("link", { name: "Sell gift certificates online" })).toHaveAttribute("href", "/online-gifts");
   await expect(check).toContainText("Another website.");
 
-  // Instagram: the preview shows "link in bio" in place of each address.
+  // What it will look like (owner, 2026-12-18): Facebook keeps the link; Instagram says "link in bio".
   await page.getByRole("checkbox", { name: "Instagram" }).check();
-  await expect(check.locator(".instagram-preview")).toContainText("Book online: link in bio");
-  await expect(check.locator(".instagram-preview")).not.toContainText(origin);
+  const preview = page.getByRole("region", { name: "What it will look like" });
+  const fb = preview.getByRole("article", { name: "Facebook preview" });
+  const ig = preview.getByRole("article", { name: "Instagram preview" });
+  await expect(fb).toContainText(`Book online: ${bookUrl}`);
+  await expect(fb).toContainText("Healing Hands Massage");
+  // On a phone, a switch shows one at a time; on a wide screen both show.
+  const igSwitch = preview.getByRole("radio", { name: "Instagram" });
+  if (await igSwitch.isVisible()) {
+    await expect(ig).toBeHidden();
+    await igSwitch.check();
+    await expect(fb).toBeHidden();
+  }
+  await expect(ig).toContainText("Book online: link in bio");
+  await expect(ig).not.toContainText(origin);
+  await expect(ig).toContainText("Instagram needs a picture.");
+
+  // The Facebook link box is always there with Facebook ticked, and says what's missing.
+  await page.getByRole("checkbox", { name: "Make the picture the link on Facebook" }).check();
+  await expect(page.getByText("This needs a picture. Until then, the post goes out as usual.")).toBeVisible();
 
   await expectAccessible(page, "new post with quick links");
   await noHorizontalScroll(page);

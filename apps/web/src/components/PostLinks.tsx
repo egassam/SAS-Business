@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { captionLinks, captionParts, instagramCaption, POST_LINKS, type PostLinkId } from "@sas/core";
+import { captionLinks, captionParts, POST_LINKS, type PostLinkId } from "@sas/core";
 
 /** The business's own public pages a post can link to, and whether each is turned on (from /posts/links). */
 export interface PostLink {
@@ -80,8 +80,8 @@ export function QuickLinks({ links, onAdd }: { links: PostLink[] | null; onAdd: 
   );
 }
 
-/** Every link in the caption, ready to open and test, with a warning for a page that's turned off and what Instagram shows. */
-export function LinkCheck({ caption, instagram, links }: { caption: string; instagram: boolean; links: PostLink[] | null }) {
+/** Every link in the caption, ready to open and test, with a warning for a page that's turned off. (What Instagram shows is in the preview.) */
+export function LinkCheck({ caption, links }: { caption: string; links: PostLink[] | null }) {
   const urls = captionLinks(caption);
   if (!urls.length) return null;
   return (
@@ -118,16 +118,7 @@ export function LinkCheck({ caption, instagram, links }: { caption: string; inst
           );
         })}
       </ul>
-      {instagram && (
-        <div className="stack" style={{ gap: "0.25rem" }}>
-          <p className="hint" style={{ margin: 0 }}>
-            Instagram doesn&apos;t open links in captions, so there each one says &ldquo;link in bio&rdquo;. Put the link you want in your Instagram profile&apos;s bio. On Instagram it reads:
-          </p>
-          <p className="pre-line instagram-preview" style={{ margin: 0 }}>
-            {instagramCaption(caption)}
-          </p>
-        </div>
-      )}
+
     </section>
   );
 }

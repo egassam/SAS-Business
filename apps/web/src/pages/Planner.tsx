@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { CaptionText, LinkCheck, QuickLinks, type PostLink } from "../components/PostLinks";
+import { PostPreview } from "../components/PostPreview";
 import { TextArea } from "../components/TextArea";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -21,6 +22,9 @@ interface Post {
   notes: string;
   designId: string | null;
   designKind: string | null;
+  /** Make the picture the link on Facebook, and the caption's link it opens (owner, 2026-12-18). */
+  fbLinkCard: boolean;
+  fbLinkUrl: string | null;
   publish: PostPublish | null;
 }
 type Draft = Omit<Post, "id" | "designKind" | "publish"> & { id: string | null };
@@ -121,7 +125,11 @@ export function Planner() {
     captionSel.current = null;
     setLinkNote(null);
     setMessage(null);
-    setDraft(p ? { id: p.id, date: p.date, channels: p.channels, status: p.status, caption: p.caption, notes: p.notes, designId: p.designId } : { id: null, date: today.startsWith(month) ? today : `${month}-01`, channels: ["instagram", "facebook"], status: "planned", caption: "", notes: "", designId: null });
+    setDraft(
+      p
+        ? { id: p.id, date: p.date, channels: p.channels, status: p.status, caption: p.caption, notes: p.notes, designId: p.designId, fbLinkCard: p.fbLinkCard, fbLinkUrl: p.fbLinkUrl }
+        : { id: null, date: today.startsWith(month) ? today : `${month}-01`, channels: ["instagram", "facebook"], status: "planned", caption: "", notes: "", designId: null, fbLinkCard: false, fbLinkUrl: null },
+    );
     setTimeout(() => formRef.current?.focus(), 0);
   }
 
@@ -129,7 +137,10 @@ export function Planner() {
     e.preventDefault();
     const problem = postProblem(draft!);
     if (problem) return setMessage({ kind: "error", text: problem });
-    const { id, ...body } = draft!;
+    const { id, ...rest } = draft!;
+    // The picture's link is one of the caption's links (the first, if the chosen one was taken out).
+    const urls = captionLinks(rest.caption);
+    const body = { ...rest, fbLinkUrl: rest.fbLinkCard ? (urls.includes(rest.fbLinkUrl ?? "") ? rest.fbLinkUrl : (urls[0] ?? null)) : null };
     try {
       if (id) await api(`${base}/${id}`, { method: "PUT", body });
       else await api(base, { body });
@@ -285,7 +296,7 @@ export function Planner() {
           <p role="status" className={linkNote?.kind === "error" ? "error-text" : "hint"} style={{ margin: 0 }}>
             {linkNote?.text ?? ""}
           </p>
-          <LinkCheck caption={draft.caption} instagram={draft.channels.includes("instagram")} links={links} />
+          <LinkCheck caption={draft.caption} links={links} />
           <div className="field">
             <label htmlFor="post-design">Picture (optional)</label>
             <span id="post-design-hint" className="hint">
@@ -300,6 +311,20 @@ export function Planner() {
               ))}
             </select>
           </div>
+          {draft.channels.includes("facebook") && (
+            <FacebookLinkBox draft={draft} onChange={(change) => setDraft({ ...draft, ...change })} />
+          )}
+          <PostPreview
+            businessId={business.id}
+            caption={draft.caption}
+            design={designs.find((d) => d.id === draft.designId) ?? null}
+            facebook={draft.channels.includes("facebook")}
+            instagram={draft.channels.includes("instagram")}
+            linkCard={draft.fbLinkCard && !!draft.designId && captionLinks(draft.caption).length > 0}
+            pageName={socialStatus?.account?.pageName ?? business.branding.displayName}
+            igUsername={socialStatus?.account?.instagram?.username ?? business.branding.displayName.toLowerCase().replace(/[^a-z0-9._]/g, "")}
+            logoUrl={business.branding.logoUrl}
+          />
           <Field label="Notes for yourself (optional)" value={draft.notes} maxLength={POST_LIMITS.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} autoComplete="off" />
           <div className="row">
             <button type="submit" className="btn">
@@ -491,11 +516,10 @@ function PublishForm({
   const [time, setTime] = useState("09:00");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // "Make the picture the link on Facebook" (owner, 2026-12-18: chosen each time, off to start).
+  // "Make the picture the link on Facebook" is chosen in the post form and kept with the post (owner, 2026-12-18).
   const captionUrls = captionLinks(post.caption);
-  const [card, setCard] = useState(false);
-  const [cardUrl, setCardUrl] = useState(captionUrls[0] ?? "");
-  const canCard = to.includes("facebook") && !!design && captionUrls.length > 0;
+  const cardUrl = post.fbLinkUrl && captionUrls.includes(post.fbLinkUrl) ? post.fbLinkUrl : (captionUrls[0] ?? "");
+  const canCard = post.fbLinkCard && to.includes("facebook") && !!design && !!cardUrl;
   const id = `pub-${post.id}`;
 
   async function submit(e: FormEvent) {
@@ -516,10 +540,10 @@ function PublishForm({
         image = pic.dataUrl;
       }
       let fbCard: { url: string; title: string; image: string } | null = null;
-      if (canCard && card && design) {
+      if (canCard && design) {
         const wide = await designJpeg(businessId, design, { wide: true });
         const title = (design.fields.headline || design.fields.person || account.pageName).slice(0, 120);
-        fbCard = { url: captionUrls.includes(cardUrl) ? cardUrl : captionUrls[0]!, title, image: wide.dataUrl };
+        fbCard = { url: cardUrl, title, image: wide.dataUrl };
       }
       const r = await social.publish(businessId, post.id, { to, when: when === "now" ? "now" : `${date}T${time}`, image, fbCard });
       if (r.status === "published") onDone(`Posted to ${networksText(to)}.`, "success");
@@ -557,32 +581,9 @@ function PublishForm({
         {design ? "The post's picture goes with it." : "No picture: Facebook only. Instagram needs a picture (choose a design with Change)."}
       </p>
       {canCard && (
-        <div className="stack" style={{ gap: "0.4rem" }}>
-          <label className="choice">
-            <input type="checkbox" checked={card} onChange={(e) => setCard(e.target.checked)} aria-describedby={`${id}-card-hint`} />
-            <span>Make the picture the link on Facebook</span>
-          </label>
-          <p id={`${id}-card-hint`} className="hint" style={{ margin: 0 }}>
-            On Facebook, tapping the picture opens the page. Facebook shows it as a wide card, so a wide copy of the design is made for it. Instagram can&apos;t do this; it gets the picture as usual.
-          </p>
-          {card && captionUrls.length > 1 && (
-            <div className="field">
-              <label htmlFor={`${id}-card-url`}>The picture opens</label>
-              <select id={`${id}-card-url`} value={cardUrl} onChange={(e) => setCardUrl(e.target.value)}>
-                {captionUrls.map((u) => (
-                  <option key={u} value={u}>
-                    {u.replace(/^https?:\/\//, "")}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {card && captionUrls.length === 1 && (
-            <p className="hint" style={{ margin: 0, overflowWrap: "anywhere" }}>
-              The picture opens {captionUrls[0]!.replace(/^https?:\/\//, "")}.
-            </p>
-          )}
-        </div>
+        <p className="hint" style={{ margin: 0, overflowWrap: "anywhere" }}>
+          On Facebook, the picture is the link: tapping it opens {cardUrl.replace(/^https?:\/\//, "")}. (Change the post to turn this off.)
+        </p>
       )}
       <fieldset className="stack" style={{ gap: "0.4rem" }}>
         <legend className="legend">When</legend>
@@ -605,5 +606,45 @@ function PublishForm({
         {busy ? (when === "now" ? "Posting…" : "Scheduling…") : when === "now" ? "Post now" : "Schedule post"}
       </button>
     </form>
+  );
+}
+
+/** "Make the picture the link on Facebook", in the post form (owner, 2026-12-18): always there when Facebook is ticked. */
+function FacebookLinkBox({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Draft>) => void }) {
+  const urls = captionLinks(draft.caption);
+  const chosen = draft.fbLinkUrl && urls.includes(draft.fbLinkUrl) ? draft.fbLinkUrl : (urls[0] ?? "");
+  const missing = [!draft.designId && "a picture", !urls.length && "a link in the caption"].filter(Boolean).join(" and ");
+  return (
+    <div className="stack" style={{ gap: "0.4rem" }}>
+      <label className="choice">
+        <input type="checkbox" checked={draft.fbLinkCard} onChange={(e) => onChange({ fbLinkCard: e.target.checked, fbLinkUrl: e.target.checked ? chosen || null : null })} aria-describedby="fb-card-hint" />
+        <span>Make the picture the link on Facebook</span>
+      </label>
+      <p id="fb-card-hint" className="hint" style={{ margin: 0 }}>
+        On Facebook, tapping the picture opens the page. Facebook shows it as a wide card, so a wide copy of the design is made for it. Instagram can&apos;t do this; it gets the picture as usual.
+      </p>
+      {draft.fbLinkCard && missing && (
+        <p className="warning-text" style={{ margin: 0 }}>
+          This needs {missing}. Until then, the post goes out as usual.
+        </p>
+      )}
+      {draft.fbLinkCard && urls.length > 1 && (
+        <div className="field">
+          <label htmlFor="fb-card-url">The picture opens</label>
+          <select id="fb-card-url" value={chosen} onChange={(e) => onChange({ fbLinkUrl: e.target.value })}>
+            {urls.map((u) => (
+              <option key={u} value={u}>
+                {u.replace(/^https?:\/\//, "")}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {draft.fbLinkCard && urls.length === 1 && (
+        <p className="hint" style={{ margin: 0, overflowWrap: "anywhere" }}>
+          The picture opens {urls[0]!.replace(/^https?:\/\//, "")}.
+        </p>
+      )}
+    </div>
   );
 }

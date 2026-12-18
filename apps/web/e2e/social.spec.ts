@@ -103,17 +103,27 @@ test("Facebook and Instagram: admin keys, the owner connects their Page, posts n
 
   // Make the picture the link on Facebook (owner, 2026-12-18): a link post whose card opens the page.
   await page.getByRole("button", { name: "Add a post" }).click();
+  // It's chosen in the post form, and the preview shows the wide tappable card.
   await page.getByLabel("Caption").fill(`Spa day (${info.project.name}).\nSee more: https://example.com/spa`);
   await page.getByLabel("Picture (optional)").selectOption({ index: 1 });
+  const makeLink = page.getByRole("checkbox", { name: "Make the picture the link on Facebook" });
+  await expect(makeLink).not.toBeChecked();
+  const fbPreview = page.getByRole("article", { name: "Facebook preview" });
+  await expect(fbPreview).toContainText("Healing Hands Massage");
+  await expect(fbPreview.getByRole("img", { name: /^Your design:/ })).toBeVisible();
+  await makeLink.check();
+  await expect(page.getByText("The picture opens example.com/spa.")).toBeVisible();
+  await expect(fbPreview).toContainText("Tapping the picture opens the page.");
+  // The wide copy is drawn for the card.
+  await expect.poll(() => fbPreview.getByRole("img", { name: /^Your design:/ }).evaluate((i: HTMLImageElement) => (i.naturalHeight ? i.naturalWidth / i.naturalHeight : 0))).toBeGreaterThan(1.8);
+  await expectAccessible(page, "post form with the previews");
+  await narrowAndZoomed(page);
   await page.getByRole("button", { name: "Save post" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Post saved." })).toBeVisible();
   const linkPost = page.getByRole("article", { name: /^Planned: Spa day/ });
   await linkPost.getByRole("button", { name: /^Post or schedule/ }).click();
   const linkForm = linkPost.getByRole("form", { name: "Post to Healing Hands Massage" });
-  const makeLink = linkForm.getByRole("checkbox", { name: "Make the picture the link on Facebook" });
-  await expect(makeLink).not.toBeChecked();
-  await makeLink.check();
-  await expect(linkForm).toContainText("The picture opens example.com/spa.");
+  await expect(linkForm).toContainText("On Facebook, the picture is the link: tapping it opens example.com/spa.");
   await linkForm.getByRole("checkbox", { name: "Instagram @healinghands" }).uncheck();
   await expectAccessible(page, "post form with the picture as the link");
   await narrowAndZoomed(page);
