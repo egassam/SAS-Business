@@ -353,6 +353,10 @@ Better designs (2026-12-18):
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.
 - The business's own tax rates (`payroll_own_rates`) are business settings (state, name like "Philadelphia wage tax", rate, wage limit), not encrypted and holding no employee data; owners and the accountant edit them (`payroll:taxes`), audited with the rate id, state and kind only. Which picked rates apply to a person is kept in their encrypted state form.
 
+## AI help with posts (2026-12-18)
+- Write it with AI in the post planner and the design studio (`POST /api/businesses/:id/ai/post-ideas`, `marketing:write`: owner, admin, manager). The AI gets only the few words typed (run through `redactPhi` first) and the business's name, kind, state and whether it sells gift certificates. No client data is read or sent; the screen says to leave out client names and health details, and the AI is told never to include names (other than the business's) or health details and to make no medical claims.
+- Claude on Amazon Bedrock under the AWS BAA, or the built-in ideas when it's off or fails (only the error's name is logged). Nothing is stored; the audit event `ai.post_ideas` has the provider, the kind and the number of redactions only. Shares the daily AI limit with Help and gift ideas.
+
 ## HR: new-hire packets (2026-12-18)
 
 - Owner only (`payroll:manage`, the narrowest permission that already covers Social Security numbers and pay). Admins, managers and staff get 403. Shown in More for every business; payroll stays hidden for other businesses.

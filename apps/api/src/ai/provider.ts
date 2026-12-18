@@ -1,4 +1,4 @@
-import { GIFT_HEADLINE_MAX, GIFT_IDEA_COUNT, giftDesignMenu, type GiftIdea } from "@sas/core";
+import { GIFT_HEADLINE_MAX, GIFT_IDEA_COUNT, giftDesignMenu, type DesignWords, type GiftIdea, type PostWriterContext, type PostWriterKind } from "@sas/core";
 
 export interface CoachTurn {
   from: "you" | "coach";
@@ -38,10 +38,27 @@ export interface GiftIdeasReply {
   provider: string;
 }
 
+export interface PostIdeasRequest {
+  kind: PostWriterKind;
+  /** A few words about the post. Already redacted by the caller; never names or health details. */
+  prompt: string;
+  context: PostWriterContext;
+  /** For the design studio: what's being made, like "Instagram post" or "Flyer". */
+  designLabel?: string;
+}
+
+/** Captions for "caption", picture words for "design". */
+export interface PostIdeasReply {
+  captions: string[];
+  words: DesignWords[];
+  provider: string;
+}
+
 export interface AiProvider {
   readonly name: string;
   coach(req: CoachRequest): Promise<CoachReply>;
   giftIdeas(req: GiftIdeasRequest): Promise<GiftIdeasReply>;
+  postIdeas(req: PostIdeasRequest): Promise<PostIdeasReply>;
 }
 
 export const GIFT_IDEAS_SYSTEM_PROMPT = `You help a small business design a gift certificate. From a few words about

@@ -4,7 +4,7 @@ import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { FieldCrypto } from "../src/crypto.js";
 import { createDb, migrate, type Db } from "../src/db.js";
-import type { AiProvider, CoachRequest, GiftIdeasRequest } from "../src/ai/provider.js";
+import type { AiProvider, CoachRequest, GiftIdeasRequest, PostIdeasRequest } from "../src/ai/provider.js";
 
 export class RecordingAi implements AiProvider {
   readonly name = "recording";
@@ -17,6 +17,13 @@ export class RecordingAi implements AiProvider {
   async giftIdeas(req: GiftIdeasRequest) {
     this.lastGift = req;
     return { ideas: [{ design: "lotus" as const, headline: "Peace and Renewal", message: "Breathe easy." }], provider: this.name };
+  }
+  lastPost: PostIdeasRequest | null = null;
+  async postIdeas(req: PostIdeasRequest) {
+    this.lastPost = req;
+    return req.kind === "caption"
+      ? { captions: ["Fresh start ✨ Book today! #Test"], words: [], provider: this.name }
+      : { captions: [], words: [{ headline: "Fresh start", badge: "20% off", body: "At Test.", cta: "Book online" }], provider: this.name };
   }
 }
 

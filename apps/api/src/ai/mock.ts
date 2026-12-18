@@ -1,5 +1,5 @@
-import { builtInGiftIdeas, guideForPath, searchGuide } from "@sas/core";
-import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest } from "./provider.js";
+import { builtInCaptionIdeas, builtInDesignWords, builtInGiftIdeas, guideForPath, searchGuide } from "@sas/core";
+import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest, PostIdeasReply, PostIdeasRequest } from "./provider.js";
 
 /**
  * Built-in guidance used in development and whenever no BAA-covered AI provider
@@ -22,4 +22,15 @@ export class MockProvider implements AiProvider {
   async giftIdeas(req: GiftIdeasRequest): Promise<GiftIdeasReply> {
     return { ideas: builtInGiftIdeas(req.prompt, req.today), provider: this.name };
   }
+
+  async postIdeas(req: PostIdeasRequest): Promise<PostIdeasReply> {
+    return builtInPostIdeas(req, this.name);
+  }
+}
+
+/** The built-in ideas for a post request (no AI). */
+export function builtInPostIdeas(req: PostIdeasRequest, provider = "built-in"): PostIdeasReply {
+  return req.kind === "caption"
+    ? { captions: builtInCaptionIdeas(req.prompt, req.context), words: [], provider }
+    : { captions: [], words: builtInDesignWords(req.prompt, req.context), provider };
 }

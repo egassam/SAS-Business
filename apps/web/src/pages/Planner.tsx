@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router";
 import { POST_CHANNELS, POST_LIMITS, POST_STATUSES, addCaptionLine, captionLinks, holidaysIn, postProblem, type PostChannel, type PostStatus } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { AiPostIdeas } from "../components/AiPostIdeas";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { CaptionText, LinkCheck, QuickLinks, type PostLink } from "../components/PostLinks";
@@ -279,6 +280,19 @@ export function Planner() {
               ))}
             </div>
           </fieldset>
+          {business && (
+            <AiPostIdeas
+              businessId={business.id}
+              kind="caption"
+              today={today}
+              onUse={(idea) => {
+                const before = draft.caption;
+                if (idea.kind === "caption") setDraft((d) => (d ? { ...d, caption: idea.caption } : d));
+                captionSel.current = null;
+                return () => setDraft((d) => (d ? { ...d, caption: before } : d));
+              }}
+            />
+          )}
           <TextArea
             label="Caption"
             hint={`What the post says (${draft.caption.length} of ${POST_LIMITS.caption.toLocaleString("en-US")} characters). No customer names or health details unless they gave written permission.`}

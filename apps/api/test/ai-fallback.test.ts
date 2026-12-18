@@ -11,6 +11,9 @@ const broken: AiProvider = {
   giftIdeas: async () => {
     throw new Error("down");
   },
+  postIdeas: async () => {
+    throw new Error("down");
+  },
 };
 
 describe("AI fallback", () => {
@@ -23,6 +26,13 @@ describe("AI fallback", () => {
     expect(logs).toEqual(["AI coach fell back to the built-in guide: AccessDeniedException"]);
     const gifts = await ai.giftIdeas({ prompt: "birthday", today: "2027-03-01", templateName: "Salon" });
     expect(gifts.ideas.length).toBeGreaterThan(0);
+    const context = { businessName: "Test Spa", templateName: "Salon", stateName: "Kansas", sellsGifts: true, today: "2027-03-01" };
+    const posts = await ai.postIdeas({ kind: "caption", prompt: "spring special", context });
+    expect(posts.provider).toBe("built-in");
+    expect(posts.captions).toHaveLength(3);
+    const words = await ai.postIdeas({ kind: "design", prompt: "spring special", context });
+    expect(words.words).toHaveLength(3);
+    expect(logs).toContain("AI post ideas fell back to built-in ideas: Error");
   });
 });
 

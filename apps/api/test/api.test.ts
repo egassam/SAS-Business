@@ -353,6 +353,47 @@ describe("gift certificate helper", () => {
   });
 });
 
+describe("AI help with posts", () => {
+  it("writes captions and picture words from a few words, strips identifiers and records only counts", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    await db.query("UPDATE businesses SET state = 'KS' WHERE id = $1", [id]);
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/businesses/${id}/ai/post-ideas`,
+      headers: { ...H, cookie },
+      payload: { kind: "caption", prompt: "holiday special for sam@example.com, 20% off", today: "2027-12-01" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().captions).toHaveLength(1);
+    expect(res.json().redactions).toBe(1);
+    expect(ai.lastPost?.prompt).not.toContain("sam@example.com");
+    expect(ai.lastPost?.context).toMatchObject({ stateName: "Kansas", today: "2027-12-01" });
+    expect(typeof ai.lastPost?.context.sellsGifts).toBe("boolean");
+
+    const words = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/post-ideas`, headers: { ...H, cookie }, payload: { kind: "design", prompt: "spring", today: "2027-03-01", designLabel: "Flyer" } });
+    expect(words.json().words[0].headline).toBe("Fresh start");
+    expect(ai.lastPost?.designLabel).toBe("Flyer");
+
+    const ev = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'ai.post_ideas' ORDER BY occurred_at", [id])).rows;
+    expect(ev.map((e) => e.metadata.kind)).toEqual(["caption", "design"]);
+    expect(JSON.stringify(ev)).not.toContain("holiday");
+  });
+  it("is for people who can make posts, and refuses empty or long requests", async () => {
+    const { cookie } = await signUp(app);
+    const id = await createBusiness(cookie, "salon");
+    for (const prompt of ["", "x".repeat(201)]) {
+      const res = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/post-ideas`, headers: { ...H, cookie }, payload: { kind: "caption", prompt, today: "2027-03-01" } });
+      expect(res.statusCode).toBe(400);
+    }
+    const desk = await signUp(app);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: desk.cookie } });
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1, $2, 'front_desk')", [id, me.json().user.id]);
+    const res = await app.inject({ method: "POST", url: `/api/businesses/${id}/ai/post-ideas`, headers: { ...H, cookie: desk.cookie }, payload: { kind: "caption", prompt: "spring", today: "2027-03-01" } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
 describe("audit log", () => {
   it("is hash-chained and intact", async () => {
     expect(await verifyAuditChain(db)).toBeNull();

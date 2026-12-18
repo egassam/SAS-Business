@@ -16,6 +16,7 @@ import {
   designKind,
   type DesignFields,
 } from "@sas/core";
+import { AiPostIdeas } from "../components/AiPostIdeas";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -24,6 +25,7 @@ import { linkUrl, type PostLink } from "../components/PostLinks";
 import { TextArea } from "../components/TextArea";
 import { ApiError, api as request } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
+import { todayIn } from "../lib/dates";
 import { designs as api, loadImage, loadPhoto, logoColors, renderDesign, type MarketingProfile } from "../lib/designs";
 import { ensureFont } from "../lib/fonts";
 
@@ -384,6 +386,19 @@ function DesignPage() {
               </>
             ) : (
               <>
+                {businessId && (
+                  <AiPostIdeas
+                    businessId={businessId}
+                    kind="design"
+                    today={todayIn(business?.timezone)}
+                    designLabel={designKind(kind).label}
+                    onUse={(idea) => {
+                      const before = { headline: f.headline, badge: f.badge, body: f.body, cta: f.cta };
+                      if (idea.kind === "design") set(idea.words);
+                      return () => set(before);
+                    }}
+                  />
+                )}
                 <Field label="Headline" value={f.headline} maxLength={DESIGN_FIELD_LIMITS.headline} onChange={(e) => set({ headline: e.target.value })} autoComplete="off" />
                 <Field label="Badge (optional)" hint="A short highlight, like 20% off." value={f.badge} maxLength={DESIGN_FIELD_LIMITS.badge} onChange={(e) => set({ badge: e.target.value })} autoComplete="off" />
                 <TextArea label="Message (optional)" rows={3} value={f.body} maxLength={DESIGN_FIELD_LIMITS.body} onChange={(e) => set({ body: e.target.value })} />

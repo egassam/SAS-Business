@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand, type Message } from "@aws-sdk/client-bedrock-runtime";
-import { builtInGiftIdeas, cleanGiftIdeas, guideForPath, guideText } from "@sas/core";
-import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type CoachReply, type CoachRequest, type GiftIdeasReply, type GiftIdeasRequest } from "./provider.js";
+import { builtInGiftIdeas, captionSystemPrompt, cleanCaptionIdeas, cleanDesignWords, cleanGiftIdeas, designWordsSystemPrompt, guideForPath, guideText } from "@sas/core";
+import { builtInPostIdeas } from "./mock.js";
+import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type CoachReply, type CoachRequest, type GiftIdeasReply, type GiftIdeasRequest, type PostIdeasReply, type PostIdeasRequest } from "./provider.js";
 
 /** The coach's instructions: the rules, then the whole guide to the app (the same every time, so it can be cached). */
 export const COACH_SYSTEM = `${COACH_SYSTEM_PROMPT}\n\n# Guide to No SAS Business\n\n${guideText()}`;
@@ -80,5 +81,33 @@ export class BedrockProvider implements AiProvider {
       // Fall through to the built-in ideas; nothing about the request is logged.
     }
     return { ideas: builtInGiftIdeas(req.prompt, req.today), provider: "built-in" };
+  }
+
+  /** Claude writes 3 captions or 3 sets of picture words; anything unusable falls back to the built-in ideas. */
+  async postIdeas(req: PostIdeasRequest): Promise<PostIdeasReply> {
+    try {
+      const system = req.kind === "caption" ? captionSystemPrompt(req.context) : designWordsSystemPrompt(req.context, req.designLabel ?? "");
+      const out = await this.client.send(
+        new ConverseCommand({
+          modelId: this.modelId,
+          system: [{ text: system }],
+          messages: [{ role: "user", content: [{ text: req.prompt }] }],
+          inferenceConfig: { maxTokens: 1500 },
+        }),
+      );
+      const text = out.output?.message?.content?.map((c) => ("text" in c ? c.text : "")).join("") ?? "";
+      const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+      const parsed = json ? JSON.parse(json) : null;
+      if (req.kind === "caption") {
+        const captions = cleanCaptionIdeas(parsed);
+        if (captions.length) return { captions, words: [], provider: this.name };
+      } else {
+        const words = cleanDesignWords(parsed);
+        if (words.length) return { captions: [], words, provider: this.name };
+      }
+    } catch {
+      // Fall through to the built-in ideas; nothing about the request is logged.
+    }
+    return builtInPostIdeas(req);
   }
 }

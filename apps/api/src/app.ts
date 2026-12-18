@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, redactPhi } from "@sas/core";
+import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { logSafeUrl } from "./log-url.js";
@@ -879,7 +879,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       })
       .parse(req.body);
     const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
       [m.businessId],
     );
     if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
@@ -911,7 +911,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       .object({ prompt: z.string().trim().min(1).max(GIFT_IDEA_PROMPT_MAX), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
       .parse(req.body);
     const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
       [m.businessId],
     );
     if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
@@ -923,6 +923,46 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const reply = await ai.giftIdeas({ prompt: text, today: body.today, templateName: getTemplate(b.template_id)?.name ?? "Business" });
     await recordAudit(db, { action: "ai.gift_ideas", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions } });
     return { ideas: reply.ideas, provider: reply.provider, redactions };
+  });
+
+  // ---- AI help with posts (owner, 2026-12-18) --------------------------------
+  // 3 captions for the post planner, or 3 sets of words for a picture in the design studio,
+  // from a few words. Reads only the business's name, kind, state and whether it sells gift
+  // certificates; shares the business's daily AI limit with the coach and gift ideas.
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/ai/post-ideas", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "marketing:write");
+    const body = z
+      .object({
+        kind: z.enum(["caption", "design"]),
+        prompt: z.string().trim().min(1).max(POST_IDEA_PROMPT_MAX),
+        today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        designLabel: z.string().trim().max(60).optional(),
+      })
+      .parse(req.body);
+    const used = await db.query<{ n: string }>(
+      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
+      [m.businessId],
+    );
+    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
+      throw new HttpError(429, "ai_limit_reached", "Your business reached today's AI limit. It resets at midnight UTC.");
+    }
+    const b = (await db.query("SELECT name, template_id, modules, state FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    // Safety net: strip identifiers before anything reaches the AI provider.
+    const { text, redactions } = redactPhi(body.prompt);
+    const reply = await ai.postIdeas({
+      kind: body.kind,
+      prompt: text,
+      designLabel: body.designLabel,
+      context: {
+        businessName: b.name,
+        templateName: getTemplate(b.template_id)?.name ?? "Business",
+        stateName: b.state ? (payrollState(b.state)?.name ?? "") : "",
+        sellsGifts: (b.modules as string[]).includes("pos"),
+        today: body.today,
+      },
+    });
+    await recordAudit(db, { action: "ai.post_ideas", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: ip(req), metadata: { provider: reply.provider, redactions, kind: body.kind } });
+    return { captions: reply.captions, words: reply.words, provider: reply.provider, redactions };
   });
 
   // ---- Web app (served from the Docker image) --------------------------------------------

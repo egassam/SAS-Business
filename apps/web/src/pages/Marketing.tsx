@@ -57,8 +57,7 @@ export function Marketing() {
         ))}
       </ul>
       <Alert kind="info">
-        The design studio has ready-written ideas for your type of business. AI that writes your posts and suggests designs isn't in the app yet; Help and gift
-        certificate ideas already use AI.
+        Need words? Write it with AI is in the post planner (above the caption) and the design studio (above the headline): type a few words and pick from 3 ideas.
       </Alert>
     </div>
   );
