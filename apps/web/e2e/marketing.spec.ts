@@ -46,11 +46,12 @@ test("design studio: make a special-offer post, save it, download it, and a busi
   await page.goto("/marketing/designs/new?kind=business-card");
   await page.getByLabel("Your name").fill("Casey Therapist");
   await page.getByLabel("Title (optional)").fill("Licensed massage therapist");
-  await page.getByLabel(/Add a QR code/).check();
-  await page.getByLabel("QR code goes to").fill("my booking page");
+  await page.getByRole("radio", { name: "QR code" }).check();
+  await expect(page.getByLabel("Goes to")).toHaveValue("other");
+  await page.getByLabel("Other web address").fill("my booking page");
   await page.getByRole("button", { name: "Save design" }).click();
   await expect(page.getByRole("alert")).toContainText("starting with https://");
-  await page.getByLabel("QR code goes to").fill("https://nosasbusiness.com/book/healing-hands");
+  await page.getByLabel("Other web address").fill("https://nosasbusiness.com/book/healing-hands");
   await page.getByRole("button", { name: "Save design" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   await expect(page.getByRole("button", { name: "Print 10 cards" })).toBeVisible();

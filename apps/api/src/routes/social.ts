@@ -16,6 +16,11 @@ import {
   facebookUserFromSignedRequest,
   graph,
   imageFor,
+  isMetaCrawler,
+  linkCard,
+  linkCardHtml,
+  linkCardUrl,
+  saveLinkCard,
   instagramShapeOk,
   jpegSize,
   metaSettings,
@@ -206,6 +211,15 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
     when: z.union([z.literal("now"), z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose the date and time.")]),
     /** The design as a JPEG (data URL), or null for a post without a picture (Facebook only). */
     image: z.string().max(12_000_000).nullable().default(null),
+    /** Facebook only: make the picture the link. The page it opens, a title, and the design drawn wide (JPEG data URL). */
+    fbCard: z
+      .object({
+        url: z.string().trim().max(600).regex(/^https?:\/\/[^\s<>"]+$/i, "Choose the link for the picture."),
+        title: z.string().trim().min(1).max(120),
+        image: z.string().max(6_000_000),
+      })
+      .nullable()
+      .default(null),
   });
 
   /** Posts a planner post now, or schedules it. */
@@ -234,6 +248,13 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
       if (to.includes("instagram") && !instagramShapeOk(size)) throw new HttpError(400, "invalid_input", "Instagram needs a square picture. Choose a social post design, or post this one to Facebook only.");
     }
     if (to.includes("instagram") && !jpeg) throw new HttpError(400, "invalid_input", "Instagram posts need a picture. Choose a design for this post.");
+    let card: { url: string; title: string; jpeg: Buffer } | null = null;
+    if (b.fbCard && to.includes("facebook")) {
+      const mt = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(b.fbCard.image);
+      const cj = mt ? Buffer.from(mt[1]!, "base64") : null;
+      if (!cj || !jpegSize(cj)) throw new HttpError(400, "invalid_input", "The picture couldn't be read. Open the design and try again.");
+      card = { url: b.fbCard.url, title: b.fbCard.title, jpeg: cj };
+    }
     if (!jpeg && !caption.trim()) throw new HttpError(400, "invalid_input", "Write a caption or choose a picture first.");
     let at: Date | null = null;
     const tz = (await db.query("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0].timezone as string;
@@ -242,6 +263,8 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
       if (at.getTime() < Date.now() + 60_000) throw new HttpError(400, "invalid_input", "Choose a time at least a minute from now, or post it now.");
       if (at.getTime() > Date.now() + 366 * 86_400_000) throw new HttpError(400, "invalid_input", "Choose a time within the next year.");
     }
+    const cardId = card ? await saveLinkCard(db, crypto, m.businessId, { ...card, origin: originOf(req) }) : null;
+    await db.query("UPDATE marketing_posts SET fb_card_id = $2 WHERE id = $1", [postId, cardId]);
     if (jpeg) await saveImage(db, crypto, postId, jpeg, originOf(req));
     else await db.query("DELETE FROM social_post_images WHERE post_id = $1", [postId]);
     // A fresh post starts clean; Try again (below) keeps what already went out.
@@ -251,7 +274,7 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
         WHERE id = $1 AND business_id = $2`,
       (at ? [postId, m.businessId, to, at, "scheduled", null, m.userId, tz] : [postId, m.businessId, to, new Date(), "publishing", new Date(), m.userId]) as unknown[],
     );
-    await recordAudit(db, { action: at ? "post.schedule" : "post.publish", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "post", resourceId: postId, ip: req.ip, metadata: { facebook: to.includes("facebook"), instagram: to.includes("instagram") } });
+    await recordAudit(db, { action: at ? "post.schedule" : "post.publish", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "post", resourceId: postId, ip: req.ip, metadata: { facebook: to.includes("facebook"), instagram: to.includes("instagram"), linkCard: !!cardId } });
     if (at) return { status: "scheduled", publishAt: at.toISOString() };
     // The person who pressed Post now sees the reason; the owner is emailed when it's someone else.
     return publishClaimed(db, crypto, deps(req), postId, { notifyOwners: m.role !== "owner" });
@@ -291,6 +314,24 @@ export function registerSocial(app: FastifyInstance, { db, crypto, metaApiBase, 
     const img = token ? await imageFor(db, crypto, postId, token) : null;
     if (!img) throw new HttpError(404, "not_found");
     return reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex").type("image/jpeg").send(img);
+  });
+
+  /** A Facebook link card (no sign-in; the link holds a secret): Facebook reads the page, people go on to the business's page. */
+  app.get<{ Params: { cardId: string; token: string } }>("/api/social-link/:cardId/:token", async (req, reply) => {
+    const id = uuid(req.params.cardId);
+    const token = /^[A-Za-z0-9_-]{20,64}$/.exec(req.params.token)?.[0];
+    const c = token ? await linkCard(db, crypto, id, token) : null;
+    if (!c) throw new HttpError(404, "not_found");
+    if (!isMetaCrawler(req.headers["user-agent"])) return reply.header("cache-control", "no-store").redirect(c.url, 302);
+    return reply.header("cache-control", "no-store").header("x-robots-tag", "noindex").type("text/html; charset=utf-8").send(linkCardHtml(c, linkCardUrl(c.origin, id, token!)));
+  });
+  app.get<{ Params: { cardId: string; token: string } }>("/api/social-link/:cardId/:token/image.jpg", async (req, reply) => {
+    const id = uuid(req.params.cardId);
+    const token = /^[A-Za-z0-9_-]{20,64}$/.exec(req.params.token)?.[0];
+    const c = token ? await linkCard(db, crypto, id, token) : null;
+    if (!c) throw new HttpError(404, "not_found");
+    // The picture is on Facebook for everyone to see; Facebook may read it again later.
+    return reply.header("cache-control", "public, max-age=86400").header("x-robots-tag", "noindex").type("image/jpeg").send(c.jpeg());
   });
 
   // ---- No SAS Business admin: the Meta app's keys ----

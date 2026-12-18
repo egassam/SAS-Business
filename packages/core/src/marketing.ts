@@ -44,6 +44,13 @@ export const DESIGN_THEMES = [
   { id: "dark", label: "Bold and dark" },
   { id: "warm", label: "Warm and cozy" },
   { id: "fresh", label: "Fresh and calm" },
+  { id: "blush", label: "Soft blush" },
+  { id: "sage", label: "Sage green" },
+  { id: "lavender", label: "Lavender" },
+  { id: "sunset", label: "Sunset" },
+  { id: "ocean", label: "Deep ocean" },
+  { id: "luxe", label: "Black and gold" },
+  { id: "custom", label: "Your own color" },
 ] as const;
 export type DesignTheme = (typeof DESIGN_THEMES)[number]["id"];
 export const DESIGN_THEME_IDS = DESIGN_THEMES.map((t) => t.id) as DesignTheme[];
@@ -59,9 +66,10 @@ export interface ThemeColors {
   serif: boolean;
 }
 
-/** Colors for a theme, with every text color checked for contrast against its background. */
-export function themeColors(theme: string, brandColor: string | null): ThemeColors {
-  const brand = brandColor && /^#[0-9a-f]{6}$/i.test(brandColor) ? brandColor.toLowerCase() : "#1d4ed8";
+/** Colors for a theme, with every text color checked for contrast against its background. "custom" uses `customColor`. */
+export function themeColors(theme: string, brandColor: string | null, customColor?: string | null): ThemeColors {
+  const hex = (v: string | null | undefined) => (v && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null);
+  const brand = (theme === "custom" ? hex(customColor) : null) ?? hex(brandColor) ?? "#1d4ed8";
   const make = (background: string, text: string, accent: string, shape: string, serif = false): ThemeColors => {
     const a = ensureContrast(accent, background, 3);
     return { background, text: ensureContrast(text, background), muted: ensureContrast(text === "#ffffff" ? "#e5e7eb" : "#4b5563", background), accent: a, accentText: readableTextOn(a), shape, serif };
@@ -75,6 +83,18 @@ export function themeColors(theme: string, brandColor: string | null): ThemeColo
       return make("#fbf3ea", "#3b2416", "#b45f3c", "#f3e1cf", true);
     case "fresh":
       return make("#eef7f3", "#12332a", "#2f7d63", "#d8ece3", true);
+    case "blush":
+      return make("#fbeef0", "#3d1f2a", "#b23a5b", "#f5d9df", true);
+    case "sage":
+      return make("#e9efe6", "#1f3324", "#4f7a55", "#d6e2d1");
+    case "lavender":
+      return make("#f1ecfa", "#2a1f45", "#6d4bb3", "#e2d8f5", true);
+    case "sunset":
+      return make("#fff1e6", "#3a1d10", "#c2410c", "#ffd8bf");
+    case "ocean":
+      return make("#0b3b5b", "#ffffff", "#7fd1e8", "#114b72");
+    case "luxe":
+      return make("#111111", "#ffffff", "#d4af37", "#1f1f1f", true);
     default: {
       // On the brand color, all text is black or white (whichever reads better); mid-tone colors leave no room for gray.
       const text = readableTextOn(brand);
@@ -99,11 +119,125 @@ export interface DesignFields {
   title: string;
   /** Show a QR code to the booking page or website. */
   qr: boolean;
-  /** Where the QR code goes. */
+  /** Where the QR code goes (also the web address printed on the design). */
   qrUrl: string;
+  /** Print the web address (short form) on the design. */
+  address?: boolean;
+  /** How the design is laid out (DESIGN_LAYOUTS). */
+  layout?: string;
+  /** The font style (DESIGN_FONTS). */
+  font?: string;
+  /** The color for the "custom" theme, like #7c3aed. */
+  color?: string;
+  /** The photo: "stock:<id>" from the built-in set, or "mine:<uuid>" from the business's photo library. */
+  photo?: string | null;
+  /** Which part of the photo to keep when it's cropped. */
+  photoY?: "top" | "center" | "bottom";
 }
 
-export const DESIGN_FIELD_LIMITS: Record<Exclude<keyof DesignFields, "qr">, number> = {
+// ---- Layouts, fonts and photos (owner, 2026-12-18: "We need to do better with designs") ----------
+
+export const DESIGN_LAYOUTS = [
+  { id: "classic", label: "Classic", hint: "Words on color, with soft shapes.", photo: false },
+  { id: "centered", label: "Centered", hint: "Words in the middle, with a thin frame.", photo: false },
+  { id: "photo", label: "Photo behind words", hint: "A photo fills the picture, darkened so the words stand out.", photo: true },
+  { id: "split", label: "Photo and words", hint: "A photo on top (or the side), the words on color.", photo: true },
+  { id: "frame", label: "Framed panel", hint: "A photo with the words on a panel in the middle.", photo: true },
+] as const;
+export type DesignLayout = (typeof DESIGN_LAYOUTS)[number]["id"];
+export const DESIGN_LAYOUT_IDS = DESIGN_LAYOUTS.map((l) => l.id) as DesignLayout[];
+export const designLayout = (id: string | undefined) => DESIGN_LAYOUTS.find((l) => l.id === id) ?? DESIGN_LAYOUTS[0];
+
+/** Font styles: a headline font and a body font. All are free (SIL Open Font License) and built into the app. */
+export const DESIGN_FONTS = [
+  { id: "classic", label: "Simple", head: "", headWeight: 800, body: "", bodyWeight: 400 },
+  { id: "modern", label: "Modern", head: "Montserrat", headWeight: 800, body: "Montserrat", bodyWeight: 500 },
+  { id: "elegant", label: "Elegant", head: "Playfair Display", headWeight: 700, body: "Lato", bodyWeight: 400 },
+  { id: "friendly", label: "Friendly", head: "Nunito", headWeight: 800, body: "Nunito", bodyWeight: 500 },
+  { id: "bold", label: "Bold", head: "Oswald", headWeight: 600, body: "Lato", bodyWeight: 400 },
+  { id: "calm", label: "Calm", head: "Cormorant Garamond", headWeight: 700, body: "Lato", bodyWeight: 400 },
+  { id: "script", label: "Handwritten", head: "Dancing Script", headWeight: 700, body: "Lato", bodyWeight: 400 },
+] as const;
+export type DesignFont = (typeof DESIGN_FONTS)[number]["id"];
+export const DESIGN_FONT_IDS = DESIGN_FONTS.map((f) => f.id) as DesignFont[];
+export const designFont = (id: string | undefined) => DESIGN_FONTS.find((f) => f.id === id) ?? DESIGN_FONTS[0];
+
+export const STOCK_CATEGORIES = [
+  { id: "spa", label: "Massage and spa" },
+  { id: "calm", label: "Calm and yoga" },
+  { id: "nature", label: "Nature" },
+  { id: "fitness", label: "Fitness" },
+  { id: "food", label: "Healthy food" },
+  { id: "holiday", label: "Gifts and holidays" },
+] as const;
+
+/** The built-in free photos (Unsplash License; sources in apps/web/public/stock/SOURCES.md). Files: /stock/<id>.jpg and /stock/<id>-thumb.jpg. */
+export const STOCK_PHOTOS: ReadonlyArray<{ id: string; category: (typeof STOCK_CATEGORIES)[number]["id"]; alt: string }> = [
+  { id: "hot-stones", category: "spa", alt: "Hot stones and white flowers on a back" },
+  { id: "oil-massage", category: "spa", alt: "Massage oil poured into hands over a back" },
+  { id: "back-massage", category: "spa", alt: "Hands massaging a back" },
+  { id: "hands-massage", category: "spa", alt: "Hands giving a massage on a towel" },
+  { id: "facial-massage", category: "spa", alt: "A relaxing face massage" },
+  { id: "cucumber-facial", category: "spa", alt: "A facial with cucumber slices" },
+  { id: "skincare", category: "spa", alt: "A skincare treatment" },
+  { id: "pedicure", category: "spa", alt: "Feet in water with flowers" },
+  { id: "spa-towels", category: "spa", alt: "Rolled towel, lotion and tulips" },
+  { id: "candles", category: "spa", alt: "Candles, towel and diffuser reeds" },
+  { id: "oil-bottle", category: "spa", alt: "An oil bottle in soft shadows" },
+  { id: "oil-dropper", category: "spa", alt: "Essential oil dropped into a hand" },
+  { id: "bath", category: "spa", alt: "A calm bathroom with a tub" },
+  { id: "sauna", category: "spa", alt: "A wooden sauna" },
+  { id: "singing-bowl", category: "calm", alt: "A singing bowl and incense" },
+  { id: "meditation", category: "calm", alt: "Meditating at sunrise" },
+  { id: "yoga-sunset", category: "calm", alt: "A yoga pose at sunset" },
+  { id: "beach-yoga", category: "calm", alt: "A yoga class on the beach" },
+  { id: "lotus", category: "calm", alt: "A lotus flower in soft light" },
+  { id: "forest", category: "nature", alt: "A forest path" },
+  { id: "ferns", category: "nature", alt: "Green ferns" },
+  { id: "plant", category: "nature", alt: "A small green plant" },
+  { id: "tree", category: "nature", alt: "A big tree in a field" },
+  { id: "poppies", category: "nature", alt: "Orange flowers and blue sky" },
+  { id: "flower-shop", category: "nature", alt: "Flowers outside a shop" },
+  { id: "sunrise", category: "nature", alt: "Sunrise over a field" },
+  { id: "green-hills", category: "nature", alt: "Green hills and sky" },
+  { id: "mountains-dusk", category: "nature", alt: "Mountains at dusk" },
+  { id: "above-clouds", category: "nature", alt: "Mountains above the clouds" },
+  { id: "gym", category: "fitness", alt: "A bright gym" },
+  { id: "dumbbells", category: "fitness", alt: "Rows of dumbbells" },
+  { id: "barbell", category: "fitness", alt: "Lifting a barbell" },
+  { id: "workout-class", category: "fitness", alt: "A workout class" },
+  { id: "core-workout", category: "fitness", alt: "A floor workout" },
+  { id: "stretch", category: "fitness", alt: "A stretch on a mat" },
+  { id: "salad-bowl", category: "food", alt: "A colorful salad bowl" },
+  { id: "healthy-food", category: "food", alt: "Bowls of fresh vegetables" },
+  { id: "green-flatlay", category: "food", alt: "Greens and limes on green" },
+  { id: "gifts-red", category: "holiday", alt: "Wrapped gifts with red paper" },
+  { id: "gifts-gold", category: "holiday", alt: "Gold ribbons on dark gifts" },
+  { id: "winter-wreath", category: "holiday", alt: "Winter greens on white" },
+];
+export const stockPhoto = (id: string) => STOCK_PHOTOS.find((p) => p.id === id) ?? null;
+
+/** A design's photo reference, read: a built-in photo, one of the business's own, or none. */
+export function photoRef(v: string | null | undefined): { kind: "stock"; id: string } | { kind: "mine"; id: string } | null {
+  const m = /^(stock|mine):([\w-]{1,64})$/.exec(v ?? "");
+  if (!m) return null;
+  if (m[1] === "stock") return stockPhoto(m[2]!) ? { kind: "stock", id: m[2]! } : null;
+  return /^[0-9a-f-]{36}$/i.test(m[2]!) ? { kind: "mine", id: m[2]! } : null;
+}
+
+/** A web address as people would type it: no https://, no www., no slash at the end. */
+export const shortUrl = (url: string) => url.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "");
+
+/** The words under a QR code, from where it goes. */
+export function qrLabel(url: string): string {
+  if (/\/gift\//.test(url)) return "Scan to buy a gift";
+  if (/\/join\//.test(url)) return "Scan to join";
+  if (/\/book-class\//.test(url)) return "Scan to book a class";
+  if (/\/book\//.test(url)) return "Scan to book";
+  return "Scan to visit";
+}
+
+export const DESIGN_FIELD_LIMITS: Record<"headline" | "body" | "badge" | "cta" | "contact" | "person" | "title" | "qrUrl", number> = {
   headline: 80,
   body: 240,
   badge: 24,
@@ -117,12 +251,16 @@ export const DESIGN_FIELD_LIMITS: Record<Exclude<keyof DesignFields, "qr">, numb
 /** A problem with the fields, in plain words, or null. */
 export function designFieldsProblem(f: DesignFields): string | null {
   if (!f.headline.trim() && !f.person.trim()) return "Add a headline (or, for a business card, a name).";
-  const names: Record<string, string> = { headline: "headline", body: "message", badge: "badge", cta: "button", contact: "contact line", person: "name", title: "title", qrUrl: "QR code link" };
+  const names: Record<string, string> = { headline: "headline", body: "message", badge: "badge", cta: "button", contact: "contact line", person: "name", title: "title", qrUrl: "web address" };
   for (const [k, max] of Object.entries(DESIGN_FIELD_LIMITS)) {
     const v = f[k as keyof typeof DESIGN_FIELD_LIMITS];
     if (v.length > max) return `Keep the ${names[k]} to ${max} characters.`;
   }
-  if (f.qr && !/^https?:\/\/\S+$/i.test(f.qrUrl.trim())) return "Enter the web address for the QR code, starting with https://.";
+  if ((f.qr || f.address) && !/^https?:\/\/\S+$/i.test(f.qrUrl.trim())) return "Enter the web address for the design, starting with https://.";
+  if (f.layout !== undefined && !DESIGN_LAYOUT_IDS.includes(f.layout as DesignLayout)) return "Choose a layout.";
+  if (f.font !== undefined && !DESIGN_FONT_IDS.includes(f.font as DesignFont)) return "Choose a font style.";
+  if (f.color && !/^#[0-9a-f]{6}$/i.test(f.color)) return "Choose a color.";
+  if (f.photo && !photoRef(f.photo)) return "Choose the photo again.";
   return null;
 }
 

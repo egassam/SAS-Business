@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
 import { H, setupApp, signUp } from "./helpers.js";
+import { jpegSize } from "../src/social.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -72,4 +73,68 @@ describe("design studio", () => {
     const other = await setup();
     expect((await other.req("GET", `/designs/${id}`)).statusCode).toBe(404);
   });
+
+  it("keeps layout, font, color, photo and the web address; checks them (owner, 2026-12-18)", async () => {
+    const t = await setup();
+    const fancy = { ...special, theme: "custom", fields: { ...special.fields, layout: "photo", font: "elegant", color: "#7c3aed", photo: "stock:hot-stones", photoY: "top", address: true, qrUrl: "https://app.example/gift/hh" } };
+    const id = (await t.req("POST", "/designs", fancy)).json().id;
+    expect((await t.req("GET", `/designs/${id}`)).json()).toMatchObject({ theme: "custom", fields: { layout: "photo", font: "elegant", color: "#7c3aed", photo: "stock:hot-stones", photoY: "top", address: true } });
+    for (const [change, msg] of [
+      [{ layout: "sideways" }, /layout/],
+      [{ font: "comic" }, /font/],
+      [{ color: "purple" }, /color/],
+      [{ photo: "stock:nope" }, /photo again/],
+      [{ photo: "https://example.com/x.jpg" }, /photo again/],
+      [{ address: true, qrUrl: "" }, /web address/],
+    ] as const) {
+      const r = await t.req("POST", "/designs", { ...fancy, fields: { ...fancy.fields, ...change } });
+      expect(r.statusCode, JSON.stringify(change)).toBe(400);
+      expect(r.json().message).toMatch(msg);
+    }
+    // Another business's photo can't be used.
+    const other = await setup();
+    const theirs = (await other.req("POST", "/photos", { image: jpeg(2000, 1500), thumb: jpeg(320, 240) })).json().id;
+    const r = await t.req("POST", "/designs", { ...fancy, fields: { ...fancy.fields, photo: `mine:${theirs}` } });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().message).toMatch(/isn't in your photos/);
+  });
+
+  it("your photos: add, list, view and remove, encrypted and audited by id; only staff who design (owner, 2026-12-18)", async () => {
+    const t = await setup();
+    const add = await t.req("POST", "/photos", { image: jpeg(2000, 1500), thumb: jpeg(320, 240) });
+    expect(add.statusCode).toBe(201);
+    const id = add.json().id as string;
+    expect(add.json()).toMatchObject({ width: 2000, height: 1500 });
+    const row = (await db.query("SELECT jpeg_enc, thumb_enc FROM business_photos WHERE id = $1", [id])).rows[0];
+    expect(jpegSize(row.jpeg_enc)).toBeNull(); // stored encrypted
+    expect((await t.req("GET", "/photos")).json()).toMatchObject({ photos: [{ id, width: 2000, height: 1500 }], limit: 200 });
+    const full = await t.req("GET", `/photos/${id}`);
+    expect(full.headers["cache-control"]).toContain("no-store");
+    expect(jpegSize(full.rawPayload)).toEqual({ width: 2000, height: 1500 });
+    expect(jpegSize((await t.req("GET", `/photos/${id}?size=thumb`)).rawPayload)).toEqual({ width: 320, height: 240 });
+    // A design can use it.
+    expect((await t.req("POST", "/designs", { ...special, fields: { ...special.fields, layout: "split", photo: `mine:${id}` } })).statusCode).toBe(201);
+    // Not a JPEG, or too big: refused.
+    expect((await t.req("POST", "/photos", { image: "data:image/png;base64,iVBORw0KGgo=", thumb: jpeg(320, 240) })).statusCode).toBe(400);
+    expect((await t.req("POST", "/photos", { image: jpeg(2000, 1500), thumb: `data:image/jpeg;base64,${Buffer.alloc(320_000).toString("base64")}` })).statusCode).toBe(400);
+    // Front desk staff and other businesses can't see them.
+    const desk = await t.member("staff");
+    expect((await t.req("GET", "/photos", undefined, desk)).statusCode).toBe(403);
+    expect((await t.req("GET", `/photos/${id}`, undefined, desk)).statusCode).toBe(403);
+    const other = await setup();
+    expect((await other.req("GET", `/photos/${id}`)).statusCode).toBe(404);
+    expect((await other.req("DELETE", `/photos/${id}`)).statusCode).toBe(404);
+    const mgr = await t.member("manager");
+    expect((await t.req("DELETE", `/photos/${id}`, undefined, mgr)).statusCode).toBe(200);
+    expect((await t.req("GET", `/photos/${id}`)).statusCode).toBe(404);
+    const audit = (await db.query("SELECT action, resource_id, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'photo.%' ORDER BY seq", [t.businessId])).rows;
+    expect(audit.map((a) => a.action)).toEqual(["photo.add", "photo.list", "photo.view", "photo.view", "photo.remove"]);
+    expect(audit.filter((a) => a.action !== "photo.list").every((a) => a.resource_id === id)).toBe(true);
+  });
 });
+
+/** The smallest file read as a JPEG of this size (fake: no real picture). */
+function jpeg(width: number, height: number): string {
+  const b = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+  return `data:image/jpeg;base64,${b.toString("base64")}`;
+}

@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { designs, loadImage, renderDesign, type Design } from "./designs";
+import { designAssets, designs, renderDesign, type Design } from "./designs";
 
 export type SocialNetwork = "facebook" | "instagram";
 
@@ -32,21 +32,19 @@ export const social = {
   finish: (body: { state: string; code: string; error: string }) => api<FinishResult>("/api/social/finish", { body }),
   choosePage: (id: string, pageId: string) => api(`${b(id)}/social/page`, { body: { pageId } }),
   disconnect: (id: string) => api<{ ok: true; stopped: number }>(`${b(id)}/social`, { method: "DELETE" }),
-  publish: (id: string, postId: string, body: { to: SocialNetwork[]; when: string; image: string | null }) => api<PublishResult>(`${b(id)}/posts/${postId}/publish`, { body }),
+  publish: (id: string, postId: string, body: { to: SocialNetwork[]; when: string; image: string | null; fbCard?: { url: string; title: string; image: string } | null }) => api<PublishResult>(`${b(id)}/posts/${postId}/publish`, { body }),
   retry: (id: string, postId: string) => api<PublishResult>(`${b(id)}/posts/${postId}/publish/retry`, { body: {} }),
   cancel: (id: string, postId: string) => api(`${b(id)}/posts/${postId}/publish/cancel`, { body: {} }),
   adminGet: () => api<{ appId: string; secretSaved: boolean; ready: boolean; connected: number }>("/api/platform/social"),
   adminSave: (body: { appId: string; appSecret: string }) => api("/api/platform/social", { method: "PUT", body }),
 };
 
-/** Draws a saved design as a JPEG (what Instagram takes), the way the design studio shows it. */
-export async function designJpeg(businessId: string, d: Design): Promise<{ dataUrl: string; width: number; height: number }> {
+/** Draws a saved design as a JPEG (what Instagram takes), the way the design studio shows it. `wide`: Facebook's link card size. */
+export async function designJpeg(businessId: string, d: Design, opts: { wide?: boolean } = {}): Promise<{ dataUrl: string; width: number; height: number }> {
   const profile = await designs.profile(businessId);
-  const logo = await loadImage(profile.logoUrl);
-  const url = d.fields.qrUrl?.trim() ?? "";
-  const qr = d.fields.qr && /^https?:\/\/\S+$/i.test(url) ? (await designs.qr(businessId, url).catch(() => null))?.rows ?? null : null;
+  const { logo, qr, photo } = await designAssets(businessId, profile, d.fields);
   const canvas = document.createElement("canvas");
-  renderDesign(canvas, { format: d.format, theme: d.theme, fields: d.fields, business: profile.name, brandColor: profile.brandColor, logo, qr });
+  renderDesign(canvas, { format: d.format, theme: d.theme, fields: d.fields, business: profile.name, brandColor: profile.brandColor, logo, qr, photo, size: opts.wide ? { width: 1200, height: 630 } : undefined });
   return { dataUrl: canvas.toDataURL("image/jpeg", 0.9), width: canvas.width, height: canvas.height };
 }
 

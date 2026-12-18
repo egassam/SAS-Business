@@ -209,6 +209,7 @@ createServer((req, res) => {
 // signed in; they manage two fake Pages. Posting fetches the picture from the app's link, the way Meta does,
 // and fails for a caption with "#fail-instagram" on Instagram (to show Failed and Try again). Fake data only.
 const failedOnce = new Set();
+let lastFeedLink = null;
 const metaFake = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
@@ -240,7 +241,19 @@ const metaFake = createServer((req, res) => {
       return !!r && r.ok && r.headers.get("content-type") === "image/jpeg" && !!body && body[0] === 0xff && body[1] === 0xd8;
     };
     if (/\/photos$/.test(url.pathname)) return (await picture(p.get("url"))) ? send(200, { id: "photo-1", post_id: `page_${Date.now()}` }) : send(400, { error: { message: "Couldn't fetch the picture.", code: 324 } });
-    if (/\/feed$/.test(url.pathname)) return send(200, { id: `page_${Date.now()}` });
+    if (url.pathname === "/__last-feed-link") return send(200, { link: lastFeedLink });
+    if (/\/feed$/.test(url.pathname)) {
+      // A link post: read the card's page as Facebook does, and its picture.
+      const link = p.get("link");
+      if (link) {
+        const r = await fetch(link, { headers: { "user-agent": "facebookexternalhit/1.1" }, redirect: "manual" }).catch(() => null);
+        const html = r && r.ok ? await r.text() : "";
+        const img = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
+        if (!img || !(await picture(img))) return send(400, { error: { message: "Couldn't read the link.", code: 100 } });
+        lastFeedLink = link;
+      }
+      return send(200, { id: `page_${Date.now()}` });
+    }
     if (/\/media$/.test(url.pathname)) {
       const caption = p.get("caption") ?? "";
       if (caption.includes("#fail-instagram") && !failedOnce.has(caption)) {

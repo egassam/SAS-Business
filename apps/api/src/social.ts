@@ -223,6 +223,61 @@ export async function imageFor(db: Pick<Db, "query">, crypto: FieldCrypto, postI
   return crypto.openFile(r.jpeg_enc);
 }
 
+// ---- Facebook link cards (owner, 2026-12-18) ----------------------------------------------------------
+
+/** Where a link card lives: Facebook reads the picture and title there; people are sent on to the business's page. */
+export const linkCardUrl = (origin: string, id: string, token: string) => `${origin.replace(/\/$/, "")}/api/social-link/${id}/${token}`;
+
+/** Keeps a link card for a post: the page it opens, its title and the wide picture. */
+export async function saveLinkCard(db: Pick<Db, "query">, crypto: FieldCrypto, businessId: string, c: { url: string; title: string; jpeg: Buffer; origin: string }): Promise<string> {
+  const token = randomBytes(24).toString("base64url");
+  return (
+    await db.query<{ id: string }>(
+      "INSERT INTO social_link_cards (business_id, token_enc, target_enc, title_enc, origin, jpeg_enc) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [businessId, crypto.encrypt(token), crypto.encrypt(c.url), crypto.encrypt(c.title), c.origin.replace(/\/$/, ""), crypto.sealFile(c.jpeg)],
+    )
+  ).rows[0]!.id;
+}
+
+/** A link card, if the id and secret match. */
+export async function linkCard(db: Pick<Db, "query">, crypto: FieldCrypto, id: string, token: string): Promise<{ url: string; title: string; origin: string; jpeg: () => Buffer } | null> {
+  const r = (await db.query("SELECT token_enc, target_enc, title_enc, origin, jpeg_enc FROM social_link_cards WHERE id = $1", [id])).rows[0];
+  if (!r) return null;
+  const want = Buffer.from(crypto.decrypt(r.token_enc));
+  const got = Buffer.from(token);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  return { url: crypto.decrypt(r.target_enc), title: crypto.decrypt(r.title_enc), origin: r.origin, jpeg: () => crypto.openFile(r.jpeg_enc) };
+}
+
+const esc = (v: string) => v.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+/** The card's page for Facebook: the title and wide picture, and a link on to the business's page. */
+export function linkCardHtml(c: { url: string; title: string }, self: string): string {
+  const host = (() => {
+    try {
+      return new URL(c.url).host;
+    } catch {
+      return "";
+    }
+  })();
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>${esc(c.title)}</title>
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${esc(c.title)}">
+<meta property="og:description" content="${esc(host)}">
+<meta property="og:url" content="${esc(self)}">
+<meta property="og:image" content="${esc(self)}/image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta http-equiv="refresh" content="0; url=${esc(c.url)}">
+</head><body><p><a href="${esc(c.url)}">${esc(c.title)}</a></p></body></html>`;
+}
+
+/** Facebook's page reader (which needs the card's page itself; everyone else goes straight on). */
+export const isMetaCrawler = (ua: string | undefined) => /facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher/i.test(ua ?? "");
+
 // ---- Posting ---------------------------------------------------------------------------------------
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -255,7 +310,11 @@ export async function publishClaimed(db: Db, crypto: FieldCrypto, d: SocialDeps,
     appUrl ??= img?.origin;
     const imageUrl = img ? `${img.origin}/api/social-image/${postId}/${crypto.decrypt(img.token_enc)}.jpg` : null;
     if (to.includes("facebook") && !fbId) {
-      const r = imageUrl
+      // "Make the picture the link on Facebook": a link post, whose card (the design, wide) opens the business's page.
+      const card = p.fb_card_id ? (await db.query("SELECT id, token_enc, origin FROM social_link_cards WHERE id = $1", [p.fb_card_id])).rows[0] : null;
+      const r = card
+        ? await graph<{ id: string; post_id?: string }>(d, "POST", `/${acct.pageId}/feed`, { message: caption, link: linkCardUrl(card.origin, card.id, crypto.decrypt(card.token_enc)), access_token: acct.token }, s.appSecret)
+        : imageUrl
         ? await graph<{ id: string; post_id?: string }>(d, "POST", `/${acct.pageId}/photos`, { url: imageUrl, caption, published: "true", access_token: acct.token }, s.appSecret)
         : await graph<{ id: string; post_id?: string }>(d, "POST", `/${acct.pageId}/feed`, { message: caption, access_token: acct.token }, s.appSecret);
       fbId = r.post_id || r.id;

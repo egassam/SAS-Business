@@ -11,6 +11,13 @@
     "test:a11y": "playwright test --trace off"
   },
   "dependencies": {
+    "@fontsource/cormorant-garamond": "^5.3.1",
+    "@fontsource/dancing-script": "^5.3.1",
+    "@fontsource/lato": "^5.3.1",
+    "@fontsource/montserrat": "^5.3.1",
+    "@fontsource/nunito": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/playfair-display": "^5.3.1",
     "@sas/core": "workspace:*",
     "fflate": "0.8.3",
     "qrcode": "1.5.4",

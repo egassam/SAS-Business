@@ -101,6 +101,31 @@ test("Facebook and Instagram: admin keys, the owner connects their Page, posts n
   const posted = page.getByRole("article", { name: /^Posted: Fresh start special/ });
   await expect(posted).toContainText("Posted to Facebook and Instagram");
 
+  // Make the picture the link on Facebook (owner, 2026-12-18): a link post whose card opens the page.
+  await page.getByRole("button", { name: "Add a post" }).click();
+  await page.getByLabel("Caption").fill(`Spa day (${info.project.name}).\nSee more: https://example.com/spa`);
+  await page.getByLabel("Picture (optional)").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "Save post" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Post saved." })).toBeVisible();
+  const linkPost = page.getByRole("article", { name: /^Planned: Spa day/ });
+  await linkPost.getByRole("button", { name: /^Post or schedule/ }).click();
+  const linkForm = linkPost.getByRole("form", { name: "Post to Healing Hands Massage" });
+  const makeLink = linkForm.getByRole("checkbox", { name: "Make the picture the link on Facebook" });
+  await expect(makeLink).not.toBeChecked();
+  await makeLink.check();
+  await expect(linkForm).toContainText("The picture opens example.com/spa.");
+  await linkForm.getByRole("checkbox", { name: "Instagram @healinghands" }).uncheck();
+  await expectAccessible(page, "post form with the picture as the link");
+  await narrowAndZoomed(page);
+  await linkForm.getByRole("button", { name: "Post now" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Posted to Facebook." })).toBeVisible();
+  // Facebook read the card's page and picture (the stand-in checks); people who tap it go on to the page.
+  const cardLink = (await (await page.request.get("http://127.0.0.1:3194/__last-feed-link")).json()).link as string;
+  expect(cardLink).toMatch(/\/api\/social-link\/[0-9a-f-]{36}\/[A-Za-z0-9_-]+$/);
+  const tap = await page.request.get(cardLink, { maxRedirects: 0 });
+  expect(tap.status()).toBe(302);
+  expect(tap.headers().location).toBe("https://example.com/spa");
+
   // A post next week, words only: scheduled for Facebook; the background job posts it when it's due.
   await page.getByRole("button", { name: "Add a post" }).click();
   const nextWeek = new Date(Date.now() + 7 * 86400_000).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });

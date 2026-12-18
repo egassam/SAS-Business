@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { POST_CHANNELS, POST_LIMITS, POST_STATUSES, addCaptionLine, holidaysIn, postProblem, type PostChannel, type PostStatus } from "@sas/core";
+import { POST_CHANNELS, POST_LIMITS, POST_STATUSES, addCaptionLine, captionLinks, holidaysIn, postProblem, type PostChannel, type PostStatus } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -491,6 +491,11 @@ function PublishForm({
   const [time, setTime] = useState("09:00");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // "Make the picture the link on Facebook" (owner, 2026-12-18: chosen each time, off to start).
+  const captionUrls = captionLinks(post.caption);
+  const [card, setCard] = useState(false);
+  const [cardUrl, setCardUrl] = useState(captionUrls[0] ?? "");
+  const canCard = to.includes("facebook") && !!design && captionUrls.length > 0;
   const id = `pub-${post.id}`;
 
   async function submit(e: FormEvent) {
@@ -510,7 +515,13 @@ function PublishForm({
         }
         image = pic.dataUrl;
       }
-      const r = await social.publish(businessId, post.id, { to, when: when === "now" ? "now" : `${date}T${time}`, image });
+      let fbCard: { url: string; title: string; image: string } | null = null;
+      if (canCard && card && design) {
+        const wide = await designJpeg(businessId, design, { wide: true });
+        const title = (design.fields.headline || design.fields.person || account.pageName).slice(0, 120);
+        fbCard = { url: captionUrls.includes(cardUrl) ? cardUrl : captionUrls[0]!, title, image: wide.dataUrl };
+      }
+      const r = await social.publish(businessId, post.id, { to, when: when === "now" ? "now" : `${date}T${time}`, image, fbCard });
       if (r.status === "published") onDone(`Posted to ${networksText(to)}.`, "success");
       else if (r.status === "scheduled") onDone(`Scheduled. It posts to ${networksText(to)} on ${whenText(r.publishAt, timezone)}.`, "success");
       else onDone(`Didn't post: ${r.error}`, "error");
@@ -545,6 +556,34 @@ function PublishForm({
       <p className="hint" style={{ margin: 0 }}>
         {design ? "The post's picture goes with it." : "No picture: Facebook only. Instagram needs a picture (choose a design with Change)."}
       </p>
+      {canCard && (
+        <div className="stack" style={{ gap: "0.4rem" }}>
+          <label className="choice">
+            <input type="checkbox" checked={card} onChange={(e) => setCard(e.target.checked)} aria-describedby={`${id}-card-hint`} />
+            <span>Make the picture the link on Facebook</span>
+          </label>
+          <p id={`${id}-card-hint`} className="hint" style={{ margin: 0 }}>
+            On Facebook, tapping the picture opens the page. Facebook shows it as a wide card, so a wide copy of the design is made for it. Instagram can&apos;t do this; it gets the picture as usual.
+          </p>
+          {card && captionUrls.length > 1 && (
+            <div className="field">
+              <label htmlFor={`${id}-card-url`}>The picture opens</label>
+              <select id={`${id}-card-url`} value={cardUrl} onChange={(e) => setCardUrl(e.target.value)}>
+                {captionUrls.map((u) => (
+                  <option key={u} value={u}>
+                    {u.replace(/^https?:\/\//, "")}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {card && captionUrls.length === 1 && (
+            <p className="hint" style={{ margin: 0, overflowWrap: "anywhere" }}>
+              The picture opens {captionUrls[0]!.replace(/^https?:\/\//, "")}.
+            </p>
+          )}
+        </div>
+      )}
       <fieldset className="stack" style={{ gap: "0.4rem" }}>
         <legend className="legend">When</legend>
         <label className="choice">

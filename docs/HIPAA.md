@@ -329,6 +329,20 @@ deletes that person's connections as Disconnect does. Only a SHA-256 of the rand
 are kept (`social_deletion_requests`): no Facebook id, business or person. Audited as `social.data_deletion` with the
 business id and the number of stopped posts only. The public page `/data-deletion` explains it and checks a code.
 
+Better designs (2026-12-18):
+- **Your photos** (`business_photos`): a photo could show a person, so each picture and its thumbnail is encrypted
+  (`sealFile`). Only staff with `marketing:write` (owner, admins, managers) can list, view, add or remove them. Each is
+  audited by id only (`photo.list` with a count, `photo.view`, `photo.add`, `photo.remove`). They're served with
+  `no-store`, never by a public link. The studio says not to use photos of clients without their written permission.
+  A design can only use the business's own photos (checked on save). Photos go in "download all data" as JPG files.
+- **Built-in photos** (`apps/web/public/stock/`): free photos (Unsplash License, sources in `SOURCES.md`), with no
+  client information.
+- **Facebook link cards** (`social_link_cards`): with "Make the picture the link on Facebook", the post goes out as a
+  link post. The card's page `/api/social-link/<id>/<secret>` gives Facebook the title and the design drawn wide, and
+  sends people on to the business's page. It holds business marketing only (the design and a link the owner chose,
+  http or https only), and the link, title and picture are encrypted anyway. It's kept after posting, because the post
+  keeps pointing to it, and it's deleted with the business. Audited in `post.publish` as `linkCard: true`.
+
 ## Payroll
 
 - Owner only (`payroll:manage`). Names, Social Security numbers (and contractor EINs, and a sole owner's own Social Security number used as the business tax ID), email, home address, the federal W-4 and the state withholding form (`state_w4_enc`) are FieldCrypto. SSNs are never sent back in full, only masked to the last 4 digits.

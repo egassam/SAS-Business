@@ -206,6 +206,49 @@ describe("posting straight to Facebook and Instagram (owner, 2026-12-17)", () =>
     expect(JSON.stringify(audit)).not.toContain("New year");
   });
 
+  it("makes the picture the link on Facebook: a link post whose card opens the business's page; Instagram is unchanged (owner, 2026-12-18)", async () => {
+    const t = await setup();
+    await connect(t, [page1]);
+    const id = await t.post("Give the gift of relaxation.\nGift certificates: https://app.example/gift/bcs");
+    meta.calls = [];
+    const fbCard = { url: "https://app.example/gift/bcs", title: "Give the gift of relaxation", image: fakeJpeg(1200, 630) };
+    const r = await t.req("POST", `${t.base}/posts/${id}/publish`, { to: ["facebook", "instagram"], when: "now", image: fakeJpeg(1080, 1080), fbCard });
+    expect(r.json()).toEqual({ status: "published" });
+    // Facebook gets a link post (no photo post); Instagram still gets the square picture.
+    expect(meta.calls.some((c) => c.path === "/page-1/photos")).toBe(false);
+    const feed = meta.calls.find((c) => c.path === "/page-1/feed")!;
+    expect(feed.params.get("message")).toContain("Give the gift of relaxation.");
+    const cardUrl = new URL(feed.params.get("link")!);
+    expect(cardUrl.pathname).toMatch(/^\/api\/social-link\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{20,64}$/);
+    expect(meta.calls.find((c) => c.path === "/ig-1/media")!.params.get("image_url")).toMatch(/\/api\/social-image\//);
+    // Facebook's reader gets the title and the wide picture; people are sent on to the gift page.
+    const crawl = await app.inject({ method: "GET", url: cardUrl.pathname, headers: { "user-agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)" } });
+    expect(crawl.statusCode).toBe(200);
+    expect(crawl.headers["content-type"]).toContain("text/html");
+    expect(crawl.body).toContain('<meta property="og:title" content="Give the gift of relaxation">');
+    expect(crawl.body).toContain(`${cardUrl.pathname}/image.jpg`);
+    expect(crawl.body).toContain('content="0; url=https://app.example/gift/bcs"');
+    const person = await app.inject({ method: "GET", url: cardUrl.pathname, headers: { "user-agent": "Mozilla/5.0 (iPhone)" } });
+    expect(person.statusCode).toBe(302);
+    expect(person.headers.location).toBe("https://app.example/gift/bcs");
+    const img = await app.inject({ method: "GET", url: `${cardUrl.pathname}/image.jpg` });
+    expect(img.statusCode).toBe(200);
+    expect(jpegSize(img.rawPayload)).toEqual({ width: 1200, height: 630 });
+    // The card stays after posting (the Facebook post keeps pointing to it); a wrong secret finds nothing.
+    expect((await app.inject({ method: "GET", url: cardUrl.pathname.replace(/\/[^/]+$/, "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") })).statusCode).toBe(404);
+    const stored = (await db.query("SELECT target_enc, title_enc FROM social_link_cards WHERE business_id = $1", [t.businessId])).rows[0];
+    expect(stored.target_enc).not.toContain("app.example");
+    expect(stored.title_enc).not.toContain("gift");
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'post.publish'", [t.businessId])).rows[0];
+    expect(audit.metadata).toMatchObject({ linkCard: true });
+    // Only http(s) links, and only for Facebook.
+    const id2 = await t.post("Another one");
+    expect((await t.req("POST", `${t.base}/posts/${id2}/publish`, { to: ["facebook"], when: "now", image: fakeJpeg(1080, 1080), fbCard: { ...fbCard, url: "javascript:alert(1)" } })).statusCode).toBe(400);
+    meta.calls = [];
+    expect((await t.req("POST", `${t.base}/posts/${id2}/publish`, { to: ["instagram"], when: "now", image: fakeJpeg(1080, 1080), fbCard })).json()).toEqual({ status: "published" });
+    expect(meta.calls.some((c) => c.path === "/page-1/feed")).toBe(false);
+  });
+
   it("checks: Instagram needs a square picture and 30 hashtags at most; Facebook can post words alone", async () => {
     const t = await setup();
     await connect(t, [page1]);
