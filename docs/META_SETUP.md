@@ -62,14 +62,60 @@ While the app is in development mode, only people with a role on the app can con
 5. To let your wife or staff connect a Page before Meta approves the app: app dashboard → **App roles → Roles → Add people** → **Testers**, enter their Facebook name. They accept the invite at https://developers.facebook.com/requests/
 
 ## Step 7: Let other businesses connect (Meta's approval)
-Only needed for businesses whose people have no role on your app.
-1. **Business verification:** app dashboard → **App settings → Basic → Verification → Start verification** (it opens Business Manager). You need the business's legal name, address, phone, website and a document such as a business license, EIN letter or utility bill. Meta's guide: https://www.facebook.com/business/help/2058515294227817
-2. **Before asking for review:** make sure step 4's User data deletion is filled in, and in **Facebook Login for Business → Settings**, put the same address `https://app.nosasbusiness.com/api/webhooks/meta/data-deletion` in **Data Deletion Request URL** and save. The privacy policy already covers Facebook and Instagram (built 2026-12-17), and https://app.nosasbusiness.com/data-deletion explains how to delete the data.
-3. **App Review:** left menu **App Review → Permissions and features**. Ask for **Advanced Access** to:
-   `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, `instagram_basic`, `instagram_content_publish`.
-   For each, Meta asks how it's used and for a short screen recording. Record on the phone: Connect → choose a Page → make a post → Post now → the post on Facebook and Instagram.
-4. Submit. Meta answers by email and in the dashboard; it can take days or weeks.
-5. When approved, at the top of the app dashboard switch **App mode** from **Development** to **Live**.
+Only needed for businesses whose people have no role on your app. Checked against Meta's App Review pages on 2026-12-18. Use a computer (or Desktop site on the phone's browser); the dashboard is hard to use on a phone. Your app: https://developers.facebook.com/apps/2478625432907798/
+
+### 7.1 Business verification (start first: it can take days)
+1. App dashboard → **App settings → Basic** → scroll to **Verification** → **Start verification** (it opens your business portfolio, nosasbusiness, in Business settings). You must be an admin of that portfolio.
+2. Enter the business's **legal name, address, phone and website** exactly as they appear on your documents.
+3. Upload one document that shows the legal name (and address): a business license, articles of organization, EIN letter (IRS CP 575 or 147C), or a utility or bank statement in the business's name.
+4. Meta may confirm by email, phone or a domain check. For a domain check, it gives a TXT record to add to the domain's DNS.
+5. Wait for "Verified". Meta's guide: https://www.facebook.com/business/help/2058515294227817
+
+### 7.2 Make one recent call for each permission
+Meta greys out **Request advanced access** until it has seen a successful call for that permission in the last 30 days (it shows up within 2 days). Your posts already made most of them. To be sure:
+1. Open https://developers.facebook.com/tools/explorer/
+2. **Meta App:** NoSASBusiness. **User or Page:** User Token. Under **Permissions** add `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`, `instagram_basic`, `instagram_content_publish`. Tap **Generate Access Token** and allow everything.
+3. In the box, run `me/accounts?fields=id,name,instagram_business_account{id,username}` (Submit). Then run `me/businesses`.
+4. Make one real post from No SAS Business to Facebook and Instagram (Post now). That covers posting.
+5. After 30 days without a call, do it again before submitting.
+
+### 7.3 A sign-in for Meta's reviewers
+Reviewers need to sign in to No SAS Business. Don't give them your own sign-in.
+1. Make an email address just for this (for example a new Gmail).
+2. In a private browser window, sign up at https://app.nosasbusiness.com with that email. Business name "Meta Review Demo"; choose a type that **isn't** health care (for example Salon), so no emailed two-step code is asked.
+3. Add a few fake clients and one design. Leave Facebook and Instagram not connected (the reviewer connects their own test Page).
+4. It's on the 30-day trial; Meta usually answers within a week. If review runs longer, tell Claude so the account isn't locked as unpaid.
+
+### 7.4 The screen recording (one video works for all six)
+Record on a computer, English, screen 1440 wide or less, no sound. Start signed out of Facebook and of No SAS Business.
+1. Open https://app.nosasbusiness.com and sign in with the reviewer account.
+2. Marketing → **Facebook and Instagram** → **Connect**.
+3. Facebook's sign-in: sign in, allow the Pages, the Instagram account and every permission (keep these screens in the video).
+4. Choose the Page. Show it connected with the Instagram account.
+5. Marketing → **Post planner** → new post: caption, a picture, show **What it will look like**, tick Facebook and Instagram, **Save post**.
+6. **Post or schedule** → **Post now** → "Posted to Facebook and Instagram."
+7. Open the Facebook Page and the Instagram profile and show the new post on each.
+Tip: a phone screen recording also works but is harder for reviewers to read.
+
+### 7.5 Fill in the request
+1. App dashboard → **App Review → Permissions and features**. For each of the six permissions above, tap **Request advanced access**, then **Continue the request**.
+2. **Data handling questions** (if asked): No SAS Business doesn't sell or share Meta data; it keeps only the Page and Instagram ids, names and sign-in tokens, encrypted, to post for the business; they're deleted on Disconnect or a deletion request. Data processors: Amazon Web Services (hosting).
+3. **Complete app settings:** App icon, Privacy policy (`https://app.nosasbusiness.com/privacy`), **App purpose: Clients**, Category, Primary contact (your email).
+4. **App verification:** "Can users sign in with Facebook?" Yes. In the access box, paste:
+   > Go to https://app.nosasbusiness.com and sign in with email: [reviewer email], password: [reviewer password]. No code is asked for this test business. Then open Marketing → Facebook and Instagram → Connect and sign in with your test Facebook account that manages a Page (and an Instagram professional account linked to it). Choose the Page. Then Marketing → Post planner → New post: write a caption, choose a picture, tick Facebook and Instagram, Save post, then Post or schedule → Post now. The post appears on the Page and on Instagram.
+5. For each permission, paste its own text and upload the video:
+   - **pages_show_list:** "No SAS Business is software for small businesses (salons, spas, studios). The owner connects their business's Facebook Page so they can post to it from our post planner. We use pages_show_list to list the Pages the person manages so they can choose which one to connect. The list is shown once, on our Connect screen; only the chosen Page is kept."
+   - **pages_read_engagement:** "After the owner chooses their Page, we read the Page's id and name and its Page access token, so we can show which Page is connected and post to it. We don't read followers, comments or insights."
+   - **pages_manage_posts:** "Business owners plan posts in our post planner (caption, a picture designed in our design studio, links to their booking or gift certificate pages) and post them to their own Page now or at a scheduled time. We use pages_manage_posts only to publish those posts (photo posts, text posts, and link posts whose picture opens the business's page) when the owner taps Post now or at the time they chose. We don't edit or delete posts on the Page."
+   - **business_management:** "Many small businesses own their Page through a business portfolio. Without business_management, such Pages don't appear in the list returned to the owner, so they can't connect the Page to post to it. We use it only so those Pages are listed on our Connect screen; we don't read or change anything else in the business portfolio."
+   - **instagram_basic:** "The owner's Instagram professional account is linked to their Page. We read its id and username to show which Instagram account is connected and to post to it. We don't read their media, followers or messages."
+   - **instagram_content_publish:** "Business owners post the same planned post to Instagram: the picture from our design studio as a photo post with the caption (web addresses become 'link in bio'). We use instagram_content_publish only to publish that photo post to the business's own Instagram feed when the owner taps Post now or at the time they chose."
+6. **Submit for review** and accept the terms. Meta says to expect a decision within a week, by email and in the dashboard.
+
+### 7.6 After approval
+1. At the top of the app dashboard switch **App mode** from **Development** to **Live**.
+2. Any test posts made while in development become visible to everyone (delete any you don't want).
+3. Tell Claude; other businesses can now connect. If a permission is refused, send Claude Meta's message.
 
 ## Meta's own guides
 - Creating an app: https://developers.facebook.com/docs/development/create-an-app/
