@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import pg from "pg";
 import { expectAccessible, massagePractice } from "./helpers";
 
 // The website's early list in the app. The website is a stand-in (e2e/start-api.mjs) with fake people.
@@ -6,6 +7,15 @@ test.skip(!!process.env.E2E_BASE_URL, "Uses the stand-in website from the test s
 
 test("the owner connects the website with a key and sees the early list", async ({ page, request }) => {
   await massagePractice(page);
+  // Another business's owner doesn't see it; only No SAS Business's own (never-billed) business does.
+  await page.goto("/more");
+  await expect(page.getByRole("heading", { level: 2, name: "Your business" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Early list/ })).toHaveCount(0);
+  const me = await (await page.request.get("/api/auth/me")).json();
+  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+  await db.connect();
+  await db.query("UPDATE businesses SET plan_status = 'comped' WHERE id = $1", [me.businesses[0].id]);
+  await db.end();
   await page.goto("/more");
   await page.getByRole("link", { name: /Early list/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Early list" })).toBeVisible();

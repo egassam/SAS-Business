@@ -38,7 +38,7 @@ afterAll(async () => {
 async function setup(a = app) {
   const { cookie } = await signUp(a);
   const businessId = (await a.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "No SAS", templateId: "massage", timezone: "America/Chicago" } })).json().id;
-  await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]); // two-step sign-in is tested elsewhere
+  await db.query("UPDATE businesses SET require_mfa = false, plan_status = 'comped' WHERE id = $1", [businessId]); // two-step sign-in is tested elsewhere; No SAS Business's own business
   const req = (method: "GET" | "POST" | "DELETE", url: string, c = cookie) =>
     a.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie: c } : { ...H, cookie: c }, ...(method === "POST" ? { payload: {} } : {}) });
   const member = async (role: string) => {
@@ -90,6 +90,14 @@ describe("early list page", () => {
       expect((await t.req("GET", "/early-list", c)).statusCode).toBe(403);
       expect((await t.req("POST", "/early-list/key", c)).statusCode).toBe(403);
     }
+  });
+
+  it("is only in No SAS Business's own business, not any other business's", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET plan_status = 'none' WHERE id = $1", [t.businessId]);
+    expect((await t.req("GET", "/early-list")).statusCode).toBe(404);
+    expect((await t.req("POST", "/early-list/key")).statusCode).toBe(404);
+    expect((await t.req("DELETE", "/early-list/key")).statusCode).toBe(404);
   });
 
   it("isn't there on an install without the website set", async () => {

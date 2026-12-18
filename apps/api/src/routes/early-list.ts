@@ -19,7 +19,8 @@ const signups = z.object({
 
 /**
  * The Early list page: people who joined the list on the No SAS Business website. Only
- * on an install with EARLY_LIST_URL set, and only for the business's owner. The app
+ * on an install with EARLY_LIST_URL set, and only for the owner of No SAS Business's own
+ * (never-billed) business. The app
  * makes a secret key (shown once, kept encrypted); the owner saves it on the website as
  * the EARLY_LIST_KEY secret, and the app sends it to read the list. Views are audited
  * with a count only; names and emails are never logged.
@@ -27,7 +28,11 @@ const signups = z.object({
 export async function registerEarlyList(app: FastifyInstance, { db, crypto, url }: { db: Db; crypto: FieldCrypto; url: string | undefined }): Promise<void> {
   const owner = async (req: Parameters<typeof requireMembership>[1], id: string) => {
     if (!url) throw new HttpError(404, "not_found");
-    return requireMembership(db, req, id, "business:manage");
+    const m = await requireMembership(db, req, id, "business:manage");
+    // Only No SAS Business's own business (the never-billed one) has the website's list (owner, 2026-12-18).
+    const own = (await db.query("SELECT 1 FROM businesses WHERE id = $1 AND plan_status = 'comped'", [m.businessId])).rowCount;
+    if (!own) throw new HttpError(404, "not_found");
+    return m;
   };
   const keyOf = async (businessId: string) => {
     const enc = (await db.query<{ k: string | null }>("SELECT early_list_key_enc AS k FROM businesses WHERE id = $1", [businessId])).rows[0]?.k;

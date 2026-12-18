@@ -82,7 +82,7 @@ const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everyt
 /** For providers: open another provider's client when care can't wait (break-glass). */
 const EMERGENCY = { to: "/emergency-access", label: "Emergency access", hint: "Open a client who isn't yours when their care can't wait, like covering for a colleague." };
 
-/** Only on an install connected to the No SAS Business website, for the owner. */
+/** Only on an install connected to the No SAS Business website, for the owner of No SAS Business's own business. */
 const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who joined the early list on your website." };
 
 /**
@@ -122,6 +122,9 @@ const NEEDS_MODULE: Record<string, ModuleId> = {
   "/software": "software",
 };
 
+/** Shown only where HIPAA applies (More → HIPAA). */
+const HEALTH_ONLY = new Set(["/intake-settings", "/statement-settings", "/emergency-access"]);
+
 const abc = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
 
 /** Puts the items the person may see into the groups, each sorted, leaving out empty groups. */
@@ -159,13 +162,16 @@ export function More() {
     ...(payrollLinks && perms.includes("payroll:manage") ? [PAYROLL] : payrollLinks && perms.includes("payroll:taxes") ? [TAX_TABLES] : []),
     ...(perms.includes("payroll:manage") ? [HR] : []),
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
-    ...(early && owner ? [EARLY_LIST] : []),
+    // Only in No SAS Business's own business (owner, 2026-12-18).
+    ...(early && owner && plan === "comped" ? [EARLY_LIST] : []),
     ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA] : []),
     ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
     ...(me?.platformAdmin ? [ADMIN] : []),
   ].filter((i) => {
     const needs = NEEDS_MODULE[i.to];
-    return !needs || modules.includes(needs);
+    if (needs && !modules.includes(needs)) return false;
+    // Health-only screens are left out where HIPAA doesn't apply (owner, 2026-12-18).
+    return business?.hipaa !== false || !HEALTH_ONLY.has(i.to);
   });
   const words = fold(search).split(/\s+/).filter(Boolean);
   const shown = words.length ? all.filter((i) => words.every((w) => fold(`${i.label} ${i.hint}`).includes(w))) : all;

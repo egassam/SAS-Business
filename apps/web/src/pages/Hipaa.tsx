@@ -58,7 +58,7 @@ export function Hipaa() {
           <input type="radio" name="hipaa" checked={!choice} onChange={() => setChoice(false)} />
           <span>
             <strong>No</strong>
-            <span className="hint">Everyone who takes bookings sees everyone on the waitlist.</span>
+            <span className="hint">Everyone who takes bookings sees everyone on the waitlist. Intake forms, insurance statements and emergency access leave the More menu.</span>
           </span>
         </label>
       </fieldset>

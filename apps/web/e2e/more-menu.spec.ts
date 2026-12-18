@@ -67,3 +67,19 @@ test("More: the menu is in groups in ABC order, can be searched, and hides tools
   await expect(main.getByRole("link", { name: /^Customer retention/ })).toHaveCount(0);
   await expect(main.getByRole("link", { name: /^Intake forms/ })).toBeVisible();
 });
+
+test("More: intake forms, insurance statements and emergency access only show where HIPAA applies", async ({ page }) => {
+  await massagePractice(page);
+  await openMore(page);
+  const main = page.getByRole("main");
+  for (const name of [/^Intake forms/, /^Statements for insurance/, /^Emergency access/]) await expect(main.getByRole("link", { name })).toBeVisible();
+
+  await main.getByRole("link", { name: /^HIPAA/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "HIPAA" })).toBeVisible();
+  await page.getByRole("radio", { name: /^No/ }).check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved: HIPAA doesn't apply to your business.")).toBeVisible();
+  await openMore(page);
+  for (const name of [/^Intake forms/, /^Statements for insurance/, /^Emergency access/]) await expect(main.getByRole("link", { name })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: /^HIPAA/ })).toBeVisible();
+});
