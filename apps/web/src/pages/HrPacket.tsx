@@ -15,6 +15,7 @@ import {
   W9_CLASS_LABELS,
   formatCents,
   hrPayText,
+  newHireRegistry,
   payrollState,
   type HrFileKind,
   type HrI9Section2,
@@ -568,6 +569,7 @@ function NewHireReport({ p, businessId, reload, setMsg }: Part) {
     }
   }
   const state = payrollState(p.workState)?.name ?? p.workState;
+  const registry = newHireRegistry(p.workState);
   return (
     <Section id="hp-report" title="New-hire report">
       {p.newHireReportedOn ? (
@@ -580,9 +582,22 @@ function NewHireReport({ p, businessId, reload, setMsg }: Part) {
       ) : (
         <>
           <p style={{ margin: 0 }}>
-            Report every new employee to {state}'s new-hire registry by {longDate(p.newHireReportDue ?? p.startDate)} (federal law gives 20 days from the hire date; some states ask sooner). Search
-            "{state} new hire reporting" to find the state's website. You'll need:
+            Report every new employee to {state}'s new-hire registry by {longDate(p.newHireReportDue ?? p.startDate)}
+            {registry && registry.days < 20
+              ? ` (${state} gives ${registry.days} days from the start date, sooner than the federal 20).`
+              : " (20 days from the start date)."}{" "}
+            {registry ? "Report it on the state's website" : `Search "${state} new hire reporting" to find the state's website`}. You'll need:
           </p>
+          {registry && (
+            <>
+              <a className="btn btn-secondary no-print" style={{ justifySelf: "start" }} href={registry.url} target="_blank" rel="noopener noreferrer">
+                Open {state}'s new-hire report site<span className="visually-hidden"> (opens in a new tab)</span>
+              </a>
+              <p style={{ margin: 0, fontSize: "0.9em" }}>
+                {registry.url}
+              </p>
+            </>
+          )}
           <Rows
             rows={[
               ["Employee", a.contact.legalName],

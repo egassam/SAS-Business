@@ -295,7 +295,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
       i9Due: p.kind === "employee" ? i9Section2Due(s2?.firstDay || p.start_date) : null,
       i9Late: p.kind === "employee" && !s2 && p.status !== "cancelled" && i9Section2Due(p.start_date) < t,
       newHireReportedOn: p.new_hire_reported_on,
-      newHireReportDue: p.kind === "employee" ? newHireReportDue(p.start_date) : null,
+      newHireReportDue: p.kind === "employee" ? newHireReportDue(p.start_date, p.work_state) : null,
       payrollPersonId: p.payroll_person_id,
       toDo: hrToDo({ kind: p.kind, status: p.status, i9Done: !!s2, reportedOn: p.new_hire_reported_on, inPayroll: !!p.payroll_person_id }),
     };

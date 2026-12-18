@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NEW_HIRE_REGISTRIES, PAYROLL_STATE_CODES, newHireRegistry } from "../src/index.js";
 import { expiryState, fillHrDoc, hrDocTemplates, hrPayText, hrToDo, i9Section2Due, newHireReportDue, routingNumberOk, w9Problems, EMPTY_W9, i9Section1Problems, EMPTY_I9_SECTION1 } from "../src/hr.js";
 
 describe("HR", () => {
@@ -38,5 +39,26 @@ describe("HR", () => {
     expect(expiryState("2027-01-10", "2027-01-01")).toBe("soon");
     expect(expiryState("2026-12-31", "2027-01-01")).toBe("expired");
     expect(expiryState("2027-06-01", "2027-01-01")).toBeNull();
+  });
+});
+
+describe("state new-hire registries", () => {
+  it("every payroll state has a website and a deadline of 20 days or fewer", () => {
+    for (const code of PAYROLL_STATE_CODES) {
+      const r = newHireRegistry(code);
+      expect(r, code).not.toBeNull();
+      expect(r!.url, code).toMatch(/^https?:\/\/[^\s]+$/);
+      expect(r!.days, code).toBeGreaterThan(0);
+      expect(r!.days, code).toBeLessThanOrEqual(20);
+    }
+    expect(Object.keys(NEW_HIRE_REGISTRIES).sort()).toEqual([...PAYROLL_STATE_CODES].sort());
+  });
+
+  it("uses the state's own deadline when it's sooner than 20 days", () => {
+    expect(newHireRegistry("KS")!.url).toBe("https://www.dol.ks.gov/employers/employer-services/new-hire-reporting");
+    expect(newHireReportDue("2027-01-04", "KS")).toBe("2027-01-24");
+    expect(newHireReportDue("2027-01-04", "AL")).toBe("2027-01-11");
+    expect(newHireReportDue("2027-01-04", "GA")).toBe("2027-01-14");
+    expect(newHireReportDue("2027-01-04", "XX")).toBe("2027-01-24");
   });
 });

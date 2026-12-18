@@ -126,7 +126,12 @@ test("HR: a new employee fills in their packet from a link, and the owner finish
   await i9.getByRole("button", { name: "Save Section 2" }).click();
   await expect(page.getByText("Form I-9, Section 2 saved.")).toBeVisible();
 
-  await page.getByRole("region", { name: "New-hire report" }).getByRole("button", { name: "Mark as reported" }).click();
+  const report = page.getByRole("region", { name: "New-hire report" });
+  await expect(report.getByRole("link", { name: "Open Kansas's new-hire report site (opens in a new tab)" })).toHaveAttribute(
+    "href",
+    "https://www.dol.ks.gov/employers/employer-services/new-hire-reporting",
+  );
+  await report.getByRole("button", { name: "Mark as reported" }).click();
   await expect(page.getByText(/Reported to Kansas on/)).toBeVisible();
 
   await page.getByRole("button", { name: "Add Jordan Lee to payroll" }).click();

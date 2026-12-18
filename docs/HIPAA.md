@@ -362,6 +362,7 @@ Better designs (2026-12-18):
 - Every read and change is audited with ids only (`hr.list`, `hr.packet_view`, `hr.link_open`, `hr.submit`, `hr.file_view`, `hr.i9_section2`, `hr.packet_approve` and so on); no names, numbers or answers in metadata.
 - Emails: the new hire's email holds a link only (no pay, no tax details). The owners' expiry reminder holds counts only, no names. The practice business never emails.
 - No client health information is in HR. Approving copies the person into payroll (the same checks as adding them there) and, for a contractor if asked, into Vendors as a 1099 vendor.
+- State new-hire report link (2026-12-18): a plain link to the state's own site, opened in a new tab with no referrer; nothing about the person is in the address or sent to the state by the app. The owner enters the report on the state's site.
 - Kept with the business: closing the business deletes it (cascade); "Your data" includes it; the data key change re-encrypts it (both find `*_enc` columns by themselves).
 
 ## Software subscriptions (software company module, 2026-12-12)

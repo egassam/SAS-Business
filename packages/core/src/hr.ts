@@ -14,6 +14,7 @@
  * The forms follow the IRS and USCIS forms but are not those forms. Keep the printed packet
  * (with the signatures) with your records, and have an accountant or attorney look it over.
  */
+import { newHireRegistry } from "./new-hire-registry.js";
 import { FILING_STATUSES, type FederalW4, type FilingStatus } from "./payroll.js";
 import type { StateW4 } from "./payroll-state-tax.js";
 import { defaultStaffAgreement } from "./roles.js";
@@ -470,8 +471,8 @@ export function i9Section2Due(firstDay: string): string {
   return d;
 }
 
-/** The new-hire report is due this many days after the start date (federal rule; some states ask sooner). */
-export const newHireReportDue = (startDate: string) => plusDays(startDate, NEW_HIRE_REPORT_DAYS);
+/** The new-hire report is due this many days after the start date (20 by federal rule; the state's own when it asks sooner). */
+export const newHireReportDue = (startDate: string, state?: string) => plusDays(startDate, (state && newHireRegistry(state)?.days) || NEW_HIRE_REPORT_DAYS);
 
 export const HR_FILE_KINDS = ["license", "insurance", "id_document", "other"] as const;
 export type HrFileKind = (typeof HR_FILE_KINDS)[number];
