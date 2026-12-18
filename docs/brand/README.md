@@ -13,6 +13,7 @@ everywhere. At very small sizes the silhouette reads as a plain "!".
 | `no-sas-business-logo-transparent.png` | Placing on your own background (dark text) |
 | `no-sas-business-profile-picture-1024.png` | Instagram, Facebook, X, TikTok, YouTube, LinkedIn profile pictures (safe in a circle) |
 | `no-sas-business-mark.svg` / `-mark-1024.png` | The icon alone (printing, stickers, favicon) |
+| `no-sas-business-mark-512.jpg` / `-mark-512.png` | Smaller icon (Meta app icon: the owner found the 1024 one too big, 2026-12-18) |
 
 Name: "No" in medium italic, **SAS** in black italic brand blue on a light-blue swoosh, "Business" in extra bold. Tagline: *All business. No SAS.*
 

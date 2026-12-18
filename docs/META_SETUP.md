@@ -36,7 +36,7 @@ Written 2026-12-17. Meta changes its screens often: where a step says "if you se
 
 ## Step 4: Fill in the app's basic settings
 Left menu: **App settings → Basic**.
-- **App icon:** upload `docs/brand/no-sas-business-mark-1024.png`.
+- **App icon:** upload `docs/brand/no-sas-business-mark-512.jpg` (the 1024 one was too big).
 - **Privacy policy URL:** `https://app.nosasbusiness.com/privacy`
 - **Terms of service URL:** `https://app.nosasbusiness.com/terms`
 - **Category:** Business and pages.
