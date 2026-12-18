@@ -7,7 +7,7 @@ import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { systemMailSettings } from "../code-mail.js";
-import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, portalUrl, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
 import { PLATFORM_CONTACT } from "./data.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
@@ -67,6 +67,8 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
       contact: PLATFORM_CONTACT,
       prices: SUBSCRIPTION_PRICES,
       ready,
+      // Sales tax is added on top where it applies (owner, 2026-12-18).
+      salesTax: await salesTaxShown(db),
     };
   });
 
@@ -132,8 +134,11 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });
     const secret = s?.stripe_secret_enc ? crypto.decrypt(s.stripe_secret_enc) : "";
+    // Asked of Stripe each time this page opens, so it's right as soon as Stripe Tax is set up.
+    const salesTax = secret ? await salesTaxOn(db, stripe, secret) : false;
     return {
       stripe: { connected: !!secret, publishableKey: s?.stripe_publishable_key ?? "", live: secret.includes("_live_") },
+      salesTax,
       prices: SUBSCRIPTION_PRICES,
       businesses,
     };
@@ -151,6 +156,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     try {
       await stripe.checkKey(k.secretKey);
       await ensurePrices(stripe, k.secretKey);
+      await salesTaxOn(db, stripe, k.secretKey);
     } catch (err) {
       if (err instanceof StripeError) throw new HttpError(400, "stripe_refused", `Stripe didn't accept the key: ${err.message}`);
       throw err;

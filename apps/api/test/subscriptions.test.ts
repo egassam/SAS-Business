@@ -5,18 +5,23 @@ import type { FastifyInstance } from "fastify";
 import { SUBSCRIPTION_PRICES } from "@sas/core";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
-import { checkoutTerms, sendIntroReminders, subscribedEmail, syncAllPlans } from "../src/platform-billing.js";
+import { SAAS_TAX_CODE, checkoutTerms, salesTaxEmail, sendIntroReminders, sendTaxNotices, subscribedEmail, syncAllPlans } from "../src/platform-billing.js";
 import { stripeApi } from "../src/stripe.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 // A stand-in for No SAS Business's own Stripe account (fake keys only).
-interface Price { id: string; unit_amount: number; lookup_key: string | null; recurring: { interval: string }; active: boolean }
+interface Price { id: string; unit_amount: number; lookup_key: string | null; recurring: { interval: string }; active: boolean; tax_behavior: string | null; product: string }
 interface Item { id: string; quantity: number; current_period_end: number; price: Price }
-interface Sub { id: string; status: string; customer: string; items: { data: Item[] }; metadata: Record<string, string>; start_date: number; trial_end: number | null; cancel_at: number | null; cancel_at_period_end: boolean }
+interface Sub { id: string; status: string; customer: string; automatic_tax: { enabled: boolean }; items: { data: Item[] }; metadata: Record<string, string>; start_date: number; trial_end: number | null; cancel_at: number | null; cancel_at_period_end: boolean }
 const prices: Price[] = [];
 const sessions = new Map<string, { id: string; url: string; client_reference_id: string; status: string; subscription: string | null; customer: string | null; metadata: Record<string, string>; form: URLSearchParams }>();
 const subs = new Map<string, Sub>();
 const calls: Array<{ method: string; path: string; form: URLSearchParams }> = [];
+/** Stripe Tax: null until it's set up in the account (Stripe answers 404 then). */
+let taxStatus: string | null = null;
+const productTaxCodes = new Map<string, string>();
+/** Customers Stripe has no address for: turning on tax for them fails. */
+const noAddress = new Set<string>();
 let server: Server;
 let app: FastifyInstance;
 let db: Db;
@@ -42,9 +47,25 @@ beforeAll(async () => {
       if (req.method === "POST" && url.pathname === "/v1/prices") {
         const key = form.get("lookup_key");
         if (form.get("transfer_lookup_key") === "true") for (const p of prices) if (p.lookup_key === key) p.lookup_key = null;
-        const p: Price = { id: `price_${prices.length + 1}`, unit_amount: Number(form.get("unit_amount")), lookup_key: key, recurring: { interval: form.get("recurring[interval]")! }, active: true };
+        const p: Price = { id: `price_${prices.length + 1}`, unit_amount: Number(form.get("unit_amount")), lookup_key: key, recurring: { interval: form.get("recurring[interval]")! }, active: true, tax_behavior: form.get("tax_behavior"), product: `prod_${prices.length + 1}` };
+        if (form.get("product_data[tax_code]")) productTaxCodes.set(p.product, form.get("product_data[tax_code]")!);
         prices.push(p);
         return send(200, p);
+      }
+      const priceId = url.pathname.match(/^\/v1\/prices\/(price_\w+)$/)?.[1];
+      if (req.method === "POST" && priceId) {
+        const p = prices.find((x) => x.id === priceId)!;
+        if (p.tax_behavior && p.tax_behavior !== form.get("tax_behavior")) return send(400, { error: { type: "invalid_request_error", message: "tax_behavior can't be changed" } });
+        p.tax_behavior = form.get("tax_behavior");
+        return send(200, p);
+      }
+      const prodId = url.pathname.match(/^\/v1\/products\/(prod_\w+)$/)?.[1];
+      if (req.method === "POST" && prodId) {
+        productTaxCodes.set(prodId, form.get("tax_code")!);
+        return send(200, { id: prodId });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/tax/settings") {
+        return taxStatus ? send(200, { object: "tax.settings", status: taxStatus }) : send(404, { error: { type: "invalid_request_error", message: "No such tax settings" } });
       }
       if (req.method === "POST" && url.pathname === "/v1/checkout/sessions") {
         const s = { id: `cs_test_${sessions.size + 1}`, url: `https://checkout.stripe.test/${sessions.size + 1}`, client_reference_id: form.get("client_reference_id")!, status: "open", subscription: null, customer: null, metadata: { business: form.get("metadata[business]")!, term: form.get("metadata[term]")! }, form };
@@ -60,6 +81,10 @@ beforeAll(async () => {
           if (form.has("cancel_at_period_end") && form.has("cancel_at")) return send(400, { error: { type: "invalid_request_error", message: "Pass one of cancel_at and cancel_at_period_end" } });
           if (form.has("cancel_at_period_end")) s.cancel_at_period_end = form.get("cancel_at_period_end") === "true";
           if (form.has("cancel_at")) Object.assign(s, { cancel_at: Number(form.get("cancel_at")), cancel_at_period_end: false });
+          if (form.get("automatic_tax[enabled]") === "true") {
+            if (noAddress.has(s.customer)) return send(400, { error: { type: "invalid_request_error", code: "customer_tax_location_invalid", message: "The customer's location isn't recognized." } });
+            s.automatic_tax = { enabled: true };
+          }
           for (let i = 0; form.has(`items[${i}][id]`) || form.has(`items[${i}][price]`); i++) {
             const id = form.get(`items[${i}][id]`);
             if (id && form.get(`items[${i}][deleted]`) === "true") s.items.data = s.items.data.filter((x) => x.id !== id);
@@ -102,7 +127,7 @@ function completeCheckout(sessionId: string) {
   }
   const trialEnd = s.form.get("subscription_data[trial_end]");
   subs.set(subId, {
-    id: subId, status: trialEnd ? "trialing" : "active", customer: `cus_${subs.size + 1}`, items: { data: items }, metadata: {},
+    id: subId, status: trialEnd ? "trialing" : "active", customer: `cus_${subs.size + 1}`, items: { data: items }, metadata: {}, automatic_tax: { enabled: s.form.get("automatic_tax[enabled]") === "true" },
     start_date: Math.floor(Date.now() / 1000), trial_end: trialEnd ? Number(trialEnd) : null, cancel_at: null, cancel_at_period_end: false,
   });
   Object.assign(s, { status: "complete", subscription: subId, customer: `cus_${subs.size}` });
@@ -364,5 +389,102 @@ describe("No SAS Business subscriptions", () => {
     const monthly = subscribedEmail({ business: "Lakeside Massage", term: "monthly", totalCents: 5900, firstPaymentOn: when.firstPaymentOn, introEndsAt: null, termsUrl: "https://app.example.com/terms", contact: "info@bcswellnessmhk.com" });
     expect(monthly.text).toContain("Your plan: $59.00 a month, no commitment.");
     expect(monthly.text).toContain("Closing the business also ends it then.");
+  });
+  it("sales tax: off until Stripe Tax is set up; then added on top at checkout, and turned on for plans already running, with an email first", async () => {
+    const admin = await business("BCS Wellness");
+    await db.query("UPDATE businesses SET plan_status = 'comped' WHERE id = $1", [admin.id]);
+    // A price made before sales tax is marked "added on top" and as software when the keys are saved.
+    expect((await admin.req("PUT", "/api/platform/stripe", { publishableKey: "pk_test_abc", secretKey: "sk_test_platform" })).statusCode).toBe(200);
+    const basePrice = prices.find((p) => p.lookup_key === "sas_base_monthly")!;
+    basePrice.tax_behavior = null;
+    productTaxCodes.delete(basePrice.product);
+    expect((await admin.req("PUT", "/api/platform/stripe", { publishableKey: "pk_test_abc", secretKey: "sk_test_platform" })).statusCode).toBe(200);
+    expect(basePrice.tax_behavior).toBe("exclusive");
+    expect(productTaxCodes.get(basePrice.product)).toBe(SAAS_TAX_CODE);
+    expect(prices.filter((p) => p.lookup_key).every((p) => p.tax_behavior === "exclusive")).toBe(true);
+
+    // Off: no tax asked of Stripe, and the screens don't mention it.
+    taxStatus = null;
+    expect((await admin.req("GET", "/api/platform/admin")).json().salesTax).toBe(false);
+    const early = await business("Early Bird Massage");
+    expect((await early.req("GET", "/subscription")).json()).toMatchObject({ salesTax: false, taxAddressNeeded: false });
+    await early.req("POST", "/subscription/checkout", { term: "monthly" });
+    const s1 = [...sessions.values()].at(-1)!;
+    expect(s1.form.has("automatic_tax[enabled]")).toBe(false);
+    const earlySub = completeCheckout(s1.id);
+    await early.req("POST", "/subscription/finish", { sessionId: s1.id });
+    expect(subs.get(earlySub)!.automatic_tax.enabled).toBe(false);
+    // A second plan whose customer Stripe has no address for.
+    const noAddr = await business("No Address Spa");
+    await noAddr.req("POST", "/subscription/checkout", { term: "monthly" });
+    const s2 = [...sessions.values()].at(-1)!;
+    const noAddrSub = completeCheckout(s2.id);
+    noAddress.add(subs.get(noAddrSub)!.customer);
+    await noAddr.req("POST", "/subscription/finish", { sessionId: s2.id });
+
+    // Stripe Tax set up: the admin page says so, and new checkouts add the tax from the billing address.
+    taxStatus = "active";
+    expect((await admin.req("GET", "/api/platform/admin")).json().salesTax).toBe(true);
+    const late = await business("Late Bird Massage");
+    expect((await late.req("GET", "/subscription")).json().salesTax).toBe(true);
+    await late.req("POST", "/subscription/checkout", { term: "monthly" });
+    const s3 = [...sessions.values()].at(-1)!;
+    expect(s3.form.get("automatic_tax[enabled]")).toBe("true");
+    expect(s3.form.get("billing_address_collection")).toBe("required");
+    expect(s3.form.get("custom_text[submit][message]")).toMatch(/^\$59\.00 a month, plus sales tax where it applies, no commitment\./);
+    expect(s3.form.toString()).not.toMatch(/Late%20Bird|Late\+Bird/);
+    const lateSub = completeCheckout(s3.id);
+    await late.req("POST", "/subscription/finish", { sessionId: s3.id });
+
+    // Plans already running get it from the next bill; their owners are emailed once.
+    await db.query("UPDATE businesses SET plan_synced_at = NULL WHERE id = ANY($1)", [[early.id, noAddr.id, late.id]]);
+    await syncAllPlans(db, crypto, stripeApi(base));
+    expect(subs.get(earlySub)!.automatic_tax.enabled).toBe(true);
+    expect(subs.get(lateSub)!.automatic_tax.enabled).toBe(true);
+    const due = async (id: string) => (await db.query("SELECT plan_tax_notice_due AS d FROM businesses WHERE id = $1", [id])).rows[0].d;
+    expect(await due(early.id)).toBe(true);
+    // Made with tax at checkout: nothing changes for them, so no email.
+    expect(await due(late.id)).toBe(false);
+    // No address: no tax yet, and their Your plan page asks for the address.
+    expect(subs.get(noAddrSub)!.automatic_tax.enabled).toBe(false);
+    expect(await due(noAddr.id)).toBe(false);
+    expect((await noAddr.req("GET", "/subscription")).json().taxAddressNeeded).toBe(true);
+    expect((await admin.req("GET", "/api/platform/admin")).json().businesses.find((b: { id: string }) => b.id === noAddr.id).taxAddressNeeded).toBe(true);
+    // Once the address is added in Manage billing, the next check turns the tax on.
+    noAddress.clear();
+    await noAddr.req("POST", "/subscription/refresh");
+    expect(subs.get(noAddrSub)!.automatic_tax.enabled).toBe(true);
+    expect((await noAddr.req("GET", "/subscription")).json().taxAddressNeeded).toBe(false);
+
+    const sent: Array<{ to: string; subject: string; text: string }> = [];
+    const { SMTPServer } = await import("smtp-server");
+    const smtp = new SMTPServer({
+      authOptional: true,
+      disabledCommands: ["STARTTLS"],
+      onData(stream, sess, cb) {
+        let raw = "";
+        stream.on("data", (c: Buffer) => (raw += c.toString()));
+        stream.on("end", () => {
+          sent.push({ to: sess.envelope.rcptTo.map((r) => r.address).join(","), subject: /Subject: (.*)/.exec(raw)?.[1] ?? "", text: raw });
+          cb();
+        });
+      },
+    });
+    await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+    const mail = { host: "127.0.0.1", port: (smtp.server.address() as AddressInfo).port, secure: false, user: "", pass: "", fromName: "No SAS Business", fromAddress: "billing@example.com" };
+    try {
+      const r = await sendTaxNotices(db, crypto, mail, "info@bcswellnessmhk.com");
+      expect(r).toEqual({ sent: 2, failed: 0 });
+      expect(sent.map((m) => m.subject)).toEqual(["Sales tax on your No SAS Business plan", "Sales tax on your No SAS Business plan"]);
+      expect(sent.some((m) => m.text.includes("Starting with Early Bird Massage's next monthly bill"))).toBe(true);
+      // Once only.
+      expect((await sendTaxNotices(db, crypto, mail, "info@bcswellnessmhk.com")).sent).toBe(0);
+    } finally {
+      await new Promise<void>((r) => smtp.close(r));
+      taxStatus = null;
+    }
+    const words = salesTaxEmail({ business: "Lakeside Massage", contact: "info@bcswellnessmhk.com" });
+    expect(words.text).toContain("Your plan's price doesn't change; the tax is added on top");
+    expect(checkoutTerms("intro", 4900, { firstPaymentOn: "2027-01-09T00:00:00.000Z", endsOn: "2028-01-09T00:00:00.000Z" }, "https://app.example.com/terms", true)).toMatch(/^You're agreeing to a 1-year commitment: 12 monthly payments of \$49\.00, plus sales tax where it applies \(more if your team grows\)/);
   });
 });

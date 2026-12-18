@@ -1,13 +1,13 @@
 /**
  * No SAS Business subscriptions, through No SAS Business's own Stripe account (never a business's own).
- * Stripe gets the business's id and counts only: no names, no client data. Prices come from
+ * Stripe gets the business's id and counts only (and, with sales tax on, the billing address the owner types on Stripe's page): no names, no client data. Prices come from
  * SUBSCRIPTION_PRICES and are made in Stripe from there.
  */
 import { SUBSCRIPTION_PRICES, introEndsAt, planAccess, planPrice, planStatusFromStripe, type PlanAccess, type PlanLine, type PlanState, type PlanStatus, type PlanTerm } from "@sas/core";
 import { longDate, sendMail, mailSettings, type MailSettings } from "./email.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import type { StripeApi } from "./stripe.js";
+import { StripeError, type StripeApi } from "./stripe.js";
 
 type Q = { query: Db["query"] };
 
@@ -84,6 +84,8 @@ export interface PlanView {
   introAvailable: boolean;
   /** When Stripe will end the plan, after a cancel. */
   cancelAt: string | null;
+  /** Sales tax is on, but Stripe needs the business's billing address to work it out. */
+  taxAddressNeeded: boolean;
 }
 
 const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
@@ -91,7 +93,7 @@ const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOStrin
 export async function planOf(db: Q, businessId: string, now = Date.now()): Promise<PlanView> {
   const b = (
     await db.query(
-      "SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id, plan_term, plan_intro_ends_at, plan_cancel_at FROM businesses WHERE id = $1",
+      "SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id, plan_term, plan_intro_ends_at, plan_cancel_at, plan_tax_address_needed FROM businesses WHERE id = $1",
       [businessId],
     )
   ).rows[0];
@@ -111,6 +113,7 @@ export async function planOf(db: Q, businessId: string, now = Date.now()): Promi
     introEndsAt: iso(b.plan_intro_ends_at),
     introAvailable: !b.plan_intro_ends_at,
     cancelAt: iso(b.plan_cancel_at),
+    taxAddressNeeded: !!b.plan_tax_address_needed,
   };
 }
 
@@ -119,7 +122,31 @@ export function currentPrice(plan: Pick<PlanView, "term">, users: number, locati
   return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term === "intro" ? "intro" : "monthly", bankAccounts);
 }
 
-interface StripePrice { id: string; unit_amount: number; lookup_key: string | null; recurring?: { interval: string } | null; active: boolean }
+interface StripePrice { id: string; unit_amount: number; lookup_key: string | null; recurring?: { interval: string } | null; active: boolean; tax_behavior?: string | null; product?: string | null }
+
+/** Stripe's tax code for software sold to businesses: "Software as a service (SaaS) - business use". */
+export const SAAS_TAX_CODE = "txcd_10103001";
+
+/**
+ * Sales tax on subscriptions (owner, 2026-12-18: the accountant said yes; added on top of the price;
+ * only in the states No SAS Business registers in, which are added in Stripe). It's on once Stripe
+ * Tax is set up in No SAS Business's Stripe account; the answer is kept for screens that show it.
+ */
+export async function salesTaxOn(db: Q, stripe: StripeApi, secret: string): Promise<boolean> {
+  let on = false;
+  try {
+    on = (await stripe.request<{ status?: string }>(secret, "GET", "/v1/tax/settings")).status === "active";
+  } catch {
+    on = false;
+  }
+  await db.query("UPDATE platform_settings SET stripe_tax_on = $1 WHERE stripe_tax_on IS DISTINCT FROM $1", [on]);
+  return on;
+}
+
+/** The last answer from Stripe, for screens (no call to Stripe). */
+export async function salesTaxShown(db: Q): Promise<boolean> {
+  return (await db.query("SELECT stripe_tax_on FROM platform_settings")).rows[0]?.stripe_tax_on ?? false;
+}
 
 /**
  * Makes sure Stripe has a monthly price for each part of the plan at today's amounts. Prices can't be
@@ -135,6 +162,11 @@ export async function ensurePrices(stripe: StripeApi, secret: string): Promise<R
   for (const k of kinds) {
     const p = have.find((x) => x.lookup_key === PRICE_KEYS[k]);
     if (p && p.unit_amount === UNIT[k] && p.recurring?.interval === "month") {
+      // Prices made before sales tax: marked tax added on top (Stripe allows this once) and as software.
+      if (p.tax_behavior !== "exclusive") {
+        await stripe.request(secret, "POST", `/v1/prices/${encodeURIComponent(p.id)}`, { tax_behavior: "exclusive" });
+        if (p.product) await stripe.request(secret, "POST", `/v1/products/${encodeURIComponent(p.product)}`, { tax_code: SAAS_TAX_CODE });
+      }
       out[k] = p.id;
       continue;
     }
@@ -143,9 +175,11 @@ export async function ensurePrices(stripe: StripeApi, secret: string): Promise<R
       unit_amount: String(UNIT[k]),
       "recurring[interval]": "month",
       "product_data[name]": PRICE_NAMES[k],
+      "product_data[tax_code]": SAAS_TAX_CODE,
+      tax_behavior: "exclusive",
       lookup_key: PRICE_KEYS[k],
       transfer_lookup_key: "true",
-    }, `sas-price-${PRICE_KEYS[k]}-${UNIT[k]}`);
+    }, `sas-price-${PRICE_KEYS[k]}-${UNIT[k]}-tax`);
     out[k] = made.id;
   }
   return out;
@@ -166,6 +200,7 @@ export async function startCheckout(
     throw new BillingError("intro_used", `The first-year price is only for a business's first year. Choose ${fmt(SUBSCRIPTION_PRICES.baseCents)} a month instead.`);
   }
   const prices = await ensurePrices(stripe, secret);
+  const tax = await salesTaxOn(db, stripe, secret);
   const counts = await planCounts(db, p.businessId);
   const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term, counts.bankAccounts);
   const form: Record<string, string> = {
@@ -178,8 +213,14 @@ export async function startCheckout(
     success_url: `${p.returnBase}/plan?session={CHECKOUT_SESSION_ID}`,
     cancel_url: `${p.returnBase}/plan`,
     // The terms, in plain words, right above Stripe's Pay button (owner, 2026-12-10: "very clear").
-    "custom_text[submit][message]": checkoutTerms(p.term, plan.totalCents, introPreview(new Date(b.trial_ends_at).toISOString(), now), `${p.returnBase}/terms`),
+    "custom_text[submit][message]": checkoutTerms(p.term, plan.totalCents, introPreview(new Date(b.trial_ends_at).toISOString(), now), `${p.returnBase}/terms`, tax),
   };
+  if (tax) {
+    // Stripe works out the tax from the business's billing address, which its page asks for.
+    form["automatic_tax[enabled]"] = "true";
+    form.billing_address_collection = "required";
+    if (b.plan_customer_id) form["customer_update[address]"] = "auto";
+  }
   plan.lines.forEach((l, i) => {
     form[`line_items[${i}][price]`] = prices[priceName(l, p.term)];
     form[`line_items[${i}][quantity]`] = String(l.quantity);
@@ -193,25 +234,27 @@ export async function startCheckout(
 }
 
 /** What a business agrees to, shown on Stripe's payment page (Stripe allows up to 1200 characters). */
-export function checkoutTerms(term: PlanTerm, totalCents: number, when: { firstPaymentOn: string; endsOn: string }, termsUrl: string): string {
+export function checkoutTerms(term: PlanTerm, totalCents: number, when: { firstPaymentOn: string; endsOn: string }, termsUrl: string, tax = false): string {
   const day = (v: string) => longDate(v.slice(0, 10));
   const regular = fmt(SUBSCRIPTION_PRICES.baseCents);
+  const plus = tax ? ", plus sales tax where it applies" : "";
   return term === "intro"
-    ? `You're agreeing to a 1-year commitment: 12 monthly payments of ${fmt(totalCents)} (more if your team grows), the first on ${day(when.firstPaymentOn)}. ` +
+    ? `You're agreeing to a 1-year commitment: 12 monthly payments of ${fmt(totalCents)}${plus} (more if your team grows), the first on ${day(when.firstPaymentOn)}. ` +
         `You can't cancel the plan or close the business before ${day(when.endsOn)}; if you ask to cancel sooner, billing continues until then. ` +
         `After that the plan is ${regular} a month for up to ${SUBSCRIPTION_PRICES.baseUsers} users, and you can cancel any time. No refunds for partial months. Terms: ${termsUrl}`
-    : `${fmt(totalCents)} a month, no commitment. Cancel any time; the plan ends at the end of the month you've paid for. No refunds for partial months. Terms: ${termsUrl}`;
+    : `${fmt(totalCents)} a month${plus}, no commitment. Cancel any time; the plan ends at the end of the month you've paid for. No refunds for partial months. Terms: ${termsUrl}`;
 }
 
 /** The email to a business's owners after subscribing: what they agreed to, in plain words. No client information. */
-export function subscribedEmail(v: { business: string; term: PlanTerm; totalCents: number; firstPaymentOn: string; introEndsAt: string | null; termsUrl: string; contact: string }) {
+export function subscribedEmail(v: { business: string; term: PlanTerm; totalCents: number; firstPaymentOn: string; introEndsAt: string | null; termsUrl: string; contact: string; tax?: boolean }) {
   const day = (d: string) => longDate(d.slice(0, 10));
+  const plus = v.tax ? ", plus sales tax where it applies" : "";
   const subject = `Your No SAS Business plan for ${v.business}`;
   const lines =
     v.term === "intro" && v.introEndsAt
       ? [
           `Thank you for subscribing ${v.business} to No SAS Business.`,
-          `Your plan: the first-year price, ${fmt(v.totalCents)} a month (more if your team grows), with a 1-year commitment. That's 12 monthly payments, the first on ${day(v.firstPaymentOn)}.`,
+          `Your plan: the first-year price, ${fmt(v.totalCents)} a month${plus} (more if your team grows), with a 1-year commitment. That's 12 monthly payments, the first on ${day(v.firstPaymentOn)}.`,
           `You can't cancel the plan or close the business before ${day(v.introEndsAt)}. If you ask to cancel sooner, the plan keeps working, and billing, until then.`,
           `After ${day(v.introEndsAt)} the plan is ${fmt(SUBSCRIPTION_PRICES.baseCents)} a month for up to ${SUBSCRIPTION_PRICES.baseUsers} users, and you can cancel any time. We'll email you 30 days before the price changes.`,
           `No refunds for partial months. The full terms: ${v.termsUrl}`,
@@ -219,7 +262,7 @@ export function subscribedEmail(v: { business: string; term: PlanTerm; totalCent
         ]
       : [
           `Thank you for subscribing ${v.business} to No SAS Business.`,
-          `Your plan: ${fmt(v.totalCents)} a month, no commitment. Your ${Date.parse(v.firstPaymentOn) > Date.now() + DAY ? "first" : "next"} payment is on ${day(v.firstPaymentOn)}.`,
+          `Your plan: ${fmt(v.totalCents)} a month${plus}, no commitment. Your ${Date.parse(v.firstPaymentOn) > Date.now() + DAY ? "first" : "next"} payment is on ${day(v.firstPaymentOn)}.`,
           "Cancel any time in No SAS Business, More, Your plan; the plan ends at the end of the month you've paid for. Closing the business also ends it then. No refunds for partial months.",
           `The full terms: ${v.termsUrl}`,
           `Questions: ${v.contact}`,
@@ -244,6 +287,7 @@ export async function sendSubscribedEmail(db: Q, crypto: FieldCrypto, system: Ma
     introEndsAt: plan.introEndsAt,
     termsUrl: `${base}/terms`,
     contact,
+    tax: await salesTaxShown(db),
   });
   const owners = (await db.query("SELECT u.email_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role = 'owner'", [businessId])).rows;
   let sent = 0;
@@ -283,6 +327,7 @@ interface StripeSubscription {
   trial_end?: number | null;
   cancel_at?: number | null;
   cancel_at_period_end?: boolean;
+  automatic_tax?: { enabled?: boolean } | null;
   items: { data: Array<{ id: string; quantity: number; current_period_end?: number; price: { id: string; lookup_key: string | null } }> };
 }
 
@@ -351,6 +396,19 @@ export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, bu
       }
     }
   }
+  // Sales tax: a plan made before it was on gets it from the next bill, and its owners are emailed first.
+  if (["active", "past_due", "trialing"].includes(sub.status) && !sub.automatic_tax?.enabled && (await salesTaxOn(db, stripe, secret))) {
+    try {
+      sub = await stripe.request<StripeSubscription>(secret, "POST", subPath, { "automatic_tax[enabled]": "true" });
+      await db.query("UPDATE businesses SET plan_tax_address_needed = false, plan_tax_notice_due = (plan_tax_noticed_at IS NULL) WHERE id = $1", [businessId]);
+    } catch (err) {
+      // Most often Stripe has no address to work the tax out from: the owner adds it in Manage billing.
+      if (!(err instanceof StripeError)) throw err;
+      await db.query("UPDATE businesses SET plan_tax_address_needed = true WHERE id = $1", [businessId]);
+    }
+  } else if (sub.automatic_tax?.enabled) {
+    await db.query("UPDATE businesses SET plan_tax_address_needed = false WHERE id = $1 AND plan_tax_address_needed", [businessId]);
+  }
   const ends = sub.items.data.map((x) => x.current_period_end ?? 0).filter(Boolean);
   const periodEnd = ends.length ? new Date(Math.max(...ends) * 1000) : null;
   const cancelSec = sub.cancel_at ?? (sub.cancel_at_period_end && periodEnd ? periodEnd.getTime() / 1000 : null);
@@ -418,6 +476,46 @@ export async function sendIntroReminders(db: Db, crypto: FieldCrypto, system: Ma
     if (ok) {
       sent += ok;
       await db.query("UPDATE businesses SET plan_intro_reminded_at = now() WHERE id = $1", [b.id]);
+    }
+  }
+  return { sent, failed };
+}
+
+/** The email to a business's owners when sales tax starts on its plan. No client information. */
+export function salesTaxEmail(v: { business: string; contact: string }) {
+  const subject = "Sales tax on your No SAS Business plan";
+  const lines = [
+    `Starting with ${v.business}'s next monthly bill, No SAS Business adds sales tax where your state requires it.`,
+    "Your plan's price doesn't change; the tax is added on top and shows as its own line on the bill. In states where No SAS Business doesn't collect sales tax, nothing is added.",
+    "Stripe works out the tax from your business's billing address. To check or change it: No SAS Business, More, Your plan, Manage billing.",
+    `Questions: ${v.contact}`,
+  ];
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return { subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${esc(l)}</p>`).join("") };
+}
+
+/** Emails each business whose plan just had sales tax turned on, once. */
+export async function sendTaxNotices(db: Db, crypto: FieldCrypto, system: MailSettings | null, contact: string): Promise<{ sent: number; failed: number }> {
+  const rows = (await db.query("SELECT id, name, display_name FROM businesses WHERE plan_tax_notice_due AND plan_status <> 'comped' LIMIT 50")).rows;
+  let sent = 0;
+  let failed = 0;
+  for (const b of rows) {
+    const mail = system ?? (await mailSettings(db, crypto, b.id));
+    if (!mail) continue; // tried again later, once the business has email set up
+    const email = salesTaxEmail({ business: b.display_name || b.name, contact });
+    const owners = (await db.query("SELECT u.email_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role = 'owner'", [b.id])).rows;
+    let ok = 0;
+    for (const o of owners) {
+      try {
+        await sendMail(mail, crypto.decrypt(o.email_enc), email.subject, email.text, email.html);
+        ok++;
+      } catch {
+        failed++;
+      }
+    }
+    if (ok) {
+      sent += ok;
+      await db.query("UPDATE businesses SET plan_tax_notice_due = false, plan_tax_noticed_at = now() WHERE id = $1", [b.id]);
     }
   }
   return { sent, failed };

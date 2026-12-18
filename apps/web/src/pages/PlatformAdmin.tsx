@@ -72,6 +72,23 @@ export function PlatformAdmin() {
             </button>
           </form>
 
+          <section className="card stack" aria-labelledby="platform-tax">
+            <h2 id="platform-tax">Sales tax on subscriptions</h2>
+            {v.salesTax ? (
+              <p style={{ margin: 0 }}>
+                On. Stripe adds sales tax on top of the price in the states you've registered in, from each business's billing address. Businesses that were already subscribed get it from their
+                next bill, and their owners are emailed first.
+              </p>
+            ) : (
+              <p style={{ margin: 0 }}>Off. Subscriptions are charged with no sales tax.</p>
+            )}
+            <p className="hint" style={{ margin: 0 }}>
+              {v.salesTax
+                ? "To collect in another state: register with that state first, then add the registration in Stripe (Tax, then Registrations). Stripe tells you when you're close to needing one."
+                : "To turn it on: in No SAS Business's Stripe account open Tax, set it up with your business address, and add the states you're registered in (Tax, then Registrations). Then open this page again."}
+            </p>
+          </section>
+
           <BankLinkSettings />
 
           <SocialSettings />
@@ -133,6 +150,7 @@ export function PlatformAdmin() {
                         : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(dayIn(b.introEndsAt))})` : ""}`}
                     {` · joined ${shortDate(dayIn(b.createdAt))}`}
                   </p>
+                  {b.taxAddressNeeded && <p className="hint" style={{ margin: "0.25rem 0 0" }}>No billing address in Stripe yet, so no sales tax is added. Their Your plan page asks for it.</p>}
                 </li>
               ))}
             </ul>

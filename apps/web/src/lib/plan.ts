@@ -27,12 +27,18 @@ export interface PlanInfo {
   prices: SubscriptionPrices;
   /** No SAS Business's Stripe account is connected, so subscribing works. */
   ready: boolean;
+  /** Sales tax is added on top where it applies (Stripe Tax is set up). */
+  salesTax: boolean;
+  /** Sales tax is on, but Stripe needs the business's billing address to work it out. */
+  taxAddressNeeded: boolean;
 }
 
 export interface AdminView {
   stripe: { connected: boolean; publishableKey: string; live: boolean };
+  /** Stripe Tax is set up in No SAS Business's Stripe account, so sales tax is added to subscriptions. */
+  salesTax: boolean;
   prices: PlanInfo["prices"];
-  businesses: Array<{ id: string; name: string; createdAt: string; users: number; monthlyCents: number; status: PlanInfo["status"]; trialEndsAt: string; access: PlanInfo["access"]; term: PlanTerm | null; introEndsAt: string | null }>;
+  businesses: Array<{ id: string; name: string; createdAt: string; users: number; monthlyCents: number; status: PlanInfo["status"]; trialEndsAt: string; access: PlanInfo["access"]; term: PlanTerm | null; introEndsAt: string | null; taxAddressNeeded: boolean }>;
 }
 
 export const plan = {

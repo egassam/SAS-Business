@@ -149,6 +149,10 @@ export function Plan() {
                 <dt className="total">Each month</dt>
                 <dd className="total">{formatCents(shown!.totalCents)}</dd>
               </dl>
+              {p.salesTax && <p style={{ margin: 0 }}>Plus sales tax where your state requires it, shown on each bill.</p>}
+              {p.taxAddressNeeded && (
+                <Alert kind="info">Stripe needs your business's billing address to work out sales tax. Add it in Manage billing below.</Alert>
+              )}
               <p className="hint" style={{ margin: 0 }}>
                 {planPriceText(p.prices)}
                 {p.prices.placeholder ? " These prices aren't final yet." : ""}

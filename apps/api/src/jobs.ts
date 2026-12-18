@@ -23,8 +23,9 @@ import { checkDepositHolds } from "./deposits.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
 import type { StripeApi } from "./stripe.js";
-import { sendIntroReminders, syncAllPlans } from "./platform-billing.js";
+import { sendIntroReminders, sendTaxNotices, syncAllPlans } from "./platform-billing.js";
 import { syncAllSoftware } from "./software-sync.js";
+import { PLATFORM_CONTACT } from "./routes/data.js";
 import { syncAllPayouts } from "./bank.js";
 import { syncAllConnections } from "./bank-link.js";
 import { syncAllAssets } from "./assets.js";
@@ -231,6 +232,8 @@ export function startJobs(opts: {
       if (cal.ok || cal.failed) log.info({ ok: cal.ok, failed: cal.failed }, "calendars read for busy times");
       const ir = await sendIntroReminders(db, crypto, opts.systemMail ?? null);
       if (ir.sent || ir.failed) log.info({ sent: ir.sent, failed: ir.failed }, "first-year price reminders");
+      const tn = await sendTaxNotices(db, crypto, opts.systemMail ?? null, PLATFORM_CONTACT);
+      if (tn.sent || tn.failed) log.info({ sent: tn.sent, failed: tn.failed }, "sales tax notices");
     } catch (err) {
       log.error({ err: { name: (err as Error).name } }, "background jobs failed");
     } finally {

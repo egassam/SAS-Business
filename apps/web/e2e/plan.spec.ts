@@ -74,6 +74,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await expect(page.getByRole("heading", { level: 1, name: "No SAS Business admin" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Prices" })).toContainText("$59.00");
   await expect(page.getByRole("region", { name: "Prices" })).toContainText("$49.00");
+  await expect(page.getByRole("region", { name: "Sales tax on subscriptions" })).toContainText("Off. Subscriptions are charged with no sales tax.");
   await expect(page.getByRole("region", { name: /Businesses \(\d+\)/ })).toContainText("Never billed");
   await page.getByLabel("Publishable key").fill("pk_test_abc");
   await page.getByLabel("Secret key").fill("sk_live_abc");
