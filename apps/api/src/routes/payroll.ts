@@ -88,7 +88,7 @@ const stateW4Schema = z.object({
   ownExempt: z.boolean().default(false),
 });
 
-const personBody = z.object({
+export const personBody = z.object({
   kind: z.enum(["employee", "contractor"]),
   name: z.string().trim().min(1, "Enter their legal name.").max(120),
   email: z.union([z.literal(""), z.email().max(254)]).default(""),
@@ -108,6 +108,8 @@ const personBody = z.object({
   endDate: day.nullable().default(null),
 });
 
+export type PayrollPersonInput = z.infer<typeof personBody>;
+
 const workBody = z.object({
   hours: z.number().min(0).max(744).multipleOf(0.01),
   overtimeHours: z.number().min(0).max(744).multipleOf(0.01),
@@ -116,6 +118,52 @@ const workBody = z.object({
   tipsCents: cents,
   bonusCents: cents,
 });
+
+/** Adds someone to payroll (or changes them), with every check. Also used by HR when a packet is approved. */
+export async function savePayrollPerson(db: Q, crypto: FieldCrypto, businessId: string, b: PayrollPersonInput, existing?: { id: string }): Promise<string> {
+  let tin: string | null = null;
+  if (b.tin) {
+    tin = normalizeSsn(b.tin) ?? (b.kind === "contractor" ? normalizeEin(b.tin)?.replace("-", "") ?? null : null);
+    if (!tin) throw new HttpError(400, "invalid_input", b.kind === "contractor" ? "Enter their 9-digit Social Security number or their business's EIN." : "Enter their 9-digit Social Security number, like 123-45-6789.");
+  } else if (!existing && b.kind === "employee") {
+    throw new HttpError(400, "invalid_input", "Enter their Social Security number. It's needed for their W-2.");
+  }
+  if (b.userId) {
+    const ok = (await db.query("SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2", [businessId, b.userId])).rowCount;
+    if (!ok) throw new HttpError(400, "invalid_input", "Choose someone on your team.");
+  }
+  if (b.endDate && b.hireDate && b.endDate < b.hireDate) throw new HttpError(400, "invalid_input", "The last day can't be before the first day.");
+  const stateW4 = b.kind === "employee" ? (b.stateW4 ?? NO_STATE_W4) : null;
+  const stateProblem = stateW4 && stateDetailsProblem(b.workState, stateW4, await ownRates(db, businessId));
+  if (stateProblem) throw new HttpError(400, "invalid_input", stateProblem);
+  const values = [
+    b.kind, crypto.encrypt(b.name), b.email ? crypto.encrypt(b.email) : null, b.address ? crypto.encrypt(b.address) : null, b.workState, b.userId,
+    b.hourlyCents, b.salaryCents, b.perServiceCents, b.commissionBps, b.tipsThroughPayroll, b.kind === "employee" ? crypto.encrypt(JSON.stringify(b.w4 ?? DEFAULT_W4)) : null,
+    b.hireDate, b.endDate, stateW4 ? crypto.encrypt(JSON.stringify(stateW4)) : null,
+  ];
+  try {
+    if (existing) {
+      await db.query(
+        `UPDATE payroll_people SET kind = $2, name_enc = $3, email_enc = $4, address_enc = $5, work_state = $6, user_id = $7, hourly_cents = $8, salary_cents = $9,
+           per_service_cents = $10, commission_bps = $11, tips_through_payroll = $12, w4_enc = $13, hire_date = $14, end_date = $15, state_w4_enc = $16
+           ${tin ? ", tin_enc = $17, tin_last4_enc = $18" : ""} WHERE id = $1`,
+        [existing.id, ...values, ...(tin ? [crypto.encrypt(tin), crypto.encrypt(tin.slice(-4))] : [])],
+      );
+      return existing.id;
+    }
+    return (
+      await db.query<{ id: string }>(
+        `INSERT INTO payroll_people (business_id, kind, name_enc, email_enc, address_enc, work_state, user_id, hourly_cents, salary_cents, per_service_cents, commission_bps,
+           tips_through_payroll, w4_enc, hire_date, end_date, state_w4_enc, tin_enc, tin_last4_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+        [businessId, ...values, tin ? crypto.encrypt(tin) : null, tin ? crypto.encrypt(tin.slice(-4)) : null],
+      )
+    ).rows[0]!.id;
+  } catch (err) {
+    if ((err as { code?: string }).code === "23505") throw new HttpError(409, "duplicate", "That team member is already in payroll.");
+    throw err;
+  }
+}
+
 
 interface PersonRow {
   id: string;
@@ -389,49 +437,7 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
   });
 
   // ---- People ----
-  async function savePerson(businessId: string, b: z.infer<typeof personBody>, existing?: PersonRow) {
-    let tin: string | null = null;
-    if (b.tin) {
-      tin = normalizeSsn(b.tin) ?? (b.kind === "contractor" ? normalizeEin(b.tin)?.replace("-", "") ?? null : null);
-      if (!tin) throw new HttpError(400, "invalid_input", b.kind === "contractor" ? "Enter their 9-digit Social Security number or their business's EIN." : "Enter their 9-digit Social Security number, like 123-45-6789.");
-    } else if (!existing && b.kind === "employee") {
-      throw new HttpError(400, "invalid_input", "Enter their Social Security number. It's needed for their W-2.");
-    }
-    if (b.userId) {
-      const ok = (await db.query("SELECT 1 FROM memberships WHERE business_id = $1 AND user_id = $2", [businessId, b.userId])).rowCount;
-      if (!ok) throw new HttpError(400, "invalid_input", "Choose someone on your team.");
-    }
-    if (b.endDate && b.hireDate && b.endDate < b.hireDate) throw new HttpError(400, "invalid_input", "The last day can't be before the first day.");
-    const stateW4 = b.kind === "employee" ? (b.stateW4 ?? NO_STATE_W4) : null;
-    const stateProblem = stateW4 && stateDetailsProblem(b.workState, stateW4, await ownRates(db, businessId));
-    if (stateProblem) throw new HttpError(400, "invalid_input", stateProblem);
-    const values = [
-      b.kind, crypto.encrypt(b.name), b.email ? crypto.encrypt(b.email) : null, b.address ? crypto.encrypt(b.address) : null, b.workState, b.userId,
-      b.hourlyCents, b.salaryCents, b.perServiceCents, b.commissionBps, b.tipsThroughPayroll, b.kind === "employee" ? crypto.encrypt(JSON.stringify(b.w4 ?? DEFAULT_W4)) : null,
-      b.hireDate, b.endDate, stateW4 ? crypto.encrypt(JSON.stringify(stateW4)) : null,
-    ];
-    try {
-      if (existing) {
-        await db.query(
-          `UPDATE payroll_people SET kind = $2, name_enc = $3, email_enc = $4, address_enc = $5, work_state = $6, user_id = $7, hourly_cents = $8, salary_cents = $9,
-             per_service_cents = $10, commission_bps = $11, tips_through_payroll = $12, w4_enc = $13, hire_date = $14, end_date = $15, state_w4_enc = $16
-             ${tin ? ", tin_enc = $17, tin_last4_enc = $18" : ""} WHERE id = $1`,
-          [existing.id, ...values, ...(tin ? [crypto.encrypt(tin), crypto.encrypt(tin.slice(-4))] : [])],
-        );
-        return existing.id;
-      }
-      return (
-        await db.query<{ id: string }>(
-          `INSERT INTO payroll_people (business_id, kind, name_enc, email_enc, address_enc, work_state, user_id, hourly_cents, salary_cents, per_service_cents, commission_bps,
-             tips_through_payroll, w4_enc, hire_date, end_date, state_w4_enc, tin_enc, tin_last4_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
-          [businessId, ...values, tin ? crypto.encrypt(tin) : null, tin ? crypto.encrypt(tin.slice(-4)) : null],
-        )
-      ).rows[0]!.id;
-    } catch (err) {
-      if ((err as { code?: string }).code === "23505") throw new HttpError(409, "duplicate", "That team member is already in payroll.");
-      throw err;
-    }
-  }
+  const savePerson = (businessId: string, b: PayrollPersonInput, existing?: PersonRow) => savePayrollPerson(db, crypto, businessId, b, existing);
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/payroll/people", async (req, reply) => {
     const m = await member(req, req.params.id);

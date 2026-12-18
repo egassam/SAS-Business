@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { expiryState, fillHrDoc, hrDocTemplates, hrPayText, hrToDo, i9Section2Due, newHireReportDue, routingNumberOk, w9Problems, EMPTY_W9, i9Section1Problems, EMPTY_I9_SECTION1 } from "../src/hr.js";
+
+describe("HR", () => {
+  it("checks routing numbers with the ABA check digit", () => {
+    expect(routingNumberOk("123456780")).toBe(true);
+    expect(routingNumberOk("123456789")).toBe(false);
+    expect(routingNumberOk("000000000")).toBe(false);
+    expect(routingNumberOk("12345")).toBe(false);
+  });
+
+  it("works out the I-9 and new-hire report due dates", () => {
+    // Monday 2027-01-04: 3 business days later is Thursday.
+    expect(i9Section2Due("2027-01-04")).toBe("2027-01-07");
+    // Thursday: skips the weekend.
+    expect(i9Section2Due("2027-01-07")).toBe("2027-01-12");
+    expect(newHireReportDue("2027-01-04")).toBe("2027-01-24");
+  });
+
+  it("fills in each person's details and describes pay in words", () => {
+    const pay = hrPayText({ hourlyCents: 2500, salaryCents: 0, perServiceCents: 0, commissionBps: 4000 });
+    expect(pay).toBe("$25.00 an hour and 40% commission on the services they provide");
+    expect(hrPayText({ hourlyCents: 0, salaryCents: 0, perServiceCents: 0, commissionBps: 0 })).toBe("as agreed");
+    expect(fillHrDoc("Hi {{name}}, {{ jobTitle }} at {{business}}. {{other}}", { name: "Jo", business: "Fake Spa", jobTitle: "", startDate: "", pay, state: "Kansas" })).toBe("Hi Jo, — at Fake Spa. {{other}}");
+    expect(hrDocTemplates("Fake Spa").map((t) => t.appliesTo)).toEqual(["employee", "contractor", "both", "employee"]);
+  });
+
+  it("checks the W-9 and I-9 answers", () => {
+    expect(Object.keys(w9Problems(EMPTY_W9))).toEqual(["name", "taxClass"]);
+    expect(w9Problems({ ...EMPTY_W9, name: "Pat", taxClass: "s_corp", taxIdKind: "ssn" }).taxIdKind).toMatch(/EIN/);
+    expect(i9Section1Problems({ ...EMPTY_I9_SECTION1, status: "permanent_resident" }, "2027-01-01").uscisNumber).toBeTruthy();
+    expect(i9Section1Problems({ ...EMPTY_I9_SECTION1, status: "citizen" }, "2027-01-01")).toEqual({});
+  });
+
+  it("says what's left and what's expiring", () => {
+    expect(hrToDo({ kind: "employee", status: "submitted", i9Done: false, reportedOn: null, inPayroll: false })).toHaveLength(3);
+    expect(hrToDo({ kind: "contractor", status: "submitted", i9Done: false, reportedOn: null, inPayroll: false })).toEqual(["Add them to payroll."]);
+    expect(expiryState("2027-01-10", "2027-01-01")).toBe("soon");
+    expect(expiryState("2026-12-31", "2027-01-01")).toBe("expired");
+    expect(expiryState("2027-06-01", "2027-01-01")).toBeNull();
+  });
+});

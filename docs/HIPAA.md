@@ -353,6 +353,17 @@ Better designs (2026-12-18):
 - Tax table approvals (`payroll_tax_approvals`) hold only the set id, revision, approver's user id and role, and time. The accountant (bookkeeper role, `payroll:taxes`) sees the tax tables and which states the business has employees in, never the people, their pay or their numbers.
 - The business's own tax rates (`payroll_own_rates`) are business settings (state, name like "Philadelphia wage tax", rate, wage limit), not encrypted and holding no employee data; owners and the accountant edit them (`payroll:taxes`), audited with the rate id, state and kind only. Which picked rates apply to a person is kept in their encrypted state form.
 
+## HR: new-hire packets (2026-12-18)
+
+- Owner only (`payroll:manage`, the narrowest permission that already covers Social Security numbers and pay). Admins, managers and staff get 403. Shown in More for every business; payroll stays hidden for other businesses.
+- Encrypted with FieldCrypto: the new hire's name, email and job title; every answer (`hr_packets.answers_enc`: contact, date of birth, emergency contact, W-4, state form, I-9 Section 1, W-9, pay method); the SSN or EIN (`tax_id_enc`, last 4 kept apart), bank routing and account numbers (`routing_enc`, `account_enc`), the signature, I-9 Section 2, the documents as they read when sent (`docs_enc`), the business's document wording and uploads (`hr_documents`), and every uploaded copy (`hr_files.file_enc`, sealed files). Dates, statuses and pay rates are plain for lists and reminders.
+- The full SSN/EIN and bank numbers are never in a normal reply, only masked to the last 4; the owner's Show button returns them and is audited (`hr.reveal`, with which one). The new hire's link never sends them back either (a resent link keeps them when left empty).
+- The new hire's link: a 32-byte random token after "#" (never sent to the server in the URL, so not in logs or referrers), sent in request bodies; only its SHA-256 is stored; 14 days; single use (claimed when sent); cancelling or a new link stops the old one. Rate limited. Uploads by the link: license or insurance only, 8 MB, photo or PDF checked by its bytes, 12 per person.
+- Every read and change is audited with ids only (`hr.list`, `hr.packet_view`, `hr.link_open`, `hr.submit`, `hr.file_view`, `hr.i9_section2`, `hr.packet_approve` and so on); no names, numbers or answers in metadata.
+- Emails: the new hire's email holds a link only (no pay, no tax details). The owners' expiry reminder holds counts only, no names. The practice business never emails.
+- No client health information is in HR. Approving copies the person into payroll (the same checks as adding them there) and, for a contractor if asked, into Vendors as a 1099 vendor.
+- Kept with the business: closing the business deletes it (cascade); "Your data" includes it; the data key change re-encrypts it (both find `*_enc` columns by themselves).
+
 ## Software subscriptions (software company module, 2026-12-12)
 - Not health information: a software company's own subscribers (businesses and the people who pay), read from the company's own Stripe account. The module is off for health businesses unless turned on (`handlesPhi: false`), but customer identifiers are still protected the same way.
 - Customer names and emails are FieldCrypto (`software_customers.name_enc`, `email_enc`); Stripe ids, amounts, dates, statuses and the billing state are kept as they are. The Stripe key is the business's existing encrypted key (`stripe_secret_enc`).

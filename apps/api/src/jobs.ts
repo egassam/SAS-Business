@@ -29,6 +29,7 @@ import { syncAllPayouts } from "./bank.js";
 import { syncAllConnections } from "./bank-link.js";
 import { syncAllAssets } from "./assets.js";
 import { postAllBillRepeats, remindBills } from "./bills.js";
+import { remindHrExpiries } from "./routes/hr.js";
 import { remindEstimatedTax } from "./estimated-tax.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
@@ -149,6 +150,9 @@ export function startJobs(opts: {
       if (publicUrl) {
         const br = await remindBills(db, crypto, publicUrl);
         if (br.sent) log.info({ sent: br.sent }, "bill reminders");
+        // HR: staff licenses and insurance about to expire, or expired.
+        const hx = await remindHrExpiries(db, crypto, publicUrl);
+        if (hx.sent) log.info({ sent: hx.sent }, "HR expiry reminders");
         // Estimated taxes (books part 7): the owner's email 7 days before each due date.
         const et = await remindEstimatedTax(db, crypto, publicUrl);
         if (et.sent) log.info({ sent: et.sent }, "estimated tax reminders");

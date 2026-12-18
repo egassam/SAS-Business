@@ -51,3 +51,4 @@ export * from "./assets.js";
 export * from "./qb-import.js";
 export * from "./estimated-tax.js";
 export * from "./bank-link.js";
+export * from "./hr.js";

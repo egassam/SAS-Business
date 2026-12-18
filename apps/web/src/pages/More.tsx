@@ -50,6 +50,9 @@ const PAYROLL_LINKS_FOR_ALL = false;
 
 const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and contractors, with federal taxes worked out and pay stubs." };
 
+/** HR, for the owner, in every business (owner, 2026-12-18): new-hire packets for employees and 1099 contractors. */
+const HR = { to: "/hr", label: "HR", hint: "Onboard a new employee or 1099 contractor: tax forms, I-9, direct deposit, licenses and signed documents, then into payroll." };
+
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
 const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hint: "Look over and approve the tax tables the business's payroll uses." };
 
@@ -86,7 +89,8 @@ export function More() {
   const payrollLinks = PAYROLL_LINKS_FOR_ALL || business?.plan?.status === "comped" || business?.plan?.status === "practice";
   const base = !payrollLinks ? ITEMS : perms.includes("payroll:manage") ? [...ITEMS.slice(0, 2), PAYROLL, ...ITEMS.slice(2)] : perms.includes("payroll:taxes") ? [...ITEMS.slice(0, 2), TAX_TABLES, ...ITEMS.slice(2)] : ITEMS;
   const owner = perms.includes("business:manage");
-  const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...base] : base;
+  const withHr = perms.includes("payroll:manage") ? [...base.slice(0, 1), HR, ...base.slice(1)] : base;
+  const withSoftware = perms.includes("software:read") && business?.modules.includes("software") ? [SOFTWARE, ...withHr] : withHr;
   const withEarly = early && owner ? [...withSoftware.slice(0, 4), EARLY_LIST, ...withSoftware.slice(4)] : withSoftware;
   // Your data goes just before Account and security (the last item).
   const withData = owner ? [...withEarly.slice(0, -1), ...(business?.plan?.status !== "comped" && business?.plan?.status !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA, ...withEarly.slice(-1)] : withEarly;
