@@ -115,4 +115,8 @@ test("online booking deposits: set per service, paid by card when booking, taken
   await expect(page.getByLabel("Amount for payment 1")).toHaveValue("45.00");
   await expect(page.getByRole("radio", { name: /Account credit \(\$45\.00\)/ }).first()).toBeChecked();
   await expectAccessible(page, "checkout: deposit applied");
+  // The rest of the price goes on the second payment without typing it.
+  await expect(page.getByText(/Left empty, it's the rest: \$\d/)).toBeVisible();
+  await page.getByRole("button", { name: /Complete sale/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Receipt #/ })).toBeVisible();
 });

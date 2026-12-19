@@ -96,4 +96,21 @@ test("a client's own price fills in at checkout, and QuickBooks credit pays for 
   await credit.getByText(/History/).click();
   await expect(credit).toContainText("−$55.00 · Used");
   await expect(credit).toContainText("+$125.00 · Balance brought over");
+
+  // Credit that doesn't cover the sale: all of it is used and the rest goes on another payment by itself.
+  await page.goto(`/checkout?clientId=${clientUrl.split("/").pop()}`);
+  await page.getByLabel("Add a service").selectOption({ label: "Signature massage ($70.00)" });
+  await page.getByLabel("Add a service").selectOption({ label: "Signature massage ($70.00)" });
+  await expect(page.getByRole("button", { name: "Complete sale · $110.00" })).toBeVisible();
+  await page.getByRole("radio", { name: "Account credit ($70.00)" }).check();
+  await expect(page.getByLabel("Amount for payment 1")).toHaveValue("70.00");
+  await expect(page.getByLabel("Amount for payment 2")).toHaveValue("");
+  await expect(page.getByText("Left empty, it's the rest: $40.00.")).toBeVisible();
+  await expect(page.getByText("Paid so far $110.00 of $110.00.")).toBeVisible();
+  await expectAccessible(page, "checkout split with account credit");
+  await noHorizontalScroll(page);
+  await page.getByRole("button", { name: "Complete sale · $110.00" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Receipt #/ })).toBeVisible();
+  await page.goto(clientUrl);
+  await expect(credit).toContainText("$0.00 on Jamie Rivera's account");
 });

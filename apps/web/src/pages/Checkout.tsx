@@ -301,15 +301,20 @@ export function Checkout() {
   const giftTenders = giftUses.map((g) => ({ method: "gift" as PaymentMethod, amountCents: g.amountCents, giftCode: g.code }));
   const giftPaid = giftUses.reduce((t, g) => t + g.amountCents, 0);
   const toPay = totals.totalCents - packagePaid - giftPaid;
+  // A card payment is for what the client paid on their phone (with any surcharge).
+  const paidCard = (p: PaymentRow) => p.method === "card_online" && p.card?.status === "paid";
+  // In a split, the one payment left without an amount takes whatever is still to pay.
+  const blankRows = payments.filter((p) => !paidCard(p) && !p.amountText.trim());
+  const typedCents = payments.reduce((s, p) => s + (paidCard(p) ? p.card!.amountCents + p.card!.feeCents : p.amountText.trim() ? Math.max(0, parseDollars(p.amountText) ?? 0) : 0), 0);
+  const restCents = Math.max(0, toPay - typedCents);
   const moneyTenders = payments.map((p) => ({
     method: p.method,
-    // A card payment is for what the client paid on their phone (with any surcharge).
-    amountCents: p.method === "card_online" && p.card?.status === "paid" ? p.card.amountCents + p.card.feeCents : parseDollars(p.amountText || (payments.length === 1 ? (toPay / 100).toFixed(2) : "0")) ?? -1,
+    amountCents: paidCard(p) ? p.card!.amountCents + p.card!.feeCents : p.amountText.trim() ? parseDollars(p.amountText) ?? -1 : blankRows.length === 1 ? restCents : 0,
     ...(p.method === "card_online" && p.card?.status === "paid" ? { cardRequestId: p.card.id } : {}),
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
   }));
-  const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders)];
+  const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders.filter((t, i) => payments.length === 1 || t.amountCents !== 0 || paidCard(payments[i]!) || payments[i]!.amountText.trim()))];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
   const paidSoFar = tenders.reduce((s, t) => s + Math.max(0, t.amountCents), 0);
 
@@ -364,7 +369,20 @@ export function Checkout() {
     setLines([...lines, { ...l, unitCents, ownPrice: own !== null, key: ++seq, priceText: (unitCents / 100).toFixed(2) }]);
   };
   const updateLine = (key: number, patch: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  const updatePayment = (key: number, patch: Partial<PaymentRow>) => setPayments(payments.map((p) => (p.key === key ? { ...p, ...patch } : p)));
+  const updatePayment = (key: number, patch: Partial<PaymentRow>) => {
+    const next = payments.map((p) => (p.key === key ? { ...p, ...patch } : p));
+    // Account credit that doesn't cover what's left: use all of it and split the rest into another payment.
+    const row = next.find((p) => p.key === key)!;
+    if (patch.method === "credit" && !row.amountText.trim()) {
+      const others = next.filter((p) => p.key !== key);
+      const left = Math.max(0, toPay - others.reduce((s, p) => s + (paidCard(p) ? p.card!.amountCents + p.card!.feeCents : Math.max(0, parseDollars(p.amountText) ?? 0)), 0));
+      if (creditBalance < left) {
+        row.amountText = (creditBalance / 100).toFixed(2);
+        if (!others.some((p) => !paidCard(p) && !p.amountText.trim())) next.push({ key: ++seq, method: "cash", amountText: "", givenText: "", reference: "" });
+      }
+    }
+    setPayments(next);
+  };
   const servicesSubtotal = lines.filter((l) => l.kind === "service").reduce((s, l) => s + l.unitCents * l.quantity, 0);
 
   async function complete(e: FormEvent) {
@@ -778,7 +796,11 @@ export function Checkout() {
                   </div>
                 </fieldset>
                 {payments.length > 1 && (
-                  <Field label={`Amount for payment ${i + 1}`} inputMode="decimal" value={p.amountText} onChange={(e) => updatePayment(p.key, { amountText: e.target.value })} />
+                  <Field
+                    label={`Amount for payment ${i + 1}`}
+                    hint={!p.amountText.trim() && !paidCard(p) && blankRows.length === 1 ? `Left empty, it's the rest: ${formatCents(restCents)}.` : undefined}
+                    inputMode="decimal"
+                    value={p.amountText} onChange={(e) => updatePayment(p.key, { amountText: e.target.value })} />
                 )}
                 {p.method === "cash" && (
                   <>

@@ -248,6 +248,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 7. **When asked:** marketing extras (~~posting straight to social~~ built 2026-12-17 for Facebook and Instagram; promo tracking, ~~AI writer~~ built 2026-12-18, AI pictures), ads part 2 (needs Meta and Google developer approval), points-style loyalty card, payroll (on hold).
 
 ## Session log
+### 2026-12-19: Fix, splitting a sale with account credit
+- Owner: "When I'm trying to complete a same I can't a split a payment with credit on account."
+- Problem found: at checkout, choosing Account credit when it didn't cover the sale only showed "That's $X short: split the rest into another payment". After "Split into another payment", both amounts counted as $0.00 until both were typed in, so the sale stopped with "Each payment must be more than $0.00". The online deposit (credit plus an empty cash row) had the same problem.
+- Fixed (`Checkout.tsx`): choosing Account credit that doesn't cover what's left now puts the whole balance on that payment and adds a cash payment for the rest. In any split, the one payment left without an amount takes whatever is still to pay, with the hint "Left empty, it's the rest: $X." An extra payment left empty when nothing is left to pay is ignored. The method on the second payment can still be changed (card, Venmo and so on) and amounts can still be typed in.
+- Tests: browser `client-credit.spec.ts` (+ a $110 sale with $70 credit: credit fills $70.00, the rest is $40.00, paid so far $110.00 of $110.00, sale completes, balance $0.00; axe light and dark, 320px and 200% text; phone and desktop) and `booking-deposits.spec.ts` (+ the deposit checkout now completes without typing the rest). Full run: see Latest tests.
+- Next: unchanged.
+
 ### 2026-12-19: Delete now, for a closed business
 - Owner, with a screenshot of the business list (BCS Wellness, Test Studio "Closed", Practice business): "Where's it at?" (No SAS Business: not made yet; the owner makes it with the admin page's button, see Waiting on the owner). Then: "Can you remove test studio?"
 - Test Studio was closed 2026-12-10, so it would delete itself 30 days later (about January 9, 2027). Questions first; answers: **add a "Delete now" button** (Recommended), confirmed with **the password** (Recommended).
