@@ -8,7 +8,7 @@ import { dayIn, shortDate } from "../lib/dates";
 import { plan, type AdminView } from "../lib/plan";
 import { bankLink, type BankLinkAdmin } from "../lib/bank-link";
 import { social } from "../lib/social";
-import { rememberBusiness } from "../lib/business";
+import { rememberBusiness, useCurrentBusiness } from "../lib/business";
 import { practice, type PracticeInfo } from "../lib/practice";
 
 const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
@@ -22,6 +22,7 @@ const STATUS: Record<AdminView["businesses"][number]["status"], string> = {
 
 /** For the No SAS Business admin only: its own Stripe account, the prices, and every business's plan. */
 export function PlatformAdmin() {
+  const { business } = useCurrentBusiness();
   const [v, setV] = useState<AdminView | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [pk, setPk] = useState("");
@@ -54,6 +55,12 @@ export function PlatformAdmin() {
       <PageTitle sub="Only you can see this page">No SAS Business admin</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {v && (
+        <>
+          <OwnBusiness v={v} onError={(text) => setMessage({ kind: "error", text })} />
+        </>
+      )}
+      {/* Once No SAS Business has its own business, the rest of this page is only there (owner, 2026-12-18). */}
+      {v && (!v.platformBusiness?.member || v.platformBusiness.id === business?.id) && (
         <>
           <form className="card stack" onSubmit={connect} noValidate aria-labelledby="platform-stripe">
             <h2 id="platform-stripe">No SAS Business's Stripe account</h2>
@@ -135,6 +142,7 @@ export function PlatformAdmin() {
                 <li key={b.id} className="card">
                   <p style={{ margin: 0 }}>
                     <strong>{b.name}</strong>
+                    {b.platform ? " (No SAS Business's own)" : ""}
                   </p>
                   <p style={{ margin: "0.25rem 0 0" }}>
                     {STATUS[b.status]}
@@ -158,6 +166,57 @@ export function PlatformAdmin() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * No SAS Business's own business (owner, 2026-12-18: "I need to get my two different businesses separated"):
+ * this page, the early list, software subscriptions and its own books, apart from BCS Wellness.
+ */
+function OwnBusiness({ v, onError }: { v: AdminView; onError: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const { business } = useCurrentBusiness();
+  const pb = v.platformBusiness;
+  function open(id: string) {
+    rememberBusiness(id);
+    window.location.assign("/admin");
+  }
+  async function make() {
+    setBusy(true);
+    try {
+      open((await plan.makePlatformBusiness()).id);
+    } catch (err) {
+      onError(err instanceof ApiError ? err.message : "Could not make it.");
+      setBusy(false);
+    }
+  }
+  if (pb && business?.id === pb.id) return null;
+  return (
+    <section className="card stack" aria-labelledby="platform-own">
+      <h2 id="platform-own">No SAS Business&rsquo;s own business</h2>
+      {pb ? (
+        <>
+          <p style={{ margin: 0 }}>This page, the Early list, Software subscriptions and No SAS Business&rsquo;s books are in No SAS Business&rsquo;s own business.</p>
+          {pb.member ? (
+            <button type="button" className="btn" onClick={() => open(pb.id)}>
+              Open No SAS Business
+            </button>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>You&rsquo;re not in it. Ask its owner to invite you from its Team screen.</p>
+          )}
+        </>
+      ) : (
+        <>
+          <p style={{ margin: 0 }}>
+            Keep No SAS Business apart from {business?.name ?? "your practice"}: make its own business (a software company, never billed, with you as the owner). This page, the Early list, Software subscriptions and
+            No SAS Business&rsquo;s own books move there and leave {business?.name ?? "this business"}. It starts empty; switch between the two from the business name at the top.
+          </p>
+          <button type="button" className="btn" onClick={make} disabled={busy}>
+            {busy ? "Making it…" : "Make No SAS Business's own business"}
+          </button>
+        </>
+      )}
+    </section>
   );
 }
 

@@ -70,7 +70,7 @@ import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
 import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
 import { practiceGuard, registerPractice } from "./practice.js";
-import { isPlatformAdmin, planOf, syncPlan } from "./platform-billing.js";
+import { isPlatformAdmin, planOf, platformBusinessId, syncPlan } from "./platform-billing.js";
 import { stripeApi, type StripeApi } from "./stripe.js";
 import { DEFAULT_SERVICES, registerScheduling } from "./routes/scheduling.js";
 import {
@@ -514,6 +514,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       businesses,
       /** The No SAS Business admin (the owner of the business that's never billed). */
       platformAdmin: await isPlatformAdmin(db, auth.userId),
+      /** No SAS Business's own business, where its admin items show for this person (null until they're in one). */
+      platformBusinessId: await platformBusinessId(db, auth.userId),
       sessionIdleMinutes: config.SESSION_IDLE_MINUTES,
     };
   });
@@ -636,7 +638,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis, is_platform FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -650,6 +652,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       accountingBasis: b.accounting_basis as "cash" | "accrual",
       /** Whether HIPAA applies (the owner's answer). */
       hipaa: b.hipaa as boolean,
+      /** No SAS Business's own business (owner, 2026-12-18). */
+      platform: b.is_platform as boolean,
       /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
       plan: await planOf(db, b.id).then((p) => ({ status: p.status, ...p.access })),
       branding: {

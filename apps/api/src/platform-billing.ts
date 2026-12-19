@@ -50,10 +50,35 @@ export async function platformSecret(db: Q, crypto: FieldCrypto): Promise<string
   return r?.stripe_secret_enc ? crypto.decrypt(r.stripe_secret_enc) : null;
 }
 
-/** The No SAS Business admin: an owner of the business that is never billed (the first one on the server). */
+/** No SAS Business's own business that this person is in (its admin page, early list, software subscriptions and books), once made. */
+export async function platformBusinessId(db: Q, userId: string): Promise<string | null> {
+  return (
+    await db.query<{ id: string }>(
+      "SELECT b.id FROM businesses b JOIN memberships m ON m.business_id = b.id WHERE b.is_platform AND b.closed_at IS NULL AND m.user_id = $1 LIMIT 1",
+      [userId],
+    )
+  ).rows[0]?.id ?? null;
+}
+
+/** The No SAS Business admin: an owner of No SAS Business's own business, or of the business that is never billed (the first one on the server). */
 export async function isPlatformAdmin(db: Q, userId: string): Promise<boolean> {
-  const r = await db.query("SELECT 1 FROM memberships m JOIN businesses b ON b.id = m.business_id WHERE m.user_id = $1 AND m.role = 'owner' AND b.plan_status = 'comped' LIMIT 1", [userId]);
+  const r = await db.query(
+    `SELECT 1 FROM memberships m JOIN businesses b ON b.id = m.business_id
+      WHERE m.user_id = $1 AND m.role = 'owner' AND b.closed_at IS NULL AND (b.is_platform OR b.plan_status = 'comped') LIMIT 1`,
+    [userId],
+  );
   return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * Where No SAS Business's own items show for this person: its own business, or, until they're in one, the
+ * never-billed business (owner, 2026-12-18: "get my two different businesses separated").
+ */
+export async function isPlatformHome(db: Q, businessId: string, userId: string): Promise<boolean> {
+  const b = (await db.query<{ is_platform: boolean; plan_status: string }>("SELECT is_platform, plan_status FROM businesses WHERE id = $1", [businessId])).rows[0];
+  if (!b) return false;
+  if (b.is_platform) return true;
+  return b.plan_status === "comped" && !(await platformBusinessId(db, userId));
 }
 
 /** Users and locations counted for the price. Locations: one each until the app has locations. */

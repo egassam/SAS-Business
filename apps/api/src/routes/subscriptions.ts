@@ -1,13 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SUBSCRIPTION_PRICES, planPrice } from "@sas/core";
+import { SUBSCRIPTION_PRICES, getTemplate, planPrice } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { systemMailSettings } from "../code-mail.js";
-import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, platformBusinessId, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
 import { PLATFORM_CONTACT } from "./data.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
@@ -122,7 +122,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     const s = (await db.query("SELECT stripe_publishable_key, stripe_secret_enc FROM platform_settings")).rows[0];
     const rows = (
       await db.query(
-        `SELECT b.id, b.name, b.created_at, (SELECT COUNT(*)::int FROM memberships m WHERE m.business_id = b.id) AS users
+        `SELECT b.id, b.name, b.created_at, b.is_platform, (SELECT COUNT(*)::int FROM memberships m WHERE m.business_id = b.id) AS users
            FROM businesses b WHERE b.closed_at IS NULL ORDER BY b.created_at`,
       )
     ).rows;
@@ -130,18 +130,71 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     for (const r of rows) {
       const plan = await planOf(db, r.id);
       const counts = await planCounts(db, r.id);
-      businesses.push({ id: r.id, name: r.name, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1, counts.bankAccounts).totalCents, ...plan });
+      businesses.push({ id: r.id, name: r.name, platform: r.is_platform as boolean, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1, counts.bankAccounts).totalCents, ...plan });
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });
-    const secret = s?.stripe_secret_enc ? crypto.decrypt(s.stripe_secret_enc) : "";
+    // A saved key that can't be read (for example after a data key change went wrong) shows as not connected, so it can be entered again.
+    let secret = "";
+    try {
+      secret = s?.stripe_secret_enc ? crypto.decrypt(s.stripe_secret_enc) : "";
+    } catch {
+      secret = "";
+    }
     // Asked of Stripe each time this page opens, so it's right as soon as Stripe Tax is set up.
     const salesTax = secret ? await salesTaxOn(db, stripe, secret) : false;
+    const pid = await platformBusinessId(db, auth.userId);
+    // Made, but this admin isn't in it.
+    const elsewhere = !pid && !!(await db.query("SELECT 1 FROM businesses WHERE is_platform AND closed_at IS NULL")).rowCount;
     return {
       stripe: { connected: !!secret, publishableKey: s?.stripe_publishable_key ?? "", live: secret.includes("_live_") },
       salesTax,
+      /** No SAS Business's own business (null until it's made). */
+      platformBusiness: pid ? { id: pid, member: true } : elsewhere ? { id: "", member: false } : null,
       prices: SUBSCRIPTION_PRICES,
       businesses,
     };
+  });
+
+  /**
+   * Makes No SAS Business's own business (owner, 2026-12-18: "I need to get my two different businesses separated"):
+   * a Software company, never billed, with the admin as its only owner. The early list's website key moves there,
+   * and the software subscriptions tool leaves the owner's other never-billed business. Starts with no data.
+   */
+  app.post("/api/platform/business", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const auth = await admin(req);
+    if ((await db.query("SELECT 1 FROM businesses WHERE is_platform AND closed_at IS NULL")).rowCount) throw new HttpError(409, "platform_exists", "No SAS Business's own business is already made. Open it from the business list at the top.");
+    const template = getTemplate("software")!;
+    const own = (
+      await db.query<{ id: string; timezone: string; state: string | null; early_list_key_enc: string | null }>(
+        `SELECT b.id, b.timezone, b.state, b.early_list_key_enc FROM businesses b JOIN memberships m ON m.business_id = b.id
+          WHERE m.user_id = $1 AND m.role = 'owner' AND b.plan_status = 'comped' AND NOT b.is_platform ORDER BY b.created_at LIMIT 1`,
+        [auth.userId],
+      )
+    ).rows[0];
+    const client = await db.connect();
+    let id: string;
+    try {
+      await client.query("BEGIN");
+      id = (
+        await client.query<{ id: string }>(
+          `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at, is_platform, early_list_key_enc)
+           VALUES ('No SAS Business', $1, false, false, $2, $3, $4, 'comped', now(), true, $5) RETURNING id`,
+          [template.id, template.defaultModules, own?.timezone ?? "America/Chicago", own?.state ?? null, own?.early_list_key_enc ?? null],
+        )
+      ).rows[0]!.id;
+      await client.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'owner')", [id, auth.userId]);
+      if (own) {
+        await client.query("UPDATE businesses SET early_list_key_enc = NULL, modules = array_remove(modules, 'software') WHERE id = $1", [own.id]);
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    await recordAudit(db, { action: "platform.business_create", outcome: "success", actorUserId: auth.userId, businessId: id, resourceType: "business", resourceId: id, ip: req.ip, metadata: { from: own?.id ?? null } });
+    return reply.status(201).send({ id });
   });
 
   app.put("/api/platform/stripe", async (req) => {

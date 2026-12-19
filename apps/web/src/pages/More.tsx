@@ -156,6 +156,9 @@ export function More() {
   const owner = perms.includes("business:manage");
   const plan = business?.plan?.status;
   // Payroll shows in the owner's own business and in the practice business (for testers, 2026-12-17).
+  // No SAS Business's items show only in its own business (owner, 2026-12-18: "get my two different businesses
+  // separated"); until that's made, in the never-billed one, where the admin page makes it.
+  const platformHome = me?.platformBusinessId ? business?.id === me.platformBusinessId : plan === "comped";
   const payrollLinks = PAYROLL_LINKS_FOR_ALL || plan === "comped" || plan === "practice";
   const all: Item[] = [
     ...ITEMS,
@@ -163,10 +166,10 @@ export function More() {
     ...(perms.includes("payroll:manage") ? [HR] : []),
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
     // Only in No SAS Business's own business (owner, 2026-12-18).
-    ...(early && owner && plan === "comped" ? [EARLY_LIST] : []),
+    ...(early && owner && platformHome ? [EARLY_LIST] : []),
     ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA] : []),
     ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
-    ...(me?.platformAdmin ? [ADMIN] : []),
+    ...(me?.platformAdmin && platformHome ? [ADMIN] : []),
   ].filter((i) => {
     const needs = NEEDS_MODULE[i.to];
     if (needs && !modules.includes(needs)) return false;

@@ -197,7 +197,7 @@ export async function registerPractice(app: FastifyInstance, { db }: { db: Db })
     const own = (
       await db.query<{ template_id: string; modules: string[]; timezone: string; state: string | null }>(
         `SELECT b.template_id, b.modules, b.timezone, b.state FROM businesses b JOIN memberships m ON m.business_id = b.id
-          WHERE m.user_id = $1 AND m.role = 'owner' AND b.plan_status = 'comped' ORDER BY b.created_at LIMIT 1`,
+          WHERE m.user_id = $1 AND m.role = 'owner' AND (b.plan_status = 'comped' OR b.is_platform) ORDER BY b.is_platform, b.created_at LIMIT 1`,
         [auth.userId],
       )
     ).rows[0]!;

@@ -62,6 +62,8 @@ export interface Me {
   businesses: BusinessSummary[];
   /** The No SAS Business admin (the owner of the business that's never billed). */
   platformAdmin?: boolean;
+  /** No SAS Business's own business, where its admin items show (null until it's made). */
+  platformBusinessId?: string | null;
   sessionIdleMinutes: number;
 }
 
@@ -88,6 +90,8 @@ export interface BusinessDetail extends BusinessSummary {
   accountingBasis: "cash" | "accrual";
   /** Whether HIPAA applies (the owner's answer; starts from the business type). */
   hipaa: boolean;
+  /** No SAS Business's own business (owner, 2026-12-18). */
+  platform?: boolean;
   branding: Branding;
   /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
   plan?: { status: "none" | "active" | "past_due" | "canceled" | "comped" | "practice"; readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
