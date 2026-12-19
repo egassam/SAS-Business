@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert } from "../components/Alert";
 import { CloseAccount } from "../components/CloseAccount";
+import { DeleteNow } from "../components/DeleteNow";
 import { DownloadData } from "../components/DownloadData";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError, type BusinessSummary } from "../lib/api";
@@ -54,6 +55,7 @@ export function ClosedBusiness({ business }: { business: BusinessSummary }) {
         )}
       </section>
       {owner && <DownloadData businessId={business.id} />}
+      {owner && <DeleteNow business={business} />}
       <CloseAccount />
       <div>
         <button className="btn btn-secondary" type="button" onClick={() => void signOut()}>

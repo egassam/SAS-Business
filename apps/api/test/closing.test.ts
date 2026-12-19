@@ -152,4 +152,31 @@ describe("closing your own account", () => {
     const audit = await db.query("SELECT 1 FROM audit_events WHERE actor_user_id = $1 AND action = 'user.close' AND outcome = 'success'", [t.ownerId]);
     expect(audit.rowCount).toBe(1);
   });
+  it("delete now: only a closed business, only its owner, after the password; then it's gone for good", async () => {
+    const t = await practice();
+    // Open: refused.
+    const open = await t.req("POST", "/delete-now", { password: PASSWORD, confirm: true });
+    expect(open.statusCode).toBe(409);
+    expect(open.json().message).toMatch(/Only a closed business can be deleted/);
+    expect((await t.req("POST", "/close", { password: PASSWORD, confirm: true })).statusCode).toBe(200);
+    // Someone else, a wrong password, or no yes: refused.
+    const other = await signUp(app);
+    expect((await t.req("POST", "/delete-now", { password: PASSWORD, confirm: true }, other.cookie)).statusCode).toBe(404);
+    expect((await t.req("POST", "/delete-now", { password: "wrong", confirm: true })).statusCode).toBe(401);
+    expect((await t.req("POST", "/delete-now", { password: PASSWORD })).statusCode).toBe(400);
+    expect(Object.keys(await rowsLeft(t.businessId)).length).toBeGreaterThan(0);
+
+    const done = await t.req("POST", "/delete-now", { password: PASSWORD, confirm: true });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(await rowsLeft(t.businessId)).toEqual({});
+    const me = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: t.cookie } })).json();
+    expect(me.businesses.map((b: { id: string }) => b.id)).not.toContain(t.businessId);
+    const actions = (await db.query("SELECT action, outcome FROM audit_events WHERE business_id = $1 AND action LIKE 'business.delete%' ORDER BY seq", [t.businessId])).rows;
+    expect(actions).toEqual([
+      { action: "business.delete_now", outcome: "denied" },
+      { action: "business.delete_now", outcome: "denied" },
+      { action: "business.delete_now", outcome: "success" },
+      { action: "business.delete", outcome: "success" },
+    ]);
+  });
 });

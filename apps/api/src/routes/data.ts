@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { recordAudit } from "../audit.js";
 import { HttpError, clearSessionCookie, confirmItsYou as confirmItsYouAgain, requireAuth, requireMembership } from "../auth.js";
-import { CLOSED_DAYS } from "../closing.js";
+import { CLOSED_DAYS, deleteBusiness } from "../closing.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -87,6 +87,26 @@ export async function registerData(app: FastifyInstance, deps: { db: Db; crypto:
     if (rowCount) await undoCloseCancel(db, crypto, stripe, m.businessId).catch(() => {});
     if (rowCount) await recordAudit(db, { action: "business.reopen", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip });
     return { closed: false };
+  });
+
+  /**
+   * Deletes a closed business for good now, instead of waiting out its 30 days (owner, 2026-12-19: "Can you remove
+   * test studio?"). Owner only, after the password (and code). Only a business that's already closed.
+   */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/delete-now", limited, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage", { allowClosed: true });
+    const body = reauth.extend({ confirm: z.literal(true) }).parse(req.body);
+    const audit = (outcome: "success" | "denied", metadata?: Record<string, string>) =>
+      recordAudit(db, { action: "business.delete_now", outcome, actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, ...(metadata ? { metadata } : {}) });
+    const b = (await db.query<{ closed_at: Date | null }>("SELECT closed_at FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    if (!b?.closed_at) {
+      await audit("denied", { reason: "open" });
+      throw new HttpError(409, "not_closed", "Only a closed business can be deleted. Close it first, in More, Your data.");
+    }
+    await confirmItsYou(m.userId, body, (reason) => audit("denied", { reason }));
+    await audit("success");
+    await deleteBusiness(db, m.businessId);
+    return { deleted: true };
   });
 
   /**

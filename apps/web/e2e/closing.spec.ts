@@ -79,3 +79,50 @@ test("closing: the owner closes the business, reopens it, closes it again, then 
   await page.getByRole("button", { name: /Sign in/ }).click();
   await expect(page.getByRole("alert")).toContainText("That email and password do not match.");
 });
+
+test("closing: a closed business can be deleted now, after the password, and leaves the business list", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { email } = await massagePractice(page);
+  // A second business, closed, like the owner's old Test Studio.
+  const made = await page.request.post("/api/businesses", { headers: { "x-sas-request": "1" }, data: { name: "Test Studio", templateId: "massage", timezone: "America/Chicago" } });
+  expect(made.status()).toBe(201);
+  await page.goto("/more");
+  await page.getByRole("button", { name: /switch business/ }).click();
+  await page.getByRole("button", { name: /^Test Studio/ }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
+  await page.getByRole("link", { name: /Your data/ }).click();
+  const closing = page.getByRole("region", { name: "Close this business" });
+  await closing.getByRole("button", { name: "Close this business…" }).click();
+  await closing.getByLabel("Your password").fill("a long test password");
+  await fillEmailedCode(closing, email);
+  await closing.getByLabel(/will be deleted on/).check();
+  await closing.getByRole("button", { name: "Close business" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Test Studio is closed" })).toBeVisible();
+
+  const del = page.getByRole("region", { name: "Delete it now" });
+  await del.getByRole("button", { name: "Delete Test Studio now" }).click();
+  await expect(del.getByText(/This can’t be undone/)).toBeVisible();
+  const go = del.getByRole("button", { name: "Delete for good" });
+  await expect(go).toBeDisabled();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expectAccessible(page, `delete now ${scheme}`);
+  }
+  await fits(page);
+  // Keep it closes the step; a wrong password is said plainly.
+  await del.getByRole("button", { name: "Keep it" }).click();
+  await del.getByRole("button", { name: "Delete Test Studio now" }).click();
+  await del.getByLabel("Your password").fill("not my password");
+  await fillEmailedCode(del, email);
+  await go.click();
+  await expect(del.getByRole("alert")).toBeVisible();
+  await del.getByLabel("Your password").fill("a long test password");
+  await fillEmailedCode(del, email);
+  await go.click();
+
+  // Back in the open business, and Test Studio is gone: with one business left, there's no list to switch.
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /switch business/ })).toHaveCount(0);
+  const me = await (await page.request.get("/api/auth/me")).json();
+  expect(me.businesses.map((b: { name: string }) => b.name)).toEqual(["Healing Hands Massage"]);
+});
