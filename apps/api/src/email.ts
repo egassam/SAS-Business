@@ -1,3 +1,4 @@
+import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "./visit-calendar.js";
 import nodemailer from "nodemailer";
 import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
@@ -274,10 +275,11 @@ export async function sendDueReminders(
     const appts = (
       await db.query<{
         id: string; client_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[];
-        name_enc: string; email_enc: string | null; email_reminders: boolean; phone_enc: string | null; text_ok: boolean;
+        name_enc: string; email_enc: string | null; email_reminders: boolean; phone_enc: string | null; text_ok: boolean; staff_name_enc: string | null;
       }>(
-        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders, c.phone_enc, c.text_ok
-           FROM appointments a JOIN clients c ON c.id = a.client_id
+        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders, c.phone_enc, c.text_ok,
+                u.name_enc AS staff_name_enc
+           FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN users u ON u.id = a.staff_user_id
           WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2
             AND ((c.email_enc IS NOT NULL AND c.email_reminders) OR (c.text_ok AND c.phone_enc IS NOT NULL))
             AND ${mayOccurOnOrAfter("a", 3)}`,
@@ -346,7 +348,12 @@ export async function sendDueReminders(
               policy,
               portalLink,
             });
-            await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html);
+            // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
+            const ics = emailCalendarFile({
+              uid: visitUid(a.id, date), date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, timezone: b.timezone,
+              business: b.display_name || b.name, staffName: a.staff_name_enc ? crypto.decrypt(a.staff_name_enc) : null, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
+            });
+            await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [ics]);
             await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [emailRow.id]);
             sent++;
           } catch (err) {

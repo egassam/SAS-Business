@@ -81,8 +81,8 @@ test("a client books one of the soonest openings, with the person they choose", 
   await client.getByLabel("Phone").fill("555-010-4242");
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: new RegExp(`^Book 60-minute massage on .+ at ${time}`) }).click();
-  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
-  await expect(client.getByText(/You asked for 60-minute massage with Pat on/)).toBeVisible();
+  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  await expect(client.getByText(/^60-minute massage with Pat on /)).toBeVisible();
   await expectAccessible(client, "booking confirmation with a person");
 
   // That time is gone from Pat's soonest openings.

@@ -182,3 +182,69 @@ export function overlapsBusy(visit: { date: string; startMinute: number; duratio
     return b0 < v1 && v0 < b0 + b.durationMinutes;
   });
 }
+
+// ---- A client's own visit (owner, 2026-12-20: "You're booked" with Add to calendar) ------------
+
+export interface ClientVisitEvent {
+  /** The same for the booking screen's file and the emails' files, so a calendar keeps one entry. */
+  uid: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  timezone: string;
+  business: string;
+  staffName?: string | null;
+  /** Only in the file downloaded on the booking screen (owner, 2026-12-20): never in an email or a link to Google. */
+  serviceName?: string | null;
+  address?: string | null;
+  /** What to do to change or cancel (plain words, or a link). */
+  note?: string | null;
+}
+
+/** "60-minute massage with Casey at BCS Wellness", or "Appointment with Casey at BCS Wellness" without a service. */
+export function clientVisitTitle(e: Pick<ClientVisitEvent, "business" | "staffName" | "serviceName">): string {
+  return `${e.serviceName || "Appointment"}${e.staffName ? ` with ${e.staffName}` : ""} at ${e.business}`;
+}
+
+function visitStart(e: ClientVisitEvent): number {
+  const [y, m, d] = e.date.split("-").map(Number) as [number, number, number];
+  return zonedToUtc(y, m, d, Math.floor(e.startMinute / 60), e.startMinute % 60, 0, e.timezone);
+}
+
+/** A calendar file (.ics) with one visit, for Apple, Outlook and most phones. Times in UTC. */
+export function clientVisitIcs(e: ClientVisitEvent, now = Date.now()): string {
+  const start = visitStart(e);
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//No SAS Business//Booking//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "BEGIN:VEVENT",
+    `UID:${e.uid}`,
+    `DTSTAMP:${utcStamp(now)}`,
+    `DTSTART:${utcStamp(start)}`,
+    `DTEND:${utcStamp(start + e.durationMinutes * 60_000)}`,
+    `SUMMARY:${escapeText(clientVisitTitle(e))}`,
+    ...(e.address ? [`LOCATION:${escapeText(e.address)}`] : []),
+    ...(e.note ? [`DESCRIPTION:${escapeText(e.note)}`] : []),
+    "TRANSP:OPAQUE",
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${escapeText(clientVisitTitle(e))}`,
+    "TRIGGER:-PT1H",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ];
+  return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+/** Google Calendar's "add this" link. The text goes to Google, so callers leave the service out. */
+export function googleCalendarLink(e: ClientVisitEvent): string {
+  const start = visitStart(e);
+  const p = new URLSearchParams({ action: "TEMPLATE", text: clientVisitTitle({ ...e, serviceName: null }), dates: `${utcStamp(start)}/${utcStamp(start + e.durationMinutes * 60_000)}` });
+  if (e.address) p.set("location", e.address);
+  if (e.note) p.set("details", e.note);
+  return `https://calendar.google.com/calendar/render?${p.toString()}`;
+}

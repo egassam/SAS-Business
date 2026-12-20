@@ -38,6 +38,7 @@ import { registerWaitlist, type NotifyOpening } from "./waitlist.js";
 import { depositCents, keepDeposit, moveDeposit, recordDepositPaid, refundDeposit } from "../deposits.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { publicBase } from "../intake-links.js";
+import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "../visit-calendar.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -134,7 +135,8 @@ export function registerBooking(
   /**
    * Finds the client by email or phone among the provider's own clients, or adds them (online booking and
    * waitlist bookings). With an unpaid no-show or late-cancel charge nothing is booked: the client is told by
-   * email at the address on file, and `refused` is the answer the page shows (the same as a booking).
+   * email at the address on file, and `refused` is the answer the page shows: "couldn't be booked online",
+   * never the reason (the match may come from a phone number anyone can type).
    */
   async function matchClient(
     b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean },
@@ -143,7 +145,7 @@ export function registerBooking(
     ip: string,
     visitDate: string,
     startMinute: number,
-  ): Promise<{ refused: { status: "booked"; ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean; depositCents: number }; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }> {
+  ): Promise<{ refused: { status: "not_booked"; ok: false }; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }> {
     const body = { ...who, date: visitDate, startMinute };
     // Find the client by email or phone, or add them.
     const email = body.email.trim().toLowerCase();
@@ -161,8 +163,8 @@ export function registerBooking(
       byEmail ?? existingRows.find((c) => c.phone_enc && digits.length >= 10 && crypto.decrypt(c.phone_enc).replace(/\D/g, "").slice(-10) === digits.slice(-10));
     // The cancellation policy: an unpaid no-show or late-cancel charge is paid before booking again.
     // The answer stays general, so it says nothing about whether this person is a client.
-    // The page answers exactly as for a booking ("check your email"), so it says nothing about who is a client;
-    // the client is told by email, only at the address the business has on file (owner, 2026-12-10).
+    // The page says it couldn't be booked online (owner, 2026-12-20: "Show the true result"), without the reason:
+    // a match can come from a phone number anyone can type. Why is told by email, only at the address on file.
     if (existing && (await owesFee(db, b.id, existing.id))) {
       await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: ip, metadata: { reason: "fee_owed" } });
       const mail = await mailSettings(db, crypto, b.id);
@@ -179,9 +181,7 @@ export function registerBooking(
           await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
         }
       }
-      const changeByLink = !!mail && (await changeLinkPossible(db, { businessId: b.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }));
-      // The same fields as a booking (no deposit is charged, so none is shown).
-      return { refused: { status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed: !!mail, changeByLink, depositCents: 0 } };
+      return { refused: { status: "not_booked", ok: false } };
     }
     let clientId: string;
     if (existing) {
@@ -209,8 +209,12 @@ export function registerBooking(
    */
   async function sendBookedEmails(
     b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string },
-    v: { kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; name: string; email: string; staffName: string; formsOk: boolean },
-  ): Promise<{ emailed: boolean; changeByLink: boolean }> {
+    v: {
+      kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; durationMinutes: number; name: string; email: string; staffName: string; formsOk: boolean;
+      /** The forms link is also shown on the booking screen: only for a client record made by this booking. */
+      showForms?: boolean;
+    },
+  ): Promise<{ emailed: boolean; changeByLink: boolean; formsLink: string | null }> {
     const body = { date: v.date, startMinute: v.startMinute, name: v.name };
     const result = { id: v.appointmentId };
     const { clientId, email } = v;
@@ -218,6 +222,9 @@ export function registerBooking(
     let emailed = false;
     let changeByLink = false;
     const mail = await mailSettings(db, crypto, b.id);
+    // The forms link when the client still needs forms. Its address never comes from this public request.
+    // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
+    const formsLink = !v.formsOk || (!mail && !v.showForms) ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
     if (mail) {
       // Tell the business (its own mailbox): the date, time and who it's with, no client name.
       const notice = businessNoticeEmail({ kind: v.kind, staffName: v.staffName, date: body.date, minute: body.startMinute });
@@ -237,13 +244,15 @@ export function registerBooking(
           b.id, clientId, result.id, body.date,
         ])
       ).rows[0]!.id;
-      // The forms link when the client still needs forms. Its address never comes from this public request.
-      // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
-      const formsLink = !v.formsOk ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
       const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
       try {
-        await sendMail(mail, email, msg.subject, msg.text, msg.html);
+        // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
+        const ics = emailCalendarFile({
+          uid: visitUid(result.id, body.date), date: body.date, startMinute: body.startMinute, durationMinutes: v.durationMinutes, timezone: b.timezone,
+          business: b.display_name || b.name, staffName: v.staffName === "your team" ? null : v.staffName, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
+        });
+        await sendMail(mail, email, msg.subject, msg.text, msg.html, [ics]);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
         emailed = true;
         changeByLink = changeLink !== null;
@@ -251,7 +260,7 @@ export function registerBooking(
         await db.query("UPDATE email_log SET status = 'failed', error = 'confirmation could not be sent' WHERE id = $1", [log]);
       }
     }
-    return { emailed, changeByLink };
+    return { emailed, changeByLink, formsLink: v.showForms ? formsLink : null };
   }
 
   /** How many openings "Soonest openings" shows. */
@@ -377,6 +386,8 @@ export function registerBooking(
       surchargeNotice: (await loadSurcharge(db, b.id)).notice,
       /** "Join the waitlist" when no time fits. */
       waitlist: b.waitlist_enabled,
+      /** The business page's address, for Directions after booking (owner, 2026-12-20), or null. */
+      address: await businessAddress(db, b.id),
     };
   });
 
@@ -479,7 +490,7 @@ export function registerBooking(
     }
 
     const matched = await matchClient(b, chosen, body, req.ip, body.date, body.startMinute);
-    if (matched.refused) return reply.status(201).send(matched.refused);
+    if (matched.refused) return reply.status(200).send(matched.refused);
     const { clientId, existing, byEmail } = matched;
     const email = body.email.trim().toLowerCase();
 
@@ -523,14 +534,27 @@ export function registerBooking(
         throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Nothing was charged. Please try again.");
       }
       await db.query("UPDATE booking_deposits SET payment_intent_id = $2 WHERE id = $1", [depositId, intent.id]);
-      return reply.status(201).send(await settleDeposit(depositId, intent, { name: body.name, email }));
+      return reply.status(201).send(await settleDeposit(depositId, intent, { name: body.name, email, isNew: !existing }));
     }
-    const { emailed, changeByLink } = await sendBookedEmails(b, {
-      kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, name: body.name, email,
-      staffName: staff.find((s) => s.id === chosen)?.name ?? "your team", formsOk,
+    const staffName = staff.find((s) => s.id === chosen)?.name ?? "your team";
+    const { emailed, changeByLink, formsLink } = await sendBookedEmails(b, {
+      kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, durationMinutes: svc.duration_minutes, name: body.name, email,
+      staffName, formsOk, showForms: !existing,
     });
-    return reply.status(201).send({ status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0 });
+    return reply.status(201).send({
+      status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0,
+      ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink }),
+    });
   });
+
+  /** What the "You're booked" screen needs beyond the time: who, the calendar file's id, and the forms link for a new client. */
+  function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null }) {
+    return {
+      staffName: v.staffName === "your team" ? null : v.staffName,
+      formsLink: v.formsLink,
+      calendar: { uid: visitUid(v.appointmentId, v.date), timezone: v.timezone, durationMinutes: v.durationMinutes },
+    };
+  }
 
   /** A deposit that wasn't paid: the held time is let go. */
   async function letGo(depositId: string) {
@@ -539,12 +563,12 @@ export function registerBooking(
   }
 
   type Booked =
-    | { status: "booked"; ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean; depositCents: number }
+    | ({ status: "booked"; ok: true; date: string; startMinute: number; emailed: boolean; changeByLink: boolean; depositCents: number } & Partial<ReturnType<typeof bookedExtras>>)
     | { status: "action"; depositId: string; clientSecret: string }
     | { status: "failed"; message: string };
 
   /** Finishes a booking from Stripe's answer for its deposit: on the client's account, then the emails. */
-  async function settleDeposit(depositId: string, intent: StripeIntent, contact?: { name: string; email: string }): Promise<Booked> {
+  async function settleDeposit(depositId: string, intent: StripeIntent, contact?: { name: string; email: string; isNew: boolean }): Promise<Booked> {
     if (intent.status === "requires_action" || intent.status === "processing") return { status: "action", depositId, clientSecret: intent.client_secret ?? "" };
     if (intent.status !== "succeeded") {
       await letGo(depositId);
@@ -552,7 +576,7 @@ export function registerBooking(
     }
     const d = (
       await db.query(
-        `SELECT d.id, d.business_id, d.client_id, d.appointment_id, d.visit_date, d.amount_cents, d.forms_ok, a.start_minute, a.staff_user_id, b.timezone
+        `SELECT d.id, d.business_id, d.client_id, d.appointment_id, d.visit_date, d.amount_cents, d.forms_ok, a.start_minute, a.staff_user_id, a.duration_minutes, b.timezone
            FROM booking_deposits d JOIN appointments a ON a.id = d.appointment_id JOIN businesses b ON b.id = d.business_id WHERE d.id = $1`,
         [depositId],
       )
@@ -567,20 +591,25 @@ export function registerBooking(
     await recordAudit(db, { action: "booking.deposit_paid", outcome: "success", actorUserId: null, businessId: d.business_id, resourceType: "appointment", resourceId: d.appointment_id, metadata: { depositId, amountCents: d.amount_cents } });
     let emailed = false;
     let changeByLink = false;
+    let formsLink: string | null = null;
+    let staffName = "your team";
     if (r === "paid") {
       const biz = (await db.query("SELECT id, name, display_name, timezone, contact_phone, phone_contact FROM businesses WHERE id = $1", [d.business_id])).rows[0];
       const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [d.client_id])).rows[0]!;
-      const staffName = (await bookableStaff(d.business_id)).find((s) => s.id === d.staff_user_id)?.name ?? "your team";
+      staffName = (await bookableStaff(d.business_id)).find((s) => s.id === d.staff_user_id)?.name ?? "your team";
       // The address typed on the page; after the bank's check, the one on file.
       const to = contact ?? (client.email_enc ? { name: crypto.decrypt(client.name_enc), email: crypto.decrypt(client.email_enc) } : null);
       if (to) {
-        ({ emailed, changeByLink } = await sendBookedEmails(biz, {
-          kind: "booked", clientId: d.client_id, appointmentId: d.appointment_id, date: d.visit_date, startMinute: d.start_minute,
-          name: to.name, email: to.email, staffName, formsOk: d.forms_ok,
+        ({ emailed, changeByLink, formsLink } = await sendBookedEmails(biz, {
+          kind: "booked", clientId: d.client_id, appointmentId: d.appointment_id, date: d.visit_date, startMinute: d.start_minute, durationMinutes: d.duration_minutes,
+          name: to.name, email: to.email, staffName, formsOk: d.forms_ok, showForms: !!contact?.isNew,
         }));
       }
     }
-    return { status: "booked", ok: true, date: d.visit_date, startMinute: d.start_minute, emailed, changeByLink, depositCents: d.amount_cents };
+    return {
+      status: "booked", ok: true, date: d.visit_date, startMinute: d.start_minute, emailed, changeByLink, depositCents: d.amount_cents,
+      ...bookedExtras({ appointmentId: d.appointment_id, date: d.visit_date, timezone: d.timezone, durationMinutes: d.duration_minutes, staffName, formsLink }),
+    };
   }
 
   /** After the bank's check (3-D Secure): finishes the booking from Stripe's answer. */

@@ -103,6 +103,18 @@ describe("the forms link in booking confirmations and reminders", () => {
     expect(req.created_by).toBeNull();
   });
 
+  it("the booked screen shows the forms link only to a client this booking added", async () => {
+    const t = await setup();
+    await t.req("GET", "/intake/settings", undefined, { origin: WIFI });
+    const first = (await t.book(plusDays(utcToday(), 5), 600)).json();
+    expect(first.formsLink.startsWith(`${WIFI}/intake#`)).toBe(true);
+    expect(first.formsLink).toBe(linkIn(inbox.at(-1)!.raw));
+    // The same person again (already on file): the email may carry it, the screen never does.
+    expect((await t.book(plusDays(utcToday(), 6), 600)).json().formsLink).toBeNull();
+    // Someone typing a known phone with a new email: never.
+    expect((await t.book(plusDays(utcToday(), 7), 600, { name: "Jamie Rivera", email: "other@example.com", phone: "(555) 010-1234" })).json().formsLink).toBeNull();
+  });
+
   it("a public page cannot change the address that goes into emails", async () => {
     const t = await setup();
     await t.req("GET", "/intake/settings", undefined, { origin: WIFI });

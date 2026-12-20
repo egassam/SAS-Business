@@ -59,6 +59,18 @@ async function setup(enable = true) {
   return { cookie, businessId, base, ownerId, req, svc, hidden, slug, pub };
 }
 
+/** The calendar file attached to an email, decoded (or null). */
+function icsIn(raw: string): string | null {
+  const at = raw.search(/Content-Type: text\/calendar/i);
+  if (at < 0) return null;
+  const part = raw.slice(at);
+  const start = part.search(/\r?\n\r?\n/);
+  const rest = part.slice(start).trimStart();
+  const end = rest.search(/\r?\n--/);
+  const data = rest.slice(0, end < 0 ? undefined : end);
+  return /Content-Transfer-Encoding: base64/i.test(part.slice(0, start)) ? Buffer.from(data.replace(/\s+/g, ""), "base64").toString("utf8") : data.replace(/=\r?\n/g, "");
+}
+
 const day = () => plusDays(utcToday(), 7);
 const person = { agreePolicy: true, name: "Jamie Rivera", email: "Jamie@Example.com", phone: "(555) 010-1234" };
 
@@ -97,6 +109,31 @@ describe("online booking", () => {
     expect(visits[0]).toMatchObject({ startMinute: 615, clientName: "Jamie Rivera", serviceName: "60-minute massage" });
   });
 
+  it("answers with what the booked screen shows, and the confirmation carries a calendar file without the service", async () => {
+    const t = await setup();
+    await t.req("PUT", "/page", { enabled: true, slug: `${t.slug}-page`, tagline: "", about: "", address: "12 Elm St, Springfield, IL", phone: "", email: "", website: "", instagram: "", facebook: "", tiktok: "", reviewUrl: "", hoursText: "", showPrices: true, serviceIds: [] });
+    expect((await t.pub("GET", "")).json().address).toBe("12 Elm St, Springfield, IL");
+    const before = inbox.length;
+    const res = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person });
+    expect(res.statusCode).toBe(201);
+    const r = res.json();
+    const visit = (await db.query("SELECT id FROM appointments WHERE business_id = $1", [t.businessId])).rows[0].id as string;
+    expect(r).toMatchObject({ status: "booked", ok: true, date: day(), startMinute: 540, emailed: true, calendar: { uid: `${visit}-${day()}@nosasbusiness`, timezone: "UTC", durationMinutes: 60 } });
+    expect(typeof r.staffName).toBe("string");
+    expect(r.formsLink).toBeNull(); // no address clients can open yet, so no forms link anywhere
+    expect(JSON.stringify(r)).not.toContain("Jamie");
+    const mail = inbox.slice(before).find((m) => m.to === "jamie@example.com")!;
+    const ics = icsIn(mail.raw)!;
+    expect(ics).toContain(`UID:${visit}-${day()}@nosasbusiness`);
+    expect(ics).toContain(`DTSTART:${day().replace(/-/g, "")}T090000Z`);
+    expect(ics).toContain("at Healing Hands");
+    expect(ics).toContain("LOCATION:12 Elm St\\, Springfield\\, IL");
+    expect(ics.replace(/\r\n /g, "")).toContain("call (555) 010-0000.");
+    expect(ics).not.toMatch(/massage|Jamie|http/i); // no service, no name, no change link
+    // The business's own notice has no calendar file.
+    expect(icsIn(inbox.slice(before).find((m) => m.to === "owner@example.com")!.raw)).toBeNull();
+  });
+
   it("shows the cancellation policy everywhere, and books only when the client agrees to it", async () => {
     const t = await setup();
     await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500, noShowFeeCents: 5000, lateCancelHours: 48, cancelPolicyNote: "Emergencies are always excused." });
@@ -130,20 +167,19 @@ describe("online booking", () => {
     expect(JSON.stringify(agreed.rows[0].metadata)).not.toContain("Jamie");
   });
 
-  it("doesn't book while the client owes a charge; the page looks like any booking and the client on file is emailed", async () => {
+  it("doesn't book while the client owes a charge; the page says it wasn't booked and the client on file is emailed", async () => {
     const t = await setup();
     const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie@example.com", phone: "(555) 010-1234" })).json().id as string;
     const appt = (await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: day(), startMinute: 540, durationMinutes: 60, recurrence: null })).json().id;
     await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", lateCancelFeeCents: 2500 });
     await t.req("POST", `/appointments/${appt}/cancel`, { date: day(), late: true });
     const before = inbox.length;
-    // Someone types Jamie's phone with another address: the page answers as for any booking.
+    // Someone types Jamie's phone with another address: the page says it couldn't be booked, without the reason.
     const refused = await t.pub("POST", "", { serviceId: t.svc, date: day(), startMinute: 540, ...person, email: "stranger@example.com" });
     const booked = await t.pub("POST", "", { serviceId: t.svc, date: plusDays(utcToday(), 9), startMinute: 540, ...person, name: "Sam Lee", email: "sam@example.com", phone: "(555) 010-9999" });
-    expect(refused.statusCode).toBe(201);
+    expect(refused.statusCode).toBe(200);
     expect(booked.statusCode).toBe(201);
-    expect(Object.keys(refused.json()).sort()).toEqual(Object.keys(booked.json()).sort());
-    expect(refused.json()).toMatchObject({ ok: true, emailed: true, changeByLink: booked.json().changeByLink });
+    expect(refused.json()).toEqual({ status: "not_booked", ok: false });
     // No visit was made for Jamie; the email went to Jamie's address on file only, with no amount.
     const visits = await db.query("SELECT count(*)::int AS n FROM appointments WHERE business_id = $1 AND client_id = $2", [t.businessId, client]);
     expect(visits.rows[0].n).toBe(1);

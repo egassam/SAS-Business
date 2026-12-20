@@ -70,7 +70,7 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   await tick.check();
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage/ }).click();
-  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
+  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await ctx.close();
 
   // The new client's page shows their OK.

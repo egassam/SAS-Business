@@ -9,6 +9,7 @@ import { PoweredBy } from "../components/SasLogo";
 import { WaitlistJoin } from "../components/WaitlistJoin";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { addDays, longDate } from "../lib/dates";
+import { BookedScreen } from "../components/BookedScreen";
 import { useStripeCard } from "../lib/use-stripe-card";
 
 interface PageInfo {
@@ -33,6 +34,8 @@ interface PageInfo {
   textReminders?: boolean;
   /** "Join the waitlist" when no time fits. */
   waitlist?: boolean;
+  /** The business page's address, for Directions. */
+  address?: string | null;
 }
 
 /** Open times under Morning (before 12), Afternoon (12 to 5) and Evening (5 on) (owner, 2026-12-14). */
@@ -44,10 +47,24 @@ export function timeGroups(times: number[]): Array<{ label: string; times: numbe
   ].filter((g) => g.times.length > 0);
 }
 
+/** What "You're booked" shows beyond the time (owner, 2026-12-20). */
+interface BookedExtras {
+  staffName?: string | null;
+  /** Only for a client the booking just added, when they still need forms. */
+  formsLink?: string | null;
+  calendar?: { uid: string; timezone: string; durationMinutes: number };
+}
+
 type BookAnswer =
-  | { status?: "booked"; date: string; startMinute: number; emailed: boolean; changeByLink?: boolean; depositCents?: number }
+  | ({ status?: "booked"; date: string; startMinute: number; emailed: boolean; changeByLink?: boolean; depositCents?: number } & BookedExtras)
+  | { status: "not_booked" }
   | { status: "action"; depositId: string; clientSecret: string }
   | { status: "failed"; message: string };
+
+const booked = (r: Extract<BookAnswer, { date: string }>) => ({
+  date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0,
+  staffName: r.staffName ?? null, formsLink: r.formsLink ?? null, calendar: r.calendar,
+});
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
 
@@ -77,7 +94,9 @@ export function BookingPage() {
   const [soonest, setSoonest] = useState<Array<{ date: string; startMinute: number }> | null>(null);
   /** A soonest opening tapped: picked once that day's times have loaded. */
   const [pending, setPending] = useState<number | null>(null);
-  const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents: number } | null>(null);
+  const [done, setDone] = useState<({ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents: number } & BookedExtras) | null>(null);
+  /** Not booked online (an unpaid charge): the page says so, and why goes by email to the address on file. */
+  const [notBooked, setNotBooked] = useState(false);
   const doneRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -130,8 +149,8 @@ export function BookingPage() {
   }
 
   useEffect(() => {
-    if (done) doneRef.current?.focus();
-  }, [done]);
+    if (done || notBooked) doneRef.current?.focus();
+  }, [done, notBooked]);
 
   const deposit = info?.services.find((s) => s.id === serviceId)?.depositCents ?? 0;
   // The card form shows with "Your details", once a time is picked.
@@ -147,7 +166,9 @@ export function BookingPage() {
           ? setError(r.message)
           : r.status === "action"
             ? setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.")
-            : setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0 }),
+            : r.status === "not_booked"
+              ? setNotBooked(true)
+              : setDone(booked(r)),
       )
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the booking."));
   }, [slug, returning]);
@@ -196,7 +217,8 @@ export function BookingPage() {
       }
       if (r.status === "failed") return setError(r.message);
       if (r.status === "action") return setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.");
-      setDone({ date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0 });
+      if (r.status === "not_booked") return setNotBooked(true);
+      setDone(booked(r));
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
         setMinute(null);
@@ -229,23 +251,29 @@ export function BookingPage() {
           date={date || info.today}
           onClose={() => setWaiting(false)}
         />
-      ) : done ? (
+      ) : notBooked ? (
         <section className="card stack" aria-labelledby="done-title">
           <h2 id="done-title" ref={doneRef} tabIndex={-1}>
-            {done.emailed ? "Thanks! Check your email to confirm." : "Thanks!"}
+            We couldn't book this online
           </h2>
-          {/* The same screen for every booking (owner, 2026-12-10): it never shows whether the person is a client. */}
-          <p>
-            You asked for <strong>{service?.name}</strong>{chosenName ? <> with <strong>{chosenName}</strong></> : null} on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
-          </p>
-          {done.depositCents > 0 && <p>Your {formatCents(done.depositCents)} deposit is paid. It comes off the price at your visit.</p>}
-          <p>{done.emailed ? `We sent an email to ${email}.` : "Please keep a note of this time."}</p>
-          {done.changeByLink ? (
-            <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
-          ) : (
-            info.phone && <p>To change or cancel, {reachBy(info.phoneVia, info.phone)}.</p>
-          )}
+          <p>Nothing was booked. If we have your email on file, we've sent the details there.</p>
+          <p>{info.phone ? `Please ${reachBy(info.phoneVia, info.phone)} to book.` : `Please contact ${info.name} to book.`}</p>
         </section>
+      ) : done ? (
+        <BookedScreen
+          info={info}
+          done={done}
+          email={email}
+          serviceName={service?.name ?? null}
+          staffName={done.staffName ?? chosenName ?? null}
+          headingRef={doneRef}
+          onAnother={() => {
+            setDone(null);
+            setMinute(null);
+            setAgreed(false);
+            window.scrollTo(0, 0);
+          }}
+        />
       ) : (
         <form className="stack" onSubmit={book} noValidate>
           {error && <Alert kind="error">{error}</Alert>}

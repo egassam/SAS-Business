@@ -61,7 +61,7 @@ export interface WaitlistDeps {
   ) => Promise<{ refused: object; clientId?: undefined; existing?: undefined; byEmail?: undefined } | { refused?: undefined; clientId: string; existing: boolean; byEmail: boolean }>;
   sendBookedEmails: (
     b: Business,
-    v: { kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; name: string; email: string; staffName: string; formsOk: boolean },
+    v: { kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; durationMinutes: number; name: string; email: string; staffName: string; formsOk: boolean },
   ) => Promise<{ emailed: boolean; changeByLink: boolean }>;
   createAppointment: (
     m: { businessId: string; userId: string },
@@ -450,7 +450,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     await recordAudit(db, { action: "waitlist.book", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "appointment", resourceId: appointmentId, ip: req.ip, metadata: { entryId: row.entry_id, clientId } });
     await recordAudit(db, { action: "booking.policy_agreed", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "appointment", resourceId: appointmentId, ip: req.ip, metadata: { clientId } });
     const sent = email
-      ? await sendBookedEmails(b, { kind: "waitlist", clientId, appointmentId, date: row.visit_date, startMinute: row.start_minute, name, email, staffName, formsOk })
+      ? await sendBookedEmails(b, { kind: "waitlist", clientId, appointmentId, date: row.visit_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, name, email, staffName, formsOk })
       : { emailed: false, changeByLink: false };
     return reply.status(201).send({ ok: true, date: row.visit_date, startMinute: row.start_minute, emailed: sent.emailed, changeByLink: sent.changeByLink });
   });

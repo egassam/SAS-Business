@@ -120,6 +120,9 @@ describe("reminders", () => {
     expect(mail.raw).toContain("Hi Jamie");
     expect(mail.raw).toContain("(555) 010-0000");
     expect(mail.raw).not.toMatch(/Deep tissue|massage service|notes/i);
+    // It carries a calendar file for the visit: the time and the business, never the service.
+    expect(mail.raw).toMatch(/Content-Type: text\/calendar/i);
+    expect(mail.raw).toContain("appointment.ics");
     // Running again does not send it twice.
     expect(await sendDueReminders(db, crypto, now + 60_000, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 });
     expect(inbox.length).toBe(before + 1);

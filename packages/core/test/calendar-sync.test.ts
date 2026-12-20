@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildIcsCalendar, busyFromIcs, feedEventTitle, nameInitials, normalizeCalendarUrl, overlapsBusy, parseIcs } from "../src/index.js";
+import { buildIcsCalendar, busyFromIcs, clientVisitIcs, clientVisitTitle, googleCalendarLink, feedEventTitle, nameInitials, normalizeCalendarUrl, overlapsBusy, parseIcs } from "../src/index.js";
 
 const ev = (...lines: string[]) => ["BEGIN:VEVENT", ...lines, "END:VEVENT"].join("\r\n");
 const cal = (...events: string[]) => ["BEGIN:VCALENDAR", "VERSION:2.0", ...events, "END:VCALENDAR"].join("\r\n");
@@ -61,5 +61,36 @@ describe("calendar sync", () => {
     expect(overlapsBusy({ date: "2026-12-17", startMinute: 600, durationMinutes: 60 }, r.blocks)).toBe(false);
     // A late event running past midnight blocks the next morning.
     expect(overlapsBusy({ date: "2026-12-18", startMinute: 0, durationMinutes: 30 }, [{ date: "2026-12-17", startMinute: 1410, durationMinutes: 60 }])).toBe(true);
+  });
+});
+
+describe("a client's own visit in their calendar", () => {
+  const visit = { uid: "a1-2027-03-04@nosasbusiness", date: "2027-03-04", startMinute: 600, durationMinutes: 60, timezone: "America/New_York", business: "Healing Hands", staffName: "Casey", serviceName: "Deep tissue massage", address: "12 Main St, Springfield", note: "To change or cancel, call (555) 010-0000." };
+
+  it("names the service only when asked to", () => {
+    expect(clientVisitTitle(visit)).toBe("Deep tissue massage with Casey at Healing Hands");
+    expect(clientVisitTitle({ ...visit, serviceName: null, staffName: null })).toBe("Appointment at Healing Hands");
+  });
+
+  it("makes a one-visit calendar file in UTC with a reminder an hour before", () => {
+    const ics = clientVisitIcs(visit, Date.UTC(2027, 0, 1));
+    expect(ics).toContain("UID:a1-2027-03-04@nosasbusiness\r\n");
+    expect(ics).toContain("DTSTART:20270304T150000Z"); // 10:00 in New York (EST) is 15:00 UTC
+    expect(ics).toContain("DTEND:20270304T160000Z");
+    expect(ics).toContain("SUMMARY:Deep tissue massage with Casey at Healing Hands");
+    expect(ics).toContain("LOCATION:12 Main St\\, Springfield");
+    expect(ics).toContain("TRIGGER:-PT1H");
+    expect(ics.split("BEGIN:VEVENT")).toHaveLength(2);
+    // Read back by the app's own reader, it lands at the same local time.
+    expect(busyFromIcs(ics, "America/New_York", "2027-03-01", "2027-03-31").blocks).toEqual([expect.objectContaining({ date: "2027-03-04", startMinute: 600, durationMinutes: 60 })]);
+  });
+
+  it("never sends the service to Google", () => {
+    const url = new URL(googleCalendarLink(visit));
+    expect(url.host).toBe("calendar.google.com");
+    expect(url.searchParams.get("text")).toBe("Appointment with Casey at Healing Hands");
+    expect(url.searchParams.get("dates")).toBe("20270304T150000Z/20270304T160000Z");
+    expect(url.searchParams.get("location")).toBe("12 Main St, Springfield");
+    expect(url.toString()).not.toContain("massage");
   });
 });

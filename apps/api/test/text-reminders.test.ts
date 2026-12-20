@@ -57,7 +57,7 @@ describe("text reminders", () => {
     expect(log.find((l) => l.status === "failed")!.error).toBe("The phone number isn't a 10-digit US number.");
     // The log keeps no phone numbers or message text.
     const raw = JSON.stringify((await db.query("SELECT * FROM text_log WHERE business_id = $1", [t.businessId])).rows);
-    expect(raw).not.toMatch(/555|Reminder of/);
+    expect(raw).not.toMatch(/555-01|5550142|5550144|Reminder of/); // phone digits, not "555" (random ids can hold it)
     const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action = 'client.text_consent'", [t.businessId])).rows;
     expect(audit).toHaveLength(2);
   });

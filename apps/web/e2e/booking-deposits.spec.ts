@@ -104,7 +104,7 @@ test("online booking deposits: set per service, paid by card when booking, taken
   await expectAccessible(client, "booking page: deposit");
   await noHorizontalScroll(client);
   await client.getByRole("button", { name: "Pay $45.00 deposit and book" }).click();
-  await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
+  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await expect(client.getByText("Your $45.00 deposit is paid. It comes off the price at your visit.")).toBeVisible();
   await context.close();
 
