@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, type SoapContent, type SoapTemplateField } from "@sas/core";
+import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
 import { Field } from "../components/Field";
 import { Alert } from "../components/Alert";
-import { BodyDiagram } from "../components/BodyDiagram";
+import { BodyMap, BodyMapView } from "../components/BodyMap";
 import { IntakeReminder } from "../components/IntakeSection";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
@@ -64,6 +64,8 @@ export function Note() {
     yesButton.current?.focus({ preventScroll: true });
   }, [confirmSign]);
   const [addendum, setAddendum] = useState("");
+  /** Last visit's map and the client's intake marks, to compare (owner, 2026-12-20). */
+  const [compare, setCompare] = useState<{ lastVisit: { date: string; areas: string[]; marks: BodyMark[]; strokes: BodyStroke[] } | null; intake: { date: string; marks: BodyMark[] } | null } | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Depends on the business id only (not the business object), so a refresh of the
@@ -81,6 +83,13 @@ export function Note() {
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open the note." }));
   }, [businessId, noteId]);
   useEffect(load, [load]);
+  const editing = !!note && note.signedAt === null && note.canWrite;
+  useEffect(() => {
+    if (!businessId || !noteId || !editing) return;
+    api<NonNullable<typeof compare>>(`/api/businesses/${businessId}/notes/${noteId}/compare`)
+      .then(setCompare)
+      .catch(() => setCompare(null));
+  }, [businessId, noteId, editing]);
 
   if (message?.kind === "error" && !note) return <Alert kind="error">{message.text}</Alert>;
   if (!business || !note || !content) return <p role="status">Loading…</p>;
@@ -174,8 +183,38 @@ export function Note() {
           ))}
 
           <fieldset className="card stack">
-            <legend className="legend">Areas treated</legend>
-            <BodyDiagram selected={content.areas} onChange={(areas) => set({ areas })} />
+            <legend className="legend">Body map</legend>
+            {(compare?.lastVisit || compare?.intake) && (
+              <div className="map-compare">
+                {compare.lastVisit && (
+                  <section className="stack" style={{ gap: "0.5rem" }} aria-labelledby="h-last-map">
+                    <h3 id="h-last-map" style={{ margin: 0 }}>
+                      Last visit, {longDate(compare.lastVisit.date)}
+                    </h3>
+                    <BodyMapView areas={compare.lastVisit.areas} marks={compare.lastVisit.marks} strokes={compare.lastVisit.strokes} small />
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => set({ areas: compare.lastVisit!.areas, marks: compare.lastVisit!.marks, strokes: compare.lastVisit!.strokes })}
+                    >
+                      Copy last visit's map
+                    </button>
+                  </section>
+                )}
+                {compare.intake && (
+                  <section className="stack" style={{ gap: "0.5rem" }} aria-labelledby="h-intake-map">
+                    <h3 id="h-intake-map" style={{ margin: 0 }}>
+                      Client marked on their form, {longDate(compare.intake.date)}
+                    </h3>
+                    <BodyMapView marks={compare.intake.marks} small />
+                    <button type="button" className="btn btn-secondary" onClick={() => set({ marks: [...(content.marks ?? []), ...compare.intake!.marks] })}>
+                      Add the client's marks
+                    </button>
+                  </section>
+                )}
+              </div>
+            )}
+            <BodyMap areas={content.areas} marks={content.marks ?? []} strokes={content.strokes ?? []} onChange={(v) => set(v)} />
           </fieldset>
 
           {template.massageDetails && (
@@ -294,7 +333,7 @@ export function Note() {
                 {content.painBefore ?? "—"} / {content.painAfter ?? "—"}
               </dd>
             </dl>
-            {content.areas.length > 0 && <BodyDiagram selected={content.areas} onChange={() => {}} disabled />}
+            {(content.areas.length > 0 || content.marks?.length || content.strokes?.length) && <BodyMapView areas={content.areas} marks={content.marks ?? []} strokes={content.strokes ?? []} hideAreaList />}
           </section>
           {note.addenda.length > 0 && (
             <section aria-labelledby="h-addenda">

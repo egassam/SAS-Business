@@ -104,6 +104,47 @@ describe("SOAP notes", () => {
   });
 });
 
+describe("body map (owner, 2026-12-20)", () => {
+  const map = {
+    marks: [
+      { region: "upper_back", kind: "tension", note: "  tight, better after  ", x: 150.123, y: 45.678 },
+      { region: "neck_back", kind: "trigger" },
+    ],
+    strokes: [[[10, 10], [12.345, 14]]],
+  };
+
+  it("saves marks by kind with notes and spots, and freehand lines; refuses bad ones", async () => {
+    const t = await setup();
+    const id = (await t.req("POST", "/notes", { clientId: t.clientId, content: { ...note, ...map } })).json().id;
+    const c = (await t.req("GET", `/notes/${id}`)).json().content;
+    expect(c.marks).toEqual([
+      { region: "upper_back", kind: "tension", note: "tight, better after", x: 150.1, y: 45.7 },
+      { region: "neck_back", kind: "trigger" },
+    ]);
+    expect(c.strokes).toEqual([[[10, 10], [12.3, 14]]]);
+    expect((await t.req("PUT", `/notes/${id}`, { content: { ...note, marks: [{ region: "upper_back", kind: "itchy" }] } })).json().message).toBe("Unknown kind of mark.");
+    expect((await t.req("PUT", `/notes/${id}`, { content: { ...note, marks: [{ region: "upper_back", kind: "pain", x: 999, y: 1 }] } })).json().message).toBe("A mark is off the drawing.");
+    // Clearing them leaves none stored.
+    await t.req("PUT", `/notes/${id}`, { content: { ...note, marks: [], strokes: [] } });
+    const cleared = (await t.req("GET", `/notes/${id}`)).json().content;
+    expect(cleared.marks).toBeUndefined();
+    expect(cleared.strokes).toBeUndefined();
+  });
+
+  it("shows the client's last visit's map to compare, and logs reading it", async () => {
+    const t = await setup();
+    const first = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: TUE, content: { ...note, ...map } })).json().id;
+    expect((await t.req("GET", `/notes/${first}/compare`)).json()).toEqual({ lastVisit: null, intake: null });
+    const second = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-08", content: note })).json().id;
+    const cmp = (await t.req("GET", `/notes/${second}/compare`)).json();
+    expect(cmp.lastVisit).toMatchObject({ date: TUE, areas: note.areas, marks: [{ region: "upper_back", kind: "tension" }, { region: "neck_back", kind: "trigger" }] });
+    expect(cmp.lastVisit.strokes).toHaveLength(1);
+    const audit = (await db.query("SELECT resource_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'note.view'", [t.businessId])).rows;
+    expect(audit.some((a) => a.resource_id === first && a.metadata?.for === "compare")).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain("tight");
+  });
+});
+
 describe("privacy and permissions", () => {
   it("stores notes encrypted and keeps their words out of the audit log", async () => {
     const t = await setup();

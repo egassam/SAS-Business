@@ -452,17 +452,39 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 }
 
 /* ---- SOAP notes ---- */
-.body-diagram { display: grid; gap: 1rem; }
+/* The drawing beside its list when there is room; the list wraps under it when there isn't (phones, large text). */
+.body-diagram { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; min-width: 0; }
+.body-diagram > :first-child { flex: 1 1 14rem; max-width: 22rem; min-width: 0; }
+.body-diagram > :last-child { flex: 999 1 16rem; min-width: 0; }
+.body-diagram fieldset { min-width: 0; }
 @media (min-width: 700px) {
-  .body-diagram { grid-template-columns: minmax(14rem, 22rem) 1fr; align-items: start; }
-  .diagram-svg { position: sticky; top: 1rem; }
+  .body-diagram > :first-child { position: sticky; top: 1rem; }
 }
+.tool-grid { display: grid; gap: 0.4rem; grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr)); margin-top: 0.5rem; }
 .diagram-svg { width: 100%; max-width: 22rem; height: auto; }
 .diagram-body { fill: var(--surface-2); stroke: var(--border); stroke-width: 0.8; }
 .diagram-area { fill: transparent; stroke: var(--muted); stroke-width: 0.6; stroke-dasharray: 2 1.5; cursor: pointer; }
 .diagram-area.selected { fill: var(--primary); fill-opacity: 0.55; stroke: var(--primary); stroke-dasharray: none; }
 .diagram-label { font-size: 9px; fill: var(--text); }
-.area-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); margin-top: 0.5rem; }
+/* Body map marks and drawing (2026-12-20). Marks have a shape each, not only a color. */
+.diagram-svg.tappable { cursor: crosshair; }
+.diagram-svg.drawing-on { touch-action: none; cursor: crosshair; }
+.diagram-svg.small { max-width: 13rem; }
+.mark-symbol { stroke: var(--text); stroke-width: 0.6; }
+.mark-pain { fill: var(--danger); }
+.mark-tension { fill: var(--t2-line); }
+.mark-trigger { stroke: var(--t4-line); stroke-width: 1.6; stroke-linecap: round; }
+.mark-numbness { fill: var(--t5-line); }
+.map-stroke { fill: none; stroke: var(--text); stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
+.mark-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.9rem; }
+.mark-key li { display: flex; align-items: center; gap: 0.35rem; }
+.mark-list, .mark-edit-list { margin: 0; padding-left: 1.1rem; }
+.mark-edit-list { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+.mark-add { display: grid; gap: 0.5rem; max-width: 24rem; }
+.mark-add .btn { justify-self: start; }
+.map-compare { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); }
+.map-compare > * { min-width: 0; }
+.area-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); margin-top: 0.5rem; }
 .choice.compact { padding: 0.55rem 0.7rem; align-items: center; }
 .note-text { white-space: pre-wrap; margin: 0 0 1rem; }
 .note-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, type Consent, type HealthHistory } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { BodyMapView } from "../components/BodyMap";
 import { PageTitle } from "../components/PageTitle";
 import { SignatureImage } from "../components/SignaturePad";
 import { ApiError } from "../lib/api";
@@ -99,7 +100,10 @@ function HealthHistoryView({ h }: { h: HealthHistory }) {
           <dt>What brings them in</dt>
           <dd>{shown(h.reason)}</dd>
           <dt>Areas of pain or tension</dt>
-          <dd>{shown(h.painAreas)}</dd>
+          <dd>
+            {shown(h.painAreas)}
+            {h.painMarks?.length ? <BodyMapView marks={h.painMarks} small /> : null}
+          </dd>
           <dt>Pressure</dt>
           <dd>{PRESSURE_LABELS[h.pressure]}</dd>
           <dt>Professional massage before</dt>

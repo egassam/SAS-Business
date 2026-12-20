@@ -21,6 +21,9 @@ const contentSchema = z.object({
   painAfter: z.number().int().nullable().default(null),
   template: z.enum(["massage", "chiropractic", "physical_therapy", "acupuncture"]).optional(),
   extra: z.record(z.string().max(40), z.union([z.string().max(10_000), z.array(z.string().max(60)).max(40)])).optional(),
+  // Body map (2026-12-20): checked in full by validateSoap.
+  marks: z.array(z.object({ region: z.string().max(40), kind: z.string().max(20), note: z.string().max(200).optional(), x: z.number().optional(), y: z.number().optional() })).max(60).optional(),
+  strokes: z.array(z.array(z.tuple([z.number(), z.number()])).max(400)).max(40).optional(),
 });
 
 export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
@@ -36,6 +39,14 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     if (template === "massage") delete c.template;
     else c.template = template;
     if (!c.extra || !Object.keys(c.extra).length) delete c.extra;
+    if (c.marks) {
+      c.marks = c.marks.map((m) => ({ region: m.region, kind: m.kind, ...(m.note?.trim() ? { note: m.note.trim() } : {}), ...(m.x !== undefined && m.y !== undefined ? { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 } : {}) }));
+      if (!c.marks.length) delete c.marks;
+    }
+    if (c.strokes) {
+      c.strokes = c.strokes.map((line) => line.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as [number, number]));
+      if (!c.strokes.length) delete c.strokes;
+    }
     const problem = validateSoap(c);
     if (problem) throw new HttpError(400, "invalid_input", problem);
     return c;
@@ -117,6 +128,43 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       addenda: addenda.map((a) => ({ author: who.get(a.author_user_id) ?? "", text: crypto.decrypt(a.text_enc), createdAt: a.created_at })),
       canWrite: can(m.role, "notes:write"),
     };
+  });
+
+  /**
+   * Body maps to compare with (owner, 2026-12-20): the client's last note before this one, and where
+   * the client marked it hurts on their latest health history. Each read is in the audit log (ids only).
+   */
+  app.get<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/compare", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:read");
+    const n = await loadVisibleNote(m, req.params.noteId);
+    const prev = (
+      await db.query(
+        `SELECT id, visit_date, created_at, content_enc FROM soap_notes
+          WHERE business_id = $1 AND client_id = $2 AND id <> $3 AND (COALESCE(visit_date, created_at::date::text) < $4 OR (COALESCE(visit_date, created_at::date::text) = $4 AND created_at < $5))
+          ORDER BY COALESCE(visit_date, created_at::date::text) DESC, created_at DESC LIMIT 1`,
+        [m.businessId, n.client_id, n.id, n.visit_date ?? new Date(n.created_at).toISOString().slice(0, 10), n.created_at],
+      )
+    ).rows[0];
+    const form = (
+      await db.query("SELECT id, signed_date, content_enc FROM intake_forms WHERE business_id = $1 AND client_id = $2 AND kind = 'health_history' ORDER BY signed_at DESC LIMIT 1", [m.businessId, n.client_id])
+    ).rows[0];
+    let lastVisit = null;
+    if (prev) {
+      const c = JSON.parse(crypto.decrypt(prev.content_enc)) as SoapContent;
+      if (c.areas.length || c.marks?.length || c.strokes?.length) {
+        lastVisit = { date: prev.visit_date ?? new Date(prev.created_at).toISOString().slice(0, 10), areas: c.areas, marks: c.marks ?? [], strokes: c.strokes ?? [] };
+        await recordAudit(db, { action: "note.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: prev.id, ip: req.ip, metadata: { for: "compare" } });
+      }
+    }
+    let intake = null;
+    if (form) {
+      const marks = (JSON.parse(crypto.decrypt(form.content_enc)) as { painMarks?: unknown[] }).painMarks ?? [];
+      if (marks.length) {
+        intake = { date: form.signed_date, marks };
+        await recordAudit(db, { action: "intake.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: form.id, ip: req.ip, metadata: { for: "compare" } });
+      }
+    }
+    return { lastVisit, intake };
   });
 
   /** Saves a draft. Signed notes cannot be changed (the database refuses too). */

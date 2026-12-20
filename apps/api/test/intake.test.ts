@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { DEFAULT_CONSENT_TEXT, EMPTY_HEALTH_HISTORY } from "@sas/core";
+import { DEFAULT_CONSENT_TEXT, EMPTY_HEALTH_HISTORY, EMPTY_SOAP } from "@sas/core";
 import type { Db } from "../src/db.js";
 import { shareClient, H, setupApp, signUp } from "./helpers.js";
 
@@ -238,5 +238,22 @@ describe("the form page's sending limit", () => {
       await limited.app.close();
       await limited.db.end();
     }
+  });
+});
+
+describe("where it hurts, on a body map (owner, 2026-12-20)", () => {
+  it("the client marks pain, tension or numbness; the SOAP note shows it to compare", async () => {
+    const t = await setup();
+    const { token } = (await t.req("POST", `/clients/${t.clientId}/intake/requests`, { kinds: ["health_history"], mode: "link" })).json();
+    const bad = await publicPost("/api/intake/submit", { token, healthHistory: { ...history, painMarks: [{ region: "lower_back", kind: "trigger" }] }, signature });
+    expect(bad.json().problems["healthHistory.painMarks"]).toBe("Unknown kind of mark.");
+    const ok = await publicPost("/api/intake/submit", { token, healthHistory: { ...history, painMarks: [{ region: "lower_back", kind: "pain" }, { region: "calf_l", kind: "numbness" }] }, signature });
+    expect(ok.statusCode).toBeLessThan(300);
+    const formId = (await t.req("GET", `/clients/${t.clientId}/intake`)).json().healthHistory.id;
+    expect((await t.req("GET", `/intake/forms/${formId}`)).json().content.painMarks).toEqual([{ region: "lower_back", kind: "pain" }, { region: "calf_l", kind: "numbness" }]);
+    const noteId = (await t.req("POST", "/notes", { clientId: t.clientId, content: { ...EMPTY_SOAP, subjective: "x" } })).json().id;
+    const cmp = (await t.req("GET", `/notes/${noteId}/compare`)).json();
+    expect(cmp.intake.marks).toHaveLength(2);
+    expect(cmp.lastVisit).toBeNull();
   });
 });

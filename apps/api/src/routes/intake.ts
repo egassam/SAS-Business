@@ -47,6 +47,8 @@ const healthHistorySchema = z.object({
   allergies: z.string().max(4000),
   physicianCare: z.string().max(4000),
   other: z.string().max(4000),
+  /** Where it hurts, tapped on a body map (2026-12-20; optional). Checked in full by healthHistoryProblems. */
+  painMarks: z.array(z.object({ region: z.string().max(40), kind: z.string().max(20) })).max(60).optional(),
 });
 const signatureSchema = z.object({
   name: z.string().max(200),
@@ -426,6 +428,7 @@ function cleanHealthHistory(h: HealthHistory): HealthHistory {
     allergies: t(h.allergies),
     physicianCare: t(h.physicianCare),
     other: t(h.other),
+    ...(h.painMarks?.length ? { painMarks: h.painMarks.map((m) => ({ region: m.region, kind: m.kind })) } : {}),
   };
 }
 

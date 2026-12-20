@@ -13,6 +13,7 @@ import {
   type HealthHistory,
   type Signature, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { BodyMap } from "../components/BodyMap";
 import { BrandTheme } from "../components/BrandTheme";
 import { CustomQuestions } from "../components/CustomQuestions";
 import { SignaturePad } from "../components/SignaturePad";
@@ -185,6 +186,14 @@ export function IntakePage() {
                 <legend className="legend">Your visit</legend>
                 <TextArea id={fid("healthHistory.reason")} label="What brings you in? (optional)" hint="For example relaxation, back pain or a sports injury." rows={2} value={hh.reason} onChange={(e) => set("reason", e.target.value)} error={err("healthHistory.reason")} />
                 <TextArea id={fid("healthHistory.painAreas")} label="Areas of pain or tension (optional)" rows={2} value={hh.painAreas} onChange={(e) => set("painAreas", e.target.value)} error={err("healthHistory.painAreas")} />
+                <fieldset id={fid("healthHistory.painMarks")} tabIndex={-1} className="stack" style={{ gap: "0.5rem" }}>
+                  <legend className="legend">Show us where (optional)</legend>
+                  <p className="hint" style={{ margin: 0 }}>
+                    Choose pain, tension or numbness, then tap the drawing. Or pick an area from the list.
+                  </p>
+                  <BodyMap marks={hh.painMarks ?? []} onChange={(v) => set("painMarks", v.marks)} forClient />
+                  {err("healthHistory.painMarks") && <p className="error-text">{err("healthHistory.painMarks")}</p>}
+                </fieldset>
                 <fieldset id={fid("healthHistory.pressure")} tabIndex={-1}>
                   <legend className="legend">Pressure you prefer</legend>
                   <div className="choice-list compact-list">

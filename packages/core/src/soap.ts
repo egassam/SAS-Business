@@ -43,6 +43,49 @@ export const BODY_REGIONS: BodyRegion[] = [
   { id: "calf_r", label: "Right calf", view: "back" },
 ];
 
+// ---- Body map marks and drawing (owner, 2026-12-20) ---------------------------------------
+/** What was found at a spot. The client marks only pain, tension and numbness on the intake form. */
+export const MARK_KINDS = ["pain", "tension", "trigger", "numbness"] as const;
+export type MarkKind = (typeof MARK_KINDS)[number];
+export const MARK_LABELS: Record<MarkKind, string> = { pain: "Pain", tension: "Tension or knot", trigger: "Trigger point", numbness: "Numbness or tingling" };
+export const CLIENT_MARK_KINDS: readonly MarkKind[] = ["pain", "tension", "numbness"];
+/** The drawing's size (both figures side by side): marks and lines are stored in these units. */
+export const BODY_MAP_WIDTH = 220;
+export const BODY_MAP_HEIGHT = 224;
+export interface BodyMark {
+  region: string;
+  kind: MarkKind;
+  /** A short note about this spot. */
+  note?: string;
+  /** Where it was tapped on the drawing; marks added from the list sit in the middle of their area. */
+  x?: number;
+  y?: number;
+}
+/** One freehand line, as points on the drawing. */
+export type BodyStroke = Array<[number, number]>;
+export const MAX_MARKS = 60;
+export const MAX_MARK_NOTE = 200;
+export const MAX_STROKES = 40;
+export const MAX_STROKE_POINTS = 400;
+
+/** A plain-language problem with marks (and lines), or null. `kinds` limits which kinds are allowed. */
+export function bodyMapProblem(marks: unknown, strokes: unknown = [], kinds: readonly MarkKind[] = MARK_KINDS): string | null {
+  const inside = (x: unknown, max: number) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= max;
+  if (!Array.isArray(marks) || marks.length > MAX_MARKS) return `Up to ${MAX_MARKS} marks.`;
+  for (const m of marks as BodyMark[]) {
+    if (!m || typeof m !== "object" || !BODY_REGIONS.some((r) => r.id === m.region)) return "Unknown body area.";
+    if (!kinds.includes(m.kind)) return "Unknown kind of mark.";
+    if (m.note !== undefined && (typeof m.note !== "string" || m.note.length > MAX_MARK_NOTE)) return `A mark's note can be up to ${MAX_MARK_NOTE} characters.`;
+    if ((m.x !== undefined || m.y !== undefined) && !(inside(m.x, BODY_MAP_WIDTH) && inside(m.y, BODY_MAP_HEIGHT))) return "A mark is off the drawing.";
+  }
+  if (!Array.isArray(strokes) || strokes.length > MAX_STROKES) return `Up to ${MAX_STROKES} lines in the drawing.`;
+  for (const line of strokes as unknown[]) {
+    if (!Array.isArray(line) || line.length < 1 || line.length > MAX_STROKE_POINTS) return "A line in the drawing is too long.";
+    for (const p of line) if (!Array.isArray(p) || p.length !== 2 || !inside(p[0], BODY_MAP_WIDTH) || !inside(p[1], BODY_MAP_HEIGHT)) return "A line is off the drawing.";
+  }
+  return null;
+}
+
 export const PRESSURES = ["Light", "Medium", "Firm", "Deep"] as const;
 
 export const TECHNIQUES = [
@@ -74,6 +117,10 @@ export interface SoapContent {
   template?: SoapTemplateId;
   /** The specialty's own fields (see SOAP_TEMPLATES), by field id. */
   extra?: Record<string, string | string[]>;
+  /** What was found where (2026-12-20; missing on older notes). */
+  marks?: BodyMark[];
+  /** Freehand lines drawn on the body map. */
+  strokes?: BodyStroke[];
 }
 
 // ---- SOAP templates for other specialties (owner, 2026-12-14) ----------------------------
@@ -209,6 +256,8 @@ export function validateSoap(c: SoapContent): string | null {
   }
   if (!Array.isArray(c.areas) || c.areas.some((a) => !BODY_REGIONS.some((r) => r.id === a))) return "Unknown body area.";
   if (c.pressure !== "" && !PRESSURES.includes(c.pressure)) return "Unknown pressure.";
+  const mapProblem = bodyMapProblem(c.marks ?? [], c.strokes ?? []);
+  if (mapProblem) return mapProblem;
   const t = SOAP_TEMPLATES[c.template ?? "massage"];
   if (!t) return "Unknown note type.";
   for (const [k, v] of Object.entries(c.extra ?? {})) {

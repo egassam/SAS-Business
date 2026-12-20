@@ -192,6 +192,14 @@ drawn. Anyone who can't draw can type their name instead. SOAP note templates fo
 therapy and acupuncture change only which fields a note has; notes stay encrypted, signed notes stay locked,
 and who may see a note is unchanged.
 
+Body map (2026-12-20). Marks (pain, tension or knot, trigger point, numbness or tingling, each with an
+optional short note and a spot on the drawing) and freehand lines are stored inside the encrypted SOAP note;
+the client's own marks (pain, tension, numbness) inside the encrypted health history. The server checks every
+mark and line (known areas and kinds, numbers on the drawing only, size limits). Showing last visit's map and
+the client's form marks beside a new note goes through `GET /notes/:id/compare`, which needs the same full
+access to the client as the note itself and records `note.view` / `intake.view` (ids only, `for: compare`)
+for each record it reads. No mark or note words go into the audit log.
+
 Statements for insurance (2026-12-14). A client in the portal can make a statement (a superbill) of their
 own services: dates, services, providers and what they paid, with their name and date of birth. It is built
 only for a client in the signed-in portal session (anyone else's id is a 404), shown or sent as a PDF with

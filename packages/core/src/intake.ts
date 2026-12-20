@@ -5,6 +5,7 @@
  * Everything a client writes is health information: stored encrypted, never in
  * logs, URLs, emails or AI prompts.
  */
+import { bodyMapProblem, CLIENT_MARK_KINDS, type BodyMark } from "./soap.js";
 
 export type IntakeKind = "health_history" | "consent";
 export const INTAKE_KINDS: readonly IntakeKind[] = ["health_history", "consent"];
@@ -66,6 +67,8 @@ export interface HealthHistory {
   other: string;
   /** Answers to the owner's own questions (forms signed after 2026-12-14 may have them). */
   custom?: CustomAnswerRecord[];
+  /** Where it hurts, tapped on a body map (2026-12-20; optional): pain, tension or numbness only. */
+  painMarks?: BodyMark[];
 }
 
 export interface Consent {
@@ -126,6 +129,10 @@ export function healthHistoryProblems(h: HealthHistory, today: string): Record<s
   if (h.conditions.includes("other") && !h.conditionDetails.trim()) p.conditionDetails = "Describe the other condition.";
   for (const [k, max] of [["emergencyName", SHORT_LIMIT], ["emergencyPhone", 40], ["reason", TEXT_LIMIT], ["painAreas", TEXT_LIMIT], ["conditionDetails", TEXT_LIMIT], ["medications", TEXT_LIMIT], ["allergies", TEXT_LIMIT], ["physicianCare", TEXT_LIMIT], ["other", TEXT_LIMIT]] as const) {
     if (h[k].length > max) p[k] = `Keep this under ${max} characters.`;
+  }
+  if (h.painMarks !== undefined) {
+    const problem = bodyMapProblem(h.painMarks, [], CLIENT_MARK_KINDS);
+    if (problem) p.painMarks = problem;
   }
   return p;
 }
