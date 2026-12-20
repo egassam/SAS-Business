@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router";
 import { PAYMENT_METHOD_LABELS, formatCents, type PaymentMethod } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
+import { SalesInProgress } from "../components/SalesInProgress";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { addDays, longDate, shortDate, todayIn } from "../lib/dates";
@@ -41,6 +42,7 @@ export function Sales() {
   return (
     <div className="stack">
       <PageTitle sub={title}>Sales</PageTitle>
+      {canSell && <SalesInProgress businessId={business.id} />}
       {canSell && (
         <div className="row">
           <Link className="btn" to="/quick-sale">

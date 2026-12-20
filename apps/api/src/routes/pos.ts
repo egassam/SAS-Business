@@ -292,6 +292,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       .max(10),
     /** Check out a visit that already has a sale (for example a second purchase). */
     allowAnother: z.boolean().optional(),
+    /** The sale in progress this finishes (2026-12-20): thrown away with the sale, so it can't be finished twice. */
+    draftId: z.uuid().optional(),
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/sales", async (req, reply) => {
@@ -406,14 +408,18 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           throw new HttpError(409, "already_checked_out", `This visit was already checked out (receipt #${existing.rows[0].receipt_number}).`);
         }
       }
+      if (b.draftId) {
+        const done = await client.query("SELECT receipt_number FROM sales WHERE draft_id = $1", [b.draftId]);
+        if (done.rowCount) throw new HttpError(409, "already_finished", `This sale was already finished (receipt #${done.rows[0].receipt_number}).`);
+      }
       receiptNumber = (await client.query<{ n: number }>("SELECT COALESCE(MAX(receipt_number), 0) + 1 AS n FROM sales WHERE business_id = $1", [m.businessId])).rows[0]!.n;
       saleId = (
         await client.query<{ id: string }>(
           `INSERT INTO sales (business_id, receipt_number, client_id, appointment_id, visit_date, sale_date, subtotal_cents, discount_cents,
-             order_discount_cents, tax_rate_bps, tax_cents, tip_cents, total_cents, change_cents, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+             order_discount_cents, tax_rate_bps, tax_cents, tip_cents, total_cents, change_cents, created_by, draft_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
           [m.businessId, receiptNumber, clientId, b.appointmentId ?? null, b.appointmentId ? b.visitDate : null, saleDate, totals.subtotalCents, totals.discountCents,
-            input.orderDiscountCents, taxRateBps, totals.taxCents, totals.tipCents, totals.totalCents, pay.changeCents, m.userId],
+            input.orderDiscountCents, taxRateBps, totals.taxCents, totals.tipCents, totals.totalCents, pay.changeCents, m.userId, b.draftId ?? null],
         )
       ).rows[0]!.id;
       for (const [i, l] of b.lines.entries()) {
@@ -553,6 +559,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         isVisit: !!b.appointmentId || b.lines.some((l) => l.kind === "service"),
       });
       await syncSale(client, crypto, m.businessId, saleId, m.userId);
+      if (b.draftId) await client.query("DELETE FROM sale_drafts WHERE id = $1 AND business_id = $2", [b.draftId, m.businessId]);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

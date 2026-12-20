@@ -39,8 +39,9 @@ test("review requests: turned on with the review link, then asked by hand and Do
   await api("PUT", "/campaign-settings", { address: "100 Main St, Springfield, IL 62701" });
   const email = `casey.${uid()}@example.com`;
   const casey = (await api("POST", "/clients", { name: "Casey Fox", email })).id as string;
-  const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-  await api("POST", "/appointments", { staffUserId: me.user.id, clientId: casey, date: twoDaysAgo, startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
+  // 5 days ago: past the automatic request's window (1 to 3 days), so the background sender leaves Casey alone.
+  const fiveDaysAgo = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
+  await api("POST", "/appointments", { staffUserId: me.user.id, clientId: casey, date: fiveDaysAgo, startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
 
   // Automatic emails: Ask for a review needs the review link.
   await page.goto("/marketing");

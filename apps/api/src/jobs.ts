@@ -14,6 +14,7 @@ import { sendPortalInviteBatch } from "./routes/portal-invite.js";
 import { publishDuePosts } from "./social.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
+import { deleteOldSaleDrafts } from "./routes/sale-drafts.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
@@ -178,6 +179,9 @@ export function startJobs(opts: {
         const mr = await sendMembershipRenewals(db, crypto, publicUrl);
         if (mr.sent || mr.failed) log.info({ sent: mr.sent, failed: mr.failed }, "membership renewal reminders");
       }
+      // Sales in progress left untouched for 7 days (owner, 2026-12-20).
+      const sd = await deleteOldSaleDrafts(db);
+      if (sd) log.info({ deleted: sd }, "old sales in progress thrown away");
       // Gift certificates that just expired: unused money becomes income in the accrual books.
       const eg = await syncExpiredGifts(db, crypto);
       if (eg) log.info({ synced: eg }, "expired gift certificates put in the books");

@@ -35,6 +35,8 @@ import { shortDate, todayIn } from "../lib/dates";
 import { clientPrices, credit as creditApi, feeName, fees, gifts as giftsApi, packages as packagesApi, pos, type ClientPackage, type OwedFee, type CardRequest, type PackageType, type PosSettings, type Product } from "../lib/pos";
 import { scheduling, type Client, type Service, type Visit } from "../lib/scheduling";
 import { CHARGE_NAMES, memberships, type ClientMembership, type MemberDue } from "../lib/memberships";
+import { saleDrafts, useDraftSaver } from "../lib/sale-drafts";
+import { SalesInProgress } from "../components/SalesInProgress";
 
 interface Line extends SaleLine {
   key: number;
@@ -70,6 +72,8 @@ let seq = 0;
 
 /** What Quick sale hands to checkout: the cart, the client, or a gift certificate amount to fill in. */
 export interface QuickSaleHandoff {
+  /** The sale in progress Quick sale saved, carried on here (2026-12-20). */
+  draftId?: string;
   cart?: Array<Omit<SaleLine, "discountCents"> & { serviceId?: string | null; productId?: string | null; packageTypeId?: string | null }>;
   clientId?: string;
   giftCents?: number;
@@ -98,8 +102,26 @@ function duesLine(d: MemberDue): Line {
   return { key: ++seq, kind: "membership", name, unitCents: d.cents, priceText: (d.cents / 100).toFixed(2), quantity: 1, taxable: d.taxable, membershipChargeId: d.id };
 }
 
+/** What a checkout in progress saves (owner, 2026-12-20). */
+interface CheckoutDraft {
+  appointmentId: string | null;
+  visitDate: string | null;
+  clientId: string;
+  lines: Line[];
+  discountText: string;
+  tipText: string;
+  payments: PaymentRow[];
+  giftUses: Array<{ code: string; amountCents: number }>;
+  memberDiscountOn: boolean;
+}
+
 /** Checkout: what was bought, then how it was paid. Opened from a visit or on its own. */
 export function Checkout() {
+  // Each visit to the page (Pick up, a new sale) starts afresh.
+  return <CheckoutPage key={useLocation().key} />;
+}
+
+function CheckoutPage() {
   const { business } = useCurrentBusiness();
   const businessId = business?.id;
   const [params] = useSearchParams();
@@ -108,6 +130,18 @@ export function Checkout() {
   const handoff = (useLocation().state ?? null) as QuickSaleHandoff | null;
   const appointmentId = params.get("appointmentId");
   const visitDate = params.get("date");
+  // A sale in progress picked up from the list, or handed on from Quick sale.
+  const draftParam = params.get("draft");
+  const startDraftId = draftParam ?? handoff?.draftId ?? null;
+  const restoreDiscount = useRef<boolean | null>(null);
+  const [touched, setTouched] = useState(false);
+  // Marked after the click or typing has done its own work: a render in the middle of a click undoes a radio's choice.
+  const touchedOnce = useRef(false);
+  const markTouched = () => {
+    if (touchedOnce.current) return;
+    touchedOnce.current = true;
+    setTimeout(() => setTouched(true));
+  };
 
   const [settings, setSettings] = useState<PosSettings | null>(null);
   const [services, setServices] = useState<Service[]>([]);
@@ -142,17 +176,42 @@ export function Checkout() {
     // Only the latest load may fill in the sale: an earlier one finishing late must never
     // replace lines (or prices already typed in).
     let current = true;
-    Promise.all([pos.settings(b), scheduling.services(b), pos.products(b), scheduling.clients(b), appointmentId && visitDate ? scheduling.visits(b, visitDate, visitDate) : null])
-      .then(([st, sv, pr, cl, vs]) => {
+    // A sale picked up, or (after a refresh) one handed on from Quick sale and already saved here.
+    const draftP = startDraftId
+      ? saleDrafts.get<CheckoutDraft>(b, startDraftId).then((d) => (draftParam || d.screen === "checkout" ? d : null)).catch((e) => {
+          if (!draftParam) return null;
+          setError(e instanceof ApiError ? e.message : "Could not open that sale in progress.");
+          return null;
+        })
+      : Promise.resolve(null);
+    draftP
+      .then((draft) => {
+        const apptId = draft ? draft.data.appointmentId : appointmentId;
+        const vDate = draft ? draft.data.visitDate : visitDate;
+        return Promise.all([pos.settings(b), scheduling.services(b), pos.products(b), scheduling.clients(b), apptId && vDate ? scheduling.visits(b, vDate, vDate) : null, draft, apptId] as const);
+      })
+      .then(([st, sv, pr, cl, vs, draft, apptId]) => {
         if (!current) return;
         setSettings(st);
         setServices(sv.services);
         setProducts(pr.products);
         packagesApi.types(b).then((r) => setPackageTypes(r.packageTypes)).catch(() => {});
         setClients(cl.clients);
-        const v = vs?.visits.find((x) => x.appointmentId === appointmentId) ?? null;
+        const v = vs?.visits.find((x) => x.appointmentId === apptId) ?? null;
         setVisit(v);
-        if (v) {
+        if (draft) {
+          // Picked up where it was left: everything as it was entered.
+          const d = draft.data;
+          setClientId(d.clientId ?? "");
+          setLines((d.lines ?? []).map((l) => ({ ...l, key: ++seq })));
+          setDiscountText(d.discountText ?? "");
+          setTipText(d.tipText ?? "");
+          const ps = (d.payments ?? []).map((p) => ({ ...p, key: ++seq }));
+          setPayments(ps.length ? ps : [{ key: ++seq, method: "cash", amountText: "", givenText: "", reference: "" }]);
+          setGiftUses(d.giftUses ?? []);
+          restoreDiscount.current = d.memberDiscountOn ?? true;
+          setMemberDiscountOn(d.memberDiscountOn ?? true);
+        } else if (v) {
           setClientId(v.clientId);
           const svc = sv.services.find((s) => s.id === v.serviceId);
           setLines([
@@ -189,7 +248,7 @@ export function Checkout() {
     };
     // Only a different business or visit starts the sale over; a refresh of the business's details must never undo prices typed in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId, appointmentId, visitDate]);
+  }, [businessId, appointmentId, visitDate, draftParam]);
 
   // The client's account credit, offered as a way to pay.
   const [creditBalance, setCreditBalance] = useState(0);
@@ -253,7 +312,9 @@ export function Checkout() {
       .ofClient(business.id, clientId)
       .then((r) => {
         setMember(r);
-        setMemberDiscountOn(true);
+        // A picked-up sale keeps its choice; otherwise the member discount starts on.
+        setMemberDiscountOn(restoreDiscount.current ?? true);
+        restoreDiscount.current = null;
         // "all" adds every membership payment due (from the membership's Take payment button).
         const named = r.dues.filter((d) => chargeParam === "all" || d.id === chargeParam);
         if (named.length) setLines((ls) => [...ls, ...named.filter((d) => !ls.some((l) => l.membershipChargeId === d.id)).map(duesLine)]);
@@ -317,6 +378,31 @@ export function Checkout() {
   const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders.filter((t, i) => payments.length === 1 || t.amountCents !== 0 || paidCard(payments[i]!) || payments[i]!.amountText.trim()))];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
   const paidSoFar = tenders.reduce((s, t) => s + Math.max(0, t.amountCents), 0);
+
+  // Saved as it's filled in (owner, 2026-12-20): once someone changes something, or straight away for
+  // a sale picked up or handed on from Quick sale. A card payment still waiting isn't kept; a paid one is.
+  const saver = useDraftSaver(
+    businessId,
+    "checkout",
+    {
+      clientId: clientId || null,
+      totalCents: Math.max(0, totals.totalCents),
+      data: {
+        appointmentId: visit?.appointmentId ?? null,
+        visitDate: visit?.date ?? null,
+        clientId,
+        lines,
+        discountText,
+        tipText,
+        payments: payments.map((p) => (p.method === "card_online" && p.card?.status !== "paid" ? { ...p, card: null } : p)),
+        giftUses,
+        memberDiscountOn,
+      } satisfies CheckoutDraft,
+    },
+    loaded && (touched || !!startDraftId || !!handoff?.cart?.length),
+    startDraftId,
+  );
+  const [confirmThrow, setConfirmThrow] = useState(false);
 
   /** Uses one session of a client package for the first service it covers. */
   function usePackage(pk: ClientPackage) {
@@ -385,6 +471,19 @@ export function Checkout() {
   };
   const servicesSubtotal = lines.filter((l) => l.kind === "service").reduce((s, l) => s + l.unitCents * l.quantity, 0);
 
+  async function throwAway() {
+    if (!saver.draftId) return;
+    saver.stop();
+    try {
+      await saleDrafts.remove(business!.id, saver.draftId);
+      navigate("/checkout");
+    } catch (err) {
+      saver.resume();
+      setConfirmThrow(false);
+      setError(err instanceof ApiError ? err.message : "Could not throw it away.");
+    }
+  }
+
   async function complete(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -394,9 +493,12 @@ export function Checkout() {
     const problem = validateSale(saleInput) ?? paymentCheck.problem;
     if (problem) return setError(problem);
     setBusy(true);
+    // No more saving while the sale is finished; the server throws the saved copy away with it.
+    saver.stop();
     try {
       const res = await api<{ id: string; changeCents: number }>(`/api/businesses/${business!.id}/sales`, {
         body: {
+          ...(saver.currentId() ? { draftId: saver.currentId() } : {}),
           clientId: clientId || null,
           appointmentId: visit ? visit.appointmentId : null,
           visitDate: visit ? visit.date : null,
@@ -414,6 +516,7 @@ export function Checkout() {
       });
       navigate(`/sales/${res.id}?new=1`);
     } catch (err) {
+      saver.resume();
       setError(err instanceof ApiError ? err.message : "The sale was not saved. Try again.");
     } finally {
       setBusy(false);
@@ -423,7 +526,42 @@ export function Checkout() {
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
       <PageTitle sub={visit ? `${visit.clientName} · ${shortDate(visit.date)}` : "A sale without an appointment"}>Check out</PageTitle>
-      <form className="stack" onSubmit={complete} noValidate>
+      {!visit && !saver.draftId && <SalesInProgress businessId={business.id} />}
+      {saver.draftId && (
+        <div className="stack" style={{ gap: "0.5rem" }}>
+          <p className="hint" style={{ margin: 0 }}>
+            Saved as you go. If you leave, find it under Sales in progress.
+          </p>
+          {confirmThrow ? (
+            <div className="row" role="group" aria-label="Throw away this sale?">
+              <span>Throw away this sale?</span>
+              <button type="button" className="btn btn-danger" onClick={throwAway}>
+                Yes, throw it away
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmThrow(false)}>
+                Keep it
+              </button>
+            </div>
+          ) : (
+            <div>
+              <button type="button" className="btn btn-secondary" onClick={() => setConfirmThrow(true)}>
+                Throw away this sale
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {saver.state === "offline" && (
+        <p role="alert" className="error-text" style={{ margin: 0 }}>
+          Not saved: no connection. It keeps trying; don't close this page yet.
+        </p>
+      )}
+      {saver.state === "gone" && (
+        <p role="alert" className="error-text" style={{ margin: 0 }}>
+          This sale was finished or thrown away on another device, so it's no longer saved here.
+        </p>
+      )}
+      <form className="stack" onSubmit={complete} noValidate onChangeCapture={markTouched} onClickCapture={markTouched}>
         {error && <Alert kind="error">{error}</Alert>}
 
         {!visit && (

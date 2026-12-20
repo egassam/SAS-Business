@@ -65,6 +65,7 @@ import { registerTeam } from "./routes/team.js";
 import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
+import { registerSaleDrafts } from "./routes/sale-drafts.js";
 import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
@@ -814,6 +815,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });
   await registerNotes(app, { db, crypto });
+  await registerSaleDrafts(app, { db, crypto });
   await registerEmail(app, { db, crypto, textingAvailable: config.SMS_PROVIDER !== "off" });
   await registerGifts(app, { db, crypto });
   await registerAccounting(app, { db, crypto });

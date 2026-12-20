@@ -320,8 +320,8 @@ input[type="date"], input[type="time"], input[type="number"], input[type="tel"] 
 /* ---- Point of sale ---- */
 .sale-line { border-bottom: 1px solid var(--border); padding-bottom: 0.75rem; display: grid; gap: 0.5rem; }
 .sale-line .row > .field { flex: 1 1 7rem; }
-.totals { display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 1rem; margin: 0; }
-.totals dt { margin: 0; }
+.totals { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 1rem; margin: 0; }
+.totals dt { margin: 0; overflow-wrap: anywhere; }
 .totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .totals .total { font-size: 1.25rem; font-weight: 800; border-top: 2px solid var(--border); padding-top: 0.4rem; }
 .method-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); margin-top: 0.5rem; }
@@ -535,8 +535,9 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 
 /* ---- Quick sale ---- */
 .quick-sale { display: grid; gap: 1rem; }
+.quick-sale > * { min-width: 0; }
 @media (min-width: 900px) { .quick-sale { grid-template-columns: 1fr 20rem; align-items: start; } .cart { position: sticky; top: 1rem; } }
-.tile-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }
+.tile-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, 100%), 1fr)); }
 .tile {
   position: relative; display: grid; gap: 0.25rem; align-content: start; width: 100%; min-height: 6rem; padding: 0.85rem; text-align: left;
   border: 2px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); font: inherit; cursor: pointer;

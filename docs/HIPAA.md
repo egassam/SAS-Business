@@ -202,6 +202,8 @@ for each record it reads. No mark or note words go into the audit log.
 
 
 Start from last visit (2026-12-20). A draft note can be filled in from the client's latest signed note of the same specialty. It is offered only to people who see the client's whole record (the same check as the note), the copy stays inside the encrypted note, and reading the earlier note is in the activity log (`note.view`, for start_from, ids only).
+
+Sales in progress (2026-12-20). A sale being entered is saved on the server, never in the browser's storage: its details (lines, payments, gift certificate notes) are encrypted in `sale_drafts.data_enc`; only the client id, the total and who started it are plain, for the list. Only people with the sales permission see them, a provider only for clients they can see. They're thrown away when the sale is finished or after 7 days untouched. Listing, opening, saving and throwing away are in the activity log with ids only.
 Review requests (2026-12-20). The review email is a marketing email (only clients who said yes to specials and news, with the mailing address and unsubscribe) and carries no visit or health details: the business's own wording, the client's first name and the review link. Deciding who is asked reads visit dates, no-shows and money owed inside the app only; the send log keeps client ids, the kind and the visit date (no names or addresses). Reading the client's Reviews panel, Don't ask, and sending by hand are in the activity log with ids only.
 
 Statements for insurance (2026-12-14). A client in the portal can make a statement (a superbill) of their
