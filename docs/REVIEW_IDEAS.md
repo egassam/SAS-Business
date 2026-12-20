@@ -16,7 +16,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 ## Point of sale and payments
 6. **Never lose a sale in progress.** (Built 2026-12-20: Sales in progress, saved on the server as it's filled in.) Square reviewers lost sales when the app glitched mid-sale. Save the checkout as it's filled in, so a refresh or dropped signal brings it back.
 7. **Every fee shown plainly, in one place, with no paid add-ons for basics.** The most common complaint across Vagaro, Mindbody, Fresha, Booksy and MassageBook is being "nickeled and dimed": text credits, marketplace fees on clients the business found itself, forms as an add-on. A plain fees page that matches what's charged would set No SAS Business apart.
-8. **A plan for when card payments are down.** Square reviewers were stuck during outages. Let staff record a sale as "card to charge later" and finish it once payments are back.
+8. **A plan for when card payments are down.** (Built 2026-12-20: Card, charge later, with a reason, a Cards to charge list, pay links and morning emails.) Square reviewers were stuck during outages. Let staff record a sale as "card to charge later" and finish it once payments are back.
 
 ## Intake forms and SOAP notes
 9. **Body map on SOAP notes** (tap or draw where it hurts and what was worked on). ClinicSense reviewers call it one of its best features; others wish their app had it. (Corrected 2026-12-20: the app already has a tap-the-areas-treated diagram, `BodyDiagram.tsx`; what it lacks is marks for what was found, notes per area and drawing.)

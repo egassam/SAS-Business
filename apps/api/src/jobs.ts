@@ -20,6 +20,7 @@ import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
 import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingPortalFeePayments } from "./routes/portal-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
+import { remindLaterCharges, sendLaterChargeLinks } from "./later-charges.js";
 import { checkDepositHolds } from "./deposits.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
@@ -158,6 +159,9 @@ export function startJobs(opts: {
         // Estimated taxes (books part 7): the owner's email 7 days before each due date.
         const et = await remindEstimatedTax(db, crypto, publicUrl);
         if (et.sent) log.info({ sent: et.sent }, "estimated tax reminders");
+        // Cards to charge later (owner, 2026-12-20): the owner's morning email while any are left.
+        const lr = await remindLaterCharges(db, crypto, publicUrl);
+        if (lr.sent) log.info({ sent: lr.sent }, "cards to charge reminders");
       }
       // Group classes: reminder emails, class packs' classes used (and kept when a pack expires), and pack notices.
       const crm = await sendClassReminders(db, crypto, publicUrl);
@@ -203,6 +207,9 @@ export function startJobs(opts: {
         if (dh.paid || dh.released) log.info({ paid: dh.paid, released: dh.released }, "online booking deposits checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
+        // Cards to charge later: the pay link emailed the next morning, once card payments work again.
+        const ll = await sendLaterChargeLinks(db, crypto, stripe, publicUrl);
+        if (ll.sent || ll.failed) log.info({ sent: ll.sent, failed: ll.failed }, "card to charge pay links emailed");
         const pw = await checkWaitingPackPayments(db, crypto, stripe, publicUrl);
         if (pw.paid || pw.failed) log.info({ paid: pw.paid, closed: pw.failed }, "class pack card payments checked");
         const mw = await checkWaitingMembershipPayments(db, crypto, stripe, publicUrl);

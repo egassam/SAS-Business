@@ -4,6 +4,7 @@ import { PAYMENT_METHOD_LABELS, formatCents, type PaymentMethod } from "@sas/cor
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { SalesInProgress } from "../components/SalesInProgress";
+import { CardsToCharge } from "../components/CardsToCharge";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { addDays, longDate, shortDate, todayIn } from "../lib/dates";
@@ -20,6 +21,10 @@ export function Sales() {
   const [range, setRange] = useState<Range>("day");
   const [data, setData] = useState<{ sales: SaleRow[]; summary: SaleSummary } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stripeConnected, setStripeConnected] = useState(false);
+  useEffect(() => {
+    if (business?.permissions.includes("sales:write")) pos.settings(business.id).then((st) => setStripeConnected(!!st.stripeConnected)).catch(() => {});
+  }, [business]);
 
   const from = range === "day" ? day : range === "week" ? addDays(day, -6) : `${day.slice(0, 8)}01`;
   const to = day;
@@ -43,6 +48,7 @@ export function Sales() {
     <div className="stack">
       <PageTitle sub={title}>Sales</PageTitle>
       {canSell && <SalesInProgress businessId={business.id} />}
+      {canSell && <CardsToCharge businessId={business.id} stripeConnected={stripeConnected} />}
       {canSell && (
         <div className="row">
           <Link className="btn" to="/quick-sale">

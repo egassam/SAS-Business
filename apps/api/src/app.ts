@@ -32,6 +32,7 @@ import { registerInvoices } from "./routes/invoices.js";
 import { registerMonthlyBilling } from "./routes/monthly-billing.js";
 import { registerInvoicePay } from "./routes/invoice-pay.js";
 import { registerCardRequests } from "./routes/card-requests.js";
+import { registerLaterCharges } from "./later-charges.js";
 import { registerSurcharge } from "./surcharge.js";
 import { registerRooms } from "./routes/rooms.js";
 import { registerClientVisits } from "./routes/client-visits.js";
@@ -824,6 +825,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerMonthlyBilling(app, { db, crypto });
   await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerCardRequests(app, { db, crypto, config, stripe });
+  await registerLaterCharges(app, { db, crypto, config });
   await registerSurcharge(app, { db, crypto });
   await registerRooms(app, { db });
   await registerClientVisits(app, { db });

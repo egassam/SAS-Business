@@ -19,6 +19,7 @@ import {
   postCreditEntry,
   postGiftRefundCash,
   ledgerMethod,
+  postLaterPaid,
   postExpense,
   postRefundParts,
   postSaleParts,
@@ -214,7 +215,8 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
       (l): SaleLineFact => ({ kind: l.kind, name: "", unitCents: l.unit_cents, quantity: l.quantity, discountCents: l.discount_cents, taxable: l.taxable }),
     );
     const parts = saleParts({ id: saleId, date: s.sale_date, taxCents: s.tax_cents, tipCents: s.tip_cents, totalCents: s.total_cents, orderDiscountCents: s.order_discount_cents, lines });
-    const payments = (await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1", [saleId])).rows.map((p) => ({ method: ledgerMethod(p.method), cents: Number(p.amount_cents) }));
+    // A card to charge later isn't money in yet: the sale leaves it as money the client owes.
+    const payments = (await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1 AND method <> 'later'", [saleId])).rows.map((p) => ({ method: ledgerMethod(p.method), cents: Number(p.amount_cents) }));
     if (s.total_cents > 0 || payments.length) saleEntry = postSaleParts(s.sale_date, parts, s.total_cents, payments);
     for (const r of (await db.query("SELECT id, method, amount_cents, refund_date FROM sale_refunds WHERE sale_id = $1", [saleId])).rows) {
       const rp = refundParts(parts, s.total_cents, r.amount_cents);
@@ -225,6 +227,11 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
     }
   }
   await syncSource(db, crypto, businessId, "sale", saleId, saleEntry, userId);
+  // The card to charge later, once paid.
+  for (const l of (await db.query("SELECT id, status, amount_cents, fee_cents, paid_method, paid_date FROM later_charges WHERE sale_id = $1", [saleId])).rows) {
+    const want = s && l.status === "paid" ? postLaterPaid(l.paid_date, Number(l.amount_cents), Number(l.fee_cents), ledgerMethod(l.paid_method)) : null;
+    await syncSource(db, crypto, businessId, "later_charge", l.id, want, userId);
+  }
   const posted = (
     await db.query<{ source_id: string }>("SELECT source_id FROM journal_entries WHERE business_id = $1 AND source = 'sale_refund' AND source_id LIKE $2 AND reversed_by IS NULL", [businessId, `${saleId}:%`])
   ).rows.map((r) => r.source_id);

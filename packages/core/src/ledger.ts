@@ -327,6 +327,14 @@ export function postSaleParts(date: string, p: SaleParts, totalCents: number, pa
 }
 
 /**
+ * A card to charge later, paid (owner, 2026-12-20): the sale left it as money the client owes; now it's money
+ * in, with any credit card surcharge the client paid on top of it as surcharge income.
+ */
+export function postLaterPaid(date: string, cents: number, feeCents: number, method: PayMethod): JournalEntry {
+  return entry(date, "both", [dr(receivedInto(method), cents + feeCents), cr("receivable", cents), cr("surcharges", feeCents)]);
+}
+
+/**
  * A refund of part or all of a sale, split as the reports split it (`refundParts`): the income part is a Refunds
  * line; the prepaid part comes off packages and gift certificates owed (in proportion to what the sale sold of each).
  */

@@ -1,3 +1,4 @@
+import type { LaterPaidMethod, LaterReason } from "@sas/core";
 import { api } from "./api";
 
 export interface PosSettings {
@@ -97,6 +98,8 @@ export interface Receipt {
   /** Paid in the client portal: what can still be refunded (owners and admins). */
   portalPayment: { leftFeeCents: number; leftTotalCents: number; feeCents: number; surchargeCents: number } | null;
   onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
+  /** Card, charge later: still to charge, or how and when it was paid (with any surcharge paid on the link). */
+  laterCharge: { status: "open" | "paid"; reason: LaterReason; paidMethod: string | null; paidDate: string | null; feeCents: number } | null;
   /** canUndo: written down by hand only, so an owner can undo it if it was a mistake. */
   refunds: Array<{ id: string; method: string; amountCents: number; reason: string; date: string; canUndo: boolean }>;
   /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
@@ -113,6 +116,31 @@ export const pos = {
   payQr: (b: string, method: "venmo" | "cashapp", cents: number) => api<{ url: string; svg: string }>(`/api/businesses/${b}/pos/pay-qr?method=${method}&cents=${cents}`),
   sales: (b: string, from: string, to: string) => api<{ sales: SaleRow[]; summary: SaleSummary }>(`/api/businesses/${b}/sales?from=${from}&to=${to}`),
   receipt: (b: string, id: string) => api<Receipt>(`/api/businesses/${b}/sales/${id}`),
+};
+
+/** A card to charge later (owner, 2026-12-20): a sale finished while card payments were down. */
+export interface LaterCharge {
+  id: string;
+  saleId: string;
+  receiptNumber: number;
+  saleDate: string;
+  amountCents: number;
+  reason: LaterReason;
+  clientId: string | null;
+  clientName: string | null;
+  hasEmail: boolean;
+  takenBy: string;
+  emailedAt: string | null;
+  paying: boolean;
+}
+
+export const laterCharges = {
+  summary: (b: string) => api<{ count: number; cents: number }>(`/api/businesses/${b}/later-charges/summary`),
+  list: (b: string, clientId?: string) => api<{ charges: LaterCharge[] }>(`/api/businesses/${b}/later-charges${clientId ? `?clientId=${clientId}` : ""}`),
+  link: (b: string, id: string) => api<{ url: string }>(`/api/businesses/${b}/later-charges/${id}/link`, { method: "POST", body: {} }),
+  email: (b: string, id: string) => api<{ ok: true }>(`/api/businesses/${b}/later-charges/${id}/email`, { method: "POST", body: {} }),
+  paid: (b: string, id: string, method: LaterPaidMethod, reference?: string) =>
+    api<{ ok: true }>(`/api/businesses/${b}/later-charges/${id}/paid`, { method: "POST", body: { method, ...(reference ? { reference } : {}) } }),
 };
 
 export interface PackageType {
@@ -260,6 +288,9 @@ export interface ClientBalance {
   openInvoices: number;
   feesOwedCents: number;
   openFees: number;
+  /** Cards to charge later. */
+  laterOwedCents: number;
+  openLater: number;
 }
 
 /** Tells balance views on screen to load again (after credit or a fee changes). */

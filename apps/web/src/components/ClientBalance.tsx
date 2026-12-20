@@ -27,6 +27,7 @@ export function ClientBalance({ businessId, clientId, clientName, canSeeInvoices
     ? [
         b.invoicesOwedCents ? `${formatCents(b.invoicesOwedCents)} on ${b.openInvoices} unpaid invoice${b.openInvoices === 1 ? "" : "s"}` : "",
         b.feesOwedCents ? `${formatCents(b.feesOwedCents)} in unpaid fee${b.openFees === 1 ? "" : "s"}` : "",
+        b.laterOwedCents ? `${formatCents(b.laterOwedCents)} on ${b.openLater} card${b.openLater === 1 ? "" : "s"} to charge` : "",
       ].filter(Boolean)
     : [];
 

@@ -10,6 +10,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { publicBase } from "../intake-links.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
+import { payLaterByCard } from "../later-charges.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 
 /**
@@ -26,7 +27,7 @@ type Done = { status: "paid" } | { status: "action"; clientSecret: string } | { 
 const TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
 
 /** Records a succeeded payment on its request, once. */
-async function settle(db: Db, requestId: string, intent: StripeIntent): Promise<Done> {
+async function settle(db: Db, crypto: FieldCrypto, requestId: string, intent: StripeIntent): Promise<Done> {
   if (intent.status === "requires_action" && intent.client_secret) return { status: "action", clientSecret: intent.client_secret };
   if (intent.status !== "succeeded") {
     if (["canceled", "requires_payment_method"].includes(intent.status)) {
@@ -42,6 +43,8 @@ async function settle(db: Db, requestId: string, intent: StripeIntent): Promise<
   const row = r.rows[0];
   if (row) {
     await recordAudit(db, { action: "card_request.paid", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "card_request", resourceId: requestId, metadata: { amountCents: row.amount_cents, feeCents: row.fee_cents } });
+    // A pay link for a card to charge later: that charge is paid now.
+    await payLaterByCard(db, crypto, requestId);
   }
   return { status: "paid" };
 }
@@ -95,12 +98,16 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
     return reply.status(201).send(await view(r, true));
   });
 
-  /** Card payments not on a sale yet (paid, or still at the client's phone), newest first. */
+  /**
+   * Card payments not on a sale yet (paid, or still at the client's phone), newest first. A pay link for a card
+   * to charge later shows only if it was paid after the charge was already paid another way (to give it back).
+   */
   app.get<{ Params: { id: string } }>("/api/businesses/:id/card-requests", async (req) => {
     const m = await seller(req, req.params.id);
     const rows = (
       await db.query(
-        `SELECT * FROM card_requests WHERE business_id = $1 AND sale_id IS NULL AND status IN ('paid','paying') AND created_at > now() - interval '30 days' ORDER BY created_at DESC LIMIT 20`,
+        `SELECT * FROM card_requests WHERE business_id = $1 AND sale_id IS NULL AND status IN ('paid','paying') AND created_at > now() - interval '30 days'
+            AND (later_charge_id IS NULL OR status = 'paid') ORDER BY created_at DESC LIMIT 20`,
         [m.businessId],
       )
     ).rows;
@@ -261,7 +268,7 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
       throw new HttpError(502, "stripe_unavailable", "The payment didn't go through. Your card wasn't charged. Please try again.");
     }
     await db.query("UPDATE card_requests SET payment_intent_id = $2 WHERE id = $1 AND status = 'paying' AND payment_intent_id IS NULL", [r.id, intent.id]);
-    const done = await settle(db, r.id, intent);
+    const done = await settle(db, crypto, r.id, intent);
     if (done.status === "failed") await recordAudit(db, { action: "card_request.paid", outcome: "failure", actorUserId: null, businessId: r.business_id, resourceType: "card_request", resourceId: r.id, ip: req.ip });
     reply.code(done.status === "paid" ? 201 : 200);
     return done;
@@ -272,7 +279,7 @@ export async function registerCardRequests(app: FastifyInstance, { db, crypto, c
     const r = await byToken(db, req.params.token);
     if (r.status === "paid") return { status: "paid" };
     if (r.status !== "paying" || !r.payment_intent_id || !r.stripe_secret_enc) throw new HttpError(409, "closed", "This payment code was canceled or is too old. Ask for a new one.");
-    return settle(db, r.id, await stripe.intent(crypto.decrypt(r.stripe_secret_enc), r.payment_intent_id));
+    return settle(db, crypto, r.id, await stripe.intent(crypto.decrypt(r.stripe_secret_enc), r.payment_intent_id));
   });
 }
 
@@ -296,7 +303,7 @@ export async function checkWaitingCardRequests(db: Db, crypto: FieldCrypto, stri
       }
       const intent = await stripe.intent(crypto.decrypt(a.stripe_secret_enc), a.payment_intent_id);
       if (intent.status === "succeeded") {
-        await settle(db, a.id, intent);
+        await settle(db, crypto, a.id, intent);
         paid++;
       } else if (["canceled", "requires_payment_method"].includes(intent.status) || a.old) {
         await db.query("UPDATE card_requests SET status = 'open', payment_intent_id = NULL, paying_since = NULL WHERE id = $1 AND status = 'paying'", [a.id]);

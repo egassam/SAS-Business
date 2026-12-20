@@ -237,9 +237,14 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     const rewards = (
       await db.query("SELECT entry_date AS d, amount_cents AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'reward' AND entry_date BETWEEN $2 AND $3", [businessId, from, to])
     ).rows as Array<{ d: string; c: number }>;
-    // Credit card surcharges paid on invoices by card: income on the day paid (refunded payments are left out, as in Money in and out).
+    // Credit card surcharges paid on invoices, and on cards charged later by pay link: income on the day paid (refunded payments are left out, as in Money in and out).
     const invoiceSurcharges = (
-      await db.query("SELECT paid_date AS d, fee_cents AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND fee_cents > 0 AND paid_date BETWEEN $2 AND $3", [businessId, from, to])
+      await db.query(
+        `SELECT paid_date AS d, fee_cents AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND fee_cents > 0 AND paid_date BETWEEN $2 AND $3
+         UNION ALL
+         SELECT paid_date, fee_cents FROM later_charges WHERE business_id = $1 AND status = 'paid' AND fee_cents > 0 AND paid_date BETWEEN $2 AND $3`,
+        [businessId, from, to],
+      )
     ).rows as Array<{ d: string; c: number }>;
     // Software subscriptions read from Stripe (the software company module), on the business's basis.
     const software = await softwareBooks(db, businessId, from, to, gifts.basis === "cash" ? "cash" : "accrual");

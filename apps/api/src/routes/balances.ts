@@ -15,7 +15,7 @@ export const OPENING_LINE = "Balance carried over from QuickBooks";
 
 /**
  * What each client has on account and what they owe: account credit, unpaid invoices
- * (sent, not void, less payments) and unpaid no-show or late-cancel fees. For anyone
+ * (sent, not void, less payments), unpaid no-show or late-cancel fees and cards to charge later. For anyone
  * who checks out or sees the books, and only for clients they may see. Amounts and
  * client ids only.
  */
@@ -26,7 +26,7 @@ export async function registerBalances(app: FastifyInstance, { db, crypto }: { d
     const one = req.query.clientId;
     if (one !== undefined && !z.uuid().safeParse(one).success) throw new HttpError(404, "not_found");
     const rows = (
-      await db.query<{ id: string; credit: number; invoices: number; open_invoices: number; fees: number; open_fees: number }>(
+      await db.query<{ id: string; credit: number; invoices: number; open_invoices: number; fees: number; open_fees: number; later: number; open_later: number }>(
         `SELECT c.id,
                 COALESCE((SELECT SUM(e.amount_cents) FROM client_credit_entries e WHERE e.client_id = c.id), 0)::int AS credit,
                 COALESCE((SELECT SUM(GREATEST(0, i.total_cents - COALESCE((SELECT SUM(p.amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0)))
@@ -34,7 +34,9 @@ export async function registerBalances(app: FastifyInstance, { db, crypto }: { d
                 (SELECT COUNT(*) FROM invoices i WHERE i.client_id = c.id AND i.state = 'sent'
                    AND i.total_cents > COALESCE((SELECT SUM(p.amount_cents) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.removed_at IS NULL), 0))::int AS open_invoices,
                 COALESCE((SELECT SUM(o.fee_cents) FROM visit_outcomes o WHERE o.client_id = c.id AND o.fee_status = 'owed'), 0)::int AS fees,
-                (SELECT COUNT(*) FROM visit_outcomes o WHERE o.client_id = c.id AND o.fee_status = 'owed')::int AS open_fees
+                (SELECT COUNT(*) FROM visit_outcomes o WHERE o.client_id = c.id AND o.fee_status = 'owed')::int AS open_fees,
+                COALESCE((SELECT SUM(l.amount_cents) FROM later_charges l WHERE l.client_id = c.id AND l.status = 'open'), 0)::int AS later,
+                (SELECT COUNT(*) FROM later_charges l WHERE l.client_id = c.id AND l.status = 'open')::int AS open_later
            FROM clients c
           WHERE c.business_id = $1 AND ${visibleSql("c", 2)} ${one ? "AND c.id = $3" : ""}`,
         one ? [m.businessId, m.userId, one] : [m.businessId, m.userId],
@@ -49,7 +51,10 @@ export async function registerBalances(app: FastifyInstance, { db, crypto }: { d
         openInvoices: r.open_invoices,
         feesOwedCents: r.fees,
         openFees: r.open_fees,
-        owedCents: r.invoices + r.fees,
+        /** Cards to charge later (owner, 2026-12-20). */
+        laterOwedCents: r.later,
+        openLater: r.open_later,
+        owedCents: r.invoices + r.fees + r.later,
       }))
       .filter((b) => one || b.creditCents !== 0 || b.owedCents !== 0);
     await recordAudit(db, {

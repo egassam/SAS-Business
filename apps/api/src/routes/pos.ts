@@ -5,6 +5,7 @@ import {
   CANCEL_POLICY_NOTE_MAX,
   SPECIALTY_IDS,
   PAYMENT_METHODS,
+  LATER_REASONS,
   can,
   checkPayments,
   computeTotals,
@@ -42,6 +43,7 @@ import { syncPackage, syncSale } from "../ledger.js";
 import { inTransaction } from "./scheduling.js";
 import { onlineOrderProblem } from "./online-gifts.js";
 import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
+import { addLaterCharge, hasOpenLaterCharge, laterChargeProblem } from "../later-charges.js";
 import type { StripeApi } from "../stripe.js";
 import { StripeError } from "../stripe.js";
 import { grantRewards, type GrantedReward } from "../rewards.js";
@@ -287,6 +289,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           giftCode: z.string().max(40).optional(),
           /** For method "card_online": the QR code payment the client made on their phone. */
           cardRequestId: z.uuid().optional(),
+          /** For method "later": why the card can't be charged now. */
+          laterReason: z.enum(LATER_REASONS).optional(),
         }),
       )
       .max(10),
@@ -336,6 +340,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       await requireClient(db, m, a.client_id);
       clientId = clientId ?? a.client_id;
     }
+    // Card, charge later: for a client who can get the pay link, once, with the reason.
+    const laterProblem = await laterChargeProblem(db, { businessId: m.businessId, clientId, payments: b.payments });
+    if (laterProblem) throw new HttpError(400, "invalid_input", laterProblem);
     const packageLines = b.lines.filter((l) => l.kind === "package");
     const packagePayments = b.payments.filter((p) => p.method === "package");
     if ((packageLines.length || packagePayments.length) && !clientId) throw new HttpError(400, "invalid_input", "Choose the client for packages.");
@@ -469,6 +476,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
           saleId, p.method, p.amountCents, p.tenderedCents ?? null, p.reference ? crypto.encrypt(p.reference) : null, p.clientPackageId ?? null, p.cardRequestId ?? null,
         ]);
       }
+      const later = b.payments.find((p) => p.method === "later");
+      if (later) await addLaterCharge(client, { businessId: m.businessId, saleId, clientId: clientId!, amountCents: later.amountCents, reason: later.laterReason!, userId: m.userId });
       // Account credit used: spent from the client's balance (refused if they don't have enough).
       if (creditCents) await useCredit(client, { businessId: m.businessId, clientId: clientId!, amountCents: creditCents, date: saleDate, userId: m.userId, saleId });
       // The visit's online deposit (on account credit) was used for it.
@@ -609,6 +618,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     ).rows;
     const refunds = (await db.query("SELECT id, method, amount_cents, reason_enc, refund_date, stripe_refund_id FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const cardLeft = await cardRefundable(db, s.id);
+    const later = (await db.query("SELECT status, reason, paid_method, paid_date, fee_cents FROM later_charges WHERE sale_id = $1", [s.id])).rows[0];
     const portalLeft = await portalRefundable(db, m.businessId, s.id);
     const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
     const orderProblem = order ? await onlineOrderProblem(db, order) : null;
@@ -660,6 +670,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       portalPayment: portalLeft
         ? { leftFeeCents: portalLeft.leftFees, leftTotalCents: portalLeft.leftTotal, feeCents: portalLeft.payment.amount_cents, surchargeCents: portalLeft.payment.fee_cents }
         : null,
+      /** Card, charge later: still to charge, or how and when it was paid. */
+      laterCharge: later ? { status: later.status, reason: later.reason, paidMethod: later.paid_method, paidDate: later.paid_date, feeCents: later.fee_cents } : null,
       onlineOrder: order ? { refunded: !!order.refunded_at, canRefund: !orderProblem, problem: order.refunded_at ? null : orderProblem } : null,
     };
   });
@@ -667,8 +679,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
   /** Refunds part or all of a sale. Sales themselves are never changed or deleted. */
   app.post<{ Params: { id: string; saleId: string } }>("/api/businesses/:id/sales/:saleId/refund", async (req, reply) => {
     const m = await member(req, req.params.id, "sell");
-    const b = z.object({ method, amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
+    const b = z.object({ method: method.refine((x) => x !== "later", "Choose how the money was given back."), amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
     const saleId = z.uuid().parse(req.params.saleId);
+    if (await hasOpenLaterCharge(db, saleId)) throw new HttpError(409, "later_open", "This sale's card is still to charge. Mark it paid first, then refund.");
     // A card paid by QR code goes back to the card through Stripe (owners and admins).
     if (b.method === "card_online" && (await cardRefundable(db, saleId)).length) return refundCard(req, m, saleId, b, reply);
     // A gift certificate bought online goes back through Stripe with "Refund this order".
@@ -832,7 +845,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const rows = (
       await q.query(
         `SELECT r.id, r.payment_intent_id, r.amount_cents - COALESCE((SELECT SUM(f.amount_cents) FROM sale_refunds f WHERE f.card_request_id = r.id), 0)::int AS left
-           FROM sale_payments p JOIN card_requests r ON r.id = p.card_request_id WHERE p.sale_id = $1 ORDER BY p.seq`,
+           FROM sale_payments p JOIN card_requests r ON r.id = p.card_request_id WHERE p.sale_id = $1
+         UNION ALL
+         SELECT r.id, r.payment_intent_id, r.amount_cents - COALESCE((SELECT SUM(f.amount_cents) FROM sale_refunds f WHERE f.card_request_id = r.id), 0)::int
+           FROM later_charges l JOIN card_requests r ON r.id = l.card_request_id WHERE l.sale_id = $1 AND l.paid_method = 'card_online'`,
         [saleId],
       )
     ).rows;

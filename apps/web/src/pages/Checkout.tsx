@@ -11,6 +11,9 @@ import {
   giftLook,
   seasonalGiftDesign,
   PAYMENT_METHOD_LABELS,
+  LATER_REASONS,
+  LATER_REASON_LABELS,
+  type LaterReason,
   giftCodeForLookup,
   giftExpiresOn,
   giftLongDate,
@@ -37,6 +40,7 @@ import { scheduling, type Client, type Service, type Visit } from "../lib/schedu
 import { CHARGE_NAMES, memberships, type ClientMembership, type MemberDue } from "../lib/memberships";
 import { saleDrafts, useDraftSaver } from "../lib/sale-drafts";
 import { SalesInProgress } from "../components/SalesInProgress";
+import { CardsToCharge } from "../components/CardsToCharge";
 
 interface Line extends SaleLine {
   key: number;
@@ -65,6 +69,8 @@ interface PaymentRow {
   reference: string;
   /** For a card payment: the QR code the client pays on their phone. */
   card?: CardRequest | null;
+  /** For Card, charge later: why the card can't be charged now. */
+  laterReason?: LaterReason | "";
 }
 
 const METHODS: PaymentMethod[] = ["cash", "check", "venmo", "cashapp", "card_external", "other"];
@@ -259,7 +265,9 @@ function CheckoutPage() {
       .then((r) => setCreditBalance(r.balanceCents))
       .catch(() => setCreditBalance(0));
   }, [business, clientId]);
-  const methods: PaymentMethod[] = [...(settings?.stripeConnected ? (["card_online"] as PaymentMethod[]) : []), ...METHODS, ...(creditBalance > 0 ? (["credit"] as PaymentMethod[]) : [])];
+  // Card, charge later (owner, 2026-12-20) is always there, for when card payments are down.
+  const methods: PaymentMethod[] = [...(settings?.stripeConnected ? (["card_online"] as PaymentMethod[]) : []), ...METHODS, ...(creditBalance > 0 ? (["credit"] as PaymentMethod[]) : []), "later"];
+  const chosenClient = clients.find((c) => c.id === clientId) ?? null;
 
   // Card payments made by QR code that never reached a sale (the page was closed): use one here, or give it back.
   const [unusedCards, setUnusedCards] = useState<CardRequest[]>([]);
@@ -374,6 +382,7 @@ function CheckoutPage() {
     ...(p.method === "card_online" && p.card?.status === "paid" ? { cardRequestId: p.card.id } : {}),
     ...(p.method === "cash" && p.givenText ? { tenderedCents: parseDollars(p.givenText) ?? -1 } : {}),
     ...(p.reference ? { reference: p.reference } : {}),
+    ...(p.method === "later" && p.laterReason ? { laterReason: p.laterReason } : {}),
   }));
   const tenders = [...packageTenders, ...giftTenders, ...(toPay === 0 && payments.length === 1 && !payments[0]!.amountText ? [] : moneyTenders.filter((t, i) => payments.length === 1 || t.amountCents !== 0 || paidCard(payments[i]!) || payments[i]!.amountText.trim()))];
   const paymentCheck = checkPayments(totals.totalCents, tenders);
@@ -484,13 +493,27 @@ function CheckoutPage() {
     }
   }
 
+  // Card, charge later: for a client who can get the pay link, once, with the reason.
+  const laterRows = payments.filter((p) => p.method === "later");
+  const laterProblem = !laterRows.length
+    ? null
+    : laterRows.length > 1
+      ? "Use Card, charge later once on a sale."
+      : !clientId
+        ? "Choose the client: a card to charge later is for a client."
+        : chosenClient && !chosenClient.email && !chosenClient.phone
+          ? "Add the client's email or phone first, so they can get the pay link."
+          : !laterRows[0]!.laterReason
+            ? "Say why the card can't be charged now."
+            : null;
+
   async function complete(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (payments.some((p) => p.method === "card_online" && p.card?.status !== "paid")) {
       return setError("The card payment isn't finished: wait until it shows as paid, or choose another way to pay.");
     }
-    const problem = validateSale(saleInput) ?? paymentCheck.problem;
+    const problem = validateSale(saleInput) ?? paymentCheck.problem ?? laterProblem;
     if (problem) return setError(problem);
     setBusy(true);
     // No more saving while the sale is finished; the server throws the saved copy away with it.
@@ -631,6 +654,8 @@ function CheckoutPage() {
             </ul>
           </div>
         )}
+
+        {clientId && <CardsToCharge businessId={business.id} clientId={clientId} stripeConnected={!!settings?.stripeConnected} />}
 
         <fieldset className="card stack">
           <legend className="legend">Items</legend>
@@ -958,6 +983,35 @@ function CheckoutPage() {
                 )}
                 {p.method === "check" && <Field label={payments.length > 1 ? `Check number for payment ${i + 1} (optional)` : "Check number (optional)"} value={p.reference} maxLength={60} onChange={(e) => updatePayment(p.key, { reference: e.target.value })} />}
                 {(p.method === "venmo" || p.method === "cashapp") && amount > 0 && <PayQr businessId={business.id} method={p.method} cents={amount} />}
+                {p.method === "later" && (
+                  <div className="stack">
+                    <div className="field">
+                      <label htmlFor={`later-reason-${p.key}`}>Why can't the card be charged now?</label>
+                      <select id={`later-reason-${p.key}`} value={p.laterReason ?? ""} onChange={(e) => updatePayment(p.key, { laterReason: e.target.value as LaterReason | "" })}>
+                        <option value="">Choose a reason</option>
+                        {LATER_REASONS.map((r) => (
+                          <option key={r} value={r}>
+                            {LATER_REASON_LABELS[r]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {!clientId ? (
+                      <p className="error-text" style={{ margin: 0 }}>
+                        Choose the client first: a card to charge later is for a client.
+                      </p>
+                    ) : chosenClient && !chosenClient.email && !chosenClient.phone ? (
+                      <p className="error-text" style={{ margin: 0 }}>
+                        This client has no email or phone. Add one on their page, so they can get the pay link.
+                      </p>
+                    ) : (
+                      <p className="hint" style={{ margin: 0 }}>
+                        The sale is finished now and {amount > 0 ? formatCents(amount) : "the amount"} waits on Cards to charge (on Sales). Send the client a pay link, or collect it at their next
+                        visit. {chosenClient?.email ? "If cards work again, the pay link is emailed by itself tomorrow morning." : ""}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {p.method === "card_online" && (
                   <CardQr businessId={business.id} cents={amount} card={p.card ?? null} label={payments.length > 1 ? `payment ${i + 1}` : null} onChange={(card) => updatePayment(p.key, { card })} />
                 )}

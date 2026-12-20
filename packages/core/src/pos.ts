@@ -5,7 +5,7 @@
 
 import { reachBy } from "./phone-contact.js";
 
-export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online"] as const;
+export const PAYMENT_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other", "package", "gift", "credit", "card_online", "later"] as const;
 /** Methods that bring in money (package sessions and gift certificates pay from money already received). */
 export const MONEY_METHODS = ["cash", "check", "venmo", "cashapp", "card_external", "other"] as const;
 /**
@@ -27,7 +27,24 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   gift: "Gift certificate",
   credit: "Account credit",
   card_online: "Card online (Stripe)",
+  later: "Card, charge later",
 };
+
+/**
+ * Card, charge later (owner, 2026-12-20): when a card can't be charged, the sale is finished and the
+ * amount waits as money the client owes. Staff say why; the list of cards to charge shows it.
+ */
+export const LATER_REASONS = ["card_service", "reader", "internet", "other"] as const;
+export type LaterReason = (typeof LATER_REASONS)[number];
+export const LATER_REASON_LABELS: Record<LaterReason, string> = {
+  card_service: "Card payments are down",
+  reader: "Card reader isn't working",
+  internet: "No internet",
+  other: "Something else",
+};
+/** How a card to charge was paid in the end, when it wasn't by its pay link. */
+export const LATER_PAID_METHODS = ["card_external", "cash", "check", "venmo", "cashapp", "other"] as const;
+export type LaterPaidMethod = (typeof LATER_PAID_METHODS)[number];
 
 export interface SaleLine {
   /** "surcharge": the credit card surcharge, added by the app (never discounted or taxed). */

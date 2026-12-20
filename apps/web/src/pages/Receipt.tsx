@@ -9,7 +9,7 @@ import { PortalRefund } from "../components/PortalRefund";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { longDate } from "../lib/dates";
+import { longDate, shortDate } from "../lib/dates";
 import { pos, type Receipt as ReceiptData } from "../lib/pos";
 
 const label = (m: string) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m;
@@ -47,7 +47,9 @@ export function Receipt() {
   // A card paid online goes back through Stripe, never recorded by hand: a gift certificate order with
   // "Refund this order"; a card paid by QR code at checkout here, by owners and admins.
   const cardBack = isOwner ? r.cardRefundableCents : 0;
-  const handMethods: PaymentMethod[] = [...(cardBack > 0 ? (["card_online"] as PaymentMethod[]) : []), ...PAYMENT_METHODS.filter((m) => m !== "card_online")];
+  const handMethods: PaymentMethod[] = [...(cardBack > 0 ? (["card_online"] as PaymentMethod[]) : []), ...PAYMENT_METHODS.filter((m) => m !== "card_online" && m !== "later")];
+  // Card, charge later: nothing to give back until it's paid.
+  const laterOpen = r.laterCharge?.status === "open";
 
   async function refundOrder() {
     setMessage(null);
@@ -222,12 +224,22 @@ export function Receipt() {
                   ? `Paid with 1 session of ${p.packageName ?? "a package"}`
                   : p.method === "gift"
                     ? `Paid by gift certificate …${p.giftLast4 ?? ""}`
-                    : `Paid by ${label(p.method)}`}
+                    : p.method === "later"
+                      ? r.laterCharge?.status === "paid"
+                        ? `Card, charge later: paid ${shortDate(r.laterCharge.paidDate!)} by ${label(r.laterCharge.paidMethod!)}`
+                        : "Card, charge later: still to charge"
+                      : `Paid by ${label(p.method)}`}
                 {p.method === "check" && p.reference && ` #${p.reference}`}
               </dt>
               <dd>{formatCents(p.amountCents)}</dd>
             </div>
           ))}
+          {r.laterCharge?.status === "paid" && r.laterCharge.feeCents > 0 && (
+            <>
+              <dt>Credit card surcharge, paid with the pay link</dt>
+              <dd>{formatCents(r.laterCharge.feeCents)}</dd>
+            </>
+          )}
           {r.changeCents > 0 && (
             <>
               <dt>Change</dt>
@@ -273,7 +285,12 @@ export function Receipt() {
             Refund this order
           </button>
         )}
-        {canSell && left > 0 && !refunding && !online?.canRefund && !online?.refunded && (
+        {laterOpen && canSell && (
+          <p className="hint" style={{ margin: 0 }}>
+            The card for this sale is still to charge. <Link to="/sales#cards-to-charge">See cards to charge</Link>. Refunds can be made once it's paid.
+          </p>
+        )}
+        {canSell && left > 0 && !laterOpen && !refunding && !online?.canRefund && !online?.refunded && (
           <button className="btn btn-secondary" onClick={() => setRefunding(true)}>
             Refund
           </button>
