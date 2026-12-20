@@ -60,12 +60,12 @@ test("a client changes, then cancels, their visit from the email link", async ({
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   const day = plusDays(today, 3);
   await client.getByLabel("Or pick another date").fill(day);
-  await client.getByRole("radio", { name: "10:15 AM" }).check();
+  await client.getByRole("radio", { name: "10:15 AM", exact: true }).check();
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill("riley@example.com");
   await client.getByLabel("Phone").fill("555-010-7777");
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
-  await client.getByRole("button", { name: /^Book 60-minute massage at 10:15 AM/ }).click();
+  await client.getByRole("button", { name: /^Book 60-minute massage on .+ at 10:15 AM/ }).click();
   await expect(client.getByRole("heading", { name: /^Thanks!/ })).toBeFocused();
 
   // Change the time.

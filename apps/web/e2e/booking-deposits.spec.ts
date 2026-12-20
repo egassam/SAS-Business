@@ -92,9 +92,9 @@ test("online booking deposits: set per service, paid by card when booking, taken
   const day = plusDays(today, 3);
   await client.getByLabel("Or pick another date").fill(day);
   for (const part of ["Morning", "Afternoon", "Evening"]) await expect(client.getByRole("heading", { level: 3, name: part })).toBeVisible();
-  await expect(client.getByRole("group", { name: "Morning" }).getByRole("radio", { name: "9:00 AM" })).toBeVisible();
-  await expect(client.getByRole("group", { name: "Afternoon" }).getByRole("radio", { name: "1:00 PM" })).toBeVisible();
-  await client.getByRole("group", { name: "Evening" }).getByRole("radio", { name: "5:00 PM" }).check();
+  await expect(client.getByRole("group", { name: "Morning" }).getByRole("radio", { name: "9:00 AM", exact: true })).toBeVisible();
+  await expect(client.getByRole("group", { name: "Afternoon" }).getByRole("radio", { name: "1:00 PM", exact: true })).toBeVisible();
+  await client.getByRole("group", { name: "Evening" }).getByRole("radio", { name: "5:00 PM", exact: true }).check();
   await client.getByLabel("Your name").fill("Jordan Deposit");
   await client.getByLabel("Email").fill(`jordan.${uid()}@example.com`);
   await client.getByLabel("Phone").fill("555-010-4545");

@@ -19,7 +19,7 @@ interface PageInfo {
   phoneVia?: string;
   today: string;
   daysAhead: number;
-  services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number; depositCents?: number }>;
+  services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number; depositCents?: number; /** Who offers it. */ staffIds?: string[] }>;
   /** Stripe's public key for the card form, when a service takes a deposit. */
   publishableKey?: string | null;
   staff: Array<{ id: string; name: string }>;
@@ -71,6 +71,12 @@ export function BookingPage() {
   const [textOk, setTextOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  /** The person chosen ("" is Anyone). */
+  const [staffId, setStaffId] = useState("");
+  /** Soonest openings for the service (and person); null while loading. */
+  const [soonest, setSoonest] = useState<Array<{ date: string; startMinute: number }> | null>(null);
+  /** A soonest opening tapped: picked once that day's times have loaded. */
+  const [pending, setPending] = useState<number | null>(null);
   const [done, setDone] = useState<{ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents: number } | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
 
@@ -86,14 +92,42 @@ export function BookingPage() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "This booking page is not available."));
   }, [slug]);
 
+  const who = staffId ? `&staffId=${staffId}` : "";
+
   useEffect(() => {
     if (!serviceId || !date) return;
     setTimes(null);
     setMinute(null);
-    api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}`)
-      .then((r) => setTimes(r.times))
-      .catch(() => setTimes([]));
-  }, [slug, serviceId, date]);
+    api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}${who}`)
+      .then((r) => {
+        setTimes(r.times);
+        if (pending !== null && r.times.includes(pending)) setMinute(pending);
+        setPending(null);
+      })
+      .catch(() => {
+        setTimes([]);
+        setPending(null);
+      });
+    // `pending` is read once, when the day changes with it.
+  }, [slug, serviceId, date, who]);
+
+  useEffect(() => {
+    if (!serviceId) return;
+    setSoonest(null);
+    api<{ openings: Array<{ date: string; startMinute: number }> }>(`/api/book/${slug}/soonest?serviceId=${serviceId}${who}`)
+      .then((r) => setSoonest(r.openings))
+      .catch(() => setSoonest([]));
+  }, [slug, serviceId, who]);
+
+  /** Tap a soonest opening: go to that day and pick the time. */
+  function pickSoonest(o: { date: string; startMinute: number }) {
+    if (o.date === date) {
+      if (times?.includes(o.startMinute)) setMinute(o.startMinute);
+      return;
+    }
+    setPending(o.startMinute);
+    setDate(o.date);
+  }
 
   useEffect(() => {
     if (done) doneRef.current?.focus();
@@ -135,6 +169,12 @@ export function BookingPage() {
 
   const days = Array.from({ length: Math.min(14, info.daysAhead + 1) }, (_, i) => addDays(info.today, i));
   const service = info.services.find((s) => s.id === serviceId);
+  // "Who would you like?" only when more than one person offers the service.
+  const people = info.staff.filter((p) => service?.staffIds?.includes(p.id));
+  const choosing = people.length > 1;
+  const chosenName = people.find((p) => p.id === staffId)?.name;
+  // Steps are numbered in order; the person step only shows when there's a choice.
+  const step = (n: number) => (choosing || n < 2 ? n : n - 1);
 
   async function book(e: FormEvent) {
     e.preventDefault();
@@ -144,7 +184,7 @@ export function BookingPage() {
     try {
       const confirmationTokenId = deposit > 0 ? await card.token() : undefined;
       let r = await api<BookAnswer>(`/api/book/${slug}`, {
-        body: { serviceId, date, startMinute: minute, name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}), ...(confirmationTokenId ? { confirmationTokenId } : {}) },
+        body: { serviceId, date, startMinute: minute, ...(staffId ? { staffId } : {}), name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}), ...(confirmationTokenId ? { confirmationTokenId } : {}) },
       });
       if (r.status === "action") {
         try {
@@ -196,7 +236,7 @@ export function BookingPage() {
           </h2>
           {/* The same screen for every booking (owner, 2026-12-10): it never shows whether the person is a client. */}
           <p>
-            You asked for <strong>{service?.name}</strong> on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
+            You asked for <strong>{service?.name}</strong>{chosenName ? <> with <strong>{chosenName}</strong></> : null} on <strong>{longDate(done.date)}</strong> at <strong>{formatMinute(done.minute)}</strong>.
           </p>
           {done.depositCents > 0 && <p>Your {formatCents(done.depositCents)} deposit is paid. It comes off the price at your visit.</p>}
           <p>{done.emailed ? `We sent an email to ${email}.` : "Please keep a note of this time."}</p>
@@ -217,7 +257,15 @@ export function BookingPage() {
               <div className="choice-list">
                 {info.services.map((s) => (
                   <label key={s.id} className="choice">
-                    <input type="radio" name="service" checked={serviceId === s.id} onChange={() => setServiceId(s.id)} />
+                    <input
+                      type="radio"
+                      name="service"
+                      checked={serviceId === s.id}
+                      onChange={() => {
+                        setServiceId(s.id);
+                        if (staffId && !s.staffIds?.includes(staffId)) setStaffId("");
+                      }}
+                    />
                     <span>
                       <strong>{s.name}</strong>
                       <span className="hint">
@@ -231,9 +279,53 @@ export function BookingPage() {
             )}
           </fieldset>
 
+          {serviceId && choosing && (
+            <fieldset className="card stack">
+              <legend className="legend">2. Who would you like?</legend>
+              <div className="choice-list">
+                {[{ id: "", name: "Anyone" }, ...people].map((p) => (
+                  <label key={p.id || "anyone"} className="choice">
+                    <input type="radio" name="person" checked={staffId === p.id} onChange={() => setStaffId(p.id)} />
+                    <span>
+                      {p.id ? p.name : <strong>Anyone</strong>}
+                      {!p.id && <span className="hint">The soonest time with whoever is free.</span>}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
           {serviceId && (
             <fieldset className="card stack">
-              <legend className="legend">2. Choose a day</legend>
+              <legend className="legend">{step(3)}. Soonest openings{chosenName ? ` with ${chosenName}` : ""}</legend>
+              {soonest === null ? (
+                <p role="status">Finding the soonest times…</p>
+              ) : soonest.length === 0 ? (
+                <p role="status">No openings in the next {info.daysAhead} days{info.waitlist ? ". You can join the waitlist below" : info.phone ? `. Please ${reachBy(info.phoneVia, info.phone)}` : ""}.</p>
+              ) : (
+                <>
+                  <div className="choice-list">
+                    {soonest.map((o) => (
+                      <label key={`${o.date}-${o.startMinute}`} className="choice">
+                        <input type="radio" name="soonest" checked={date === o.date && (minute === o.startMinute || pending === o.startMinute)} onChange={() => pickSoonest(o)} />
+                        <span>
+                          {o.date === info.today ? "Today" : shortDay(o.date)} at {formatMinute(o.startMinute)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="hint" style={{ margin: 0 }}>
+                    Or choose a day and time below.
+                  </p>
+                </>
+              )}
+            </fieldset>
+          )}
+
+          {serviceId && (
+            <fieldset className="card stack">
+              <legend className="legend">{step(4)}. Choose a day</legend>
               <div className="day-grid">
                 {days.map((d) => (
                   <label key={d} className="choice compact">
@@ -248,7 +340,7 @@ export function BookingPage() {
 
           {serviceId && date && (
             <fieldset className="card stack">
-              <legend className="legend">3. Choose a time on {longDate(date)}</legend>
+              <legend className="legend">{step(5)}. Choose a time on {longDate(date)}</legend>
               {times === null ? (
                 <p role="status">Finding open times…</p>
               ) : times.length === 0 ? (
@@ -283,7 +375,7 @@ export function BookingPage() {
 
           {minute !== null && (
             <fieldset className="card stack">
-              <legend className="legend">4. Your details</legend>
+              <legend className="legend">{step(6)}. Your details</legend>
               <Field label="Your name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
               <Field label="Email" type="email" autoComplete="email" hint="Your confirmation is sent here." value={email} onChange={(e) => setEmail(e.target.value)} />
               <Field label="Phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
@@ -329,7 +421,7 @@ export function BookingPage() {
                 <span>I agree to the cancellation policy.</span>
               </label>
               <button className="btn btn-block" type="submit" disabled={busy || !name || !email || !phone || !agreed || (deposit > 0 && !card.ready)}>
-                {busy ? "Booking…" : deposit > 0 ? `Pay ${formatCents(deposit)} deposit and book` : `Book ${service?.name ?? ""} at ${formatMinute(minute)}`}
+                {busy ? "Booking…" : deposit > 0 ? `Pay ${formatCents(deposit)} deposit and book` : `Book ${service?.name ?? ""} on ${shortDay(date)} at ${formatMinute(minute)}`}
               </button>
             </fieldset>
           )}

@@ -254,6 +254,9 @@ export function registerBooking(
     return { emailed, changeByLink };
   }
 
+  /** How many openings "Soonest openings" shows. */
+  const SOONEST_COUNT = 5;
+
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
@@ -339,10 +342,16 @@ export function registerBooking(
 
   app.get<{ Params: { slug: string } }>("/api/book/:slug", async (req) => {
     const b = await bookingBusiness(req.params.slug);
-    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
+    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_kind, deposit_value, specialty FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
     // Deposits only when the business takes cards online (Stripe connected).
     const deposit = (s: { price_cents: number; deposit_kind: string | null; deposit_value: number | null }) => (b.takes_cards ? depositCents(s) : 0);
     const staff = await bookableStaff(b.id);
+    // Who offers each service (people of its specialty), for "Who would you like?".
+    const bySpecialty = new Map<string, string[]>();
+    for (const s of services) {
+      const key = s.specialty ?? "";
+      if (!bySpecialty.has(key)) bySpecialty.set(key, (await bookableStaff(b.id, s.specialty)).map((p) => p.id));
+    }
     return {
       name: b.display_name || b.name,
       palette: b.brand_color ? brandPalette(b.brand_color) : null,
@@ -351,7 +360,7 @@ export function registerBooking(
       phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       daysAhead: b.booking_days_ahead,
-      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: deposit(s) })),
+      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: deposit(s), staffIds: bySpecialty.get(s.specialty ?? "") ?? [] })),
       /** Stripe's public key, for the card form, when a service takes a deposit. */
       publishableKey: services.some((s) => deposit(s) > 0) ? b.stripe_publishable_key : null,
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
@@ -388,17 +397,42 @@ export function registerBooking(
     return reply.header("Content-Type", logo.logo_mime).send(logo.logo);
   });
 
+  /** Open start times on one day for a service, with anyone who offers it (or only `staffId`), where a room is free too. */
+  async function openTimes(b: Awaited<ReturnType<typeof bookingBusiness>>, serviceId: string, day: string, staffId?: string) {
+    const svc = (await db.query("SELECT duration_minutes, specialty FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [serviceId, b.id])).rows[0];
+    if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
+    const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !staffId || s.id === staffId);
+    const times = new Set<number>();
+    for (const s of staff) for (const t of await slotsFor(b, s, day, svc.duration_minutes)) times.add(t);
+    if (!times.size) return [];
+    // Only times when a room the service uses is free too.
+    const rooms = await roomCalendars(db, b.id, serviceId, day);
+    return timesWithARoom([...times].sort((x, y) => x - y), rooms, day, svc.duration_minutes);
+  }
+
   app.get<{ Params: { slug: string }; Querystring: { serviceId?: string; date?: string; staffId?: string } }>("/api/book/:slug/slots", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req) => {
     const b = await bookingBusiness(req.params.slug);
     const q = z.object({ serviceId: z.uuid(), date, staffId: z.uuid().optional() }).parse(req.query);
-    const svc = (await db.query("SELECT duration_minutes, specialty FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [q.serviceId, b.id])).rows[0];
-    if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
-    const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !q.staffId || s.id === q.staffId);
-    const times = new Set<number>();
-    for (const s of staff) for (const t of await slotsFor(b, s, q.date, svc.duration_minutes)) times.add(t);
-    // Only times when a room the service uses is free too.
-    const rooms = await roomCalendars(db, b.id, q.serviceId, q.date);
-    return { date: q.date, times: timesWithARoom([...times].sort((x, y) => x - y), rooms, q.date, svc.duration_minutes) };
+    return { date: q.date, times: await openTimes(b, q.serviceId, q.date, q.staffId) };
+  });
+
+  /**
+   * Soonest openings (owner, 2026-12-20: "next available booking"): the next 5 open times for a service,
+   * any day within the booking window, with anyone who offers it or only the chosen person.
+   */
+  app.get<{ Params: { slug: string }; Querystring: { serviceId?: string; staffId?: string } }>("/api/book/:slug/soonest", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    const b = await bookingBusiness(req.params.slug);
+    const q = z.object({ serviceId: z.uuid(), staffId: z.uuid().optional() }).parse(req.query);
+    const today = utcToZoned(Date.now(), b.timezone).date;
+    const openings: Array<{ date: string; startMinute: number }> = [];
+    for (let i = 0; i <= b.booking_days_ahead && openings.length < SOONEST_COUNT; i++) {
+      const d = fromDay(toDay(today) + i);
+      for (const t of await openTimes(b, q.serviceId, d, q.staffId)) {
+        if (openings.length >= SOONEST_COUNT) break;
+        openings.push({ date: d, startMinute: t });
+      }
+    }
+    return { openings };
   });
 
   app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {

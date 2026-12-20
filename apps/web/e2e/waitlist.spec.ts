@@ -94,7 +94,7 @@ test("waitlist: the owner turns it on, a client joins from the booking page, the
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   const day = plusDays(today, 2);
   await client.getByLabel("Or pick another date").fill(day);
-  await expect(client.getByRole("radio", { name: "9:00 AM" })).toBeVisible();
+  await expect(client.getByRole("radio", { name: "9:00 AM", exact: true })).toBeVisible();
   await client.getByRole("button", { name: "Join the waitlist" }).click();
   await expect(client.getByRole("heading", { name: "Join the waitlist" })).toBeFocused();
   await client.getByRole("checkbox", { name: /Morning/ }).check();

@@ -57,7 +57,7 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   await client.getByRole("radio", { name: /60-minute massage/ }).check();
   const today = await client.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   await client.getByLabel("Or pick another date").fill(plusDays(today, 2));
-  await client.getByRole("radio", { name: "10:00 AM" }).check();
+  await client.getByRole("radio", { name: "10:00 AM", exact: true }).check();
   await client.getByLabel("Your name").fill("Riley Booker");
   await client.getByLabel("Email").fill(`riley${uid()}@example.com`);
   await client.getByLabel("Phone").fill("(785) 555-0177");

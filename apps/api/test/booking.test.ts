@@ -214,6 +214,55 @@ describe("online booking", () => {
   });
 });
 
+describe("soonest openings and choosing who (owner, 2026-12-20)", () => {
+  /** A second person who offers the same services, working 13:00-15:00 every day. */
+  async function addPerson(t: Awaited<ReturnType<typeof setup>>) {
+    const email = `pat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
+    const token = (await t.req("POST", "/team/invites", { email, role: "staff", specialty: "hair_stylist" })).json().token;
+    const reg = await app.inject({ method: "POST", url: "/api/auth/register", headers: H, payload: { name: "Pat Stylist", email, password: "correct horse battery" } });
+    const cookie = String(reg.headers["set-cookie"]).split(";")[0]!;
+    await app.inject({ method: "POST", url: "/api/team/invite/accept", headers: { ...H, cookie }, payload: { token } });
+    const id = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id as string;
+    expect((await t.req("PUT", `/staff/${id}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 780, endMinute: 900 })) })).statusCode).toBeLessThan(300);
+    return id;
+  }
+
+  it("lists the next 5 open times across days, and follows the person chosen", async () => {
+    const t = await setup();
+    // Tomorrow is fully booked for the owner; openings start the day after.
+    const tomorrow = plusDays(utcToday(), 1);
+    for (const m of [540, 615]) expect((await t.pub("POST", "", { serviceId: t.svc, date: tomorrow, startMinute: m, ...person, email: `c${m}@example.com` })).statusCode).toBe(201);
+    const page = (await t.pub("GET", "")).json();
+    expect(page.services[0].staffIds).toEqual([t.ownerId]);
+    const soon = (await t.pub("GET", `/soonest?serviceId=${t.svc}`)).json().openings as Array<{ date: string; startMinute: number }>;
+    expect(soon).toHaveLength(5);
+    // Today's times may already have passed, so look from tomorrow on.
+    const fromTomorrow = soon.filter((o) => o.date >= tomorrow);
+    expect(fromTomorrow[0]).toEqual({ date: plusDays(utcToday(), 2), startMinute: 540 });
+    expect(soon.every((o, i) => i === 0 || o.date > soon[i - 1]!.date || (o.date === soon[i - 1]!.date && o.startMinute > soon[i - 1]!.startMinute))).toBe(true);
+
+    const pat = await addPerson(t);
+    const page2 = (await t.pub("GET", "")).json();
+    expect(page2.services[0].staffIds.sort()).toEqual([t.ownerId, pat].sort());
+    const patSoon = (await t.pub("GET", `/soonest?serviceId=${t.svc}&staffId=${pat}`)).json().openings as Array<{ date: string; startMinute: number }>;
+    expect(patSoon.filter((o) => o.date >= tomorrow).every((o) => o.startMinute >= 780)).toBe(true);
+    // Booking one of Pat's times with Pat chosen books Pat.
+    const pick = patSoon.find((o) => o.date >= tomorrow)!;
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: pick.date, startMinute: pick.startMinute, staffId: pat, ...person })).statusCode).toBe(201);
+    const booked = (await db.query("SELECT staff_user_id FROM appointments WHERE business_id = $1 AND start_date = $2 AND start_minute = $3", [t.businessId, pick.date, pick.startMinute])).rows;
+    expect(booked).toEqual([{ staff_user_id: pat }]);
+    // The owner's morning time with Pat chosen is refused.
+    expect((await t.pub("POST", "", { serviceId: t.svc, date: plusDays(utcToday(), 3), startMinute: 540, staffId: pat, ...person, email: "x@example.com" })).statusCode).toBe(409);
+  });
+
+  it("returns none when nothing is open, and refuses services that aren't bookable", async () => {
+    const t = await setup();
+    await t.req("PUT", `/staff/${t.ownerId}/hours`, { hours: [] });
+    expect((await t.pub("GET", `/soonest?serviceId=${t.svc}`)).json().openings).toEqual([]);
+    expect((await t.pub("GET", `/soonest?serviceId=${t.hidden}`)).statusCode).toBe(404);
+  });
+});
+
 describe("the booking page's spam limit", () => {
   it("refuses too many bookings from one address, in plain words", async () => {
     const limited = await setupApp({ BOOKING_RATE_LIMIT_PER_MINUTE: "1" });
