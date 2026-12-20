@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AUTO_EMAIL_KINDS, VISIT_WORD, autoEmailDefaults, autoEmailDue, utcToZoned, type AutoEmailKind, type AutoEmailSetting } from "@sas/core";
+import { AUTO_EMAIL_KINDS, VISIT_WORD, autoEmailDefaults, autoEmailDue, reviewRequestDue, utcToZoned, type AutoEmailKind, type AutoEmailSetting } from "@sas/core";
 import { campaignEmail, unsubscribeHeaders } from "./campaigns.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -7,6 +7,7 @@ import { mailErrorText, mailSettings, sendMail } from "./email.js";
 import { takeLease } from "./jobs.js";
 import { portalUrl } from "./portal-link.js";
 import { loadHistories } from "./retention-data.js";
+import { pageReviewUrl, reviewFacts } from "./review-requests.js";
 
 /** Emails go out in the business's daytime only. */
 const SEND_FROM_HOUR = 9;
@@ -16,9 +17,11 @@ const SEND_UNTIL_HOUR = 20;
 export async function autoEmailSettings(db: Pick<Db, "query">, crypto: FieldCrypto, businessId: string): Promise<AutoEmailSetting[]> {
   const b = (await db.query<{ name: string; display_name: string | null; template_id: string }>("SELECT name, display_name, template_id FROM businesses WHERE id = $1", [businessId])).rows[0]!;
   const rows = (await db.query("SELECT * FROM auto_emails WHERE business_id = $1", [businessId])).rows;
+  // The review request's button goes to the business's review link (Business page) until another is saved.
+  const reviewUrl = rows.some((x) => x.kind === "review") ? "" : await pageReviewUrl(db, businessId);
   return AUTO_EMAIL_KINDS.map((kind) => {
     const r = rows.find((x) => x.kind === kind);
-    if (!r) return { ...autoEmailDefaults(kind, b.display_name || b.name, VISIT_WORD[b.template_id] ?? "visit"), enabled: false, buttonUrl: "" };
+    if (!r) return { ...autoEmailDefaults(kind, b.display_name || b.name, VISIT_WORD[b.template_id] ?? "visit"), enabled: false, buttonUrl: kind === "review" ? reviewUrl : "" };
     return {
       kind,
       enabled: r.enabled,
@@ -62,17 +65,21 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
         if (!settings) continue;
         const on = (await autoEmailSettings(db, crypto, b.id)).filter((s) => s.enabled);
         const clients = (
-          await db.query<{ id: string; name_enc: string; email_enc: string; birthday_enc: string | null; retention_snooze_until: string | null; retention_off: boolean }>(
-            `SELECT id, name_enc, email_enc, birthday_enc, retention_snooze_until, retention_off FROM clients
+          await db.query<{ id: string; name_enc: string; email_enc: string; birthday_enc: string | null; retention_snooze_until: string | null; retention_off: boolean; review_requests_off: boolean }>(
+            `SELECT id, name_enc, email_enc, birthday_enc, retention_snooze_until, retention_off, review_requests_off FROM clients
               WHERE business_id = $1 AND archived_at IS NULL AND email_enc IS NOT NULL AND marketing_emails`,
             [b.id],
           )
         ).rows;
         if (!clients.length) continue;
         const histories = await loadHistories(db, b.id, b.timezone, local.date, clients);
+        // Review requests (owner, 2026-12-20) need more than visits: no-shows, money owed, Don't ask, when last asked.
+        const facts = on.some((s) => s.kind === "review") ? await reviewFacts(db, b.id, b.timezone, local.date, clients, histories) : null;
         const address = crypto.decrypt(b.marketing_address_enc!);
         // The first-visit thank-you links the client portal when it is on (owner, 2026-12-13).
         const portalLink = on.some((s) => s.kind === "first_visit") ? await portalUrl(db, b.id, publicUrl).catch(() => null) : null;
+        // A client thanked for their first visit in this run isn't asked for a review in the same run.
+        const thanked = new Set<string>();
         for (const c of clients) {
           for (const s of on) {
             if (sent + failed >= limit) break;
@@ -81,8 +88,9 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
               if (!c.birthday_enc) continue;
               birthday = crypto.decrypt(c.birthday_enc);
             }
-            const occasion = autoEmailDue(s.kind, s.days, { ...histories.get(c.id)!, birthday }, local.date);
-            if (!occasion) continue;
+            const occasion = s.kind === "review" ? (s.buttonUrl ? reviewRequestDue(facts!.get(c.id)!, local.date) : null) : autoEmailDue(s.kind, s.days, { ...histories.get(c.id)!, birthday }, local.date);
+            if (!occasion || (s.kind === "review" && thanked.has(c.id))) continue;
+            if (s.kind === "first_visit") thanked.add(c.id);
             const claim = (
               await db.query<{ id: string }>(
                 `INSERT INTO auto_email_log (business_id, client_id, kind, occasion, status) VALUES ($1, $2, $3, $4, 'sending')

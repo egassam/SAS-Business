@@ -102,8 +102,9 @@ function AutoEmailCard({ businessId, email, booking, onSaved }: { businessId: st
   const info = AUTO_EMAIL_INFO[email.kind];
   // Without an online booking page to link to, an unsaved email starts with no button.
   const [f, setF] = useState<AutoEmailSetting>(() => {
-    const url = email.buttonUrl || booking;
-    return { ...email, buttonUrl: url, buttonText: url ? email.buttonText : "" };
+    // The review request's button goes to the review link, never the booking page.
+    const url = email.buttonUrl || (email.kind === "review" ? "" : booking);
+    return { ...email, buttonUrl: url, buttonText: url || email.kind === "review" ? email.buttonText : "" };
   });
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,6 +114,7 @@ function AutoEmailCard({ businessId, email, booking, onSaved }: { businessId: st
   async function save(e: FormEvent) {
     e.preventDefault();
     setMsg(null);
+    if (f.kind === "review" && f.enabled && !f.buttonUrl.trim()) return setMsg({ kind: "error", text: "Add your review link first (for example your Google review link)." });
     const problem = campaignProblem(f);
     if (problem) return setMsg({ kind: "error", text: problem });
     setBusy(true);
@@ -167,13 +169,25 @@ function AutoEmailCard({ businessId, email, booking, onSaved }: { businessId: st
           </select>
         </div>
       )}
+      {email.kind === "review" && (
+        <Field
+          label="Your review link"
+          hint="Where the Leave a review button goes, for example your Google review link. If you added one on your Business page, it starts filled in."
+          type="url"
+          value={f.buttonUrl}
+          maxLength={CAMPAIGN_LIMITS.buttonUrl}
+          onChange={(e) => set({ buttonUrl: e.target.value })}
+        />
+      )}
       <details>
         <summary>Wording</summary>
         <div className="stack" style={{ marginTop: "0.75rem" }}>
           <Field label="Subject" value={f.subject} maxLength={CAMPAIGN_LIMITS.subject} onChange={(e) => set({ subject: e.target.value })} />
           <TextArea label="Message" hint="{first name} and {business} are filled in for each person." rows={7} value={f.body} maxLength={CAMPAIGN_LIMITS.body} onChange={(e) => set({ body: e.target.value })} />
           <Field label="Button (optional)" value={f.buttonText} maxLength={CAMPAIGN_LIMITS.buttonText} onChange={(e) => set({ buttonText: e.target.value })} />
-          <Field label="Button goes to" hint="Your online booking page, for example." type="url" value={f.buttonUrl} maxLength={CAMPAIGN_LIMITS.buttonUrl} onChange={(e) => set({ buttonUrl: e.target.value })} />
+          {email.kind !== "review" && (
+            <Field label="Button goes to" hint="Your online booking page, for example." type="url" value={f.buttonUrl} maxLength={CAMPAIGN_LIMITS.buttonUrl} onChange={(e) => set({ buttonUrl: e.target.value })} />
+          )}
         </div>
       </details>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}

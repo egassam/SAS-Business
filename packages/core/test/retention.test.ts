@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RETENTION, autoEmailDefaults, autoEmailDue, birthdayText, isBirthday, loyaltyEarned, parseBirthday, percent, rewardProblem, retentionNumbers, retentionStatus, suggestedNextVisit, usualGapDays, type ClientHistory } from "../src/retention.js";
+import { REVIEW_REQUEST_EVERY_DAYS, RETENTION, reviewRequestBlocked, reviewRequestDue, type ReviewRequestFacts, autoEmailDefaults, autoEmailDue, birthdayText, isBirthday, loyaltyEarned, parseBirthday, percent, rewardProblem, retentionNumbers, retentionStatus, suggestedNextVisit, usualGapDays, type ClientHistory } from "../src/retention.js";
 
 const TODAY = "2026-12-02";
 const h = (visits: string[], bookings: ClientHistory["bookings"] = [], extra: Partial<ClientHistory> = {}): ClientHistory => ({ visits, bookings, ...extra });
@@ -125,5 +125,41 @@ describe("rewards", () => {
     expect(rewardProblem({ loyaltyVisits: 10, loyaltyCreditCents: 2000, referralCreditCents: null })).toBeNull();
     expect(rewardProblem({ loyaltyVisits: 10, loyaltyCreditCents: null, referralCreditCents: null })).toMatch(/both/);
     expect(rewardProblem({ loyaltyVisits: 1, loyaltyCreditCents: 100, referralCreditCents: null })).toMatch(/2 to 50/);
+  });
+});
+
+describe("review requests", () => {
+  const f = (p: Partial<ReviewRequestFacts> = {}): ReviewRequestFacts => ({ lastVisit: "2026-12-01", lastMissed: null, owesMoney: false, off: false, lastAsked: null, thankYouSent: null, ...p });
+
+  it("go out the day after a visit, catching up two more days, and never on the day itself", () => {
+    expect(reviewRequestDue(f(), TODAY)).toBe("2026-12-01");
+    expect(reviewRequestDue(f({ lastVisit: TODAY }), TODAY)).toBeNull();
+    expect(reviewRequestDue(f({ lastVisit: "2026-11-29" }), TODAY)).toBe("2026-11-29");
+    expect(reviewRequestDue(f({ lastVisit: "2026-11-28" }), TODAY)).toBeNull();
+    expect(reviewRequestDue(f({ lastVisit: null }), TODAY)).toBeNull();
+  });
+
+  it("go to a client at most once every 6 months", () => {
+    expect(reviewRequestDue(f({ lastAsked: "2026-07-01" }), TODAY)).toBeNull();
+    expect(reviewRequestDue(f({ lastAsked: "2026-06-01" }), TODAY)).toBe("2026-12-01");
+    expect(REVIEW_REQUEST_EVERY_DAYS).toBe(182);
+  });
+
+  it("skip a no-show or late cancel, money owed, Don't ask, and right after the thank-you", () => {
+    expect(reviewRequestBlocked(f({ lastMissed: "2026-12-01" }))).toMatch(/no-show/);
+    expect(reviewRequestBlocked(f({ lastMissed: "2026-11-20" }))).toBeNull(); // a later visit went fine
+    expect(reviewRequestBlocked(f({ owesMoney: true }))).toMatch(/owes money/);
+    expect(reviewRequestBlocked(f({ off: true }))).toMatch(/Don't ask/);
+    expect(reviewRequestBlocked(f({ lastVisit: null }))).toMatch(/hasn't had a visit/);
+    for (const p of [{ lastMissed: "2026-12-01" }, { owesMoney: true }, { off: true }]) expect(reviewRequestDue(f(p), TODAY)).toBeNull();
+    expect(reviewRequestDue(f({ thankYouSent: "2026-11-29" }), TODAY)).toBeNull();
+    expect(reviewRequestDue(f({ thankYouSent: "2026-11-28" }), TODAY)).toBe("2026-12-01");
+  });
+
+  it("start with wording that invites a reply when something wasn't right", () => {
+    const d = autoEmailDefaults("review", "Healing Hands", "massage");
+    expect(d.subject).toBe("How was your massage, {first name}?");
+    expect(d.body).toContain("Something not right? Just reply to this email");
+    expect(autoEmailDue("review", 1, h(["2026-12-01"]), TODAY)).toBeNull(); // the sender uses reviewRequestDue
   });
 });

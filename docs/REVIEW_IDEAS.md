@@ -30,7 +30,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 13. **Move a person from one class to another** without cancelling and rebooking. A fitness studio on Vagaro said it couldn't. Not found in the app.
 
 ## Marketing
-14. **Ask for a review automatically after a visit** (email now, text later). The app has a "Leave us a review" button on the business page, but doesn't ask. MassageBook reviewers credit automatic review requests with building their Google listing.
+14. **Ask for a review automatically after a visit** (email now, text later). (Built by email 2026-12-20; texting waits for its own opt-in and the toll-free number.) The app has a "Leave us a review" button on the business page, but doesn't ask. MassageBook reviewers credit automatic review requests with building their Google listing.
 15. **Scheduled campaigns go out on time, with a sent report.** Vagaro reviewers said planned emails went out late, texts days late, and some customers were missed. Show who each campaign went to and when.
 
 ## Accounting

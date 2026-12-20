@@ -200,6 +200,8 @@ the client's form marks beside a new note goes through `GET /notes/:id/compare`,
 access to the client as the note itself and records `note.view` / `intake.view` (ids only, `for: compare`)
 for each record it reads. No mark or note words go into the audit log.
 
+Review requests (2026-12-20). The review email is a marketing email (only clients who said yes to specials and news, with the mailing address and unsubscribe) and carries no visit or health details: the business's own wording, the client's first name and the review link. Deciding who is asked reads visit dates, no-shows and money owed inside the app only; the send log keeps client ids, the kind and the visit date (no names or addresses). Reading the client's Reviews panel, Don't ask, and sending by hand are in the activity log with ids only.
+
 Statements for insurance (2026-12-14). A client in the portal can make a statement (a superbill) of their
 own services: dates, services, providers and what they paid, with their name and date of birth. It is built
 only for a client in the signed-in portal session (anyone else's id is a 404), shown or sent as a PDF with

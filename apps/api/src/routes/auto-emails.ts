@@ -1,9 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AUTO_EMAIL_INFO, CAMPAIGN_LIMITS, campaignProblem, can } from "@sas/core";
+import { AUTO_EMAIL_INFO, CAMPAIGN_LIMITS, campaignProblem, can, reviewRequestBlocked, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { autoEmailSettings, isAutoEmailKind } from "../auto-emails.js";
 import { HttpError, requireMembership } from "../auth.js";
+import { requireClient } from "../client-access.js";
+import { loadHistories } from "../retention-data.js";
+import { reviewFacts } from "../review-requests.js";
 import { campaignEmail, unsubscribeHeaders } from "../campaigns.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -55,6 +58,9 @@ export async function registerAutoEmails(app: FastifyInstance, { db, crypto }: {
     const m = await member(req, req.params.id);
     const kind = kindParam(req.params.kind);
     const b = body.parse(req.body);
+    if (b.enabled && kind === "review" && !(b.buttonText && b.buttonUrl)) {
+      throw new HttpError(400, "invalid_input", "Add your review link first (for example your Google review link).");
+    }
     const problem = campaignProblem(b);
     if (problem) throw new HttpError(400, "invalid_input", problem);
     if (!AUTO_EMAIL_INFO[kind].dayChoices.includes(b.days)) throw new HttpError(400, "invalid_input", "Choose one of the listed days.");
@@ -96,5 +102,78 @@ export async function registerAutoEmails(app: FastifyInstance, { db, crypto }: {
     }
     await recordAudit(db, { action: "auto_email.test", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "auto_email", ip: req.ip, metadata: { kind } });
     return { ok: true };
+  });
+
+  // ---- Review requests on the client's page (owner, 2026-12-20) ----------------------------
+  /** The client's review request state: Don't ask, when last asked, and why they can't be asked now. */
+  async function reviewState(m: { businessId: string; userId: string; role: string }, clientId: string) {
+    if (!z.uuid().safeParse(clientId).success) throw new HttpError(404, "not_found");
+    await requireClient(db, m, clientId);
+    const b = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+    const today = utcToZoned(Date.now(), b.timezone).date;
+    const c = (
+      await db.query<{ id: string; email: boolean; marketing_emails: boolean; retention_snooze_until: string | null; retention_off: boolean; review_requests_off: boolean }>(
+        "SELECT id, email_enc IS NOT NULL AS email, marketing_emails, retention_snooze_until, retention_off, review_requests_off FROM clients WHERE id = $1 AND business_id = $2",
+        [clientId, m.businessId],
+      )
+    ).rows[0];
+    if (!c) throw new HttpError(404, "not_found");
+    const facts = (await reviewFacts(db, m.businessId, b.timezone, today, [c], await loadHistories(db, m.businessId, b.timezone, today, [c]))).get(c.id)!;
+    const setting = (await autoEmailSettings(db, crypto, m.businessId)).find((x) => x.kind === "review")!;
+    const blocked =
+      reviewRequestBlocked(facts) ??
+      (!c.email ? "This client has no email address." : !c.marketing_emails ? "This client said no to emails about specials and news." : !setting.buttonUrl ? "Add your review link first: Customer retention, then Automatic emails, then Ask for a review." : null);
+    return { c, facts, setting, today, blocked };
+  }
+
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/review-request", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, null);
+    const { facts, setting, blocked } = await reviewState(m, req.params.clientId);
+    await recordAudit(db, { action: "client.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: req.params.clientId, ip: req.ip, metadata: { for: "review_request" } });
+    return { off: facts.off, lastAsked: facts.lastAsked, autoOn: setting.enabled, blocked, canSend: can(m.role, "marketing:write") };
+  });
+
+  /** "Don't ask this client for reviews". */
+  app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/review-request", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    const { off } = z.object({ off: z.boolean() }).parse(req.body);
+    await reviewState(m, req.params.clientId);
+    await db.query("UPDATE clients SET review_requests_off = $3 WHERE id = $2 AND business_id = $1", [m.businessId, req.params.clientId, off]);
+    await recordAudit(db, { action: "client.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: req.params.clientId, ip: req.ip, metadata: { fields: "review_requests_off" } });
+    return { off };
+  });
+
+  /** Ask for a review now, by hand (the same wording as the automatic one). Once a day at most. */
+  app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/review-request", async (req) => {
+    const m = await member(req, req.params.id);
+    const { c, setting, today, blocked } = await reviewState(m, req.params.clientId);
+    if (blocked) throw new HttpError(409, "cannot_ask", blocked);
+    const mail = await mailSettings(db, crypto, m.businessId);
+    if (!mail) throw new HttpError(409, "email_not_set_up", "Set up email first: More, then Email and reminders.");
+    const b = (await db.query("SELECT name, display_name, brand_color, marketing_address_enc FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+    if (!b.marketing_address_enc) throw new HttpError(409, "address_needed", "Add your mailing address first. The law (CAN-SPAM) asks for it in every marketing email.");
+    const claim = (
+      await db.query<{ id: string }>(
+        `INSERT INTO auto_email_log (business_id, client_id, kind, occasion, status) VALUES ($1, $2, 'review', $3, 'sending')
+         ON CONFLICT (client_id, kind, occasion) DO UPDATE SET status = 'sending', attempts = auto_email_log.attempts + 1 WHERE auto_email_log.status = 'failed'
+         RETURNING id`,
+        [m.businessId, c.id, `manual-${today}`],
+      )
+    ).rows[0];
+    if (!claim) throw new HttpError(409, "already_asked", "This client was already asked today.");
+    const who = (await db.query<{ name_enc: string; email_enc: string }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [c.id])).rows[0]!;
+    try {
+      const msg = campaignEmail(
+        { business: b.display_name || b.name, brandColor: b.brand_color, subject: setting.subject, body: setting.body, buttonText: setting.buttonText, buttonUrl: setting.buttonUrl, address: crypto.decrypt(b.marketing_address_enc), replyTo: mail.fromAddress },
+        crypto.decrypt(who.name_enc),
+      );
+      await sendMail(mail, crypto.decrypt(who.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(mail.fromAddress));
+      await db.query("UPDATE auto_email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
+    } catch (err) {
+      await db.query("UPDATE auto_email_log SET status = 'failed', error = $2 WHERE id = $1", [claim.id, mailErrorText(err).slice(0, 300)]);
+      throw new HttpError(502, "email_failed", `The email did not go out. ${mailErrorText(err)}`);
+    }
+    await recordAudit(db, { action: "auto_email.manual", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: c.id, ip: req.ip, metadata: { kind: "review" } });
+    return { ok: true, lastAsked: today };
   });
 }

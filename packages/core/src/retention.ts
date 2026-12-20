@@ -172,7 +172,7 @@ export function birthdayText(birthday: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "long", day: "numeric" }).format(new Date(`2000-${birthday}T00:00:00Z`));
 }
 
-export const AUTO_EMAIL_KINDS = ["miss_you", "first_visit", "birthday"] as const;
+export const AUTO_EMAIL_KINDS = ["miss_you", "first_visit", "birthday", "review"] as const;
 export type AutoEmailKind = (typeof AUTO_EMAIL_KINDS)[number];
 
 export interface AutoEmailSetting {
@@ -190,6 +190,12 @@ export const AUTO_EMAIL_INFO: Record<AutoEmailKind, { title: string; when: strin
   miss_you: { title: "We miss you", when: "When a client is past their usual time and hasn't booked.", daysLabel: "Days past their usual time", dayChoices: [0, 3, 7, 14, 21, 30] },
   first_visit: { title: "Thanks for your first visit", when: "A few days after a new client's first visit.", daysLabel: "Days after the first visit", dayChoices: [1, 2, 3, 5, 7] },
   birthday: { title: "Happy birthday", when: "On the client's birthday (if you've added it to their page).", daysLabel: null, dayChoices: [0] },
+  review: {
+    title: "Ask for a review",
+    when: "The day after a visit, at most once every 6 months per client. Skipped after a no-show or late cancel, while they owe money, when you've ticked Don't ask on their page, or right after the first-visit thank-you.",
+    daysLabel: null,
+    dayChoices: [1],
+  },
 };
 
 /** The wording an automatic email starts with. {first name} and {business} are filled in. */
@@ -213,7 +219,55 @@ export function autoEmailDefaults(kind: AutoEmailKind, business: string, thing =
         body: `Hi {first name},\n\nHappy birthday from all of us at ${business}! We hope your day is wonderful.\n\nTreat yourself: we'd love to see you this month.`,
         buttonText: "Book a birthday treat",
       };
+    case "review":
+      return {
+        kind, days: 1, subject: `How was your ${thing}, {first name}?`,
+        body: `Hi {first name},\n\nThank you for coming in to ${business}. If you have a minute, a short review helps other people find us, and we read every one.\n\nSomething not right? Just reply to this email and let us know.`,
+        buttonText: "Leave a review",
+      };
   }
+}
+
+// ---- Review requests (owner, 2026-12-20) ----------------------------------------------------
+/** A client is asked at most once in this many days. */
+export const REVIEW_REQUEST_EVERY_DAYS = 182;
+/** Not sent if the first-visit thank-you went out this many days before (or less). */
+export const REVIEW_AFTER_THANK_YOU_DAYS = 3;
+/** Sent the day after a visit; a sender that was down catches up for this many days more. */
+export const REVIEW_CATCH_UP_DAYS = 2;
+
+export interface ReviewRequestFacts {
+  /** Their latest visit on or before today. */
+  lastVisit: string | null;
+  /** Their latest no-show or late cancel on or before today. */
+  lastMissed: string | null;
+  owesMoney: boolean;
+  /** Staff ticked "Don't ask this client for reviews". */
+  off: boolean;
+  /** When they were last asked (sent), automatically or by hand. */
+  lastAsked: string | null;
+  /** When the first-visit thank-you was sent to them. */
+  thankYouSent: string | null;
+}
+
+/** Why a client isn't asked by hand right now (plain words), or null when they can be. Cooldown not included. */
+export function reviewRequestBlocked(f: Pick<ReviewRequestFacts, "lastVisit" | "lastMissed" | "owesMoney" | "off">): string | null {
+  if (f.off) return "This client is marked Don't ask for reviews.";
+  if (!f.lastVisit) return "This client hasn't had a visit yet.";
+  if (f.lastMissed && f.lastMissed >= f.lastVisit) return "Their latest appointment was a no-show or late cancel.";
+  if (f.owesMoney) return "This client owes money right now.";
+  return null;
+}
+
+/** The visit an automatic review request is due for today (its date), or null. */
+export function reviewRequestDue(f: ReviewRequestFacts, today: string): string | null {
+  const t = toDay(today);
+  if (!f.lastVisit || reviewRequestBlocked(f)) return null;
+  const since = t - toDay(f.lastVisit);
+  if (since < 1 || since > 1 + REVIEW_CATCH_UP_DAYS) return null;
+  if (f.lastAsked && t - toDay(f.lastAsked) < REVIEW_REQUEST_EVERY_DAYS) return null;
+  if (f.thankYouSent && t - toDay(f.thankYouSent) <= REVIEW_AFTER_THANK_YOU_DAYS) return null;
+  return f.lastVisit;
 }
 
 /** Someone more than this far past the send day isn't emailed when the email is first turned on. */
@@ -227,6 +281,8 @@ export const AUTO_EMAIL_CATCH_UP_DAYS = 14;
  */
 export function autoEmailDue(kind: AutoEmailKind, days: number, h: ClientHistory & { birthday?: string | null }, today: string): string | null {
   const t = toDay(today);
+  // Review requests need more than the visit history: see reviewRequestDue.
+  if (kind === "review") return null;
   if (kind === "birthday") return h.birthday && isBirthday(h.birthday, today) ? today.slice(0, 4) : null;
   const s = retentionStatus(h, today);
   if (s.state === "off") return null;
