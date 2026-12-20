@@ -58,8 +58,8 @@ export function Setup() {
     <div className="narrow" style={{ maxWidth: "48rem" }}>
       <PageTitle sub="Three quick steps. You can change any of this later.">Set up your business</PageTitle>
       <p className="hint">
-        Free for {SUBSCRIPTION_PRICES.trialDays} days. Then {formatCents(SUBSCRIPTION_PRICES.introBaseCents)} a month for the first year with a 1-year commitment, or{" "}
-        {formatCents(SUBSCRIPTION_PRICES.baseCents)} a month with no commitment. <Link to="/terms">Subscription terms</Link>
+        Free for {SUBSCRIPTION_PRICES.trialDays} days. Then {formatCents(SUBSCRIPTION_PRICES.soloCents)} a month working alone, or {formatCents(SUBSCRIPTION_PRICES.teamCents)} a month for a team of up to{" "}
+        {SUBSCRIPTION_PRICES.teamUsers}, with everything included. Cancel any time. <Link to="/terms">Subscription terms</Link>
       </p>
       <ol className="steps" aria-label="Setup progress">
         {STEPS.map((s, i) => (

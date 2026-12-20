@@ -14,7 +14,7 @@ test("switch business: someone in two businesses taps the name at the top to swi
 
   // A second business of their own.
   await page.goto("/setup");
-  await expect(page.getByText(/Free for 30 days\. Then \$49\.00 a month for the first year with a 1-year commitment, or \$59\.00 a month with no commitment\./)).toBeVisible();
+  await expect(page.getByText(/Free for 30 days\. Then \$49\.00 a month working alone, or \$99\.00 a month for a team of up to 5, with everything included\. Cancel any time\./)).toBeVisible();
   await page.getByLabel("Business name").fill("Riverside Studio");
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("radio", { name: /Other business/ }).check();

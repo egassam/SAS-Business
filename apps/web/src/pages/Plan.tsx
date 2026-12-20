@@ -16,7 +16,6 @@ export function Plan() {
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [term, setTerm] = useState<PlanTerm | null>(null);
-  const [agreed, setAgreed] = useState(false);
   const finished = useRef(false);
 
   const load = useCallback(() => {
@@ -60,7 +59,7 @@ export function Plan() {
     setMessage(null);
     setBusy(true);
     try {
-      const r = to === "checkout" ? await plan.checkout(business!.id, chosen, agreed) : await plan.portal(business!.id);
+      const r = to === "checkout" ? await plan.checkout(business!.id, chosen) : await plan.portal(business!.id);
       window.location.assign(r.url);
     } catch (e) {
       setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open Stripe." });
@@ -72,17 +71,16 @@ export function Plan() {
   const a = p?.access;
   // Plain dates show as they are; saved moments show as the day they fall on here.
   const day = (v: string) => longDate(v.length === 10 ? v : dayIn(v, business?.timezone));
-  const onIntro = p?.term === "intro" && !!p.introEndsAt;
-  const chosen: PlanTerm = term ?? (p?.introAvailable ? "intro" : "monthly");
+  const chosen: PlanTerm = term ?? "monthly";
+  const yearly = p?.term === "yearly";
   const status = !p
     ? ""
     : p.status === "comped" || p.status === "practice"
       ? "This business is never billed."
       : p.status === "active"
         ? [
-            p.periodEnd ? `Subscribed. Paid through ${day(p.periodEnd)}.` : "Subscribed.",
-            onIntro ? `First-year price until ${day(p.introEndsAt!)}, then ${formatCents(p.choices.monthly.totalCents)} a month.` : "",
-            p.cancelAt ? `Your plan is set to end on ${day(p.cancelAt)}${onIntro ? ", when your 1-year commitment is up. It keeps working, and billing, until then" : ""}.` : "",
+            p.periodEnd ? `Subscribed${yearly ? ", paid for the year" : ""}. Paid through ${day(p.periodEnd)}.` : "Subscribed.",
+            p.cancelAt ? `Your plan is set to end on ${day(p.cancelAt)}.` : "",
           ].filter(Boolean).join(" ")
         : p.status === "past_due"
           ? a?.readOnly ? "The last payment didn't go through, so the business is read-only. Update your card to keep going." : `The last payment didn't go through. Update your card within ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"}, or the business becomes read-only.`
@@ -93,6 +91,8 @@ export function Plan() {
               : `Free trial: ${a?.daysLeft} ${a?.daysLeft === 1 ? "day" : "days"} left (until ${longDate(dayIn(p.trialEndsAt, business?.timezone))}).`;
   const canSubscribe = p && p.status !== "comped" && (!p.subscribed || p.status === "canceled");
   const shown = p ? (canSubscribe ? p.choices[chosen] : p.price) : null;
+  const perYear = canSubscribe ? chosen === "yearly" : yearly;
+  const planLabel = shown?.plan === "solo" ? "Solo" : "Team";
 
   return (
     <div className="stack" style={{ maxWidth: "40rem" }}>
@@ -109,31 +109,30 @@ export function Plan() {
 
           {p.status !== "comped" && (
             <section className="card stack" aria-labelledby="plan-price">
-              <h2 id="plan-price">Your price each month</h2>
-              <p className="hint" style={{ margin: 0 }}>
-                For {p.users} {p.users === 1 ? "user" : "users"} and {p.locations} {p.locations === 1 ? "location" : "locations"}. It changes when people join or leave your team.
+              <h2 id="plan-price">Your price</h2>
+              <p style={{ margin: 0 }}>
+                <strong>{planLabel}</strong>: {p.users} {p.users === 1 ? "person" : "people"} and {p.locations} {p.locations === 1 ? "location" : "locations"}.
+                {p.freeAccountants > 0 ? ` Your ${p.freeAccountants === 1 ? "accountant joins" : `${p.freeAccountants} accountants join`} free.` : ""}
               </p>
+              <p className="hint" style={{ margin: 0 }}>It changes when people join or leave your team: Solo is 1 person, Team is 2 or more.</p>
               {canSubscribe && (
                 <fieldset className="stack">
                   <legend className="legend">How to pay</legend>
                   <div className="choice-list">
-                    {p.introAvailable && (
-                      <label className="choice">
-                        <input type="radio" name="plan-term" checked={chosen === "intro"} onChange={() => setTerm("intro")} />
-                        <span>
-                          {formatCents(p.choices.intro.totalCents)} a month for the first year, with a 1-year commitment
-                          <span className="hint">
-                            12 monthly payments, the first on {day(p.introPreview.firstPaymentOn)}. You can't cancel or close the business before {day(p.introPreview.endsOn)}. Then{" "}
-                            {formatCents(p.choices.monthly.totalCents)} a month, cancel any time.
-                          </span>
-                        </span>
-                      </label>
-                    )}
                     <label className="choice">
                       <input type="radio" name="plan-term" checked={chosen === "monthly"} onChange={() => setTerm("monthly")} />
                       <span>
-                        {formatCents(p.choices.monthly.totalCents)} a month, no commitment
+                        {formatCents(p.choices.monthly.totalCents)} a month
                         <span className="hint">Cancel any time; the plan ends at the end of the month you've paid for.</span>
+                      </span>
+                    </label>
+                    <label className="choice">
+                      <input type="radio" name="plan-term" checked={chosen === "yearly"} onChange={() => setTerm("yearly")} />
+                      <span>
+                        {formatCents(p.choices.yearly.totalCents)} for the year, paid up front: 2 months free
+                        <span className="hint">
+                          Paid on {day(p.firstPaymentOn)}, then once a year. Cancel any time; it ends at the end of the year you've paid for. People added during the year are charged then.
+                        </span>
                       </span>
                     </label>
                   </div>
@@ -146,9 +145,13 @@ export function Plan() {
                     <dd>{formatCents(l.cents)}</dd>
                   </div>
                 ))}
-                <dt className="total">Each month</dt>
+                <dt className="total">{perYear ? "Each year" : "Each month"}</dt>
                 <dd className="total">{formatCents(shown!.totalCents)}</dd>
               </dl>
+              <p style={{ margin: 0 }}>
+                Everything is included: texts, forms, notes, accounting, HR and the live bank connection. No add-ons, and no fees on your clients. Card payments your clients make go through Stripe at its
+                usual fee, with nothing added by us.
+              </p>
               {p.salesTax && <p style={{ margin: 0 }}>Plus sales tax where your state requires it, shown on each bill.</p>}
               {p.taxAddressNeeded && (
                 <Alert kind="info">Stripe needs your business's billing address to work out sales tax. Add it in Manage billing below.</Alert>
@@ -157,15 +160,6 @@ export function Plan() {
                 {planPriceText(p.prices)}
                 {p.prices.placeholder ? " These prices aren't final yet." : ""}
               </p>
-              {canSubscribe && p.ready && chosen === "intro" && (
-                <label className="choice">
-                  <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-                  <span>
-                    I agree to a 1-year commitment: 12 monthly payments of {formatCents(p.choices.intro.totalCents)} (more if my team grows), the first on {day(p.introPreview.firstPaymentOn)}. I can't cancel the plan or
-                    close the business before {day(p.introPreview.endsOn)}; if I ask to cancel sooner, billing continues until then. No refunds for partial months.
-                  </span>
-                </label>
-              )}
               {canSubscribe && (
                 <p className="hint" style={{ margin: 0 }}>
                   Read the <Link to="/terms">subscription terms</Link>. Questions: <a href={`mailto:${p.contact}`}>{p.contact}</a>
@@ -173,7 +167,7 @@ export function Plan() {
               )}
               {canSubscribe &&
                 (p.ready ? (
-                  <button className="btn" onClick={() => go("checkout")} disabled={busy || (chosen === "intro" && !agreed)}>
+                  <button className="btn" onClick={() => go("checkout")} disabled={busy}>
                     {busy ? "Opening Stripe…" : p.status === "none" && !a?.readOnly ? "Subscribe (your free days stay free)" : "Subscribe"}
                   </button>
                 ) : (

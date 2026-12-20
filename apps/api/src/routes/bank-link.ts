@@ -22,7 +22,8 @@ import { isPlatformAdmin, syncPlan } from "../platform-billing.js";
 import type { StripeApi } from "../stripe.js";
 
 const fmt = (c: number) => `$${(c / 100).toFixed(0)}`;
-export const BANK_LINK_PRICE_TEXT = `${fmt(SUBSCRIPTION_PRICES.bankLinkCents)} a month for up to ${SUBSCRIPTION_PRICES.bankLinkAccounts} connected accounts, plus ${fmt(SUBSCRIPTION_PRICES.bankLinkExtraCents)} a month for each one after that, added to your No SAS Business plan. Uploading statements stays free.`;
+/** Included in every plan (owner, 2026-12-20); only accounts past the included ones cost more. */
+export const BANK_LINK_PRICE_TEXT = `Included in your No SAS Business plan for up to ${SUBSCRIPTION_PRICES.bankLinkAccounts} connected accounts; ${fmt(SUBSCRIPTION_PRICES.bankLinkExtraCents)} a month for each one after that. Uploading statements is free too.`;
 
 const uuid = (v: string) => {
   const r = z.uuid().safeParse(v);
@@ -250,7 +251,7 @@ export function registerBankLink(app: FastifyInstance, { db, crypto, stripe, pla
     return { error, connections: await view(m.businessId) };
   });
 
-  /** Stops reading the bank. Lines already brought in stay; the add-on drops. */
+  /** Stops reading the bank. Lines already brought in stay; any charge for accounts past the included ones drops. */
   app.delete<{ Params: { id: string; cid: string } }>("/api/businesses/:id/bank/link/:cid", async (req) => {
     const m = await member(req, req.params.id, "finance:write");
     const c = await connection(m.businessId, req.params.cid);

@@ -2,18 +2,17 @@ import { describe, expect, it } from "vitest";
 import { SUBSCRIPTION_PRICES, alreadyUploaded, bankLinkAccountType, bankLinkDays, bankLinkMonths, bankLinkStart, planPrice, plaidLine, stripeFcLine } from "../src/index.js";
 
 describe("live bank connection (part 8)", () => {
-  it("the $9 add-on: up to 5 accounts, then $2 each", () => {
+  it("included in every plan for up to 5 accounts, then $2 each (owner, 2026-12-20)", () => {
     const base = planPrice(1, 1).totalCents;
-    expect(planPrice(1, 1, SUBSCRIPTION_PRICES, "monthly", 0).totalCents).toBe(base);
-    expect(planPrice(1, 1, SUBSCRIPTION_PRICES, "monthly", 1).totalCents).toBe(base + 900);
-    expect(planPrice(1, 1, SUBSCRIPTION_PRICES, "monthly", 5).totalCents).toBe(base + 900);
-    const p = planPrice(1, 1, SUBSCRIPTION_PRICES, "intro", 7);
+    expect([0, 1, 5].map((n) => planPrice(1, 1, SUBSCRIPTION_PRICES, "monthly", n).totalCents)).toEqual([base, base, base]);
+    const p = planPrice(1, 1, SUBSCRIPTION_PRICES, "monthly", 7);
     expect(p.lines.map((l) => [l.kind, l.quantity, l.cents])).toEqual([
-      ["base", 1, 4900],
-      ["bank_link", 1, 900],
+      ["solo", 1, 4900],
       ["bank_link_extra", 2, 400],
     ]);
-    expect(p.lines[2]!.label).toBe("2 more connected accounts");
+    expect(p.lines[1]!.label).toBe("2 more connected bank accounts");
+    // Paying for the year: 10 months' price for each part.
+    expect(planPrice(1, 1, SUBSCRIPTION_PRICES, "yearly", 7).lines[1]!.cents).toBe(4000);
   });
 
   it("where the first pull starts", () => {

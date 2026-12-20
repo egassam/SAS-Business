@@ -1,5 +1,13 @@
-import type { PlanLine, PlanTerm, SubscriptionPrices } from "@sas/core";
+import type { PlanLine, PlanName, PlanTerm, SubscriptionPrices } from "@sas/core";
 import { api } from "./api";
+
+/** A price for each period (a month, or a year when paying for the year), and the same a month. */
+export interface PlanPrice {
+  lines: PlanLine[];
+  totalCents: number;
+  monthlyCents: number;
+  plan: PlanName;
+}
 
 export interface PlanInfo {
   status: "none" | "active" | "past_due" | "canceled" | "comped" | "practice";
@@ -9,19 +17,17 @@ export interface PlanInfo {
   access: { readOnly: boolean; daysLeft: number | null; reason: "trial" | "trial_over" | "payment_failed" | "canceled" | null };
   users: number;
   locations: number;
-  price: { lines: PlanLine[]; totalCents: number };
+  price: PlanPrice;
   /** What each way to pay would cost now, for choosing when subscribing. */
-  choices: Record<PlanTerm, { lines: PlanLine[]; totalCents: number }>;
+  choices: Record<PlanTerm, PlanPrice>;
+  /** Accountants on the team, who join free. */
+  freeAccountants: number;
   /** How the business pays now (null until it subscribes). */
   term: PlanTerm | null;
-  /** When the first-year price and its 1-year commitment end. */
-  introEndsAt: string | null;
-  /** The first-year price can still be chosen (once per business). */
-  introAvailable: boolean;
   /** When the plan ends after a cancel. */
   cancelAt: string | null;
-  /** For the first-year price chosen now: the first payment and the end of the 1-year commitment. */
-  introPreview: { firstPaymentOn: string; endsOn: string };
+  /** When the first payment would be, for a plan chosen now. */
+  firstPaymentOn: string;
   /** Where No SAS Business answers plan questions. */
   contact: string;
   prices: SubscriptionPrices;
@@ -40,12 +46,12 @@ export interface AdminView {
   /** No SAS Business's own business (null until it's made); member: the admin is in it. */
   platformBusiness: { id: string; member: boolean } | null;
   prices: PlanInfo["prices"];
-  businesses: Array<{ id: string; name: string; platform: boolean; createdAt: string; users: number; monthlyCents: number; status: PlanInfo["status"]; trialEndsAt: string; access: PlanInfo["access"]; term: PlanTerm | null; introEndsAt: string | null; taxAddressNeeded: boolean }>;
+  businesses: Array<{ id: string; name: string; platform: boolean; createdAt: string; users: number; monthlyCents: number; planName: PlanName; status: PlanInfo["status"]; trialEndsAt: string; access: PlanInfo["access"]; term: PlanTerm | null; taxAddressNeeded: boolean }>;
 }
 
 export const plan = {
   get: (b: string) => api<PlanInfo>(`/api/businesses/${b}/subscription`),
-  checkout: (b: string, term: PlanTerm, agreeCommitment: boolean) => api<{ url: string }>(`/api/businesses/${b}/subscription/checkout`, { body: { term, agreeCommitment } }),
+  checkout: (b: string, term: PlanTerm) => api<{ url: string }>(`/api/businesses/${b}/subscription/checkout`, { body: { term } }),
   finish: (b: string, sessionId: string) => api(`/api/businesses/${b}/subscription/finish`, { body: { sessionId } }),
   refresh: (b: string) => api(`/api/businesses/${b}/subscription/refresh`, { body: {} }),
   portal: (b: string) => api<{ url: string }>(`/api/businesses/${b}/subscription/portal`, { body: {} }),

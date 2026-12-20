@@ -103,25 +103,31 @@ export function PlatformAdmin() {
 
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
-            <p className="hint" style={{ margin: 0 }}>Each month, for up to {v.prices.baseUsers} users and 1 location:</p>
+            <p className="hint" style={{ margin: 0 }}>Each month, everything included, 1 location:</p>
             <dl className="totals">
-              <dt>First year, with a {v.prices.introMonths}-month commitment</dt>
-              <dd>{formatCents(v.prices.introBaseCents)}</dd>
-              <dt>After the first year, or with no commitment</dt>
-              <dd>{formatCents(v.prices.baseCents)}</dd>
+              <dt>Solo (1 person)</dt>
+              <dd>{formatCents(v.prices.soloCents)}</dd>
+              <dt>Team (up to {v.prices.teamUsers} people)</dt>
+              <dd>{formatCents(v.prices.teamCents)}</dd>
             </dl>
-            <p className="hint" style={{ margin: 0 }}>Added to either price, each month:</p>
+            <p className="hint" style={{ margin: 0 }}>Added each month:</p>
             <dl className="totals">
-              <dt>{v.prices.baseUsers + 1} to {v.prices.firstTierMaxUsers} users</dt>
-              <dd>+{formatCents(v.prices.userTierCents)}</dd>
-              <dt>Each {v.prices.tierUsers} more users after that</dt>
+              <dt>Each {v.prices.tierUsers} more people</dt>
               <dd>+{formatCents(v.prices.userTierCents)}</dd>
               <dt>Each extra location</dt>
               <dd>+{formatCents(v.prices.extraLocationCents)}</dd>
-              <dt>Live bank connection, up to {v.prices.bankLinkAccounts} accounts</dt>
-              <dd>+{formatCents(v.prices.bankLinkCents)}</dd>
-              <dt>Each connected account after that</dt>
+              <dt>Each connected bank account past {v.prices.bankLinkAccounts}</dt>
               <dd>+{formatCents(v.prices.bankLinkExtraCents)}</dd>
+            </dl>
+            <dl className="totals">
+              <dt>Paying for the year up front</dt>
+              <dd>{v.prices.yearPaidMonths} months' price</dd>
+              <dt>Texts to many clients at once, each month</dt>
+              <dd>
+                Solo {v.prices.marketingTextsSolo.toLocaleString()}, Team {v.prices.marketingTextsTeam.toLocaleString()}
+              </dd>
+              <dt>Accountants</dt>
+              <dd>Free</dd>
             </dl>
             <dl className="totals">
               <dt>Free trial</dt>
@@ -131,7 +137,7 @@ export function PlatformAdmin() {
             </dl>
             <p className="hint" style={{ margin: 0 }}>
               {v.prices.placeholder ? "Placeholders: tell Claude your real prices and they're changed in one place. " : ""}
-              A price change applies to new subscriptions. Businesses already subscribed keep their price until they're moved.
+              A price change applies to new subscriptions, and to parts newly added to running ones. Businesses already subscribed keep what they pay until they're moved (the terms promise 30 days' notice first).
             </p>
           </section>
 
@@ -150,12 +156,12 @@ export function PlatformAdmin() {
                     {b.access.readOnly && b.status !== "none" ? ", so it's read-only" : ""}
                   </p>
                   <p className="hint" style={{ margin: "0.25rem 0 0" }}>
-                    {b.users} {b.users === 1 ? "user" : "users"}
+                    {b.planName === "solo" ? "Solo" : "Team"}, {b.users} {b.users === 1 ? "person" : "people"}
                     {b.status === "comped" || b.status === "practice"
                       ? ""
                       : b.status === "none"
-                        ? ` · will pay ${formatCents(b.monthlyCents)} a month, or less on the first-year price`
-                        : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "intro" && b.introEndsAt ? ` (first-year price until ${shortDate(dayIn(b.introEndsAt))})` : ""}`}
+                        ? ` · will pay ${formatCents(b.monthlyCents)} a month, or less paying for the year`
+                        : ` · pays ${formatCents(b.monthlyCents)} a month${b.term === "yearly" ? ", paid for the year" : ""}`}
                     {` · joined ${shortDate(dayIn(b.createdAt))}`}
                   </p>
                   {b.taxAddressNeeded && <p className="hint" style={{ margin: "0.25rem 0 0" }}>No billing address in Stripe yet, so no sales tax is added. Their Your plan page asks for it.</p>}

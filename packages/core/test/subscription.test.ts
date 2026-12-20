@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUBSCRIPTION_PRICES, introEndsAt, planAccess, planPrice, planPriceText, planStatusFromStripe, userTiers } from "../src/subscription.js";
+import { SUBSCRIPTION_PRICES, marketingTexts, planAccess, planName, planPrice, planPriceText, planStatusFromStripe, planTerm, userTiers } from "../src/subscription.js";
 
 const P = SUBSCRIPTION_PRICES;
 const DAY = 86_400_000;
@@ -7,30 +7,41 @@ const now = Date.parse("2026-12-09T12:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 
 describe("subscription prices", () => {
-  it("uses the owner's prices: $59 for up to 4 users, then $20 user tiers (5-10, then each 5 more) and $20 a location", () => {
-    expect(P).toMatchObject({ baseCents: 5900, introBaseCents: 4900, introMonths: 12, baseUsers: 4, userTierCents: 2000, firstTierMaxUsers: 10, tierUsers: 5, extraLocationCents: 2000, trialDays: 30, placeholder: false });
+  it("Solo $49 for 1 person, Team $99 for up to 5, then $20 for each 5 more people and $20 a location (owner, 2026-12-20)", () => {
+    expect(P).toMatchObject({ soloCents: 4900, soloUsers: 1, teamCents: 9900, teamUsers: 5, userTierCents: 2000, tierUsers: 5, extraLocationCents: 2000, bankLinkAccounts: 5, bankLinkExtraCents: 200, yearPaidMonths: 10, trialDays: 30, placeholder: false });
     const total = (users: number, locations = 1) => planPrice(users, locations, P).totalCents;
-    expect([1, 4, 5, 10, 11, 15, 16, 20, 21].map((u) => total(u))).toEqual([5900, 5900, 7900, 7900, 9900, 9900, 11900, 11900, 13900]);
-    expect([0, 4, 5, 10, 11, 15, 16, 25, 26].map((u) => userTiers(u, P))).toEqual([0, 0, 1, 1, 2, 2, 3, 4, 5]);
-    expect(total(0, 0)).toBe(5900);
+    expect([1, 2, 5, 6, 10, 11, 15, 16].map((u) => total(u))).toEqual([4900, 9900, 9900, 11900, 11900, 13900, 13900, 15900]);
+    expect([0, 1, 2, 5, 6, 10, 11, 16].map((u) => userTiers(u, P))).toEqual([0, 0, 0, 0, 1, 1, 2, 3]);
+    expect([0, 1, 2].map((u) => planName(u, P))).toEqual(["solo", "solo", "team"]);
+    expect(total(0, 0)).toBe(4900);
+    expect(total(1, 2)).toBe(6900);
     const p = planPrice(12, 2, P);
+    expect(p.plan).toBe("team");
     expect(p.lines.map((l) => [l.kind, l.quantity, l.cents, l.label])).toEqual([
-      ["base", 1, 5900, "No SAS Business (up to 4 users, 1 location)"],
-      ["user_tiers", 2, 4000, "Users 11 to 15"],
+      ["team", 1, 9900, "Team (up to 5 people, 1 location)"],
+      ["user_tiers", 2, 4000, "People 6 to 15"],
       ["extra_locations", 1, 2000, "1 more location"],
     ]);
-    expect(p.totalCents).toBe(11900);
+    expect(p.totalCents).toBe(15900);
+    expect(p.monthlyCents).toBe(15900);
+    expect(planPrice(1, 1, P).lines[0]!.label).toBe("Solo (1 person, 1 location)");
     expect(planPriceText(P)).toBe(
-      "$49.00 a month for the first year with a 1-year commitment, then $59.00 a month; or $59.00 a month with no commitment. Either covers up to 4 users and 1 location. 5 to 10 users add $20.00 a month, and each 5 more users another $20.00. Each more location is $20.00 a month.",
+      "Solo: $49.00 a month for 1 person. Team: $99.00 a month for up to 5 people; each 5 more people add $20.00 a month. Each more location is $20.00 a month. Everything is included, with no add-ons: texts, forms, notes, accounting, HR and the live bank connection for up to 5 accounts ($2.00 a month for each one after). Accountants join free. Pay month to month and cancel any time, or pay for the year up front and get 12 months for the price of 10.",
     );
+    expect([1, 2].map((u) => marketingTexts(u, P))).toEqual([500, 2000]);
   });
 
-  it("the first-year price discounts only the base plan, for 12 months", () => {
-    const intro = (users: number, locations = 1) => planPrice(users, locations, P, "intro");
-    expect([1, 4, 5, 10, 11].map((u) => intro(u).totalCents)).toEqual([4900, 4900, 6900, 6900, 8900]);
-    expect(intro(1, 2).totalCents).toBe(6900);
-    expect(intro(1).lines[0]).toMatchObject({ kind: "base", label: "No SAS Business, first-year price (up to 4 users, 1 location)", unitCents: 4900 });
-    expect(introEndsAt(Date.parse("2026-12-09T15:00:00Z"), P)).toBe("2027-12-09T15:00:00.000Z");
+  it("the year paid up front is 10 months' price for every part; the old first-year price reads as month to month", () => {
+    const y = (users: number, locations = 1) => planPrice(users, locations, P, "yearly");
+    expect(y(1).totalCents).toBe(49000);
+    expect(y(1).monthlyCents).toBe(4900);
+    expect(y(5).totalCents).toBe(99000);
+    expect(y(12, 2).lines.map((l) => [l.kind, l.unitCents, l.cents])).toEqual([
+      ["team", 99000, 99000],
+      ["user_tiers", 20000, 40000],
+      ["extra_locations", 20000, 20000],
+    ]);
+    expect([null, undefined, "monthly", "yearly", "intro"].map((v) => planTerm(v))).toEqual(["monthly", "monthly", "monthly", "yearly", "monthly"]);
   });
 
   it("is read-only after the trial, after the grace days of a failed card, and after a canceled plan runs out", () => {

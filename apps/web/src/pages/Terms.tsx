@@ -6,7 +6,7 @@ import { PageTitle } from "../components/PageTitle";
 const CONTACT = "info@bcswellnessmhk.com";
 
 /**
- * No SAS Business subscription terms (owner, 2026-12-10), linked from sign-up, Your plan, Stripe's
+ * No SAS Business subscription terms (owner, 2026-12-10; Solo and Team prices 2026-12-20), linked from sign-up, Your plan, Stripe's
  * payment page and the confirmation email. Prices come from SUBSCRIPTION_PRICES. Draft: to be
  * reviewed by the owner's lawyer.
  */
@@ -14,7 +14,7 @@ export function Terms() {
   const $ = formatCents;
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
-      <PageTitle sub="Last updated December 10, 2026">No SAS Business subscription terms</PageTitle>
+      <PageTitle sub="Last updated December 20, 2026">No SAS Business subscription terms</PageTitle>
       <p>
         These terms cover paying for No SAS Business (&quot;the app&quot;). &quot;You&quot; means the business that subscribes, and the owner who signs up for it. Questions:{" "}
         <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
@@ -28,61 +28,65 @@ export function Terms() {
 
       <section className="stack" aria-labelledby="t-prices">
         <h2 id="t-prices">2. Prices</h2>
-        <p>Each month, for up to {P.baseUsers} users and 1 location, you choose one of two ways to pay:</p>
+        <p>Everything in the app is included in one price, for 1 location:</p>
         <ul>
           <li>
-            <strong>First-year price: {$(P.introBaseCents)} a month, with a 1-year commitment.</strong> Available once per business. After {P.introMonths} months it becomes the regular price.
+            <strong>Solo: {$(P.soloCents)} a month</strong> for 1 person.
           </li>
           <li>
-            <strong>Regular price: {$(P.baseCents)} a month, no commitment.</strong>
+            <strong>Team: {$(P.teamCents)} a month</strong> for up to {P.teamUsers} people, plus {$(P.userTierCents)} a month for each {P.tierUsers} more people ({P.teamUsers + 1} to {P.teamUsers + P.tierUsers},{" "}
+            {P.teamUsers + P.tierUsers + 1} to {P.teamUsers + 2 * P.tierUsers}, and so on).
           </li>
         </ul>
         <p>
-          Added to either price: {$(P.userTierCents)} a month for {P.baseUsers + 1} to {P.firstTierMaxUsers} users, and {$(P.userTierCents)} a month more for each {P.tierUsers} users after that. Each extra location is{" "}
-          {$(P.extraLocationCents)} a month. Prices are in US dollars, plus any sales tax that applies.
+          Everyone on your team counts toward these, except accountants, who join free. The plan follows your team: adding a second person moves Solo to Team, and going back to 1 person moves it back. Each extra
+          location is {$(P.extraLocationCents)} a month.
         </p>
-      </section>
-
-      <section className="stack" aria-labelledby="t-commitment">
-        <h2 id="t-commitment">3. The 1-year commitment</h2>
-        <p>Choosing the first-year price means agreeing to {P.introMonths} monthly payments, starting on your first payment date. During those {P.introMonths} months:</p>
-        <ul>
-          <li>You can't cancel the plan. If you ask to cancel, the plan keeps working, and billing continues, until the {P.introMonths} months are up; then it ends.</li>
-          <li>You can't close the business in the app. You can always download its data.</li>
-          <li>If your team grows, the added users and locations are billed on top, as in section 2.</li>
-        </ul>
-        <p>We email the owner 30 days before the first-year price ends. After that the plan continues at the regular price, month to month, and you can cancel any time.</p>
+        <p>
+          Included at no extra cost: text messages (appointment reminders and confirmations with no limit; texts to many clients at once up to {P.marketingTextsSolo.toLocaleString()} a month on Solo and{" "}
+          {P.marketingTextsTeam.toLocaleString()} on Team, once texting is available), and the live bank connection for up to {P.bankLinkAccounts} connected accounts ({$(P.bankLinkExtraCents)} a month for each one
+          after that). We don't charge fees on your clients or on bookings. Card payments your clients make go through Stripe at Stripe's own fee, with nothing added by us.
+        </p>
+        <p>Prices are in US dollars, plus any sales tax that applies.</p>
       </section>
 
       <section className="stack" aria-labelledby="t-billing">
-        <h2 id="t-billing">4. Billing</h2>
-        <p>You're billed each month in advance, by card, through Stripe. When users or locations change, the next bill is adjusted for the part of the month left. Your clients' information is never sent to Stripe.</p>
+        <h2 id="t-billing">3. Two ways to pay</h2>
+        <ul>
+          <li>
+            <strong>Month to month.</strong> Billed each month in advance. When people or locations change, the next bill is adjusted for the part of the month left.
+          </li>
+          <li>
+            <strong>The year up front.</strong> 12 months for the price of {P.yearPaidMonths}, billed once a year in advance. When people or locations are added during the year, the added amount for the rest of
+            the year is charged right away; when they're removed, the unused part is credited to your next bill.
+          </li>
+        </ul>
+        <p>There is no commitment either way. Payments are by card, through Stripe. Your clients' information is never sent to Stripe.</p>
         <p>
           If a payment fails, everything keeps working for {P.graceDays} days while you update your card (More, Your plan, Manage billing). After that the business is read-only until the payment goes through.
         </p>
       </section>
 
       <section className="stack" aria-labelledby="t-cancel">
-        <h2 id="t-cancel">5. Cancelling and closing</h2>
+        <h2 id="t-cancel">4. Cancelling and closing</h2>
         <p>
-          Without a commitment (the regular price, or after the first year), you can cancel any time in More, Your plan, Manage billing. The plan ends at the end of the month you've already paid for. Closing the business
-          in the app also ends the plan then.
+          You can cancel any time in More, Your plan, Manage billing. The plan ends at the end of the month, or the year, you've already paid for. Closing the business in the app also ends the plan then.
         </p>
         <p>A closed business can be reopened for 30 days; after that everything in it is deleted for good. Download your data first if you need to keep records.</p>
       </section>
 
       <section className="stack" aria-labelledby="t-refunds">
-        <h2 id="t-refunds">6. Refunds</h2>
-        <p>Payments aren't refunded, including for partial months. A cancel takes effect at the end of the month you've paid for, or at the end of the 1-year commitment.</p>
+        <h2 id="t-refunds">5. Refunds</h2>
+        <p>Payments aren't refunded, including for partial months or partial years. A cancel takes effect at the end of the period you've paid for.</p>
       </section>
 
       <section className="stack" aria-labelledby="t-changes">
-        <h2 id="t-changes">7. Price changes</h2>
-        <p>We may change the regular prices. A new price applies to you only after we've emailed the owner at least 30 days before. The first-year price doesn't change during your first year.</p>
+        <h2 id="t-changes">6. Price changes</h2>
+        <p>We may change our prices. A new price applies to you only after we've emailed the owner at least 30 days before. If you paid for the year, your price doesn't change until that year ends.</p>
       </section>
 
       <section className="stack" aria-labelledby="t-contact">
-        <h2 id="t-contact">8. Contact</h2>
+        <h2 id="t-contact">7. Contact</h2>
         <p>
           Email <a href={`mailto:${CONTACT}`}>{CONTACT}</a> with any questions about your plan or these terms.
         </p>

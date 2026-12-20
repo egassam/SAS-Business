@@ -60,7 +60,7 @@ test("live bank connection: off for HIPAA, set up by the admin, connected, lines
   await expectAccessible(page, "admin with the bank partner");
 
   await page.goto("/accounting/books/bank");
-  await expect(section).toContainText("$9 a month for up to 5 connected accounts");
+  await expect(section).toContainText("Included in your No SAS Business plan for up to 5 connected accounts");
   await expectAccessible(page, "bank screen, connect your bank");
   await narrowAndZoomed(page);
   await section.getByLabel("Bring in lines from").selectOption({ index: 1 });

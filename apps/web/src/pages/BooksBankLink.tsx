@@ -11,7 +11,7 @@ const monthName = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateStrin
 const STATUS: Record<BankConnection["status"], string> = { active: "Connected", needs_login: "Needs you to sign in again", error: "Couldn't be read" };
 
 /**
- * The live bank connection (a paid add-on): the bank's lines come in by themselves each day and go through the
+ * The live bank connection (included for up to 5 accounts): the bank's lines come in by themselves each day and go through the
  * same matching and rules as an uploaded statement. Only for businesses where HIPAA doesn't apply.
  */
 export function BankLinkSection({ businessId, bankAccounts, canWrite, onChange }: { businessId: string; bankAccounts: BankAccount[]; canWrite: boolean; onChange: () => void }) {

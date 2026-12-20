@@ -7,7 +7,7 @@ import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { systemMailSettings } from "../code-mail.js";
-import { BillingError, currentPrice, ensurePrices, finishCheckout, introPreview, isPlatformAdmin, planCounts, planOf, platformBusinessId, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, firstPayment, isPlatformAdmin, planCounts, planOf, platformBusinessId, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
 import { PLATFORM_CONTACT } from "./data.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
@@ -59,11 +59,13 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
       price: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts),
       // The two ways to pay, for choosing when subscribing.
       choices: {
-        intro: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "intro", counts.bankAccounts),
         monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly", counts.bankAccounts),
+        yearly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "yearly", counts.bankAccounts),
       },
-      // For a first-year price chosen now: the first payment and the commitment's end.
-      introPreview: introPreview(plan.trialEndsAt),
+      // Accountants on the team, who join free (shown on Your plan).
+      freeAccountants: (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM memberships WHERE business_id = $1 AND role = 'accountant'", [m.businessId])).rows[0]!.n,
+      // When the first payment would be, for a plan chosen now.
+      firstPaymentOn: firstPayment(plan.trialEndsAt),
       contact: PLATFORM_CONTACT,
       prices: SUBSCRIPTION_PRICES,
       ready,
@@ -74,14 +76,9 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/subscription/checkout", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const body = z
-      .object({ term: z.enum(["intro", "monthly"], { error: "Choose how to pay." }), agreeCommitment: z.boolean().optional() })
-      .parse(req.body ?? {});
-    if (body.term === "intro" && body.agreeCommitment !== true) {
-      throw new HttpError(400, "agree_commitment", "Please agree to the 1-year commitment to get the first-year price.");
-    }
+    const body = z.object({ term: z.enum(["monthly", "yearly"], { error: "Choose how to pay." }) }).parse(req.body ?? {});
     const url = await startCheckout(db, crypto, stripe, { businessId: m.businessId, returnBase: base(req), term: body.term }).catch(fail);
-    await recordAudit(db, { action: "subscription.checkout", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { term: body.term, agreedCommitment: body.term === "intro" } });
+    await recordAudit(db, { action: "subscription.checkout", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { term: body.term } });
     return { url };
   });
 
@@ -122,15 +119,15 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     const s = (await db.query("SELECT stripe_publishable_key, stripe_secret_enc FROM platform_settings")).rows[0];
     const rows = (
       await db.query(
-        `SELECT b.id, b.name, b.created_at, b.is_platform, (SELECT COUNT(*)::int FROM memberships m WHERE m.business_id = b.id) AS users
-           FROM businesses b WHERE b.closed_at IS NULL ORDER BY b.created_at`,
+        "SELECT b.id, b.name, b.created_at, b.is_platform FROM businesses b WHERE b.closed_at IS NULL ORDER BY b.created_at",
       )
     ).rows;
     const businesses = [];
     for (const r of rows) {
       const plan = await planOf(db, r.id);
       const counts = await planCounts(db, r.id);
-      businesses.push({ id: r.id, name: r.name, platform: r.is_platform as boolean, createdAt: new Date(r.created_at).toISOString(), users: Math.max(1, r.users), monthlyCents: currentPrice(plan, r.users, 1, counts.bankAccounts).totalCents, ...plan });
+      const price = currentPrice(plan, counts.users, counts.locations, counts.bankAccounts);
+      businesses.push({ id: r.id, name: r.name, platform: r.is_platform as boolean, createdAt: new Date(r.created_at).toISOString(), users: counts.users, monthlyCents: price.monthlyCents, planName: price.plan, ...plan });
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });
     // A saved key that can't be read (for example after a data key change went wrong) shows as not connected, so it can be entered again.

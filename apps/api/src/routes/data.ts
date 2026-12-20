@@ -8,7 +8,7 @@ import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { exportBusiness } from "../export.js";
 import { longDate } from "../email.js";
-import { cancelForClose, commitmentEnd, undoCloseCancel } from "../platform-billing.js";
+import { cancelForClose, undoCloseCancel } from "../platform-billing.js";
 import type { StripeApi } from "../stripe.js";
 
 /** Where No SAS Business answers questions about plans (owner, 2026-12-10). */
@@ -56,18 +56,8 @@ export async function registerData(app: FastifyInstance, deps: { db: Db; crypto:
     const body = reauth.extend({ confirm: z.literal(true) }).parse(req.body);
     const audit = (outcome: "success" | "denied", metadata?: Record<string, string>) =>
       recordAudit(db, { action: "business.close", outcome, actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: req.ip, ...(metadata ? { metadata } : {}) });
-    // During the 1-year commitment the business can't be closed (owner, 2026-12-10); downloading still works.
-    const committed = await commitmentEnd(db, m.businessId);
-    if (committed) {
-      await audit("denied", { reason: "commitment" });
-      throw new HttpError(
-        409,
-        "commitment",
-        `This business is in its 1-year commitment, so it can't be closed until ${longDate(committed.slice(0, 10))}. You can still download its data. To talk about it, email ${PLATFORM_CONTACT}.`,
-      );
-    }
     await confirmItsYou(m.userId, body, (reason) => audit("denied", { reason }));
-    // Its plan ends at the end of the month already paid: no more bills.
+    // Its plan ends at the end of the month (or year) already paid: no more bills.
     await cancelForClose(db, crypto, stripe, m.businessId);
     const r = (
       await db.query(

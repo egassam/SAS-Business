@@ -153,7 +153,7 @@ describe("live bank connection", () => {
     const health = await business("Bank Link HIPAA Massage", true);
     const view = (await health.req("GET", "/bank/link")).json();
     expect(view.blocked).toBe("hipaa");
-    expect(view.priceText).toContain("$9 a month for up to 5");
+    expect(view.priceText).toContain("Included in your No SAS Business plan for up to 5 connected accounts; $2 a month for each one after that.");
     const r = await health.req("POST", "/bank/link/start", {});
     expect(r.statusCode).toBe(409);
     expect(r.json().code ?? r.json().error).toBeTruthy();
@@ -227,7 +227,7 @@ describe("live bank connection", () => {
     const second = await business("Bank Link Other Massage");
     expect((await second.req("PUT", `/bank/link/${fin.id}/accounts`, { accounts: [] })).statusCode).toBe(404);
 
-    // The add-on is on the plan.
+    // Counted toward the plan (included up to 5).
     expect((await planCounts(db, businessId)).bankAccounts).toBe(2);
 
     // Later: a new line, and the bank takes one back.
@@ -258,7 +258,7 @@ describe("live bank connection", () => {
     expect(re.token).toBe("link-sandbox-fake");
     expect((await ok("POST", `/bank/link/${fin.id}/reconnected`)).connections[0].status).toBe("active");
 
-    // Removed: lines stay, the add-on drops.
+    // Removed: lines stay, and it no longer counts.
     await ok("DELETE", `/bank/link/${fin.id}`);
     expect(plaid.calls.at(-1)!.path).toBe("/item/remove");
     expect((await req("GET", "/bank/link")).json().connections).toEqual([]);

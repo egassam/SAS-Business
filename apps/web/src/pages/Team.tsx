@@ -215,15 +215,22 @@ export function Team() {
               </div>
             )}
             {data && business?.plan && business.plan.status !== "comped" && !practiceBusiness && (() => {
-              const now = data.members.length + data.invites.length;
-              const before = planPrice(now, 1).totalCents;
-              const after = planPrice(now + 1, 1).totalCents;
-              const who = `${now} ${now === 1 ? "person" : "people"}${data.invites.length ? ", counting those already invited" : ""}`;
+              // Accountants join free (owner, 2026-12-20); everyone else counts, those already invited too.
+              const counted = (r: TeamRole) => r !== "accountant";
+              const invitedCounted = data.invites.filter((i) => counted(i.role)).length;
+              const now = data.members.filter((m) => counted(m.role)).length + invitedCounted;
+              const free = pick.kind === "bookkeeper" && role === "accountant";
+              const before = planPrice(now, 1);
+              const after = planPrice(now + 1, 1);
+              const who = `${now} ${now === 1 ? "person" : "people"}${invitedCounted ? ", counting those already invited" : ""}`;
+              const toTeam = before.plan === "solo" && after.plan === "team" ? " (from Solo to Team)" : "";
               return (
                 <p className="hint" style={{ margin: 0 }}>
-                  {after === before
-                    ? `When they join, your No SAS Business plan price stays the same (you have ${who}).`
-                    : `When they join, your No SAS Business plan goes up ${formatCents(after - before)} a month (you have ${who}).`}
+                  {free
+                    ? "Accountants join free: your No SAS Business plan price stays the same."
+                    : after.totalCents === before.totalCents
+                      ? `When they join, your No SAS Business plan price stays the same (you have ${who}).`
+                      : `When they join, your No SAS Business plan goes up ${formatCents(after.totalCents - before.totalCents)} a month${toTeam} (you have ${who}).`}
                 </p>
               );
             })()}
