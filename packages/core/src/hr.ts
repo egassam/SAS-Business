@@ -460,13 +460,50 @@ const isWeekday = (d: string) => {
 };
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-/** I-9 Section 2 is due by the end of the 3rd business day after the first day of work (weekdays; holidays not counted here). */
+/**
+ * Federal holidays (5 U.S.C. 6103) as observed in a year: one on a Saturday is observed the Friday before,
+ * one on a Sunday the Monday after (so New Year's Day can be observed on December 31 of the year before).
+ */
+export function federalHolidays(year: number): string[] {
+  const iso = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
+  /** The nth weekday (0 = Sunday) of a month; n = -1 for the last. */
+  const nth = (y: number, m: number, weekday: number, n: number) => {
+    if (n < 0) {
+      const last = new Date(Date.UTC(y, m, 0));
+      return iso(y, m, last.getUTCDate() - ((last.getUTCDay() - weekday + 7) % 7));
+    }
+    const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    return iso(y, m, 1 + ((weekday - first + 7) % 7) + (n - 1) * 7);
+  };
+  const observed = (y: number, m: number, d: number) => {
+    const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return iso(y, m, d + (day === 6 ? -1 : day === 0 ? 1 : 0));
+  };
+  return [
+    observed(year, 1, 1),
+    nth(year, 1, 1, 3), // Martin Luther King Jr. Day
+    nth(year, 2, 1, 3), // Washington's Birthday
+    nth(year, 5, 1, -1), // Memorial Day
+    observed(year, 6, 19), // Juneteenth
+    observed(year, 7, 4),
+    nth(year, 9, 1, 1), // Labor Day
+    nth(year, 10, 1, 2), // Columbus Day
+    observed(year, 11, 11), // Veterans Day
+    nth(year, 11, 4, 4), // Thanksgiving
+    observed(year, 12, 25),
+    observed(year + 1, 1, 1), // observed on Dec 31 when Jan 1 is a Saturday
+  ];
+}
+
+/** I-9 Section 2 is due by the end of the 3rd business day after the first day of work (weekdays that aren't federal holidays). */
 export function i9Section2Due(firstDay: string): string {
+  const year = Number(firstDay.slice(0, 4));
+  const holidays = new Set([...federalHolidays(year), ...federalHolidays(year + 1)]);
   let d = firstDay;
   let left = 3;
   while (left > 0) {
     d = plusDays(d, 1);
-    if (isWeekday(d)) left--;
+    if (isWeekday(d) && !holidays.has(d)) left--;
   }
   return d;
 }

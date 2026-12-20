@@ -81,6 +81,23 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("alert")).toContainText("Use two test keys or two live keys");
   await expectAccessible(page, "No SAS Business admin");
+  // No sideways scroll on a 320px phone or with text at 200% (fixed 2026-12-20).
+  for (const [width, font] of [[320, ""], [page.viewportSize()!.width, "200%"]] as const) {
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width, height: size.height });
+    await page.evaluate((f) => (document.documentElement.style.fontSize = f), font);
+    const wide = await page.evaluate(() => {
+      const main = document.querySelector("main")!;
+      const over = Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, main.scrollWidth - main.clientWidth);
+      const vw = document.documentElement.clientWidth;
+      const culprits = over > 0 ? [...document.body.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > vw + 1 && e.children.length < 3).slice(0, 8).map((e) => `${e.tagName}.${e.className} r=${Math.round(e.getBoundingClientRect().right)}: ${(e.textContent ?? "").slice(0, 30)}`) : [];
+      const mainOver = main.scrollWidth - main.clientWidth;
+      return { over, culprits: mainOver > 0 && !culprits.length ? [...main.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0).slice(0, 8).map((e) => `${e.tagName}.${e.className} ${e.scrollWidth}/${e.clientWidth}: ${(e.textContent ?? "").slice(0, 40)}`) : culprits };
+    });
+    expect(wide, `${width}px ${font}`).toEqual({ over: 0, culprits: [] });
+    await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+    await page.setViewportSize(size);
+  }
   await noHorizontalScroll(page);
 });
 

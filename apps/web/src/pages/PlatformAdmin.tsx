@@ -51,7 +51,7 @@ export function PlatformAdmin() {
   }
 
   return (
-    <div className="stack" style={{ maxWidth: "48rem" }}>
+    <div className="stack admin-page" style={{ maxWidth: "48rem" }}>
       <PageTitle sub="Only you can see this page">No SAS Business admin</PageTitle>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       {v && (

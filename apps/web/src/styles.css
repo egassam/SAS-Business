@@ -943,3 +943,6 @@ h1 { overflow-wrap: break-word; }
 /* Quick phrases on SOAP notes (2026-12-20): long sentences wrap inside their button. */
 .phrase-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
 .phrase-list .phrase { white-space: normal; text-align: left; justify-content: flex-start; height: auto; min-height: 44px; width: 100%; overflow-wrap: anywhere; }
+
+/* The admin page (fixed 2026-12-20): long words and web addresses wrap on a 320px phone and at 200% text. */
+.admin-page, .admin-page * { overflow-wrap: anywhere; min-width: 0; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NEW_HIRE_REGISTRIES, PAYROLL_STATE_CODES, newHireRegistry } from "../src/index.js";
-import { expiryState, fillHrDoc, hrDocTemplates, hrPayText, hrToDo, i9Section2Due, newHireReportDue, routingNumberOk, w9Problems, EMPTY_W9, i9Section1Problems, EMPTY_I9_SECTION1 } from "../src/hr.js";
+import { expiryState, federalHolidays, fillHrDoc, hrDocTemplates, hrPayText, hrToDo, i9Section2Due, newHireReportDue, routingNumberOk, w9Problems, EMPTY_W9, i9Section1Problems, EMPTY_I9_SECTION1 } from "../src/hr.js";
 
 describe("HR", () => {
   it("checks routing numbers with the ABA check digit", () => {
@@ -10,11 +10,22 @@ describe("HR", () => {
     expect(routingNumberOk("12345")).toBe(false);
   });
 
+  it("lists federal holidays as observed (Saturday to Friday, Sunday to Monday)", () => {
+    expect(federalHolidays(2027)).toEqual([
+      "2027-01-01", "2027-01-18", "2027-02-15", "2027-05-31", "2027-06-18", "2027-07-05",
+      "2027-09-06", "2027-10-11", "2027-11-11", "2027-11-25", "2027-12-24", "2027-12-31",
+    ]);
+  });
+
   it("works out the I-9 and new-hire report due dates", () => {
     // Monday 2027-01-04: 3 business days later is Thursday.
     expect(i9Section2Due("2027-01-04")).toBe("2027-01-07");
     // Thursday: skips the weekend.
     expect(i9Section2Due("2027-01-07")).toBe("2027-01-12");
+    // Federal holidays don't count: Martin Luther King Jr. Day, Thanksgiving, Christmas observed on Friday the 24th.
+    expect(i9Section2Due("2027-01-15")).toBe("2027-01-21");
+    expect(i9Section2Due("2027-11-24")).toBe("2027-11-30");
+    expect(i9Section2Due("2027-12-23")).toBe("2027-12-29");
     expect(newHireReportDue("2027-01-04")).toBe("2027-01-24");
   });
 
