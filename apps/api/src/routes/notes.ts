@@ -24,6 +24,8 @@ const contentSchema = z.object({
   // Body map (2026-12-20): checked in full by validateSoap.
   marks: z.array(z.object({ region: z.string().max(40), kind: z.string().max(20), note: z.string().max(200).optional(), x: z.number().optional(), y: z.number().optional() })).max(60).optional(),
   strokes: z.array(z.array(z.tuple([z.number(), z.number()])).max(400)).max(40).optional(),
+  // Written parts still as copied from the last visit (2026-12-20): checked by validateSoap.
+  copied: z.array(z.string().max(60)).max(30).optional(),
 });
 
 export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
@@ -39,6 +41,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     if (template === "massage") delete c.template;
     else c.template = template;
     if (!c.extra || !Object.keys(c.extra).length) delete c.extra;
+    if (c.copied && !c.copied.length) delete c.copied;
     if (c.marks) {
       c.marks = c.marks.map((m) => ({ region: m.region, kind: m.kind, ...(m.note?.trim() ? { note: m.note.trim() } : {}), ...(m.x !== undefined && m.y !== undefined ? { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 } : {}) }));
       if (!c.marks.length) delete c.marks;
@@ -164,7 +167,30 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
         await recordAudit(db, { action: "intake.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: form.id, ip: req.ip, metadata: { for: "compare" } });
       }
     }
-    return { lastVisit, intake };
+    // Start from the last visit's note (owner, 2026-12-20): the client's latest signed note of the
+    // same specialty, before this one, whoever wrote it. Drafts only.
+    let startFrom = null;
+    if (!n.signed_at) {
+      const template = (JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent).template ?? "massage";
+      const signed = (
+        await db.query(
+          `SELECT id, visit_date, created_at, content_enc FROM soap_notes
+            WHERE business_id = $1 AND client_id = $2 AND id <> $3 AND signed_at IS NOT NULL
+              AND (COALESCE(visit_date, created_at::date::text) < $4 OR (COALESCE(visit_date, created_at::date::text) = $4 AND created_at < $5))
+            ORDER BY COALESCE(visit_date, created_at::date::text) DESC, created_at DESC LIMIT 20`,
+          [m.businessId, n.client_id, n.id, n.visit_date ?? new Date(n.created_at).toISOString().slice(0, 10), n.created_at],
+        )
+      ).rows;
+      for (const r of signed) {
+        const c = JSON.parse(crypto.decrypt(r.content_enc)) as SoapContent;
+        if ((c.template ?? "massage") !== template) continue;
+        delete c.copied;
+        startFrom = { date: r.visit_date ?? new Date(r.created_at).toISOString().slice(0, 10), content: c };
+        await recordAudit(db, { action: "note.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: r.id, ip: req.ip, metadata: { for: "start_from" } });
+        break;
+      }
+    }
+    return { lastVisit, intake, startFrom };
   });
 
   /** Saves a draft. Signed notes cannot be changed (the database refuses too). */
@@ -183,8 +209,14 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const m = await writer(req, req.params.id);
     const n = await loadVisibleNote(m, req.params.noteId);
     if (n.signed_at) throw new HttpError(409, "note_signed", "This note is already signed.");
-    const problem = readyToSign(JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent);
+    const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
+    const problem = readyToSign(content);
     if (problem) throw new HttpError(400, "invalid_input", problem);
+    // "From last visit" flags are for the draft only; the signed note keeps none.
+    if (content.copied) {
+      delete content.copied;
+      await db.query("UPDATE soap_notes SET content_enc = $2 WHERE id = $1 AND signed_at IS NULL", [n.id, crypto.encrypt(JSON.stringify(content))]);
+    }
     await db.query("UPDATE soap_notes SET signed_at = now(), signed_by = $2 WHERE id = $1", [n.id, m.userId]);
     await recordAudit(db, { action: "note.sign", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
     return { ok: true };

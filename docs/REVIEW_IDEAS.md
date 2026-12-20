@@ -20,7 +20,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 
 ## Intake forms and SOAP notes
 9. **Body map on SOAP notes** (tap or draw where it hurts and what was worked on). ClinicSense reviewers call it one of its best features; others wish their app had it. (Corrected 2026-12-20: the app already has a tap-the-areas-treated diagram, `BodyDiagram.tsx`; what it lacks is marks for what was found, notes per area and drawing.)
-10. **Faster notes: start from the last visit's note.** Jane's most common complaint is too many clicks to chart. Not in the app.
+10. **Faster notes: start from the last visit's note.** (Built 2026-12-20: Start from last visit on a new note.) Jane's most common complaint is too many clicks to chart. Not in the app.
 11. **SOAP notes that work fully on a phone.** ClinicSense reviewers complained they had to wait until they got home to write notes. Check every note template on a phone.
 
 ## Insurance billing (when built; still open on the roadmap)

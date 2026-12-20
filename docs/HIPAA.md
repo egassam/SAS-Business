@@ -200,6 +200,8 @@ the client's form marks beside a new note goes through `GET /notes/:id/compare`,
 access to the client as the note itself and records `note.view` / `intake.view` (ids only, `for: compare`)
 for each record it reads. No mark or note words go into the audit log.
 
+
+Start from last visit (2026-12-20). A draft note can be filled in from the client's latest signed note of the same specialty. It is offered only to people who see the client's whole record (the same check as the note), the copy stays inside the encrypted note, and reading the earlier note is in the activity log (`note.view`, for start_from, ids only).
 Review requests (2026-12-20). The review email is a marketing email (only clients who said yes to specials and news, with the mailing address and unsubscribe) and carries no visit or health details: the business's own wording, the client's first name and the review link. Deciding who is asked reads visit dates, no-shows and money owed inside the app only; the send log keeps client ids, the kind and the visit date (no names or addresses). Reading the client's Reviews panel, Don't ask, and sending by hand are in the activity log with ids only.
 
 Statements for insurance (2026-12-14). A client in the portal can make a statement (a superbill) of their

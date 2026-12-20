@@ -134,7 +134,7 @@ describe("body map (owner, 2026-12-20)", () => {
   it("shows the client's last visit's map to compare, and logs reading it", async () => {
     const t = await setup();
     const first = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: TUE, content: { ...note, ...map } })).json().id;
-    expect((await t.req("GET", `/notes/${first}/compare`)).json()).toEqual({ lastVisit: null, intake: null });
+    expect((await t.req("GET", `/notes/${first}/compare`)).json()).toEqual({ lastVisit: null, intake: null, startFrom: null });
     const second = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-08", content: note })).json().id;
     const cmp = (await t.req("GET", `/notes/${second}/compare`)).json();
     expect(cmp.lastVisit).toMatchObject({ date: TUE, areas: note.areas, marks: [{ region: "upper_back", kind: "tension" }, { region: "neck_back", kind: "trigger" }] });
@@ -142,6 +142,38 @@ describe("body map (owner, 2026-12-20)", () => {
     const audit = (await db.query("SELECT resource_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'note.view'", [t.businessId])).rows;
     expect(audit.some((a) => a.resource_id === first && a.metadata?.for === "compare")).toBe(true);
     expect(JSON.stringify(audit)).not.toContain("tight");
+  });
+});
+
+describe("start from the last visit's note (owner, 2026-12-20)", () => {
+  it("offers the latest signed note before this one, flags copied parts until signing, and logs reading it", async () => {
+    const t = await setup();
+    const older = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: TUE, content: { ...note, plan: "Older plan." } })).json().id;
+    await t.req("POST", `/notes/${older}/sign`, {});
+    const last = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-08", content: note })).json().id;
+    await t.req("POST", `/notes/${last}/sign`, {});
+    // An unsigned draft in between doesn't count.
+    await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-15", content: { ...note, plan: "Draft plan." } });
+    const today = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-22", content: { ...note, subjective: "", objective: "", assessment: "", plan: "" } })).json().id;
+    const from = (await t.req("GET", `/notes/${today}/compare`)).json().startFrom;
+    expect(from.date).toBe("2026-12-08");
+    expect(from.content).toMatchObject({ plan: note.plan, painBefore: 6 });
+    // The oldest signed note has nothing before it.
+    expect((await t.req("GET", `/notes/${older}/compare`)).json().startFrom).toBeNull(); // signed: not offered
+
+    // Copied parts are kept as flags on the draft, checked, and dropped when signed.
+    expect((await t.req("PUT", `/notes/${today}`, { content: { ...note, copied: ["plan", "subjective"] } })).statusCode).toBe(200);
+    expect((await t.req("GET", `/notes/${today}`)).json().content.copied).toEqual(["plan", "subjective"]);
+    expect((await t.req("PUT", `/notes/${today}`, { content: { ...note, copied: ["nope"] } })).json().message).toBe("Unknown copied part.");
+    expect((await t.req("POST", `/notes/${today}/sign`, {})).statusCode).toBe(200);
+    const signed = (await t.req("GET", `/notes/${today}`)).json();
+    expect(signed.signedAt).not.toBeNull();
+    expect(signed.content.copied).toBeUndefined();
+    expect(signed.content.plan).toBe(note.plan);
+
+    const audit = (await db.query("SELECT resource_id, metadata FROM audit_events WHERE business_id = $1 AND action = 'note.view'", [t.businessId])).rows;
+    expect(audit.some((a) => a.resource_id === last && a.metadata?.for === "start_from")).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain("desk");
   });
 });
 

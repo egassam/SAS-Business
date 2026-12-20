@@ -121,6 +121,11 @@ export interface SoapContent {
   marks?: BodyMark[];
   /** Freehand lines drawn on the body map. */
   strokes?: BodyStroke[];
+  /**
+   * Written parts still exactly as copied from the last visit's note (2026-12-20): "subjective",
+   * "objective", "assessment", "plan" or "extra.<field id>". Signing warns while any are left; cleared on signing.
+   */
+  copied?: string[];
 }
 
 // ---- SOAP templates for other specialties (owner, 2026-12-14) ----------------------------
@@ -273,7 +278,66 @@ export function validateSoap(c: SoapContent): string | null {
   for (const p of [c.painBefore, c.painAfter]) {
     if (p !== null && (!Number.isInteger(p) || p < 0 || p > 10)) return "Pain is rated from 0 to 10.";
   }
+  if (c.copied !== undefined) {
+    const known = writtenParts(c.template ?? "massage").map((x) => x.key);
+    if (!Array.isArray(c.copied) || c.copied.length > known.length || c.copied.some((k) => !known.includes(k))) return "Unknown copied part.";
+  }
   return null;
+}
+
+// ---- Start from the last visit's note (owner, 2026-12-20) ------------------------------------
+const SOAP_SECTION_LABELS = { subjective: "Subjective", objective: "Objective", assessment: "Assessment", plan: "Plan" } as const;
+
+/** The written parts of a note of this specialty: the four sections, then its own text fields. */
+export function writtenParts(template: SoapTemplateId): Array<{ key: string; label: string }> {
+  const t = SOAP_TEMPLATES[template];
+  return [
+    ...Object.entries(SOAP_SECTION_LABELS).map(([key, label]) => ({ key, label })),
+    ...(t?.fields ?? []).filter((f) => f.kind !== "checks").map((f) => ({ key: `extra.${f.id}`, label: f.label })),
+  ];
+}
+
+/** A written part's text ("" when empty). */
+export function writtenText(c: SoapContent, key: string): string {
+  if (key.startsWith("extra.")) {
+    const v = c.extra?.[key.slice(6)];
+    return typeof v === "string" ? v : "";
+  }
+  return (c as unknown as Record<string, string>)[key] ?? "";
+}
+
+/**
+ * Today's note filled in from the last visit's: written parts, areas, techniques, pressure, the
+ * specialty's tick boxes and the body map. Pain numbers are today's own and stay as they are.
+ * Written parts that carry text are listed in `copied` until changed.
+ */
+export function startFromLastNote(last: SoapContent, today: SoapContent): SoapContent {
+  const out: SoapContent = {
+    ...today,
+    subjective: last.subjective,
+    objective: last.objective,
+    assessment: last.assessment,
+    plan: last.plan,
+    areas: [...last.areas],
+    pressure: last.pressure,
+    techniques: [...last.techniques],
+  };
+  if (last.extra && Object.keys(last.extra).length) out.extra = { ...last.extra };
+  else delete out.extra;
+  if (last.marks?.length) out.marks = last.marks.map((m) => ({ ...m }));
+  else delete out.marks;
+  if (last.strokes?.length) out.strokes = last.strokes.map((l) => l.map(([x, y]) => [x, y] as [number, number]));
+  else delete out.strokes;
+  const copied = writtenParts(today.template ?? "massage").filter((p) => writtenText(out, p.key).trim()).map((p) => p.key);
+  if (copied.length) out.copied = copied;
+  else delete out.copied;
+  return out;
+}
+
+/** The labels of written parts still as copied from the last visit. */
+export function stillCopied(c: SoapContent): string[] {
+  const parts = writtenParts(c.template ?? "massage");
+  return (c.copied ?? []).map((k) => parts.find((p) => p.key === k)?.label).filter((l): l is string => !!l);
 }
 
 /** A signed note needs at least something written in it. */

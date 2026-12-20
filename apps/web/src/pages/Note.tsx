@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
+import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, startFromLastNote, stillCopied, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
 import { Field } from "../components/Field";
 import { Alert } from "../components/Alert";
 import { BodyMap, BodyMapView } from "../components/BodyMap";
@@ -20,7 +20,7 @@ const SECTIONS: Array<{ key: "subjective" | "objective" | "assessment" | "plan";
 ];
 
 /** A specialty's own field while editing (chiropractic, physical therapy, acupuncture). */
-function TemplateFieldInput({ f, value, onChange }: { f: SoapTemplateField; value: string | string[] | undefined; onChange: (v: string | string[]) => void }) {
+function TemplateFieldInput({ f, value, copied, onChange }: { f: SoapTemplateField; value: string | string[] | undefined; copied: boolean; onChange: (v: string | string[]) => void }) {
   if (f.kind === "checks") {
     const picked = (value as string[] | undefined) ?? [];
     return (
@@ -37,9 +37,13 @@ function TemplateFieldInput({ f, value, onChange }: { f: SoapTemplateField; valu
       </fieldset>
     );
   }
-  if (f.kind === "short") return <Field label={f.label} hint={f.hint} value={(value as string) ?? ""} maxLength={300} onChange={(e) => onChange(e.target.value)} />;
-  return <TextArea label={f.label} hint={f.hint} value={(value as string) ?? ""} maxLength={10000} rows={3} onChange={(e) => onChange(e.target.value)} />;
+  const hint = copied ? [COPIED_HINT, f.hint].filter(Boolean).join(" ") : f.hint;
+  if (f.kind === "short") return <Field label={f.label} hint={hint} value={(value as string) ?? ""} maxLength={300} onChange={(e) => onChange(e.target.value)} />;
+  return <TextArea label={f.label} hint={hint} value={(value as string) ?? ""} maxLength={10000} rows={3} onChange={(e) => onChange(e.target.value)} />;
 }
+
+/** Shown under a written part still word for word from the last visit (owner, 2026-12-20). */
+const COPIED_HINT = "From last visit: change it for today.";
 
 const fieldText = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : v?.trim()) || "—";
 
@@ -65,7 +69,14 @@ export function Note() {
   }, [confirmSign]);
   const [addendum, setAddendum] = useState("");
   /** Last visit's map and the client's intake marks, to compare (owner, 2026-12-20). */
-  const [compare, setCompare] = useState<{ lastVisit: { date: string; areas: string[]; marks: BodyMark[]; strokes: BodyStroke[] } | null; intake: { date: string; marks: BodyMark[] } | null } | null>(null);
+  const [compare, setCompare] = useState<{
+    lastVisit: { date: string; areas: string[]; marks: BodyMark[]; strokes: BodyStroke[] } | null;
+    intake: { date: string; marks: BodyMark[] } | null;
+    /** The client's latest signed note of this specialty, to start from (owner, 2026-12-20). */
+    startFrom: { date: string; content: SoapContent } | null;
+  } | null>(null);
+  /** What the note held before Start from last visit, for Undo. */
+  const [beforeCopy, setBeforeCopy] = useState<SoapContent | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Depends on the business id only (not the business object), so a refresh of the
@@ -99,6 +110,30 @@ export function Note() {
     setContent({ ...content, ...patch });
     setDirty(true);
   };
+  /** Changing a written part takes off its "From last visit" flag. */
+  const setWritten = (key: string, patch: Partial<SoapContent>) => {
+    const copied = (content.copied ?? []).filter((k) => k !== key);
+    const next: SoapContent = { ...content, ...patch, copied };
+    if (!copied.length) delete next.copied;
+    setContent(next);
+    setDirty(true);
+  };
+  const isCopied = (key: string) => (content.copied ?? []).includes(key);
+  const unchangedCopies = stillCopied(content);
+
+  function startFromLast() {
+    if (!compare?.startFrom || !content) return;
+    setBeforeCopy(content);
+    set(startFromLastNote(compare.startFrom.content, content));
+    setMessage({ kind: "info", text: `Filled in from the note of ${longDate(compare.startFrom.date)}. Change what's different today; pain numbers are left for today.` });
+  }
+
+  function undoStart() {
+    if (!beforeCopy) return;
+    set(beforeCopy);
+    setBeforeCopy(null);
+    setMessage({ kind: "info", text: "Put back as it was before." });
+  }
   const base = `/api/businesses/${business.id}/notes/${note.id}`;
 
   async function save(e?: FormEvent) {
@@ -158,7 +193,7 @@ export function Note() {
   const areaLabels = BODY_REGIONS.filter((r) => content.areas.includes(r.id)).map((r) => r.label);
   // The note's specialty (owner, 2026-12-14); massage for every note before then.
   const template = SOAP_TEMPLATES[content.template ?? "massage"];
-  const setExtra = (id: string, v: string | string[]) => set({ extra: { ...(content.extra ?? {}), [id]: v } });
+  const setExtra = (id: string, v: string | string[]) => setWritten(`extra.${id}`, { extra: { ...(content.extra ?? {}), [id]: v } });
 
   return (
     <div className="stack" style={{ maxWidth: "48rem" }} ref={topRef} tabIndex={-1}>
@@ -172,14 +207,43 @@ export function Note() {
         {signed ? `Signed by ${note.signedBy} on ${new Date(note.signedAt!).toLocaleString()}` : "Draft: not signed yet"}
       </p>
 
+      {editable && compare?.startFrom && (
+        <section className="card stack" aria-labelledby="h-start-from">
+          <h2 id="h-start-from" style={{ margin: 0 }}>
+            Last visit's note
+          </h2>
+          <p className="hint" style={{ margin: 0 }}>
+            Signed note of {longDate(compare.startFrom.date)}. Copies the written parts, areas, techniques, pressure and body map; not the pain numbers.
+          </p>
+          <div className="row">
+            <button type="button" className="btn btn-secondary" onClick={startFromLast}>
+              Start from last visit
+            </button>
+            {beforeCopy && (
+              <button type="button" className="btn btn-secondary" onClick={undoStart}>
+                Undo
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {editable ? (
         <form className="stack" onSubmit={save} noValidate>
           {SECTIONS.map((s) => (
-            <TextArea key={s.key} label={s.label} hint={template.hints[s.key]} value={content[s.key]} maxLength={10000} rows={4} onChange={(e) => set({ [s.key]: e.target.value })} />
+            <TextArea
+              key={s.key}
+              label={s.label}
+              hint={isCopied(s.key) ? [COPIED_HINT, template.hints[s.key]].filter(Boolean).join(" ") : template.hints[s.key]}
+              value={content[s.key]}
+              maxLength={10000}
+              rows={4}
+              onChange={(e) => setWritten(s.key, { [s.key]: e.target.value })}
+            />
           ))}
 
           {template.fields.map((f) => (
-            <TemplateFieldInput key={f.id} f={f} value={content.extra?.[f.id]} onChange={(v) => setExtra(f.id, v)} />
+            <TemplateFieldInput key={f.id} f={f} value={content.extra?.[f.id]} copied={isCopied(`extra.${f.id}`)} onChange={(v) => setExtra(f.id, v)} />
           ))}
 
           <fieldset className="card stack">
@@ -282,10 +346,15 @@ export function Note() {
               <p style={{ margin: 0 }}>
                 <strong>Sign this note?</strong> After signing it can never be edited or deleted. Corrections are added as dated addenda.
               </p>
+              {unchangedCopies.length > 0 && (
+                <p style={{ margin: 0 }}>
+                  <strong>Still word for word from last visit:</strong> {unchangedCopies.join(", ")}. Check they're right for today before signing.
+                </p>
+              )}
               {signError && <p className="error-text" style={{ margin: 0 }}>{signError}</p>}
               <div className="row">
                 <button className="btn" type="button" onClick={sign} disabled={busy} ref={yesButton}>
-                  {busy ? "Signing…" : "Yes, sign it"}
+                  {busy ? "Signing…" : unchangedCopies.length ? "Sign anyway" : "Yes, sign it"}
                 </button>
                 <button
                   className="btn btn-secondary"
