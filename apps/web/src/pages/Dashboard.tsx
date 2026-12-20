@@ -2,6 +2,7 @@ import { AgreementPrompt } from "../components/AgreementPrompt";
 import { EstTaxDueCard } from "../components/EstTaxDueCard";
 import { BillsDueCard } from "../components/BillsDueCard";
 import { CardsToChargeCard } from "../components/CardsToCharge";
+import { NotesToFinish } from "../components/NotesToFinish";
 import { BringBackCard } from "../components/BringBackCard";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
@@ -35,6 +36,7 @@ export function Dashboard() {
     <div className="stack">
       <PageTitle sub={`${business.branding.displayName} · ${template?.name ?? "Business"}`}>{`Welcome, ${firstName}`}</PageTitle>
       <AgreementPrompt />
+      {!business.mfaRequired && business.permissions.includes("notes:write") && business.permissions.includes("phi:read") && <NotesToFinish businessId={business.id} card />}
       {!business.mfaRequired && business.permissions.includes("sales:write") && <CardsToChargeCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("finance:write") && <BillsDueCard businessId={business.id} />}

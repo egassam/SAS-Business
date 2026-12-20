@@ -99,6 +99,7 @@ import { InstallApp } from "./pages/InstallApp";
 import { Appearance } from "./pages/Appearance";
 import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
+import { NotesToFinishPage } from "./pages/NotesToFinishPage";
 import { PackagesReport } from "./pages/PackagesReport";
 import { PaymentSettings } from "./pages/PaymentSettings";
 import { SurchargeSettings, SurchargeSign } from "./pages/SurchargeSettings";
@@ -348,6 +349,7 @@ export function App() {
         <Route path="/schedule/new" element={<NewAppointment />} />
         <Route path="/clients" element={<Clients />} />
         <Route path="/clients/:clientId" element={<ClientDetail />} />
+        <Route path="/notes/to-finish" element={<NotesToFinishPage />} />
         <Route path="/notes/:noteId" element={<Note />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />

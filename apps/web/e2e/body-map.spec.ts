@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, wholeNote } from "./helpers";
 
 /** Body map on SOAP notes and the intake form (owner, 2026-12-20). */
 
@@ -68,6 +68,7 @@ test("the client marks where it hurts; the therapist marks, notes and draws, com
   const second = (await post("/notes", { clientId, content: { subjective: "" } })).id;
 
   await page.goto(`/notes/${second}`);
+  await wholeNote(page);
   const map = page.getByRole("group", { name: "Body map" });
   const last = map.getByRole("region", { name: /^Last visit,/ });
   await expect(last).toContainText("Tension or knot: Upper back (rope-like)");
@@ -110,7 +111,7 @@ test("the client marks where it hurts; the therapist marks, notes and draws, com
   await narrowAndLarge(page);
 
   await page.getByLabel("Subjective").fill("Lower back pain since moving house.");
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: "Save now" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Draft saved." })).toBeVisible();
 
   // Saved: the marks, notes and drawing come back.

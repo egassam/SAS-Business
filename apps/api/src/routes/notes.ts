@@ -201,7 +201,9 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     const stored = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
     const content = parseContent((req.body as { content?: unknown })?.content, stored.template ?? "massage");
     await db.query("UPDATE soap_notes SET content_enc = $2, updated_at = now() WHERE id = $1", [n.id, crypto.encrypt(JSON.stringify(content))]);
-    await recordAudit(db, { action: "note.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
+    // Saved as it's typed (owner, 2026-12-20): every save is in the audit log; "auto" marks those.
+    const auto = (req.body as { auto?: unknown })?.auto === true;
+    await recordAudit(db, { action: "note.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip, ...(auto ? { metadata: { auto: true } } : {}) });
     return { ok: true };
   });
 

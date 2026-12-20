@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { bookAppointment, expectAccessible, massagePractice } from "./helpers";
+import { bookAppointment, expectAccessible, massagePractice, wholeNote } from "./helpers";
 
 async function snap(page: Page, info: TestInfo, name: string) {
   if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-${name}.png` });
@@ -16,6 +16,7 @@ test("writes, signs and adds to a SOAP note for a visit", async ({ page }, info)
   await page.getByRole("button", { name: "Write SOAP note" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "SOAP note" })).toBeVisible();
   await expect(page.getByText("Draft: not signed yet")).toBeVisible();
+  await wholeNote(page);
 
   await page.getByLabel("Subjective").fill("Tight shoulders from desk work.");
   await page.getByLabel("Objective").fill("Trigger points in upper trapezius, left worse.");
@@ -29,7 +30,7 @@ test("writes, signs and adds to a SOAP note for a visit", async ({ page }, info)
   await expectAccessible(page, "soap note draft");
   await page.getByRole("checkbox", { name: "Left shoulder" }).scrollIntoViewIfNeeded();
   await snap(page, info, "13-soap-body-diagram");
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: "Save now" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Draft saved." })).toBeVisible();
 
   await page.getByRole("button", { name: "Sign and lock" }).click();

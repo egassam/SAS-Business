@@ -113,3 +113,11 @@ export async function bookAppointment(page: Page, opts: { client: string; newCli
   if (opts.weekly) await page.getByLabel("Repeats").selectOption("weekly");
   await page.getByRole("button", { name: "Book appointment" }).click();
 }
+
+/** Shows the whole SOAP note on one page (a phone opens it one part at a time; the choice is remembered). */
+export async function wholeNote(page: Page) {
+  const toggle = page.getByRole("button", { name: "One part at a time" });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+}

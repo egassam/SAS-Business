@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, wholeNote } from "./helpers";
 
 const sideways = (page: Page) =>
   page.evaluate(() => {
@@ -103,6 +103,7 @@ test("intake extras: the owner's own questions, a drawn signature, and a chiropr
   expect(changed.status).toBe(200);
   const noteId = (await call(page, "POST", "/notes", { clientId })).json.id as string;
   await page.goto(`/notes/${noteId}`);
+  await wholeNote(page);
   await expect(page.getByRole("heading", { level: 1, name: "SOAP note: Chiropractic" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Pressure" })).toHaveCount(0);
   await page.getByLabel("Subjective").fill("Low back pain after lifting.");
@@ -110,7 +111,7 @@ test("intake extras: the owner's own questions, a drawn signature, and a chiropr
   await page.getByRole("group", { name: "Adjusting techniques" }).getByRole("checkbox", { name: "Diversified" }).check();
   await page.getByLabel("Range of motion").fill("Flexion 70°");
   await expectAccessible(page, "chiropractic SOAP note");
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: "Save now" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Draft saved." })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("group", { name: "Segments adjusted" }).getByRole("checkbox", { name: "L4", exact: true })).toBeChecked();

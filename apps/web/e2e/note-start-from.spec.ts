@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, wholeNote } from "./helpers";
 
 /** Start a SOAP note from the last visit's note (owner, 2026-12-20). Fake data only. */
 
@@ -46,6 +46,7 @@ test("start from last visit: fill in, undo, change one part, warned about the re
   const today = (await post("/notes", { clientId, content: {} })).id;
 
   await page.goto(`/notes/${today}`);
+  await wholeNote(page);
   const card = page.getByRole("region", { name: "Last visit's note" });
   await expect(card).toContainText("not the pain numbers");
   await expectAccessible(page, "new note with Start from last visit");
@@ -70,7 +71,7 @@ test("start from last visit: fill in, undo, change one part, warned about the re
   // Change the Subjective for today; the others are still as copied.
   await subjective.fill("Shoulders better; low back sore after moving.");
   await expect(subjective).not.toHaveAccessibleDescription(/From last visit/);
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: "Save now" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Draft saved." })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Plan")).toHaveAccessibleDescription(/From last visit/); // kept after saving

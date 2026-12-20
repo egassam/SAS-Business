@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, startFromLastNote, stillCopied, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
 import { Field } from "../components/Field";
@@ -7,10 +7,11 @@ import { BodyMap, BodyMapView } from "../components/BodyMap";
 import { IntakeReminder } from "../components/IntakeSection";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
+import { QuickPhrases } from "../components/QuickPhrases";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate } from "../lib/dates";
-import { notes, type Note as NoteData } from "../lib/notes";
+import { notes, useNoteSaver, type Note as NoteData } from "../lib/notes";
 
 const SECTIONS: Array<{ key: "subjective" | "objective" | "assessment" | "plan"; label: string }> = [
   { key: "subjective", label: "Subjective" },
@@ -55,7 +56,37 @@ export function Note() {
   const [note, setNote] = useState<NoteData | null>(null);
   const [content, setContent] = useState<SoapContent | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
-  const [dirty, setDirty] = useState(false);
+  /** Your quick phrases (loaded once a draft is open). */
+  const [phrases, setPhrases] = useState<string[] | null>(null);
+  /** One part at a time (owner, 2026-12-20): the default on a phone; the whole note on a wider screen. */
+  // The person's choice is remembered on this device (not health information).
+  const [oneAtATime, setOneAtATimeState] = useState(() => {
+    try {
+      const kept = localStorage.getItem("sas.noteOneAtATime");
+      if (kept) return kept === "1";
+    } catch {
+      // Not kept: the default below.
+    }
+    return window.matchMedia("(max-width: 40rem)").matches;
+  });
+  const setOneAtATime = (v: boolean) => {
+    setOneAtATimeState(v);
+    try {
+      localStorage.setItem("sas.noteOneAtATime", v ? "1" : "0");
+    } catch {
+      // Only for this visit.
+    }
+  };
+  const [step, setStep] = useState(0);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const moved = useRef(false);
+  const [voiceTip, setVoiceTip] = useState(() => {
+    try {
+      return window.matchMedia("(pointer: coarse)").matches && localStorage.getItem("sas.voiceTipSeen") !== "1";
+    } catch {
+      return false;
+    }
+  });
   const [confirmSign, setConfirmSign] = useState(false);
   const [signError, setSignError] = useState<string | null>(null);
   const confirmBox = useRef<HTMLDivElement>(null);
@@ -89,12 +120,25 @@ export function Note() {
       .then((n) => {
         setNote(n);
         setContent(n.content);
-        setDirty(false);
       })
       .catch((e) => setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Could not open the note." }));
   }, [businessId, noteId]);
   useEffect(load, [load]);
   const editing = !!note && note.signedAt === null && note.canWrite;
+  const saver = useNoteSaver(businessId && noteId ? `/api/businesses/${businessId}/notes/${noteId}` : null, content, editing);
+  useEffect(() => {
+    if (!businessId || !editing || phrases) return;
+    notes
+      .phrases(businessId)
+      .then((r) => setPhrases(r.phrases))
+      .catch(() => setPhrases([]));
+  }, [businessId, editing, phrases]);
+  // A new part: its heading gets the focus (not on first opening the note).
+  useEffect(() => {
+    if (!moved.current) return;
+    stepHeading.current?.focus({ preventScroll: true });
+    stepHeading.current?.scrollIntoView({ block: "start" });
+  }, [step, oneAtATime]);
   useEffect(() => {
     if (!businessId || !noteId || !editing) return;
     api<NonNullable<typeof compare>>(`/api/businesses/${businessId}/notes/${noteId}/compare`)
@@ -106,17 +150,13 @@ export function Note() {
   if (!business || !note || !content) return <p role="status">Loading…</p>;
   const signed = note.signedAt !== null;
   const editable = !signed && note.canWrite;
-  const set = (patch: Partial<SoapContent>) => {
-    setContent({ ...content, ...patch });
-    setDirty(true);
-  };
+  const set = (patch: Partial<SoapContent>) => setContent({ ...content, ...patch });
   /** Changing a written part takes off its "From last visit" flag. */
   const setWritten = (key: string, patch: Partial<SoapContent>) => {
     const copied = (content.copied ?? []).filter((k) => k !== key);
     const next: SoapContent = { ...content, ...patch, copied };
     if (!copied.length) delete next.copied;
     setContent(next);
-    setDirty(true);
   };
   const isCopied = (key: string) => (content.copied ?? []).includes(key);
   const unchangedCopies = stillCopied(content);
@@ -139,22 +179,17 @@ export function Note() {
   async function save(e?: FormEvent) {
     e?.preventDefault();
     setBusy(true);
-    try {
-      await api(base, { method: "PUT", body: { content } });
-      setDirty(false);
-      setMessage({ kind: "success", text: "Draft saved." });
-    } catch (err) {
-      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
-    } finally {
-      setBusy(false);
-    }
+    const ok = await saver.settle();
+    setBusy(false);
+    setMessage(ok ? { kind: "success", text: "Draft saved." } : { kind: "error", text: "Not saved yet: no connection. It keeps trying; keep this page open." });
   }
 
   async function sign() {
     setBusy(true);
     setSignError(null);
     try {
-      if (dirty) await api(base, { method: "PUT", body: { content } });
+      // Everything typed is saved first; signing waits for it.
+      if (!(await saver.settle())) throw new Error("Not saved yet: no connection. Try again when you have signal.");
       await api(`${base}/sign`, { body: {} });
       setConfirmSign(false);
       setMessage({ kind: "success", text: "Note signed. It can no longer be changed; add an addendum if something needs correcting." });
@@ -166,7 +201,7 @@ export function Note() {
       });
     } catch (err) {
       // Said in the confirmation, where the person is looking.
-      setSignError(err instanceof ApiError ? err.message : "Could not sign. Try again.");
+      setSignError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Could not sign. Try again.");
     } finally {
       setBusy(false);
     }
@@ -185,6 +220,7 @@ export function Note() {
   }
 
   async function deleteDraft() {
+    saver.stop();
     await api(base, { method: "DELETE" });
     navigate(`/clients/${note!.clientId}`);
   }
@@ -195,53 +231,34 @@ export function Note() {
   const template = SOAP_TEMPLATES[content.template ?? "massage"];
   const setExtra = (id: string, v: string | string[]) => setWritten(`extra.${id}`, { extra: { ...(content.extra ?? {}), [id]: v } });
 
-  return (
-    <div className="stack" style={{ maxWidth: "48rem" }} ref={topRef} tabIndex={-1}>
-      <PageTitle sub={`${note.clientName} · ${when}`}>{template.id === "massage" ? "SOAP note" : `SOAP note: ${template.title}`}</PageTitle>
-      {business && <IntakeReminder businessId={business.id} clientId={note.clientId} />}
-      <p className="no-print">
-        <Link to={`/clients/${note.clientId}`}>All notes for {note.clientName}</Link>
-      </p>
-      {message && <Alert kind={message.kind}>{message.text}</Alert>}
-      <p className="badge" style={{ justifySelf: "start" }}>
-        {signed ? `Signed by ${note.signedBy} on ${new Date(note.signedAt!).toLocaleString()}` : "Draft: not signed yet"}
-      </p>
-
-      {editable && compare?.startFrom && (
-        <section className="card stack" aria-labelledby="h-start-from">
-          <h2 id="h-start-from" style={{ margin: 0 }}>
-            Last visit's note
-          </h2>
-          <p className="hint" style={{ margin: 0 }}>
-            Signed note of {longDate(compare.startFrom.date)}. Copies the written parts, areas, techniques, pressure and body map; not the pain numbers.
-          </p>
-          <div className="row">
-            <button type="button" className="btn btn-secondary" onClick={startFromLast}>
-              Start from last visit
-            </button>
-            {beforeCopy && (
-              <button type="button" className="btn btn-secondary" onClick={undoStart}>
-                Undo
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {editable ? (
-        <form className="stack" onSubmit={save} noValidate>
-          {SECTIONS.map((s) => (
-            <TextArea
-              key={s.key}
-              label={s.label}
-              hint={isCopied(s.key) ? [COPIED_HINT, template.hints[s.key]].filter(Boolean).join(" ") : template.hints[s.key]}
-              value={content[s.key]}
-              maxLength={10000}
-              rows={4}
-              onChange={(e) => setWritten(s.key, { [s.key]: e.target.value })}
-            />
-          ))}
-
+  /** Adds a quick phrase to a written part, after what's there. */
+  const insertPhrase = (key: (typeof SECTIONS)[number]["key"], phrase: string) => {
+    const now = content[key];
+    setWritten(key, { [key]: now && !/\s$/.test(now) ? `${now} ${phrase}` : `${now}${phrase}` });
+  };
+  const parts: Array<{ key: string; title: string; body: ReactNode }> = [
+    ...SECTIONS.map((sec) => ({
+      key: sec.key,
+      title: sec.label,
+      body: (
+        <>
+          <TextArea
+            label={sec.label}
+            hint={isCopied(sec.key) ? [COPIED_HINT, template.hints[sec.key]].filter(Boolean).join(" ") : template.hints[sec.key]}
+            value={content[sec.key]}
+            maxLength={10000}
+            rows={oneAtATime ? 8 : 4}
+            onChange={(e) => setWritten(sec.key, { [sec.key]: e.target.value })}
+          />
+          <QuickPhrases businessId={business.id} part={sec.label} phrases={phrases} onPhrases={setPhrases} onInsert={(p) => insertPhrase(sec.key, p)} />
+        </>
+      ),
+    })),
+    {
+      key: "details",
+      title: "Session details",
+      body: (
+        <>
           {template.fields.map((f) => (
             <TemplateFieldInput key={f.id} f={f} value={content.extra?.[f.id]} copied={isCopied(`extra.${f.id}`)} onChange={(v) => setExtra(f.id, v)} />
           ))}
@@ -330,9 +347,146 @@ export function Note() {
             ))}
           </fieldset>
 
+        </>
+      ),
+    },
+  ];
+
+  return (
+    <div className="stack" style={{ maxWidth: "48rem" }} ref={topRef} tabIndex={-1}>
+      <PageTitle sub={`${note.clientName} · ${when}`}>{template.id === "massage" ? "SOAP note" : `SOAP note: ${template.title}`}</PageTitle>
+      {business && <IntakeReminder businessId={business.id} clientId={note.clientId} />}
+      <p className="no-print">
+        <Link to={`/clients/${note.clientId}`}>All notes for {note.clientName}</Link>
+      </p>
+      {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      <p className="badge" style={{ justifySelf: "start" }}>
+        {signed ? `Signed by ${note.signedBy} on ${new Date(note.signedAt!).toLocaleString()}` : "Draft: not signed yet"}
+      </p>
+
+      {editable && compare?.startFrom && (
+        <section className="card stack" aria-labelledby="h-start-from">
+          <h2 id="h-start-from" style={{ margin: 0 }}>
+            Last visit's note
+          </h2>
+          <p className="hint" style={{ margin: 0 }}>
+            Signed note of {longDate(compare.startFrom.date)}. Copies the written parts, areas, techniques, pressure and body map; not the pain numbers.
+          </p>
+          <div className="row">
+            <button type="button" className="btn btn-secondary" onClick={startFromLast}>
+              Start from last visit
+            </button>
+            {beforeCopy && (
+              <button type="button" className="btn btn-secondary" onClick={undoStart}>
+                Undo
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {editable ? (
+        <form className="stack" onSubmit={save} noValidate>
+          {voiceTip && (
+            <div className="alert alert-info stack" style={{ gap: "0.5rem" }}>
+              <p style={{ margin: 0 }}>
+                <strong>Tip:</strong> tap the microphone on your phone's keyboard to talk instead of type. Your phone, not this app, turns speech into words, and some phones send it to Apple or Google to do that: say no client names, and check the words before signing.
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setVoiceTip(false);
+                    try {
+                      localStorage.setItem("sas.voiceTipSeen", "1");
+                    } catch {
+                      // Shown again next time.
+                    }
+                  }}
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="row" style={{ alignItems: "center" }}>
+            <p className="hint" style={{ margin: 0, flex: "1 1 12rem" }}>
+              {saver.state === "saving" ? "Saving…" : saver.state === "saved" ? "Saved" : saver.state === "offline" ? "" : "Saves as you type"}
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-pressed={oneAtATime}
+              onClick={() => {
+                moved.current = true;
+                setOneAtATime(!oneAtATime);
+              }}
+            >
+              One part at a time
+            </button>
+          </div>
+          {saver.state === "offline" && (
+            <p role="alert" className="error-text" style={{ margin: 0 }}>
+              Not saved: no connection. It keeps trying; keep this page open.
+            </p>
+          )}
+          {saver.state === "locked" && (
+            <p role="alert" className="error-text" style={{ margin: 0 }}>
+              This note was signed or deleted on another device, so changes here aren't saved. Reload the page.
+            </p>
+          )}
+
+          {parts.map((part, i) =>
+            oneAtATime && i !== step ? null : (
+              <div key={part.key} className="stack">
+                {oneAtATime && (
+                  <h2 ref={stepHeading} tabIndex={-1} style={{ margin: 0 }}>
+                    <span className="hint" style={{ display: "block", fontSize: "0.9rem", fontWeight: 400 }}>
+                      Part {i + 1} of {parts.length}
+                    </span>
+                    {part.title}
+                  </h2>
+                )}
+                {part.body}
+              </div>
+            ),
+          )}
+
+          {oneAtATime && (
+            <div className="row">
+              {step > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    moved.current = true;
+                    setStep(step - 1);
+                  }}
+                >
+                  <span aria-hidden="true">Back</span>
+                  <span className="visually-hidden">{`Back: ${parts[step - 1]!.title}`}</span>
+                </button>
+              )}
+              {step < parts.length - 1 && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    moved.current = true;
+                    setStep(step + 1);
+                  }}
+                >
+                  Next: {parts[step + 1]!.title}
+                </button>
+              )}
+            </div>
+          )}
+
+          {(!oneAtATime || step === parts.length - 1) && (
           <div className="row">
             <button className="btn" type="submit" disabled={busy}>
-              {dirty ? "Save draft" : "Saved"}
+              Save now
             </button>
             <button className="btn btn-secondary" type="button" aria-expanded={confirmSign} onClick={() => setConfirmSign(true)}>
               Sign and lock
@@ -341,6 +495,7 @@ export function Note() {
               Delete draft
             </button>
           </div>
+          )}
           {confirmSign && (
             <div className="alert alert-info stack sign-confirm" role="alert" ref={confirmBox}>
               <p style={{ margin: 0 }}>

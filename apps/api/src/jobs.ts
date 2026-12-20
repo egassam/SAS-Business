@@ -21,6 +21,7 @@ import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingPortalFeePayments } from "./routes/portal-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import { remindLaterCharges, sendLaterChargeLinks } from "./later-charges.js";
+import { remindNotesToFinish } from "./notes-to-finish.js";
 import { checkDepositHolds } from "./deposits.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
@@ -162,6 +163,9 @@ export function startJobs(opts: {
         // Cards to charge later (owner, 2026-12-20): the owner's morning email while any are left.
         const lr = await remindLaterCharges(db, crypto, publicUrl);
         if (lr.sent) log.info({ sent: lr.sent }, "cards to charge reminders");
+        // SOAP notes to finish (owner, 2026-12-20): each provider's evening email, a count only.
+        const nr = await remindNotesToFinish(db, crypto, publicUrl);
+        if (nr.sent) log.info({ sent: nr.sent }, "notes to finish reminders");
       }
       // Group classes: reminder emails, class packs' classes used (and kept when a pack expires), and pack notices.
       const crm = await sendClassReminders(db, crypto, publicUrl);

@@ -939,3 +939,7 @@ h1 { overflow-wrap: break-word; }
 .sp-linkcard-text { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem 0.75rem; background: var(--surface-2); }
 .sp-loading { padding: 2rem 1rem; text-align: center; background: var(--surface-2); }
 .sp-actions { display: flex; gap: 1.25rem; padding: 0.5rem 0.75rem; border-top: 1px solid var(--border); font-size: 0.9rem; }
+
+/* Quick phrases on SOAP notes (2026-12-20): long sentences wrap inside their button. */
+.phrase-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.phrase-list .phrase { white-space: normal; text-align: left; justify-content: flex-start; height: auto; min-height: 44px; width: 100%; overflow-wrap: anywhere; }

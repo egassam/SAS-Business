@@ -23,7 +23,7 @@ export function visibleSql(alias: string, n: number): string {
  * SQL: the user sees the client's whole record (their provider, shared with them, or
  * emergency access they opened that has not ended or run out).
  */
-function fullSql(alias: string, n: number): string {
+export function fullSql(alias: string, n: number): string {
   return `(${alias}.share_all OR EXISTS (SELECT 1 FROM client_access ca WHERE ca.client_id = ${alias}.id AND ca.user_id = $${n} AND ca.revoked_at IS NULL) OR ${emergencySql(alias, n)})`;
 }
 

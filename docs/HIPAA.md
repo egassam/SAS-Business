@@ -205,6 +205,16 @@ Start from last visit (2026-12-20). A draft note can be filled in from the clien
 
 Sales in progress (2026-12-20). A sale being entered is saved on the server, never in the browser's storage: its details (lines, payments, gift certificate notes) are encrypted in `sale_drafts.data_enc`; only the client id, the total and who started it are plain, for the list. Only people with the sales permission see them, a provider only for clients they can see. They're thrown away when the sale is finished or after 7 days untouched. Listing, opening, saving and throwing away are in the activity log with ids only.
 
+SOAP notes on a phone (2026-12-20). A draft note is saved on the server as it's typed (encrypted as
+before, never in the browser's storage); every save is in the audit log as `note.update`, those made as you
+type with `auto: true`. Quick phrases are each provider's own, encrypted in `note_phrases` (reads and changes
+logged with ids and a count). "Notes to finish" lists only the person's own visits whose client they see in
+full (`note.to_finish_view`, with the count). The evening email to each provider says only how many notes are
+left, with a link: no client names, dates or services (`note.reminder_sent`, with the count). The voice typing
+tip warns that the phone's keyboard, not this app, turns speech into words and some phones send the sound to
+Apple or Google to do that, so it says to leave out client names; the app itself sends nothing anywhere new.
+The only things kept in the browser are two on/off choices (the tip seen, one part at a time).
+
 You're booked (2026-12-20). After online booking the page shows the visit and Add to calendar. The calendar file
 downloaded on that screen names the service, and is made in the client's own browser (it never goes to a server).
 The calendar files in the confirmation and reminder emails, and the Google Calendar link (its text goes to Google),
