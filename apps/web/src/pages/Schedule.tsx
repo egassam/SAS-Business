@@ -1,7 +1,7 @@
 import { AgreementPrompt } from "../components/AgreementPrompt";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { formatCents, formatMinute, zonedToUtc, type Weekday } from "@sas/core";
+import { formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
@@ -104,7 +104,13 @@ export function Schedule() {
   const [notice, setNotice] = useState<string | null>(() => {
     if (!params.get("saved")) return null;
     const skipped = (location.state as { skipped?: string[] } | null)?.skipped ?? [];
-    return skipped.length ? `Appointment booked. ${skippedText(skipped)}` : "Appointment booked.";
+    const sent = (location.state as { clientEmail?: VisitEmailResult } | null)?.clientEmail;
+    return (skipped.length ? `Appointment booked. ${skippedText(skipped)}` : "Appointment booked.") + (sent?.emailed ? ` ${visitEmailNote(sent)}` : "");
+  });
+  // When the client couldn't be emailed about a change (no address, email not set up, a failure): said plainly.
+  const [emailProblem, setEmailProblem] = useState<string | null>(() => {
+    const sent = (location.state as { clientEmail?: VisitEmailResult } | null)?.clientEmail;
+    return params.get("saved") && sent && !sent.emailed && sent.reason !== "unchecked" && sent.reason !== "past" ? visitEmailNote(sent) : null;
   });
   const [open, setOpen] = useState<Visit | null>(null);
   const [now, setNow] = useState(() => nowMinute(business?.timezone));
@@ -390,6 +396,7 @@ export function Schedule() {
       </div>
 
       {notice && <Alert kind="success">{notice}</Alert>}
+      {emailProblem && <Alert kind={emailProblem.startsWith("The client's email could not be sent") ? "error" : "info"}>{emailProblem}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {!visits && !error && <p role="status">Loading…</p>}
 
@@ -604,9 +611,10 @@ export function Schedule() {
               visit={open}
               today={today}
               canWrite={canWrite}
-              onDone={(msg) => {
+              onDone={(msg, sent) => {
                 closeVisit();
-                setNotice(msg);
+                setNotice(sent?.emailed ? `${msg} ${visitEmailNote(sent)}` : msg);
+                setEmailProblem(sent && !sent.emailed && sent.reason !== "unchecked" && sent.reason !== "past" ? visitEmailNote(sent) : null);
                 load();
               }}
             />
@@ -617,7 +625,7 @@ export function Schedule() {
   );
 }
 
-function VisitActions({ businessId, visit, today, canWrite, onDone }: { businessId: string; visit: Visit; today: string; canWrite: boolean; onDone: (message: string) => void }) {
+function VisitActions({ businessId, visit, today, canWrite, onDone }: { businessId: string; visit: Visit; today: string; canWrite: boolean; onDone: (message: string, clientEmail?: VisitEmailResult | null) => void }) {
   const [action, setAction] = useState<Action>(null);
   const [newDate, setNewDate] = useState(visit.date);
   const [newTime, setNewTime] = useState(minuteToTime(visit.startMinute));
@@ -630,6 +638,17 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
   const singleDay = weeklyRule?.weekdays?.length === 1 ? weeklyRule.weekdays[0]! : null;
   const [changeDay, setChangeDay] = useState<number>(singleDay ?? weekdayIndex(visit.date));
   const [anyway, setAnyway] = useState(false);
+  // Email the client about a move, a change or a cancellation (owner, 2026-12-21): on unless unchecked.
+  const [emailClient, setEmailClient] = useState(true);
+  const emailBox = (
+    <label className="choice">
+      <input type="checkbox" checked={emailClient} onChange={(e) => setEmailClient(e.target.checked)} />
+      <span>
+        Email the client
+        <span className="hint">Goes to the email address on their page.</span>
+      </span>
+    </label>
+  );
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ message: string; conflicts: ConflictInfo[]; skip: SkipPlan | null } | null>(null);
   const base = `/api/businesses/${businessId}/appointments/${visit.appointmentId}`;
@@ -718,7 +737,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
     setConflict(null);
     try {
       const result = await call();
-      onDone(typeof message === "string" ? message : message(result));
+      onDone(typeof message === "string" ? message : message(result), (result as { clientEmail?: VisitEmailResult | null } | undefined)?.clientEmail ?? null);
     } catch (err) {
       if (err instanceof ApiError && err.code === "conflict")
         setConflict({ message: err.message, conflicts: (err.data.conflicts as ConflictInfo[]) ?? [], skip: (err.data.skip as SkipPlan | undefined) ?? null });
@@ -942,7 +961,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
               e,
               () =>
                 api<{ waitlistOffered?: number; depositKeptCents?: number; depositRefundedCents?: number; depositRefundFailed?: boolean }>(`${base}/cancel`, {
-                  body: { date: visit.date, late, ...(late && lateCharges ? { chargeFee } : late ? {} : { chargeFee: false }) },
+                  body: { date: visit.date, late, emailClient, ...(late && lateCharges ? { chargeFee } : late ? {} : { chargeFee: false }) },
                 }),
               (r) =>
                 (late
@@ -984,6 +1003,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
               </span>
             </label>
           )}
+          {emailBox}
           <button className="btn" type="submit">
             Cancel visit on {shortDate(visit.date)}
           </button>
@@ -991,13 +1011,14 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
       )}
 
       {action === "move" && (
-        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime), allowOutsideHours: anyway } }), "Visit moved.")}>
+        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime), allowOutsideHours: anyway, emailClient } }), "Visit moved.")}>
           <Field label="New date" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} />
           <Field label="New start time" type="time" step={300} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
           <label className="choice">
             <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
             <span>Allow outside working hours, time off or busy times</span>
           </label>
+          {emailBox}
           <button className="btn" type="submit">
             Move visit
           </button>
@@ -1016,7 +1037,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
               e,
               () =>
                 api(`${base}/change-from`, {
-                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, allowOutsideHours: anyway, ...(recurrence ? { recurrence } : {}) },
+                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, allowOutsideHours: anyway, emailClient, ...(recurrence ? { recurrence } : {}) },
                 }),
               `Visits from ${shortDate(visit.date)} on were changed. Earlier visits are unchanged.`,
             );
@@ -1062,6 +1083,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
             <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
             <span>Allow outside working hours, time off or busy times</span>
           </label>
+          {emailBox}
           <button className="btn" type="submit">
             Change from {shortDate(visit.date)} on
           </button>

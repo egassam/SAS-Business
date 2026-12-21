@@ -14,6 +14,11 @@ Read `docs/ROADMAP.md` (current state and next step) and `docs/HIPAA.md` before 
   in `apps/web/e2e`, on phone and desktop, light and dark. Labels on every
   input, errors announced, 24px+ targets (buttons 32px; full-width main actions, menus and form fields 44px, owner 2026-12-02), keyboard reachable,
   no horizontal scroll at 320px or 200% text.
+- **Clients are always told (owner, 2026-12-21: "This is a big mistake that could cost business so make sure
+  it never happens again").** Every way a client's visit is booked, moved or cancelled, online or in the app,
+  emails the client by default (in the app an "Email the client" box, checked; `emailClientAboutVisit` in
+  `apps/api/src/visit-emails.ts`), and the screen says whether it went and why not. Any new way to book, move or
+  cancel needs it, with an API test and a browser test that the email arrives. Never turn it off by default.
 - **Phone first.** Design for a phone, then widen for desktop.
 - **Fake data only** in development and tests.
 

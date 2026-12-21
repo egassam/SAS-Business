@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { emailClientAboutVisit, firstVisitDate } from "../visit-emails.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
@@ -777,7 +778,7 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const body = appointmentBody.parse(req.body);
     /** Staff book anyway (a medical or other forgivable reason); the charge stays owed. */
-    const { allowUnpaidFee } = z.object({ allowUnpaidFee: z.boolean().optional() }).parse(req.body);
+    const { allowUnpaidFee, emailClient } = z.object({ allowUnpaidFee: z.boolean().optional(), emailClient: z.boolean().optional() }).parse(req.body);
     // The cancellation policy: an unpaid no-show or late-cancel charge is paid (or waived) before booking again.
     const owes = body.clientId ? await owesFee(db, m.businessId, body.clientId) : false;
     if (owes && !allowUnpaidFee) {
@@ -788,7 +789,13 @@ export async function registerScheduling(
     if (owes) {
       await recordAudit(db, { action: "appointment.fee_override", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: result.id, ip: req.ip, metadata: { clientId: body.clientId } });
     }
-    return reply.status(201).send(result);
+    // The client's confirmation email: sent unless the person booking unchecked it (owner, 2026-12-21).
+    const first = firstVisitDate(body.date, body.startMinute, body.durationMinutes, (body.recurrence ?? null) as Recurrence | null, body.recurrence ? (body.skipDates ?? []) : []);
+    const clientEmail = await emailClientAboutVisit(db, crypto, {
+      kind: "confirmation", businessId: m.businessId, appointmentId: result.id, clientId: body.clientId ?? null, staffUserId: body.staffUserId,
+      date: first, minute: body.startMinute, durationMinutes: body.durationMinutes, publicUrl, send: emailClient !== false,
+    });
+    return reply.status(201).send({ ...result, clientEmail });
   });
 
   /**
@@ -929,7 +936,7 @@ export async function registerScheduling(
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
-    const { date: day, late, chargeFee } = z.object({ date, late: z.boolean().optional(), chargeFee: z.boolean().optional() }).parse(req.body);
+    const { date: day, late, chargeFee, emailClient } = z.object({ date, late: z.boolean().optional(), chargeFee: z.boolean().optional(), emailClient: z.boolean().optional() }).parse(req.body);
     let lateFee = 0;
     if (late && chargeFee !== false) {
       const fees = (await db.query<{ c: number; full: boolean }>("SELECT late_cancel_fee_cents AS c, late_cancel_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
@@ -962,7 +969,11 @@ export async function registerScheduling(
       metadata: { date: day, late: late === true, feeCents: lateFee, depositKeptCents: kept, depositRefundedCents: refunded ?? 0 },
     });
     const offered = await opened(m.businessId, row, day);
-    return { ok: true, feeCents: Math.max(0, lateFee - kept), waitlistOffered: offered, depositKeptCents: kept, depositRefundedCents: refunded ?? 0, depositRefundFailed: refunded === null };
+    const clientEmail = await emailClientAboutVisit(db, crypto, {
+      kind: "cancelled", businessId: m.businessId, appointmentId: row.id, clientId: row.client_id, staffUserId: row.staff_user_id,
+      date: day, minute: row.start_minute, durationMinutes: row.duration_minutes, publicUrl, send: emailClient !== false,
+    });
+    return { ok: true, clientEmail, feeCents: Math.max(0, lateFee - kept), waitlistOffered: offered, depositKeptCents: kept, depositRefundedCents: refunded ?? 0, depositRefundFailed: refunded === null };
   });
 
   /** Marks one visit as a no-show (it stays on the schedule, marked), or takes the mark off. Only for today or earlier. */
@@ -1038,7 +1049,7 @@ export async function registerScheduling(
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/move", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
-    const b = z.object({ date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional(), roomId: uuid.nullable().optional() }).parse(req.body);
+    const b = z.object({ date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional(), roomId: uuid.nullable().optional(), emailClient: z.boolean().optional() }).parse(req.body);
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(b.date), toDay(b.date) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
     const moved: Schedule = { startDate: b.newDate, startMinute: b.newStartMinute, durationMinutes: row.duration_minutes, recurrence: null };
@@ -1064,7 +1075,11 @@ export async function registerScheduling(
     });
     await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });
     await opened(m.businessId, row, b.date);
-    return reply.status(201).send({ id });
+    const clientEmail = await emailClientAboutVisit(db, crypto, {
+      kind: "moved", businessId: m.businessId, appointmentId: id, clientId: row.client_id, staffUserId: row.staff_user_id,
+      date: b.newDate, minute: b.newStartMinute, durationMinutes: row.duration_minutes, publicUrl, send: b.emailClient !== false,
+    });
+    return reply.status(201).send({ id, clientEmail });
   });
 
   /**
@@ -1088,6 +1103,7 @@ export async function registerScheduling(
         allowOutsideHours: z.boolean().optional(),
         /** A room chosen by the person; otherwise the same room if free, else another. */
         roomId: uuid.nullable().optional(),
+        emailClient: z.boolean().optional(),
       })
       .parse(req.body);
     const old = toSchedule(row);
@@ -1142,13 +1158,22 @@ export async function registerScheduling(
       return rows[0]!.id;
     });
     await recordAudit(db, { action: "appointment.change_series", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id, fromDate: b.fromDate } });
-    return reply.status(201).send({ id, summary: describeSchedule(next) });
+    // The client hears of the first visit at the new time (owner, 2026-12-21).
+    const clientEmail = await emailClientAboutVisit(db, crypto, {
+      kind: "moved", businessId: m.businessId, appointmentId: id, clientId: row.client_id, staffUserId,
+      date: firstVisitDate(b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates), minute: b.startMinute, durationMinutes: b.durationMinutes, publicUrl, send: b.emailClient !== false,
+    });
+    return reply.status(201).send({ id, summary: describeSchedule(next), clientEmail });
   });
 
   /** Cancels a whole series or one-time appointment. */
   app.delete<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
+    const { emailClient } = z.object({ emailClient: z.boolean().optional() }).parse(req.body ?? {});
+    // The next visit still to come, for the client's email (none when it's all in the past).
+    const todayN = toDay(await todayOf(m.businessId));
+    const nextN = occurrenceDays(toSchedule(row), todayN, todayN + 400)[0];
     await db.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
     // Online deposits on it go back to the card.
     const today = await todayOf(m.businessId);
@@ -1158,7 +1183,14 @@ export async function registerScheduling(
     await recordAudit(db, { action: "appointment.cancel_all", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip });
     // A one-time visit frees its time; a whole series is too many dates to offer at once.
     const offered = row.recurrence ? 0 : await opened(m.businessId, row, row.start_date);
-    return { ok: true, waitlistOffered: offered };
+    const clientEmail =
+      nextN === undefined
+        ? null
+        : await emailClientAboutVisit(db, crypto, {
+            kind: "cancelled", businessId: m.businessId, appointmentId: row.id, clientId: row.client_id, staffUserId: row.staff_user_id,
+            date: fromDay(nextN), minute: row.start_minute, durationMinutes: row.duration_minutes, publicUrl, send: emailClient !== false,
+          });
+    return { ok: true, waitlistOffered: offered, clientEmail };
   });
 
   // ---- Online booking ----------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type Weekday } from "@sas/core";
+import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BookAnyway } from "../components/BookAnyway";
 import { ConflictAlert } from "../components/ConflictAlert";
@@ -60,6 +60,8 @@ export function NewAppointment() {
   const [newClientName, setNewClientName] = useState("");
   const [newClientPhone, setNewClientPhone] = useState("");
   const [newClientEmail, setNewClientEmail] = useState("");
+  // The client's confirmation email (owner, 2026-12-21: "make sure it never happens again"): on unless unchecked.
+  const [emailClient, setEmailClient] = useState(true);
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [date, setDate] = useState(params.get("date") ?? "");
@@ -173,16 +175,16 @@ export function NewAppointment() {
         setClientId(cid);
         setNewClient(false);
       }
-      const r = await api<{ skippedDates?: string[] }>(`/api/businesses/${business!.id}/appointments`, {
+      const r = await api<{ skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
         body: {
-          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null,
+          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient,
           ...(skipDates.length ? { skipDates } : {}),
           ...(unpaidOk.current ? { allowUnpaidFee: true } : {}),
         },
       });
       const skipped = r.skippedDates ?? [];
       // A skipped first date: open the calendar on the first date that was booked.
-      navigate(`/schedule?date=${date}&saved=1`, { state: skipped.length ? { skipped } : undefined });
+      navigate(`/schedule?date=${date}&saved=1`, { state: { ...(skipped.length ? { skipped } : {}), ...(r.clientEmail ? { clientEmail: r.clientEmail } : {}) } });
     } catch (err) {
       if (err instanceof ApiError && (err.code === "outside_hours" || err.code === "time_off" || err.code === "busy_personal")) {
         setAvailability(err.message);
@@ -428,6 +430,13 @@ export function NewAppointment() {
           </p>
         </fieldset>
 
+        <label className="choice">
+          <input type="checkbox" checked={emailClient} onChange={(e) => setEmailClient(e.target.checked)} />
+          <span>
+            Email the client a confirmation
+            <span className="hint">The day and time, a link to change or cancel, and an Add to calendar file, sent to the email address on their page.</span>
+          </span>
+        </label>
         <div className="row">
           <button className="btn" type="submit" disabled={busy}>
             {busy ? "Checking every date…" : "Book appointment"}
