@@ -54,7 +54,6 @@ import { PayStub } from "./pages/PayStub";
 import { Ads } from "./pages/Ads";
 import { AdEditor } from "./pages/AdEditor";
 import { VisitPage } from "./pages/VisitPage";
-import { NotesEmailOffPage } from "./pages/NotesEmailOffPage";
 import { WaitlistOfferPage } from "./pages/WaitlistOfferPage";
 import { Waitlist } from "./pages/Waitlist";
 import { Openings } from "./pages/Openings";
@@ -177,15 +176,6 @@ export function App() {
     return (
       <Routes>
         <Route path="/visit" element={<VisitPage />} />
-      </Routes>
-    );
-  }
-
-  // Turning off the evening notes email from its link: no sign-in (the private link is the key), no app menus.
-  if (location.pathname === "/notes-email-off") {
-    return (
-      <Routes>
-        <Route path="/notes-email-off" element={<NotesEmailOffPage />} />
       </Routes>
     );
   }

@@ -113,17 +113,8 @@ test("notes to finish, one part at a time, quick phrases, saved as typed (even a
   await expect(page.getByRole("heading", { level: 1, name: "Notes to finish" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Write note for Pat Doe/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Jamie Rivera/ })).toHaveCount(0);
-  // The evening email's on/off (owner, 2026-12-21).
-  const evening = page.getByLabel("Email me in the evening when I have notes to finish");
-  await expect(evening).toBeChecked();
   await expectAccessible(page, "notes to finish");
   await narrowAndLarge(page);
-  await evening.uncheck();
-  await expect(page.getByRole("status").filter({ hasText: "Saved: no evening email." })).toBeVisible();
-  await page.reload();
-  await expect(page.getByLabel("Email me in the evening when I have notes to finish")).not.toBeChecked();
-  await page.getByLabel("Email me in the evening when I have notes to finish").check();
-  await expect(page.getByRole("status").filter({ hasText: "Saved: you'll get the evening email." })).toBeVisible();
 
   // Every note type, checked on this screen size: chiropractic, physical therapy, acupuncture (massage above).
   if (process.env.E2E_BASE_URL) return;
@@ -146,33 +137,4 @@ test("notes to finish, one part at a time, quick phrases, saved as typed (even a
   } finally {
     await db.end();
   }
-});
-
-test("the evening notes email's own link turns it off, without signing in", async ({ page }) => {
-  test.skip(!!process.env.E2E_BASE_URL, "needs the test database");
-  await massagePractice(page);
-  const me = await (await page.request.get("/api/auth/me")).json();
-  const businessId = me.businesses[0].id as string;
-  const token = `e2e${Date.now()}abcdefghijklmnopqrstuvwxyz`;
-  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
-  await db.connect();
-  try {
-    await db.query("UPDATE memberships SET notes_email = true, notes_email_token_hash = encode(sha256($3::bytea), 'hex') WHERE business_id = $1 AND user_id = $2", [businessId, me.user.id, token]);
-  } finally {
-    await db.end();
-  }
-  await page.context().clearCookies();
-  await page.goto(`/notes-email-off#${token}`);
-  await expect(page.getByRole("heading", { level: 1, name: "Notes to finish emails" })).toBeVisible();
-  await expectAccessible(page, "notes email off");
-  await narrowAndLarge(page);
-  await page.getByRole("button", { name: "Turn off these emails" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Emails turned off" })).toBeFocused();
-  await expectAccessible(page, "notes email off, done");
-  // A link that isn't known.
-  await page.goto("/notes-email-off#nottherightlinkatallnottherightlink");
-  await page.reload();
-  await page.getByRole("button", { name: "Turn off these emails" }).click();
-  await expect(page.getByRole("alert")).toContainText("This link doesn't work");
-  await expectAccessible(page, "notes email off, bad link");
 });

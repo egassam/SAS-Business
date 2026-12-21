@@ -209,8 +209,8 @@ SOAP notes on a phone (2026-12-20). A draft note is saved on the server as it's 
 before, never in the browser's storage); every save is in the audit log as `note.update`, those made as you
 type with `auto: true`. Quick phrases are each provider's own, encrypted in `note_phrases` (reads and changes
 logged with ids and a count). "Notes to finish" lists only the person's own visits whose client they see in
-full (`note.to_finish_view`, with the count). The evening email to each provider says only how many notes are
-left, with a link: no client names, dates or services (`note.reminder_sent`, with the count). The voice typing
+full (`note.to_finish_view`, with the count). There is no
+notes email (removed 2026-12-21 at the owner's request; the reminder is in the app only). The voice typing
 tip warns that the phone's keyboard, not this app, turns speech into words and some phones send the sound to
 Apple or Google to do that, so it says to leave out client names; the app itself sends nothing anywhere new.
 The only things kept in the browser are two on/off choices (the tip seen, one part at a time).

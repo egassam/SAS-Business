@@ -4,10 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
-import { notesToFinish, remindNotesToFinish } from "../src/notes-to-finish.js";
+import { notesToFinish } from "../src/notes-to-finish.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
-/** SOAP notes on a phone (owner, 2026-12-20): notes to finish, the evening email, quick phrases, saved as typed. */
+/** SOAP notes on a phone (owner, 2026-12-20): notes to finish (in the app only), quick phrases, saved as typed. */
 
 let app: FastifyInstance;
 let db: Db;
@@ -112,90 +112,6 @@ describe("notes to finish", () => {
     expect((await app.inject({ method: "GET", url: `/api/businesses/${t.businessId}/notes/to-finish`, headers: { cookie: desk.cookie } })).statusCode).toBe(403);
   });
 
-  it("emails each provider once an evening with the count only", async () => {
-    const t = await setup();
-    await t.req("PUT", "/email/settings", { host: "127.0.0.1", port, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "owner@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
-    await t.visit("2027-03-09", 600);
-    await t.visit("2027-03-10", 600);
-    const mine = () => inbox.filter((m) => m.to === t.email.toLowerCase());
-    // 3 pm: not yet evening.
-    await remindNotesToFinish(db, crypto, "https://app.example", NOW);
-    expect(mine()).toHaveLength(0);
-    const evening = Date.UTC(2027, 2, 10, 18, 30);
-    await remindNotesToFinish(db, crypto, "https://app.example", evening);
-    expect(mine()).toHaveLength(1);
-    const body = mine()[0]!.raw.replace(/=\r?\n/g, "");
-    expect(body).toContain("You have 2 SOAP notes to finish");
-    expect(body).toContain("https://app.example/notes/to-finish");
-    expect(body).not.toMatch(/Jamie|2027-03|March/);
-    // Once a day.
-    await remindNotesToFinish(db, crypto, "https://app.example", evening + 3_600_000);
-    expect(mine()).toHaveLength(1);
-    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'note.reminder_sent'", [t.businessId])).rows;
-    expect(audit).toEqual([{ metadata: { count: 2 } }]);
-  });
-
-  it("can be turned off: in the app, from the email's link, and by a mail app's one-tap Unsubscribe", async () => {
-    const t = await setup();
-    await t.req("PUT", "/email/settings", { host: "127.0.0.1", port, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "owner@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
-    await t.visit("2027-03-09", 600);
-    const mine = () => inbox.filter((m) => m.to === t.email.toLowerCase());
-    const day = (n: number) => Date.UTC(2027, 2, 10 + n, 18, 30);
-    expect((await t.req("GET", "/notes/email")).json()).toEqual({ on: true });
-
-    // The email says why it came and carries the off link and the List-Unsubscribe headers.
-    await remindNotesToFinish(db, crypto, "https://app.example", day(0));
-    expect(mine()).toHaveLength(1);
-    const raw = mine()[0]!.raw.replace(/=\r?\n/g, "").replace(/\r?\n[ \t]+/g, " ");
-    expect(raw).toContain("You get this email because you see clients at Healing Hands");
-    const token = /notes-email-off#([A-Za-z0-9_-]+)/.exec(raw)![1]!;
-    expect(raw).toContain(`List-Unsubscribe: <https://app.example/api/webhooks/notes-email-off?token=${token}>`);
-    expect(raw).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
-    // Kept encrypted, not in the clear.
-    const stored = (await db.query("SELECT notes_email_token_enc FROM memberships WHERE business_id = $1 AND user_id = $2", [t.businessId, t.ownerId])).rows[0];
-    expect(stored.notes_email_token_enc).not.toContain(token);
-
-    // The next email uses the same link.
-    await remindNotesToFinish(db, crypto, "https://app.example", day(1));
-    expect(mine()).toHaveLength(2);
-    expect(mine()[1]!.raw.replace(/=\r?\n/g, "")).toContain(`notes-email-off#${token}`);
-
-    // Off in the app: no email.
-    expect((await t.req("PUT", "/notes/email", { on: false })).json()).toEqual({ on: false });
-    await remindNotesToFinish(db, crypto, "https://app.example", day(2));
-    expect(mine()).toHaveLength(2);
-    expect((await t.req("PUT", "/notes/email", { on: true })).json()).toEqual({ on: true });
-    await remindNotesToFinish(db, crypto, "https://app.example", day(3));
-    expect(mine()).toHaveLength(3);
-
-    // The page's button (no sign-in, no request header needed): off.
-    const bad = await app.inject({ method: "POST", url: "/api/webhooks/notes-email-off", payload: { token: "x".repeat(43) } });
-    expect(bad.statusCode).toBe(404);
-    const page = await app.inject({ method: "POST", url: "/api/webhooks/notes-email-off", payload: { token } });
-    expect(page.json()).toEqual({ off: true });
-    expect((await t.req("GET", "/notes/email")).json()).toEqual({ on: false });
-    await remindNotesToFinish(db, crypto, "https://app.example", day(4));
-    expect(mine()).toHaveLength(3);
-
-    // A mail app's one-tap Unsubscribe (form data, token in the address).
-    await t.req("PUT", "/notes/email", { on: true });
-    const oneTap = await app.inject({
-      method: "POST",
-      url: `/api/webhooks/notes-email-off?token=${token}`,
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      payload: "List-Unsubscribe=One-Click",
-    });
-    expect(oneTap.statusCode).toBe(200);
-    expect((await t.req("GET", "/notes/email")).json()).toEqual({ on: false });
-    const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'note.reminder_email_%' ORDER BY seq", [t.businessId])).rows;
-    expect(audit.map((r) => [r.action, r.metadata.via])).toEqual([
-      ["note.reminder_email_off", "settings"],
-      ["note.reminder_email_on", "settings"],
-      ["note.reminder_email_off", "email_link"],
-      ["note.reminder_email_on", "settings"],
-      ["note.reminder_email_off", "email_link"],
-    ]);
-  });
 });
 
 describe("quick phrases and saving as you type", () => {
