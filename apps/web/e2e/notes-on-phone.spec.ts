@@ -33,6 +33,12 @@ test("notes to finish, one part at a time, quick phrases, saved as typed (even a
     expect(r.ok(), `${url}: ${await r.text()}`).toBeTruthy();
     return r.json();
   };
+  // A new business counts notes from yesterday (owner, 2026-12-21); this one's visits go back two days.
+  if (!process.env.E2E_BASE_URL) {
+    const admin = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+    await admin.connect();
+    await admin.query("UPDATE businesses SET notes_due_from = CURRENT_DATE - 14 WHERE id = $1", [businessId]).finally(() => admin.end());
+  }
   const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
   const daysAgo = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
   const jamie = (await send("post", "/clients", { name: "Jamie Rivera" })).id as string;
