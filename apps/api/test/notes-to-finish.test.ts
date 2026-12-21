@@ -46,7 +46,8 @@ const NOW = Date.UTC(2027, 2, 10, 15, 0);
 async function setup(hipaa = true) {
   const { cookie, email } = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
-  await db.query("UPDATE businesses SET hipaa = $2 WHERE id = $1", [businessId, hipaa]);
+  // Notes count from long ago here; the start date has its own test.
+  await db.query("UPDATE businesses SET hipaa = $2, notes_due_from = DATE '2020-01-01' WHERE id = $1", [businessId, hipaa]);
   const base = `/api/businesses/${businessId}`;
   const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id as string;
   const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
@@ -80,6 +81,20 @@ describe("notes to finish", () => {
     const salon = await setup(false);
     await salon.visit("2027-03-09", 600);
     expect(await notesToFinish(db, salon.businessId, salon.ownerId, NOW)).toEqual([]);
+  });
+
+  it("counts only visits from the business's start date for notes (owner, 2026-12-21: \"Start is as of January first\")", async () => {
+    const t = await setup();
+    await t.visit("2027-03-01", 600);
+    const kept = await t.visit("2027-03-08", 600);
+    await db.query("UPDATE businesses SET notes_due_from = DATE '2027-03-05' WHERE id = $1", [t.businessId]);
+    expect((await notesToFinish(db, t.businessId, t.ownerId, NOW)).map((v) => v.appointmentId)).toEqual([kept]);
+    // A start date still ahead: nothing yet.
+    await db.query("UPDATE businesses SET notes_due_from = DATE '2027-04-01' WHERE id = $1", [t.businessId]);
+    expect(await notesToFinish(db, t.businessId, t.ownerId, NOW)).toEqual([]);
+    // A new business starts about the day it's made; businesses from before this change start January 1, 2027.
+    const fresh = (await db.query("SELECT notes_due_from::text AS d FROM businesses WHERE id = (SELECT id FROM businesses ORDER BY created_at DESC LIMIT 1)")).rows[0].d;
+    expect(fresh >= new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)).toBe(true);
   });
 
   it("shows names on the list (logged with the count only); the front desk can't see it", async () => {

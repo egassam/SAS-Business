@@ -46,10 +46,12 @@ async function writesNotes(db: Q, businessId: string, userId: string): Promise<b
 /** The person's own visits that need a note, oldest first. */
 export async function notesToFinish(db: Q, businessId: string, userId: string, nowMs = Date.now()): Promise<NoteToFinish[]> {
   if (!(await writesNotes(db, businessId, userId))) return [];
-  const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
-  const now = utcToZoned(nowMs, tz);
+  const b = (await db.query<{ timezone: string; due_from: string }>("SELECT timezone, notes_due_from::text AS due_from FROM businesses WHERE id = $1", [businessId])).rows[0]!;
+  const now = utcToZoned(nowMs, b.timezone);
   const todayN = toDay(now.date);
-  const fromN = todayN - NOTES_DAYS_BACK;
+  // Two weeks back, but never before the business's start date for notes (owner, 2026-12-21: "Start is as of January first").
+  const fromN = Math.max(todayN - NOTES_DAYS_BACK, toDay(b.due_from));
+  if (fromN > todayN) return [];
   const from = fromDay(fromN);
   const rows = (
     await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null }>(
