@@ -33,7 +33,7 @@ import { grantProvider, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
-import { classEmail, mailSettings, sendMail } from "../email.js";
+import { classEmail, mailSettings, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
@@ -370,7 +370,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       ])
     ).rows[0]!.id;
     try {
-      await sendMail(mail, to, msg.subject, msg.text, msg.html);
+      await sendClientMail(mail, to, msg.subject, msg.text, msg.html);
       await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     } catch {
       await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);

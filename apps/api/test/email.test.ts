@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
-import { acceptsReplies, appointmentEmail, sendDueReminders } from "../src/email.js";
+import { acceptsReplies, appointmentEmail, sendDueReminders, withAddress, type MailSettings } from "../src/email.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -131,6 +131,29 @@ describe("reminders", () => {
     expect(await sendDueReminders(db, crypto, now + 7 * 86_400_000, { businessId: t.businessId })).toEqual({ sent: 1, failed: 0 });
     const log = (await t.req("GET", "/email/log")).json().emails;
     expect(log.filter((e: { kind: string; status: string }) => e.kind === "reminder" && e.status === "sent")).toHaveLength(2);
+  });
+
+  it("ends every client email with the business's name and address (owner, 2026-12-21)", async () => {
+    const t = await setup("UTC");
+    await t.req("PUT", "/email/settings", t.settings);
+    await t.req("PUT", "/page", { enabled: false, slug: `addr-${Date.now()}`, tagline: "", about: "", address: "923 Westport Place, Suite 210\nManhattan, KS 66502", phone: "", email: "", website: "", instagram: "", facebook: "", tiktok: "", reviewUrl: "", hoursText: "", showPrices: true, serviceIds: [] });
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie.addr@example.com" })).json().id;
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: "2026-12-08", startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
+    expect(await sendDueReminders(db, crypto, Date.UTC(2026, 11, 7, 12, 0), { businessId: t.businessId })).toEqual({ sent: 1, failed: 0 });
+    const raw = inbox.at(-1)!.raw.replace(/=\r?\n/g, "");
+    expect(raw).toContain("923 Westport Place, Suite 210");
+    expect(raw).toContain("Manhattan, KS 66502");
+  });
+
+  it("adds the address once, and leaves an email alone when there's no address", () => {
+    const s = { fromName: "BCS Wellness", address: "923 Westport Place, Suite 210\nManhattan, KS 66502" } as MailSettings;
+    const out = withAddress(s, "Hi.", "<html><body><p>Hi.</p></body></html>");
+    expect(out.text).toBe("Hi.\n\nBCS Wellness\n923 Westport Place, Suite 210\nManhattan, KS 66502");
+    expect(out.html).toBe('<html><body><p>Hi.</p><p style="color:#4b5563;font-size:13px;line-height:1.5">BCS Wellness<br>923 Westport Place, Suite 210<br>Manhattan, KS 66502</p></body></html>');
+    // A marketing email that already shows it: unchanged.
+    const already = "News\n\nBCS Wellness\n923 Westport Place, Suite 210\nManhattan, KS 66502";
+    expect(withAddress(s, already, "<p>News</p>").text).toBe(already);
+    expect(withAddress({ fromName: "X" } as MailSettings, "Hi.", "<p>Hi.</p>")).toEqual({ text: "Hi.", html: "<p>Hi.</p>" });
   });
 
   it("does not remind cancelled visits and retries failures a few times", async () => {

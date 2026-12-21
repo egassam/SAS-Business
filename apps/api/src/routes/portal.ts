@@ -9,7 +9,7 @@ import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import { storedName } from "../encrypt-names.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailSettings, sendClientMail } from "../email.js";
 import { formsNeeded } from "../intake-links.js";
 import { newVisitToken, visitStartsAt } from "../visit-links.js";
 import type { StripeApi } from "../stripe.js";
@@ -76,7 +76,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       const what = purpose === "email_change" ? `to confirm this as your new email address at ${business.name}` : `to sign in to ${business.name}'s client portal`;
       const text = `${code} is your code ${what}. It works for ${CODE_MINUTES} minutes.\n\nIf you didn't ask for it, you can ignore this email.`;
       const html = `<p><strong style="font-size:1.4em;letter-spacing:0.1em">${code}</strong></p><p>Your code ${escapeHtml(what)}. It works for ${CODE_MINUTES} minutes.</p><p>If you didn't ask for it, you can ignore this email.</p>`;
-      await sendMail(settings, to, purpose === "email_change" ? `${code} is your code to confirm your email` : `${code} is your sign-in code`, text, html);
+      await sendClientMail(settings, to, purpose === "email_change" ? `${code} is your code to confirm your email` : `${code} is your sign-in code`, text, html);
     });
 
   const emailHash = (businessId: string, email: string) => crypto.lookup(`portal-email:${businessId}:${email.trim().toLowerCase()}`);

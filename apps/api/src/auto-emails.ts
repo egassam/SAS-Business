@@ -3,7 +3,7 @@ import { AUTO_EMAIL_KINDS, VISIT_WORD, autoEmailDefaults, autoEmailDue, reviewRe
 import { campaignEmail, unsubscribeHeaders } from "./campaigns.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { mailErrorText, mailSettings, sendMail } from "./email.js";
+import { mailErrorText, mailSettings, sendClientMail } from "./email.js";
 import { takeLease } from "./jobs.js";
 import { portalUrl } from "./portal-link.js";
 import { loadHistories } from "./retention-data.js";
@@ -107,7 +107,7 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
                 crypto.decrypt(c.name_enc),
                 s.kind === "first_visit" ? portalLink : null,
               );
-              await sendMail(settings, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(settings.fromAddress));
+              await sendClientMail(settings, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(settings.fromAddress));
               await db.query("UPDATE auto_email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
               sent++;
             } catch (err) {

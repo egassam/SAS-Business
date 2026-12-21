@@ -8,7 +8,7 @@ import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailSettings, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { portalHtml, portalText, portalUrl } from "../portal-link.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
@@ -129,7 +129,7 @@ async function sendPaidEmail(db: Db, crypto: FieldCrypto, businessId: string, in
   ];
   const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const portal = await portalUrl(db, businessId, publicUrl).catch(() => null);
-  await sendMail(
+  await sendClientMail(
     settings, to, `Payment received: invoice ${no} from ${business}`, [...lines, ...(portal ? [portalText(portal)] : [])].join("\n\n"),
     `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${portal ? portalHtml(portal, esc) : ""}</div>`,
   );

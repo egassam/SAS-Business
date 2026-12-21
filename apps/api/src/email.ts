@@ -27,12 +27,14 @@ export interface MailSettings {
   fromAddress: string;
   /** False when nobody reads replies to fromAddress (a send-only address). */
   repliesRead?: boolean;
+  /** The business's address (the business page's, else the marketing one), at the foot of every client email. */
+  address?: string;
 }
 
 export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: string): Promise<MailSettings | null> {
   const b = (
     await db.query(
-      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, name, display_name, plan_status FROM businesses WHERE id = $1",
+      "SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, name, display_name, plan_status, page, marketing_address_enc FROM businesses WHERE id = $1",
       [businessId],
     )
   ).rows[0];
@@ -47,6 +49,7 @@ export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: stri
     fromName: b.email_from_name || b.display_name || b.name,
     fromAddress: b.email_from_address,
     repliesRead: b.email_replies_read,
+    address: (typeof b.page?.address === "string" && b.page.address.trim()) || (b.marketing_address_enc ? crypto.decrypt(b.marketing_address_enc).trim() : "") || undefined,
   };
 }
 
@@ -76,6 +79,35 @@ export async function sendMail(
   } finally {
     transport.close();
   }
+}
+
+/**
+ * The business's name and address at the foot of an email to a client (owner, 2026-12-21: "Please put [the
+ * address] into all emails to clients"). Left off when the email already shows the address (marketing emails).
+ */
+export function withAddress(s: MailSettings, text: string, html: string): { text: string; html: string } {
+  const address = s.address?.trim();
+  if (!address || text.includes(address)) return { text, html };
+  const lines = address.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const foot = `<p style="color:#4b5563;font-size:13px;line-height:1.5">${esc(s.fromName)}<br>${lines.map(esc).join("<br>")}</p>`;
+  return {
+    text: `${text}\n\n${s.fromName}\n${lines.join("\n")}`,
+    html: html.includes("</body>") ? html.replace("</body>", `${foot}</body>`) : `${html}${foot}`,
+  };
+}
+
+/** An email to a client: the same as sendMail, with the business's address at the foot. */
+export async function sendClientMail(
+  s: MailSettings,
+  to: string,
+  subject: string,
+  text: string,
+  html: string,
+  attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [],
+  headers: Record<string, string> = {},
+): Promise<void> {
+  const body = withAddress(s, text, html);
+  await sendMail(s, to, subject, body.text, body.html, attachments, headers);
 }
 
 /**
@@ -353,7 +385,7 @@ export async function sendDueReminders(
               uid: visitUid(a.id, date), date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, timezone: b.timezone,
               business: b.display_name || b.name, staffName: a.staff_name_enc ? crypto.decrypt(a.staff_name_enc) : null, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
             });
-            await sendMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [ics]);
+            await sendClientMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [ics]);
             await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [emailRow.id]);
             sent++;
           } catch (err) {

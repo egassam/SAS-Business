@@ -8,7 +8,7 @@ import { systemMailSettings } from "../code-mail.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailSettings, sendClientMail } from "../email.js";
 import { storedName } from "../encrypt-names.js";
 import { publicBase } from "../intake-links.js";
 import { portalHtml, portalText, portalUrl } from "../portal-link.js";
@@ -215,7 +215,7 @@ export async function emailReceipt(db: Db, crypto: FieldCrypto, businessId: stri
   const lines = refundCents
     ? [`Hi ${first},`, `${formatCents(refundCents)} from receipt #${r.number} was refunded to the card you paid with. Refunds can take 5 to 10 business days to show on your statement.`, "The updated receipt is attached as a PDF."]
     : [`Hi ${first},`, `Your receipt #${r.number} from ${r.business} (${receiptDate(r.date)}, ${formatCents(r.totalCents)}) is attached as a PDF.`, "Thank you."];
-  await sendMail(
+  await sendClientMail(
     settings, crypto.decrypt(c.email_enc), refundCents ? `Your refund from ${r.business}` : `Your receipt from ${r.business}`, [...lines, ...(portal ? [portalText(portal)] : []), r.business].join("\n\n"),
     `<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:560px">${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${portal ? portalHtml(portal, esc) : ""}<p>${esc(r.business)}</p></div>`,
     [{ filename: receiptFileName(r), content: await receiptPdf(r, await logoOf(db, businessId)), contentType: "application/pdf" }],
@@ -478,7 +478,7 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
           `The email address for your client portal at ${b.name} was changed to ${maskEmail(next)}. Emails from ${b.name} will go to the new address from now on.`,
           `If you didn't make this change, please contact ${b.name} right away${b.contact_phone ? ` (${ReachBy(b.phone_contact, b.contact_phone)})` : ""}.`,
         ];
-        await sendMail(settings, old, `Your email address at ${b.name} was changed`, lines.join("\n\n"), lines.map((l) => `<p>${esc(l)}</p>`).join(""));
+        await sendClientMail(settings, old, `Your email address at ${b.name} was changed`, lines.join("\n\n"), lines.map((l) => `<p>${esc(l)}</p>`).join(""));
       }
     } catch {
       await recordAudit(db, { action: "portal.email_change_notice", outcome: "failure", businessId: b.id, resourceType: "client", resourceId: ids[0]!, ip: req.ip });

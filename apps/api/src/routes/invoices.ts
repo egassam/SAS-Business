@@ -31,7 +31,7 @@ import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
-import { mailErrorText, mailSettings, sendMail } from "../email.js";
+import { mailErrorText, mailSettings, sendClientMail } from "../email.js";
 import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
 import { invoicePdf } from "../invoice-pdf.js";
 import { sendReminder } from "../invoice-jobs.js";
@@ -548,7 +548,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const msg = invoiceEmail({ ...clientCopy(v), number }, undefined, await invoicePayLink(db, crypto, m.businessId, id, publicUrl), (await loadSurcharge(db, m.businessId)).notice, await portalUrl(db, m.businessId, publicUrl).catch(() => null));
     const pdf = await pdfOf(m.businessId, v);
     try {
-      await sendMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);
+      await sendClientMail(settings!, b.to, msg.subject, msg.text, msg.html, [{ filename: pdfName({ number }), content: pdf, contentType: "application/pdf" }]);
       await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
       await db.query("UPDATE invoices SET sent_by_email = true, email_to_enc = $2 WHERE id = $1", [id, crypto.encrypt(b.to)]);
       await recordAudit(db, { action: "invoice.send", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { how: "email", number } });

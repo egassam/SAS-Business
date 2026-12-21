@@ -27,7 +27,7 @@ import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
-import { mailSettings, membershipEmail, sendMail } from "../email.js";
+import { mailSettings, membershipEmail, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import type { KisiApi } from "../kisi.js";
 import { doorCore } from "./door.js";
@@ -149,7 +149,7 @@ export async function emailMember(
     await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,$2,$3,'sending',1) RETURNING id", [businessId, LOG_KIND[kind], a.client_id])
   ).rows[0]!.id;
   try {
-    await sendMail(mail, to, msg.subject, msg.text, msg.html);
+    await sendClientMail(mail, to, msg.subject, msg.text, msg.html);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     return true;
   } catch {

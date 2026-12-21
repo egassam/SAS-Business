@@ -17,7 +17,7 @@ import { cancelPolicyFor } from "../cancel-policy.js";
 import { requireClient, visibleSql } from "../client-access.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { acceptsReplies, mailSettings, sendMail, waitlistJoinedEmail, waitlistOfferEmail } from "../email.js";
+import { acceptsReplies, mailSettings, waitlistJoinedEmail, waitlistOfferEmail, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { owesFee } from "../owed-fees.js";
 import { roomCalendars } from "../rooms.js";
@@ -246,7 +246,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     let emailed = false;
     if (mail) {
       const msg = waitlistJoinedEmail({ name: body.name, business: b.display_name || b.name, fromDate: body.fromDate, toDate: body.toDate });
-      emailed = await sendLogged(b.id, "waitlist_joined", null, null, () => sendMail(mail, email, msg.subject, msg.text, msg.html));
+      emailed = await sendLogged(b.id, "waitlist_joined", null, null, () => sendClientMail(mail, email, msg.subject, msg.text, msg.html));
     }
     // An opening that is already free now is offered right away.
     await offerFreeTimesFor(id).catch(() => 0);
@@ -285,7 +285,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     if (!offer) return false;
     await recordAudit(db, { action: "waitlist.offer", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "waitlist_entry", resourceId: c.id, metadata: { offerId: offer.id } });
     const msg = waitlistOfferEmail({ name, business: b.display_name || b.name, date: day, minute, link: `${base}/waitlist#${token}` });
-    await sendLogged(b.id, "waitlist_offer", c.client_id, day, () => sendMail(mail, to, msg.subject, msg.text, msg.html));
+    await sendLogged(b.id, "waitlist_offer", c.client_id, day, () => sendClientMail(mail, to, msg.subject, msg.text, msg.html));
     return true;
   }
 

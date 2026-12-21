@@ -7,7 +7,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import { requireClient } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { acceptsReplies, mailSettings, sendMail } from "../email.js";
+import { acceptsReplies, mailSettings, sendClientMail } from "../email.js";
 import { takeLease } from "../jobs.js";
 import { portalInviteUrl } from "../portal-link.js";
 
@@ -112,7 +112,7 @@ export function registerPortalInvites(app: FastifyInstance, deps: { db: Db; cryp
     ).rows[0]!.id;
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,'portal_invite',$2,'sending',1) RETURNING id", [m.businessId, p.clientId])).rows[0]!.id;
     try {
-      await sendMail(mail, crypto.decrypt(client.email_enc), msg.subject, msg.text, msg.html);
+      await sendClientMail(mail, crypto.decrypt(client.email_enc), msg.subject, msg.text, msg.html);
     } catch {
       await db.query("UPDATE portal_invites SET status = 'failed' WHERE id = $1", [invite]);
       await db.query("UPDATE email_log SET status = 'failed', error = 'portal invitation could not be sent' WHERE id = $1", [log]);
@@ -222,7 +222,7 @@ export async function sendPortalInviteBatch(db: Db, crypto: FieldCrypto, limit =
       }
       const msg = portalInviteEmail({ business: b.name, clientName: crypto.decrypt(cl.name_enc), link: inv.link, testing: b.mode === "testing", canReply: acceptsReplies(mail), phone: b.phone, phoneVia: b.phoneVia });
       try {
-        await sendMail(mail, crypto.decrypt(cl.email_enc), msg.subject, msg.text, msg.html);
+        await sendClientMail(mail, crypto.decrypt(cl.email_enc), msg.subject, msg.text, msg.html);
         await db.query("UPDATE portal_invites SET status = 'sent', sent_at = now() WHERE id = $1", [inv.id]);
         await db.query("INSERT INTO email_log (business_id, kind, client_id, status, attempts, sent_at) VALUES ($1,'portal_invite',$2,'sent',1,now())", [inv.business_id, inv.client_id]);
         await recordAudit(db, { action: "portal.invite_sent", outcome: "success", businessId: inv.business_id, resourceType: "client", resourceId: inv.client_id, metadata: { source: "all" } });

@@ -28,7 +28,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailSettings, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { requireFullClient, seesFullClient, requireClient } from "../client-access.js";
 
@@ -278,7 +278,7 @@ export async function registerIntake(
       const msg = intakeEmail({ business: biz.display_name || biz.name, clientName: crypto.decrypt(client.name_enc), link, days: biz.intake_link_days, phone: biz.contact_phone, phoneVia: biz.phone_contact });
       const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,'intake',$2,'sending',1) RETURNING id", [m.businessId, clientId])).rows[0]!.id;
       try {
-        await sendMail(mail, to, msg.subject, msg.text, msg.html);
+        await sendClientMail(mail, to, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
         emailed = true;
       } catch {

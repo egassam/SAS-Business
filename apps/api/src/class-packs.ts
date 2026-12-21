@@ -4,7 +4,7 @@ import { addDays, minutesUntil, surchargeLabel, utcToZoned } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { classPackEmail, classReminderEmail, mailSettings, sendMail } from "./email.js";
+import { classPackEmail, classReminderEmail, mailSettings, sendClientMail } from "./email.js";
 import { publicBase } from "./intake-links.js";
 import { syncSale } from "./ledger.js";
 import { memberLink } from "./routes/membership-billing.js";
@@ -261,7 +261,7 @@ async function logAndSend(db: Db, crypto: FieldCrypto, businessId: string, clien
   const msg = build(crypto.decrypt(c.name_enc));
   const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,$2,$3,'sending',1) RETURNING id", [businessId, kind, clientId])).rows[0]!.id;
   try {
-    await sendMail(mail, to, msg.subject, msg.text, msg.html);
+    await sendClientMail(mail, to, msg.subject, msg.text, msg.html);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
     return true;
   } catch {

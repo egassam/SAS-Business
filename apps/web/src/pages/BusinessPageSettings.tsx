@@ -155,7 +155,7 @@ export function BusinessPageSettings() {
             maxLength={PAGE_LIMITS.hoursText}
             onChange={(e) => set({ hoursText: e.target.value })}
           />
-          <TextArea label="Address (optional)" hint="Adds a Directions button. Leave empty if you're mobile or work from home." rows={2} value={s.address} maxLength={PAGE_LIMITS.address} onChange={(e) => set({ address: e.target.value })} />
+          <TextArea label="Address (optional)" hint="Adds a Directions button, and goes at the bottom of every email to clients. Leave empty if you're mobile or work from home." rows={2} value={s.address} maxLength={PAGE_LIMITS.address} onChange={(e) => set({ address: e.target.value })} />
           <div className="row">
             <Field label="Phone (optional)" type="tel" value={s.phone} maxLength={PAGE_LIMITS.phone} onChange={(e) => set({ phone: e.target.value })} autoComplete="off" />
             <Field label="Email (optional)" type="email" value={s.email} maxLength={PAGE_LIMITS.email} onChange={(e) => set({ email: e.target.value })} autoComplete="off" />

@@ -1,7 +1,7 @@
 import { formatCents, giftHowTo, giftLook, readableTextOn } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { mailErrorText, mailSettings, sendMail } from "./email.js";
+import { mailErrorText, mailSettings, sendClientMail } from "./email.js";
 import { giftPdf, giftPdfName, type GiftCardData } from "./gift-pdf.js";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -101,7 +101,7 @@ export async function sendGiftEmail(
   const msg = giftEmail(card);
   try {
     const pdf = await giftPdf(card);
-    await sendMail(settings, crypto.decrypt(g.recipient_email_enc), msg.subject, msg.text, msg.html, [{ filename: giftPdfName(card.code), content: pdf, contentType: "application/pdf" }]);
+    await sendClientMail(settings, crypto.decrypt(g.recipient_email_enc), msg.subject, msg.text, msg.html, [{ filename: giftPdfName(card.code), content: pdf, contentType: "application/pdf" }]);
     // Delivered first, then the send is let go, so a waiting send sees it was delivered.
     await db.query("UPDATE gift_certificates SET delivered_at = now() WHERE id = $1", [g.id]);
     await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);

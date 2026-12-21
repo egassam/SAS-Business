@@ -9,7 +9,7 @@ import { HIDDEN_CLIENT, canSeeClient } from "./client-access.js";
 import type { Config } from "./config.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
-import { mailErrorText, mailSettings, sendMail } from "./email.js";
+import { mailErrorText, mailSettings, sendMail, sendClientMail } from "./email.js";
 import { publicBase } from "./intake-links.js";
 import { syncSale } from "./ledger.js";
 import type { StripeApi } from "./stripe.js";
@@ -153,7 +153,7 @@ async function emailLink(db: Db, crypto: FieldCrypto, publicUrl: string | undefi
   const b = (await db.query("SELECT name, display_name, contact_phone FROM businesses WHERE id = $1", [l.business_id])).rows[0];
   const msg = laterChargeEmail({ business: b.display_name || b.name, cents: l.amount_cents, link, phone: b.contact_phone });
   try {
-    await sendMail(mail, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html);
+    await sendClientMail(mail, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html);
   } catch (err) {
     throw new HttpError(502, "email_failed", `The email didn't go out: ${mailErrorText(err)}`);
   }

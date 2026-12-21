@@ -20,7 +20,7 @@ import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncGift, syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
-import { mailSettings, sendMail } from "../email.js";
+import { mailSettings, sendClientMail } from "../email.js";
 import { sendGiftEmail } from "../gifts.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
@@ -527,7 +527,7 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
       when,
     ];
     try {
-      await sendMail(mail, d.buyerEmail, `Your gift certificate receipt from ${business}`, lines.join("\n\n"), lines.map((l) => `<p>${esc(l)}</p>`).join(""));
+      await sendClientMail(mail, d.buyerEmail, `Your gift certificate receipt from ${business}`, lines.join("\n\n"), lines.map((l) => `<p>${esc(l)}</p>`).join(""));
     } catch {
       // The certificate itself is what matters; the receipt is a courtesy.
     }

@@ -25,7 +25,7 @@ import { cancelPolicyFor } from "../cancel-policy.js";
 import { owesFee } from "../owed-fees.js";
 import { portalUrl } from "../portal-link.js";
 import { loadSurcharge } from "../surcharge.js";
-import { acceptsReplies, appointmentEmail, bookingNotMadeEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings } from "../email.js";
+import { acceptsReplies, appointmentEmail, bookingNotMadeEmail, businessNoticeEmail, mailSettings, sendMail, type MailSettings, sendClientMail } from "../email.js";
 import { changeLinkPossible, emailChangeLink, visitStartsAt } from "../visit-links.js";
 import { sha256 } from "../crypto.js";
 import type * as S from "./scheduling.js";
@@ -175,7 +175,7 @@ export function registerBooking(
           await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, existing.id, body.date])
         ).rows[0]!.id;
         try {
-          await sendMail(mail, onFile, msg.subject, msg.text, msg.html);
+          await sendClientMail(mail, onFile, msg.subject, msg.text, msg.html);
           await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
         } catch {
           await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
@@ -252,7 +252,7 @@ export function registerBooking(
           uid: visitUid(result.id, body.date), date: body.date, startMinute: body.startMinute, durationMinutes: v.durationMinutes, timezone: b.timezone,
           business: b.display_name || b.name, staffName: v.staffName === "your team" ? null : v.staffName, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
         });
-        await sendMail(mail, email, msg.subject, msg.text, msg.html, [ics]);
+        await sendClientMail(mail, email, msg.subject, msg.text, msg.html, [ics]);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
         emailed = true;
         changeByLink = changeLink !== null;
@@ -690,7 +690,7 @@ export function registerBooking(
         ])
       ).rows[0]!.id;
       try {
-        await sendMail(mail as MailSettings, to, msg.subject, msg.text, msg.html);
+        await (kind === "client_change" ? sendClientMail : sendMail)(mail as MailSettings, to, msg.subject, msg.text, msg.html);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
       } catch {
         await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);

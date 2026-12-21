@@ -7,7 +7,7 @@ import { campaignContent, campaignEmail, sendCampaignBatch, unsubscribeHeaders }
 import { requireClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailErrorText, mailSettings, sendMail } from "../email.js";
+import { mailErrorText, mailSettings, sendClientMail } from "../email.js";
 
 const uuidParam = (v: string) => {
   const r = z.uuid().safeParse(v);
@@ -185,7 +185,7 @@ export async function registerCampaigns(app: FastifyInstance, { db, crypto }: { 
     const content = await campaignContent(db, crypto, id, mail);
     const msg = campaignEmail(content, name || "Test");
     try {
-      await sendMail(mail, to, `Test: ${msg.subject}`, msg.text, msg.html, [], unsubscribeHeaders(content.replyTo));
+      await sendClientMail(mail, to, `Test: ${msg.subject}`, msg.text, msg.html, [], unsubscribeHeaders(content.replyTo));
     } catch (err) {
       throw new HttpError(502, "email_failed", `The test email did not go out. ${mailErrorText(err)}`);
     }

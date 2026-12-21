@@ -10,7 +10,7 @@ import { reviewFacts } from "../review-requests.js";
 import { campaignEmail, unsubscribeHeaders } from "../campaigns.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { mailErrorText, mailSettings, sendMail } from "../email.js";
+import { mailErrorText, mailSettings, sendClientMail } from "../email.js";
 
 /**
  * Automatic emails ("we miss you", first-visit thank-you, birthday): settings, a test
@@ -96,7 +96,7 @@ export async function registerAutoEmails(app: FastifyInstance, { db, crypto }: {
       "Test",
     );
     try {
-      await sendMail(mail, to, `Test: ${msg.subject}`, msg.text, msg.html, [], unsubscribeHeaders(mail.fromAddress));
+      await sendClientMail(mail, to, `Test: ${msg.subject}`, msg.text, msg.html, [], unsubscribeHeaders(mail.fromAddress));
     } catch (err) {
       throw new HttpError(502, "email_failed", `The test email did not go out. ${mailErrorText(err)}`);
     }
@@ -167,7 +167,7 @@ export async function registerAutoEmails(app: FastifyInstance, { db, crypto }: {
         { business: b.display_name || b.name, brandColor: b.brand_color, subject: setting.subject, body: setting.body, buttonText: setting.buttonText, buttonUrl: setting.buttonUrl, address: crypto.decrypt(b.marketing_address_enc), replyTo: mail.fromAddress },
         crypto.decrypt(who.name_enc),
       );
-      await sendMail(mail, crypto.decrypt(who.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(mail.fromAddress));
+      await sendClientMail(mail, crypto.decrypt(who.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(mail.fromAddress));
       await db.query("UPDATE auto_email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
     } catch (err) {
       await db.query("UPDATE auto_email_log SET status = 'failed', error = $2 WHERE id = $1", [claim.id, mailErrorText(err).slice(0, 300)]);
