@@ -35,7 +35,12 @@ beforeAll(async () => {
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
       const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
-      if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
+      if (req.method === "GET" && token) {
+        // A bank account (ACH) or Cash App Pay, by the token's name (owner, 2026-12-22).
+        if (token.includes("bank")) return send(200, { id: token, payment_method_preview: { type: "us_bank_account" } });
+        if (token.includes("cashapp")) return send(200, { id: token, payment_method_preview: { type: "cashapp" } });
+        return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
+      }
       if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
         const form = new URLSearchParams(body);
         const key = req.headers["idempotency-key"] as string | undefined;
@@ -44,7 +49,7 @@ beforeAll(async () => {
         const t = form.get("confirmation_token")!;
         if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
         const id = `pi_inv_${intents.size + 1}`;
-        const pi: FakeIntent = { id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]")! } };
+        const pi: FakeIntent = { id, status: t.includes("3ds") || t.includes("cashapp") ? "requires_action" : t.includes("bank") ? "processing" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]")! } };
         intents.set(id, pi);
         if (key) byKey.set(key, pi);
         return send(200, pi);
@@ -287,4 +292,82 @@ describe("paying invoices by card", () => {
     expect((await w.pub("GET", `/${token}`)).json()).toMatchObject({ cardsOn: false, publishableKey: null, phone: "(785) 555-0100" });
     expect((await w.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_credit_e", expectedCents: 4000 })).statusCode).toBe(400);
   });
+
+  it("takes a bank account (ACH) and Cash App Pay when the business turns them on: a bank payment counts once it clears, and a failed one emails both", async () => {
+    const t = await practice();
+    const id = await t.invoice(20000);
+    const token = linkIn(inbox.filter((m) => m.to === t.email).at(-1)!.raw)!;
+    // Off until the business checks them (More, Payments): cards only.
+    expect((await t.pub("GET", `/${token}`)).json().methodTypes).toEqual(["card"]);
+    expect((await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_bank_off", expectedCents: 20000 })).json().error).toBe("method_off");
+    const set = await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", achPayments: true, cashAppPayments: true });
+    expect(set.statusCode, set.body).toBe(200);
+    expect((await t.req("GET", "/pos/settings")).json()).toMatchObject({ achPayments: true, cashAppPayments: true });
+    expect((await t.pub("GET", `/${token}`)).json().methodTypes).toEqual(["card", "us_bank_account", "cashapp"]);
+
+    // A bank payment: sent, pending until it clears; no surcharge even with one on; the invoice stays open.
+    await db.query("UPDATE businesses SET card_fee_bps = 300, surcharge_starts_on = $2 WHERE id = $1", [t.businessId, today()]);
+    expect((await t.pub("POST", `/${token}/quote`, { confirmationTokenId: "ctoken_bank_q" })).json()).toMatchObject({ feeCents: 0, totalCents: 20000 });
+    const sent = await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_bank_1", expectedCents: 20000 });
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json()).toMatchObject({ status: "pending", message: expect.stringContaining("3 to 5 business days") });
+    const form = charges.find((c) => c.form.get("confirmation_token") === "ctoken_bank_1")!.form;
+    expect(form.get("payment_method_types[0]")).toBe("us_bank_account");
+    expect(form.get("amount")).toBe("20000");
+    expect(form.get("amount_details[surcharge][amount]")).toBeNull();
+    expect((await t.pub("GET", `/${token}`)).json()).toMatchObject({ balanceCents: 20000, bankPendingCents: 20000 });
+    let v = (await t.req("GET", `/invoices/${id}`)).json();
+    expect(v).toMatchObject({ balanceCents: 20000, bankPendingCents: 20000, payments: [] });
+    // No second payment while it clears; the background check leaves it alone while Stripe says it's clearing.
+    expect((await t.pub("POST", `/${token}`, { confirmationTokenId: "ctoken_debit_dup", expectedCents: 20000 })).json().error).toBe("bank_pending");
+    await db.query("UPDATE invoice_card_attempts SET created_at = now() - interval '3 days' WHERE invoice_id = $1", [id]);
+    await checkWaitingInvoicePayments(db, crypto, stripeApi(stripeBase), PUBLIC);
+    expect((await t.req("GET", `/invoices/${id}`)).json().bankPendingCents).toBe(20000);
+
+    // It clears: recorded once, as a bank payment, with a thank-you.
+    const pi = [...intents.values()].find((x) => x.amount === 20000 && x.status === "processing")!;
+    pi.status = "succeeded";
+    expect((await checkWaitingInvoicePayments(db, crypto, stripeApi(stripeBase), PUBLIC)).paid).toBe(1);
+    v = (await t.req("GET", `/invoices/${id}`)).json();
+    expect(v).toMatchObject({ status: "paid", bankPendingCents: 0 });
+    expect(v.payments).toEqual([expect.objectContaining({ method: "card_online", amountCents: 20000, feeCents: 0, onlineType: "us_bank_account" })]);
+    await expect.poll(() => inbox.filter((m) => m.to === t.email && /received your bank payment of \$200\.00/.test(plain(m.raw))).length).toBe(1);
+
+    // A second invoice: the bank sends the payment back. Nothing is recorded; the client and the business are emailed.
+    const id2 = await t.invoice(5000);
+    const token2 = linkIn(inbox.filter((m) => m.to === t.email).at(-1)!.raw)!;
+    expect((await t.pub("POST", `/${token2}`, { confirmationTokenId: "ctoken_bank_2", expectedCents: 5000 })).json().status).toBe("pending");
+    const pi2 = [...intents.values()].find((x) => x.amount === 5000 && x.status === "processing")!;
+    pi2.status = "requires_payment_method";
+    const before = inbox.length;
+    await db.query("UPDATE invoice_card_attempts SET created_at = now() - interval '5 minutes' WHERE invoice_id = $1", [id2]);
+    expect((await checkWaitingInvoicePayments(db, crypto, stripeApi(stripeBase), PUBLIC)).failed).toBe(1);
+    expect((await t.req("GET", `/invoices/${id2}`)).json()).toMatchObject({ status: "unpaid", balanceCents: 5000, bankPendingCents: 0, payments: [] });
+    await expect.poll(() => inbox.slice(before).filter((m) => /didn't go through/i.test(plain(m.raw))).length).toBe(2);
+    const toClient = inbox.slice(before).find((m) => m.to === t.email)!;
+    expect(plain(toClient.raw)).toContain("Your bank payment of $50.00");
+    expect(plain(toClient.raw)).toContain(`/pay/${token2}`);
+    expect(plain(toClient.raw)).not.toMatch(/massage/i);
+    expect(inbox.slice(before).some((m) => m.to === "info@example.com" && /Bank payment didn't go through/.test(m.raw))).toBe(true);
+    // The client can pay again.
+    expect((await t.pub("GET", `/${token2}`)).json().bankPendingCents).toBe(0);
+
+    // Cash App Pay: the client approves in Cash App, then the page finishes it; no surcharge.
+    const cash = await t.pub("POST", `/${token2}`, { confirmationTokenId: "ctoken_cashapp_1", expectedCents: 5000 });
+    expect(cash.json()).toMatchObject({ status: "action", clientSecret: expect.any(String) });
+    expect(charges.find((c) => c.form.get("confirmation_token") === "ctoken_cashapp_1")!.form.get("payment_method_types[0]")).toBe("cashapp");
+    const cpi = [...intents.values()].find((x) => x.amount === 5000 && x.status === "requires_action")!;
+    cpi.status = "succeeded";
+    const done = await t.pub("POST", `/${token2}/attempts/${cash.json().attemptId}/finish`, {});
+    expect(done.json()).toEqual({ status: "paid", balanceCents: 0 });
+    expect((await t.req("GET", `/invoices/${id2}`)).json().payments).toEqual([expect.objectContaining({ amountCents: 5000, onlineType: "cashapp" })]);
+
+    // Turned off again: refused.
+    await t.req("PUT", "/pos/settings", { taxRateBps: 0, venmoUsername: "", cashtag: "", achPayments: false, cashAppPayments: false });
+    const id3 = await t.invoice(1000);
+    const token3 = linkIn(inbox.filter((m) => m.to === t.email).at(-1)!.raw)!;
+    expect((await t.pub("POST", `/${token3}`, { confirmationTokenId: "ctoken_cashapp_2", expectedCents: 1000 })).json().error).toBe("method_off");
+    expect(id3).toBeTruthy();
+  });
 });
+

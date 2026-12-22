@@ -37,9 +37,11 @@ beforeAll(async () => {
       if (req.method === "POST") posts.push({ path: url.pathname, form });
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
       const ct = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && ct && ct.includes("bank")) return send(200, { id: ct, payment_method_preview: { type: "us_bank_account" } });
       if (req.method === "GET" && ct) return send(200, { id: ct, payment_method_preview: { type: "card", card: { funding: ct.includes("debit") ? "debit" : "credit" } } });
       const pm = url.pathname.match(/^\/v1\/payment_methods\/(pm_\w+)$/)?.[1];
-      if (req.method === "GET" && pm) return send(200, { id: pm, card: { brand: "visa", last4: pm.includes("debit") ? "5556" : "4242", funding: pm.includes("debit") ? "debit" : "credit" } });
+      if (req.method === "GET" && pm && pm.includes("bank")) return send(200, { id: pm, type: "us_bank_account", us_bank_account: { bank_name: "STRIPE TEST BANK", last4: "6789" } });
+      if (req.method === "GET" && pm) return send(200, { id: pm, type: "card", card: { brand: "visa", last4: pm.includes("debit") ? "5556" : "4242", funding: pm.includes("debit") ? "debit" : "credit" } });
       if (req.method === "POST" && url.pathname === "/v1/customers") {
         if (key && byKey.has(key)) return send(200, byKey.get(key)!);
         const c = { id: `cus_${objects.size + 1}`, status: "", client_secret: "", payment_method: "" };
@@ -59,7 +61,7 @@ beforeAll(async () => {
         const t = form.get("confirmation_token") ?? "";
         const id = `${setup ? "seti" : "pi"}_${objects.size + 1}`;
         const o: Obj = {
-          id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: setup ? undefined : Number(form.get("amount")), client_secret: `${id}_secret_x`,
+          id, status: t.includes("3ds") ? "requires_action" : !setup && (t.includes("bank") || (form.get("payment_method") ?? "").includes("bank")) ? "processing" : "succeeded", amount: setup ? undefined : Number(form.get("amount")), client_secret: `${id}_secret_x`,
           payment_method: form.get("payment_method") ?? `pm_${t.replace(/^ctoken_/, "")}`,
         };
         objects.set(id, o);
@@ -363,4 +365,74 @@ describe("automatic payments", () => {
     expect(mails).toHaveLength(1);
     expect(text(mails[0]!.raw)).toContain("$500.00");
   });
+
+  it("takes a bank account (ACH) for automatic payments when the business turns it on: paid once it clears, and a returned payment emails both", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET card_fee_bps = 300, surcharge_starts_on = $2 WHERE id = $1", [t.businessId, plusDays(today(), -1)]);
+    const planId = await t.plan();
+    const email = `bk${uniq()}@example.com`;
+    const id = await t.deskMember(planId, await t.client("Blair Kim", email));
+    const token = await t.tokenOf(id);
+    // Off until the business turns it on.
+    expect((await t.pub("/member/view", { token })).json().methodTypes).toEqual(["card"]);
+    expect((await t.pub("/member/card", { token, confirmationTokenId: "ctoken_bankoff", expectedTotalCents: 5000 })).json().error).toBe("method_off");
+    await db.query("UPDATE businesses SET ach_payments = true WHERE id = $1", [t.businessId]);
+    expect((await t.pub("/member/view", { token })).json().methodTypes).toEqual(["card", "us_bank_account"]);
+
+    // The first month from a bank account: no surcharge; pending until it clears; the account is saved for later payments.
+    expect((await t.pub("/member/quote", { token, confirmationTokenId: "ctoken_bankbk1" })).json()).toMatchObject({ amountCents: 5000, feeCents: 0 });
+    const sent = await t.pub("/member/card", { token, confirmationTokenId: "ctoken_bankbk1", expectedTotalCents: 5000 });
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json().status).toBe("pending");
+    const pay = posts.filter((p) => p.path === "/v1/payment_intents").at(-1)!.form;
+    expect(pay.get("payment_method_types[0]")).toBe("us_bank_account");
+    expect(pay.get("amount_details[surcharge][amount]")).toBeNull();
+    expect((await t.pub("/member/view", { token })).json()).toMatchObject({ dueCents: 5000, bankPendingCents: 5000 });
+    expect((await t.pub("/member/card", { token, confirmationTokenId: "ctoken_debitagain", expectedTotalCents: 5000 })).json().error).toBe("bank_pending");
+    // It clears: paid, and the bank account is how later payments are made.
+    const pi = [...objects.values()].filter((o) => o.status === "processing").at(-1)!;
+    pi.status = "succeeded";
+    await db.query("UPDATE membership_payments SET created_at = now() - interval '2 days' WHERE account_id = $1", [id]);
+    expect((await checkWaitingMembershipPayments(db, crypto, stripe(), PUBLIC)).paid).toBe(1);
+    expect((await t.pub("/member/view", { token })).json()).toMatchObject({ dueCents: 0, bankPendingCents: 0, autopay: true, card: "STRIPE TEST BANK account ending 6789" });
+    const sale = (await db.query("SELECT sp.online_type FROM sale_payments sp JOIN sales s ON s.id = sp.sale_id WHERE s.business_id = $1", [t.businessId])).rows;
+    expect(sale).toEqual([{ online_type: "us_bank_account" }]);
+
+    // A month later: the saved bank account is charged with no surcharge, and it clears days later.
+    const monthBack = async () => {
+      await db.query("UPDATE member_accounts SET billing_anchor = billing_anchor - interval '1 month', start_date = start_date - interval '1 month' WHERE id = $1", [id]);
+      await db.query("UPDATE membership_charges SET period_start = period_start - interval '1 month', period_end = period_end - interval '1 month', due_date = due_date - interval '1 month' WHERE account_id = $1", [id]);
+    };
+    await monthBack();
+    await runMembershipAutopay(db, crypto, stripe(), PUBLIC);
+    const off = posts.filter((p) => p.path === "/v1/payment_intents" && p.form.get("off_session")).at(-1)!.form;
+    expect(off.get("payment_method_types[0]")).toBe("us_bank_account");
+    expect(off.get("amount")).toBe("5000");
+    expect(off.get("amount_details[surcharge][amount]")).toBeNull();
+    // Not charged again while it clears, even days later.
+    const offCount = () => posts.filter((p) => p.path === "/v1/payment_intents" && p.form.get("off_session")).length;
+    const n0 = offCount();
+    await db.query("UPDATE membership_payments SET created_at = now() - interval '3 days' WHERE account_id = $1 AND status = 'paying'", [id]);
+    await runMembershipAutopay(db, crypto, stripe(), PUBLIC);
+    await checkWaitingMembershipPayments(db, crypto, stripe(), PUBLIC);
+    expect(offCount()).toBe(n0);
+    expect((await db.query("SELECT status FROM membership_payments WHERE account_id = $1 AND kind = 'auto'", [id])).rows).toEqual([{ status: "paying" }]);
+    [...objects.values()].filter((o) => o.status === "processing").at(-1)!.status = "succeeded";
+    expect((await checkWaitingMembershipPayments(db, crypto, stripe(), PUBLIC)).paid).toBe(1);
+    expect((await db.query("SELECT count(*)::int AS n FROM membership_charges WHERE account_id = $1 AND status = 'due'", [id])).rows[0].n).toBe(0);
+
+    // The next month the bank sends it back: nothing recorded, a try counted, and the member and the business are emailed.
+    await monthBack();
+    await runMembershipAutopay(db, crypto, stripe(), PUBLIC);
+    [...objects.values()].filter((o) => o.status === "processing").at(-1)!.status = "requires_payment_method";
+    const before = inbox.length;
+    await db.query("UPDATE membership_payments SET created_at = now() - interval '5 minutes' WHERE account_id = $1 AND status = 'paying'", [id]);
+    expect((await checkWaitingMembershipPayments(db, crypto, stripe(), PUBLIC)).failed).toBe(1);
+    const due = (await db.query("SELECT auto_attempts, next_try_on::text FROM membership_charges WHERE account_id = $1 AND status = 'due'", [id])).rows[0];
+    expect(due).toEqual({ auto_attempts: 1, next_try_on: plusDays(today(), 1) });
+    const mails = inbox.slice(before);
+    expect(mails.some((m) => m.to === email && /bank payment of \$50\.00/.test(text(m.raw)) && /\/member#/.test(text(m.raw)))).toBe(true);
+    expect(mails.some((m) => m.to !== email && /Bank payment didn't go through/.test(m.raw))).toBe(true);
+  });
 });
+

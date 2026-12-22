@@ -32,7 +32,8 @@ import { publicBase } from "../intake-links.js";
 import type { KisiApi } from "../kisi.js";
 import { doorCore } from "./door.js";
 import { StripeError, type StripeApi, type StripeIntent, type StripeSetupIntent } from "../stripe.js";
-import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
+import { loadSurcharge, quoteView, surchargeRefused } from "../surcharge.js";
+import { BANK_CHECK_DAYS, BANK_PENDING_MESSAGE, businessOnlineTypes, emailBankFailed, paymentChoice } from "../online-pay.js";
 import {
   ACCOUNT_COLS,
   businessToday,
@@ -68,7 +69,9 @@ type Q = { query: Db["query"] };
 export type Done =
   | { status: "paid"; memberLink?: string | null }
   | { status: "action"; paymentId: string; clientSecret: string; setup: boolean }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string }
+  /** A bank payment sent and clearing (3-5 business days): recorded (and a new membership made) once it clears. */
+  | { status: "pending"; message: string };
 
 const CHARGE_NAME: Record<string, string> = { period: "Membership dues", signup: "Membership sign-up fee", early_cancel: "Membership early-cancel fee", class_fee: "Class late-cancel or no-show fee" };
 const LINK_TOKEN = z.string().regex(/^[A-Za-z0-9_-]{32,64}$/, "This link is not complete. Open it again from your email or the QR code.");
@@ -166,11 +169,13 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
     return crypto.decrypt(b.stripe_secret_enc);
   }
 
-  /** "Visa ending 4242" and the card's kind, from Stripe. */
+  /** "Visa ending 4242" (or "Bank account ending 6789", or "Cash App") and its kind, from Stripe. */
   async function cardOf(secret: string, pm: string | null | undefined) {
     if (!pm) return null;
     const c = await stripe.card(secret, pm);
-    return { pm, label: cardLabel(c.brand, c.last4), funding: c.funding };
+    const label =
+      c.type === "us_bank_account" ? `${c.brand && c.brand !== "Bank account" ? `${c.brand} account` : "Bank account"}${c.last4 ? ` ending ${c.last4}` : ""}` : c.type === "cashapp" ? "Cash App" : cardLabel(c.brand, c.last4);
+    return { pm, label, funding: c.funding, type: c.type === "us_bank_account" || c.type === "cashapp" ? c.type : "card" };
   }
 
   /** Makes the membership for a paid join: the people (as clients), the account, check-in codes and the first charges. */
@@ -224,12 +229,23 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
   async function settle(paymentId: string, answer: { intent?: StripeIntent; setup?: StripeSetupIntent }): Promise<Done> {
     const got = answer.intent ?? answer.setup!;
     const setup = !answer.intent;
+    // A bank payment that is clearing (3-5 business days): it counts once it clears.
+    if (got.status === "processing" && !setup) {
+      await db.query("UPDATE membership_payments SET processing_at = COALESCE(processing_at, now()) WHERE id = $1 AND status = 'paying'", [paymentId]);
+      return { status: "pending", message: BANK_PENDING_MESSAGE };
+    }
     if (got.status === "requires_action" || got.status === "processing") {
       return { status: "action", paymentId, clientSecret: got.client_secret ?? "", setup };
     }
     if (got.status !== "succeeded") {
-      const p = (await db.query<{ join_id: string | null }>("UPDATE membership_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'paying' RETURNING join_id", [paymentId])).rows[0];
+      const p = (
+        await db.query<{ join_id: string | null; processing_at: Date | null; business_id: string; account_id: string | null; kind: string; amount_cents: number; fee_cents: number; charge_ids: string[] }>(
+          "UPDATE membership_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'paying' RETURNING join_id, processing_at, business_id, account_id, kind, amount_cents, fee_cents, charge_ids",
+          [paymentId],
+        )
+      ).rows[0];
       if (p?.join_id) await db.query("UPDATE membership_joins SET status = 'failed' WHERE id = $1 AND status = 'paying'", [p.join_id]);
+      if (p?.processing_at) await bankFailed(paymentId, p);
       const err = answer.intent?.last_payment_error?.message ?? answer.setup?.last_setup_error?.message;
       return { status: "failed", message: err ?? "The card didn't go through, so nothing was charged. Please try again or use another card." };
     }
@@ -239,6 +255,7 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
     const secret = await secretOf(p0.business_id);
     // The card is read before the records are written; if Stripe can't be reached, the background check finishes it.
     const card = p0.kind === "auto" ? null : await cardOf(secret, got.payment_method);
+    const paidType = (await db.query<{ method_type: string }>("SELECT method_type FROM membership_payments WHERE id = $1", [paymentId])).rows[0]!.method_type;
     const today = await businessToday(db, p0.business_id);
     const c = await db.connect();
     let accountId: string;
@@ -266,7 +283,9 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
         await c.query("UPDATE membership_joins SET status = 'done', account_id = $2 WHERE id = $1", [join.id, accountId]);
       } else accountId = p.account_id;
       if (card) {
-        await c.query("UPDATE member_accounts SET stripe_payment_method_id = $2, card_label_enc = $3, card_funding = $4, payment = 'card' WHERE id = $1", [accountId, card.pm, crypto.encrypt(card.label), card.funding]);
+        await c.query("UPDATE member_accounts SET stripe_payment_method_id = $2, card_label_enc = $3, card_funding = $4, pm_type = $5, payment = 'card' WHERE id = $1", [
+          accountId, card.pm, crypto.encrypt(card.label), card.funding, card.type,
+        ]);
         // A new card starts the tries over for anything still owed.
         await c.query("UPDATE membership_charges SET auto_attempts = 0, next_try_on = NULL WHERE account_id = $1 AND status = 'due'", [accountId]);
       }
@@ -297,7 +316,7 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
         if (p.fee_cents) {
           await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,$2,'surcharge',$3,$4,1,false)", [saleId, pos, crypto.encrypt(feeName(p.fee_bps)), p.fee_cents]);
         }
-        await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(got.id)]);
+        await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc, online_type) VALUES ($1,'card_online',$2,$3,$4)", [saleId, total, crypto.encrypt(got.id), paidType]);
       }
       await c.query("UPDATE membership_payments SET status = 'paid', finished_at = now(), sale_id = $2, account_id = $3, charge_ids = $4 WHERE id = $1", [paymentId, saleId, accountId, chargeIds]);
       if (saleId) await syncSale(c, crypto, p.business_id, saleId, null);
@@ -336,6 +355,32 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
       if (err instanceof HttpError) throw err;
       throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Please try again in a minute.");
     }
+  }
+
+  /**
+   * A bank payment that was clearing came back: the member and the business are emailed. An automatic
+   * payment counts as a failed try (tried again on the usual days); a join made no membership.
+   */
+  async function bankFailed(paymentId: string, p: { business_id: string; account_id: string | null; join_id: string | null; kind: string; amount_cents: number; fee_cents: number; charge_ids: string[] }) {
+    let email: string | null = null;
+    if (p.account_id) {
+      const c = (await db.query("SELECT c.email_enc FROM member_accounts a JOIN clients c ON c.id = a.client_id WHERE a.id = $1", [p.account_id])).rows[0];
+      email = c?.email_enc ? crypto.decrypt(c.email_enc) : null;
+    } else if (p.join_id) {
+      const j = (await db.query("SELECT details_enc FROM membership_joins WHERE id = $1", [p.join_id])).rows[0];
+      email = j ? (JSON.parse(crypto.decrypt(j.details_enc)) as JoinDetails).payer.email || null : null;
+    }
+    if (p.kind === "auto" && p.charge_ids.length) {
+      const today = await businessToday(db, p.business_id);
+      const charges = (await db.query<{ id: string; due_date: string; auto_attempts: number }>("SELECT id, due_date::text, auto_attempts FROM membership_charges WHERE id = ANY($1) AND status = 'due'", [p.charge_ids])).rows;
+      for (const ch of charges) await db.query("UPDATE membership_charges SET auto_attempts = $2, next_try_on = $3 WHERE id = $1", [ch.id, ch.auto_attempts + 1, nextTryOn(ch.due_date, ch.auto_attempts + 1, today)]);
+    }
+    const link = p.account_id ? await memberLink(db, crypto, p.business_id, p.account_id, publicUrl).catch(() => null) : null;
+    await emailBankFailed(db, crypto, { businessId: p.business_id, clientEmail: email, amountCents: p.amount_cents + p.fee_cents, what: p.join_id ? "joining a membership" : "a membership payment", payLink: link });
+    await recordAudit(db, {
+      action: p.join_id ? "membership.join" : "membership.card_pay", outcome: "failure", actorUserId: null, businessId: p.business_id,
+      resourceType: p.account_id ? "membership" : "membership_join", resourceId: p.account_id ?? p.join_id ?? paymentId, metadata: { paymentId, reason: "bank_returned" },
+    });
   }
 
   return { settle, recheck, secretOf };
@@ -570,6 +615,12 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
         door: await door.memberDoor(businessId, today),
         cardPayments: b.stripe && !!b.stripe_publishable_key,
         publishableKey: b.stripe_publishable_key ?? null,
+        /** Card, plus a bank account and Cash App Pay where the business turned them on. */
+        methodTypes: await businessOnlineTypes(db, businessId),
+        /** A bank payment sent and still clearing. */
+        bankPendingCents: (
+          await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents + fee_cents), 0)::int AS cents FROM membership_payments WHERE account_id = $1 AND status = 'paying' AND processing_at IS NOT NULL", [a.id])
+        ).rows[0]!.cents,
         feeBps: surcharge.bpsToday,
         surchargeNotice: surcharge.notice,
       },
@@ -604,8 +655,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     await catchUp(db, a.business_id, await businessToday(db, a.business_id), a.id);
     const priced = await priceCharges(db, a.business_id, await dueCharges(db, a.id));
     const bps = (await loadSurcharge(db, a.business_id)).bpsToday;
-    const fee = priced.amountCents ? await surchargeForCard(stripe, await book.secretOf(a.business_id), b.confirmationTokenId, priced.amountCents, bps) : 0;
-    return quoteView(priced.amountCents, fee, bps);
+    const choice = await paymentChoice(stripe, await book.secretOf(a.business_id), b.confirmationTokenId, priced.amountCents, bps, await businessOnlineTypes(db, a.business_id));
+    return quoteView(priced.amountCents, priced.amountCents ? choice.feeCents : 0, bps);
   });
 
   /** Saves the card for automatic payments, paying what is due now with it (or only saving it when nothing is). */
@@ -619,7 +670,10 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const charges = await dueCharges(db, a.id);
     const priced = await priceCharges(db, a.business_id, charges);
     const bps = (await loadSurcharge(db, a.business_id)).bpsToday;
-    const fee = priced.amountCents ? await surchargeForCard(stripe, secret, b.confirmationTokenId, priced.amountCents, bps) : 0;
+    const choice = await paymentChoice(stripe, secret, b.confirmationTokenId, priced.amountCents, bps, await businessOnlineTypes(db, a.business_id));
+    const fee = priced.amountCents ? choice.feeCents : 0;
+    const clearing = (await db.query("SELECT 1 FROM membership_payments WHERE account_id = $1 AND status = 'paying' AND processing_at IS NOT NULL", [a.id])).rowCount;
+    if (clearing && priced.amountCents) throw new HttpError(409, "bank_pending", "A bank payment for this membership is clearing (3 to 5 business days). It counts as paid once it clears.");
     if (priced.amountCents + fee !== b.expectedTotalCents) throw new HttpError(409, "total_changed", `The amount is now ${formatCents(priced.amountCents + fee)}. Check it and try again.`);
     let customer = (await db.query<{ stripe_customer_id: string | null }>("SELECT stripe_customer_id FROM member_accounts WHERE id = $1", [a.id])).rows[0]!.stripe_customer_id;
     try {
@@ -632,8 +686,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     }
     const paymentId = (
       await db.query<{ id: string }>(
-        `INSERT INTO membership_payments (business_id, account_id, kind, charge_ids, amount_cents, tax_cents, fee_cents, fee_bps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [a.business_id, a.id, priced.amountCents ? "page" : "setup", charges.map((c) => c.id), priced.amountCents, priced.taxCents, fee, fee ? bps : 0],
+        `INSERT INTO membership_payments (business_id, account_id, kind, charge_ids, amount_cents, tax_cents, fee_cents, fee_bps, method_type) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [a.business_id, a.id, priced.amountCents ? "page" : "setup", charges.map((c) => c.id), priced.amountCents, priced.taxCents, fee, fee ? bps : 0, choice.type],
       )
     ).rows[0]!.id;
     const returnUrl = `${await returnBase(a.business_id)}/member?payment=${paymentId}`;
@@ -642,12 +696,14 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       if (priced.amountCents) {
         const intent = await stripe.charge(secret, {
           amountCents: priced.amountCents + fee, confirmationTokenId: b.confirmationTokenId, returnUrl, orderId: paymentId,
-          idempotencyKey: tokenKey("mpay", b.confirmationTokenId), surchargeCents: fee, customerId: customer, saveCard: true,
+          idempotencyKey: tokenKey("mpay", b.confirmationTokenId), surchargeCents: fee, customerId: customer, saveCard: true, methodTypes: [choice.type],
         });
         await db.query("UPDATE membership_payments SET payment_intent_id = $2 WHERE id = $1", [paymentId, intent.id]);
         done = await book.settle(paymentId, { intent });
       } else {
-        const setup = await stripe.saveCard(secret, { customerId: customer, confirmationTokenId: b.confirmationTokenId, returnUrl, orderId: paymentId, idempotencyKey: tokenKey("mset", b.confirmationTokenId) });
+        const setup = await stripe.saveCard(secret, {
+          customerId: customer, confirmationTokenId: b.confirmationTokenId, returnUrl, orderId: paymentId, idempotencyKey: tokenKey("mset", b.confirmationTokenId), methodTypes: [choice.type],
+        });
         await db.query("UPDATE membership_payments SET setup_intent_id = $2 WHERE id = $1", [paymentId, setup.id]);
         done = await book.settle(paymentId, { setup });
       }
@@ -656,7 +712,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       await recordAudit(db, { action: "membership.card_pay", outcome: "failure", actorUserId: null, businessId: a.business_id, resourceType: "membership", resourceId: a.id, ip: req.ip });
       throw payError(err, fee);
     }
-    reply.code(done.status === "paid" ? 201 : 200);
+    reply.code(done.status === "paid" || done.status === "pending" ? 201 : 200);
     return done;
   });
 
@@ -741,6 +797,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       feeBps: surcharge.bpsToday,
       surchargeNotice: surcharge.notice,
       publishableKey: b.stripe_publishable_key,
+      methodTypes: await businessOnlineTypes(db, b.id),
       bookingPath: b.booking_enabled ? `/book/${req.params.slug}` : null,
     };
   });
@@ -758,8 +815,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     if (!plan) throw new HttpError(400, "invalid_input", "Choose a plan.");
     const priced = await joinPrice(b.id, plan, Math.min(q.people, plan.family === "none" ? 1 : plan.max_people));
     const bps = (await loadSurcharge(db, b.id)).bpsToday;
-    const fee = await surchargeForCard(stripe, crypto.decrypt(b.stripe_secret_enc), q.confirmationTokenId, priced.amountCents, bps);
-    return { ...quoteView(priced.amountCents, fee, bps), taxCents: priced.taxCents };
+    const choice = await paymentChoice(stripe, crypto.decrypt(b.stripe_secret_enc), q.confirmationTokenId, priced.amountCents, bps, await businessOnlineTypes(db, b.id));
+    return { ...quoteView(priced.amountCents, choice.feeCents, bps), taxCents: priced.taxCents };
   });
 
   app.post<{ Params: { slug: string } }>("/api/join/:slug", limit(10), async (req, reply) => {
@@ -789,7 +846,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const secret = crypto.decrypt(b.stripe_secret_enc);
     const priced = await joinPrice(b.id, plan, people);
     const bps = (await loadSurcharge(db, b.id)).bpsToday;
-    const fee = await surchargeForCard(stripe, secret, body.confirmationTokenId, priced.amountCents, bps);
+    const choice = await paymentChoice(stripe, secret, body.confirmationTokenId, priced.amountCents, bps, await businessOnlineTypes(db, b.id));
+    const fee = choice.feeCents;
     if (priced.amountCents + fee !== body.expectedTotalCents) throw new HttpError(409, "total_changed", `The total is now ${formatCents(priced.amountCents + fee)}. Check it and pay again.`);
     const waiver = await currentWaiverOf(db, b.id);
     const waiverId =
@@ -809,8 +867,8 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     ).rows[0]!.id;
     const paymentId = (
       await db.query<{ id: string }>(
-        "INSERT INTO membership_payments (business_id, join_id, kind, amount_cents, tax_cents, fee_cents, fee_bps) VALUES ($1,$2,'join',$3,$4,$5,$6) RETURNING id",
-        [b.id, joinId, priced.amountCents, priced.taxCents, fee, fee ? bps : 0],
+        "INSERT INTO membership_payments (business_id, join_id, kind, amount_cents, tax_cents, fee_cents, fee_bps, method_type) VALUES ($1,$2,'join',$3,$4,$5,$6,$7) RETURNING id",
+        [b.id, joinId, priced.amountCents, priced.taxCents, fee, fee ? bps : 0, choice.type],
       )
     ).rows[0]!.id;
     let done: Done;
@@ -819,7 +877,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       await db.query("UPDATE membership_joins SET stripe_customer_id = $2 WHERE id = $1", [joinId, customer]);
       const intent = await stripe.charge(secret, {
         amountCents: priced.amountCents + fee, confirmationTokenId: body.confirmationTokenId, returnUrl: `${await returnBase(b.id)}/join/${encodeURIComponent(req.params.slug)}?payment=${paymentId}`,
-        orderId: paymentId, idempotencyKey: tokenKey("mjoin", body.confirmationTokenId), surchargeCents: fee, customerId: customer, saveCard: true,
+        orderId: paymentId, idempotencyKey: tokenKey("mjoin", body.confirmationTokenId), surchargeCents: fee, customerId: customer, saveCard: true, methodTypes: [choice.type],
       });
       // A double click: Stripe answers with the first payment, so the first join is the one.
       const first = (await db.query<{ id: string }>("SELECT id FROM membership_payments WHERE payment_intent_id = $1 AND business_id = $2", [intent.id, b.id])).rows[0];
@@ -837,7 +895,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       await recordAudit(db, { action: "membership.join", outcome: "failure", actorUserId: null, businessId: b.id, resourceType: "membership_join", resourceId: joinId, ip: req.ip });
       throw payError(err, fee);
     }
-    reply.code(done.status === "paid" ? 201 : 200);
+    reply.code(done.status === "paid" || done.status === "pending" ? 201 : 200);
     return done;
   });
 
@@ -857,9 +915,10 @@ export async function checkWaitingMembershipPayments(db: Db, crypto: FieldCrypto
   const book = membershipBook(db, crypto, stripe, publicUrl);
   const rows = (
     await db.query<{ id: string; join_id: string | null; old: boolean }>(
-      `SELECT id, join_id, created_at < now() - interval '1 day' AS old FROM membership_payments
-        WHERE status = 'paying' AND kind <> 'auto' AND (payment_intent_id IS NOT NULL OR setup_intent_id IS NOT NULL)
-          AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '7 days' ORDER BY created_at LIMIT 50`,
+      `SELECT id, join_id, created_at < now() - interval '1 day' AND processing_at IS NULL AS old FROM membership_payments
+        WHERE status = 'paying' AND (kind <> 'auto' OR processing_at IS NOT NULL) AND (payment_intent_id IS NOT NULL OR setup_intent_id IS NOT NULL)
+          AND created_at < now() - interval '2 minutes' AND created_at > now() - make_interval(days => $1) ORDER BY processing_at NULLS FIRST, created_at LIMIT 50`,
+      [BANK_CHECK_DAYS],
     )
   ).rows;
   let paid = 0;
@@ -902,12 +961,12 @@ export async function runMembershipAutopay(db: Db, crypto: FieldCrypto, stripe: 
     const today = await businessToday(db, b.id);
     await catchUp(db, b.id, today);
     const accounts = (
-      await db.query<{ id: string; stripe_customer_id: string; stripe_payment_method_id: string; card_funding: string | null }>(
-        `SELECT a.id, a.stripe_customer_id, a.stripe_payment_method_id, a.card_funding FROM member_accounts a
+      await db.query<{ id: string; stripe_customer_id: string; stripe_payment_method_id: string; card_funding: string | null; pm_type: string }>(
+        `SELECT a.id, a.stripe_customer_id, a.stripe_payment_method_id, a.card_funding, a.pm_type FROM member_accounts a
           WHERE a.business_id = $1 AND a.payment = 'card' AND a.stripe_customer_id IS NOT NULL
             AND EXISTS (SELECT 1 FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due' AND ch.due_date <= $2
                           AND ch.auto_attempts < $3 AND (ch.next_try_on IS NULL OR ch.next_try_on <= $2))
-            AND NOT EXISTS (SELECT 1 FROM membership_payments mp WHERE mp.account_id = a.id AND mp.status = 'paying' AND mp.created_at > now() - interval '1 day')
+            AND NOT EXISTS (SELECT 1 FROM membership_payments mp WHERE mp.account_id = a.id AND mp.status = 'paying' AND (mp.created_at > now() - interval '1 day' OR mp.processing_at IS NOT NULL))
           LIMIT $4`,
         [b.id, today, MAX_AUTO_ATTEMPTS, max - paid - failed],
       )
@@ -926,11 +985,12 @@ export async function runMembershipAutopay(db: Db, crypto: FieldCrypto, stripe: 
       ).rows;
       if (!charges.length) continue;
       const priced = await priceCharges(db, b.id, charges);
-      const fee = cardFeeCents(priced.amountCents, bps, a.card_funding ?? "unknown");
+      // The credit card surcharge: a credit card only, never a bank account or Cash App.
+      const fee = a.pm_type === "card" ? cardFeeCents(priced.amountCents, bps, a.card_funding ?? "unknown") : 0;
       const paymentId = (
         await db.query<{ id: string }>(
-          "INSERT INTO membership_payments (business_id, account_id, kind, charge_ids, amount_cents, tax_cents, fee_cents, fee_bps) VALUES ($1,$2,'auto',$3,$4,$5,$6,$7) RETURNING id",
-          [b.id, a.id, charges.map((c) => c.id), priced.amountCents, priced.taxCents, fee, fee ? bps : 0],
+          "INSERT INTO membership_payments (business_id, account_id, kind, charge_ids, amount_cents, tax_cents, fee_cents, fee_bps, method_type) VALUES ($1,$2,'auto',$3,$4,$5,$6,$7,$8) RETURNING id",
+          [b.id, a.id, charges.map((c) => c.id), priced.amountCents, priced.taxCents, fee, fee ? bps : 0, a.pm_type],
         )
       ).rows[0]!.id;
       let intent: StripeIntent | null = null;
@@ -938,7 +998,7 @@ export async function runMembershipAutopay(db: Db, crypto: FieldCrypto, stripe: 
       try {
         intent = await stripe.chargeSaved(secret, {
           amountCents: priced.amountCents + fee, customerId: a.stripe_customer_id, paymentMethodId: a.stripe_payment_method_id, orderId: paymentId,
-          idempotencyKey: `mauto-${paymentId}`, surchargeCents: fee,
+          idempotencyKey: `mauto-${paymentId}`, surchargeCents: fee, methodType: a.pm_type,
         });
         await db.query("UPDATE membership_payments SET payment_intent_id = $2 WHERE id = $1", [paymentId, intent.id]);
       } catch (err) {
@@ -954,7 +1014,11 @@ export async function runMembershipAutopay(db: Db, crypto: FieldCrypto, stripe: 
         }
         continue;
       }
-      if (intent && intent.status === "processing") continue;
+      if (intent && intent.status === "processing") {
+        // A bank account: clearing (3-5 business days); the background check records it once it clears.
+        await book.settle(paymentId, { intent });
+        continue;
+      }
       await db.query("UPDATE membership_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'paying'", [paymentId]);
       failed++;
       if (!intent && !cardRefused) {

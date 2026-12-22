@@ -181,7 +181,9 @@ export const memberships = {
 export type PayDone =
   | { status: "paid"; memberLink?: string | null }
   | { status: "action"; paymentId: string; clientSecret: string; setup: boolean }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string }
+  /** A bank payment sent and clearing (3-5 business days). */
+  | { status: "pending"; message: string };
 
 export interface Quote { amountCents: number; feeCents: number; totalCents: number; feeLabel: string; taxCents?: number }
 
@@ -219,6 +221,9 @@ export interface MemberView {
   door: { hoursToday: string } | null;
   cardPayments: boolean;
   publishableKey: string | null;
+  methodTypes?: string[];
+  /** A bank payment sent and still clearing. */
+  bankPendingCents?: number;
   feeBps: number;
   surchargeNotice: string | null;
 }
@@ -277,6 +282,8 @@ export interface JoinInfo {
   surchargeNotice: string | null;
   publishableKey: string;
   bookingPath: string | null;
+  /** Card, plus a bank account (us_bank_account) and Cash App Pay (cashapp) where the business takes them. */
+  methodTypes?: string[];
 }
 export interface JoinPerson { name: string; email: string; phone: string }
 
