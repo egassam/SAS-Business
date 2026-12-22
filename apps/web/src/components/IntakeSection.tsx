@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { INTAKE_KINDS, INTAKE_LABELS, type IntakeKind } from "@sas/core";
 import { ApiError } from "../lib/api";
@@ -12,6 +12,8 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
   const { business } = useCurrentBusiness();
   const [summary, setSummary] = useState<IntakeSummary | null>(null);
   const [kinds, setKinds] = useState<IntakeKind[]>([]);
+  /** Once someone ticks or unticks a form, loading again leaves their picks alone. */
+  const picked = useRef(false);
   const [link, setLink] = useState<{ id: string; url: string; expiresAt: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,11 +24,14 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        setKinds(s.needed.length ? s.needed : INTAKE_KINDS.filter((k) => k !== "insurance" || s.insuranceOn));
+        if (!picked.current) setKinds(s.needed.length ? s.needed : INTAKE_KINDS.filter((k) => k !== "insurance" || s.insuranceOn));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    picked.current = false;
+    load();
+  }, [load]);
 
   async function run(mode: "link" | "in_person" | "email") {
     setError(null);
@@ -111,7 +116,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
             <div className="choice-list compact-list">
               {INTAKE_KINDS.filter((k) => k !== "insurance" || summary.insuranceOn).map((k) => (
                 <label key={k} className="choice compact">
-                  <input type="checkbox" checked={kinds.includes(k)} onChange={(e) => setKinds(e.target.checked ? INTAKE_KINDS.filter((x) => x === k || kinds.includes(x)) : kinds.filter((x) => x !== k))} />
+                  <input type="checkbox" checked={kinds.includes(k)} onChange={(e) => { picked.current = true; setKinds(e.target.checked ? INTAKE_KINDS.filter((x) => x === k || kinds.includes(x)) : kinds.filter((x) => x !== k)); }} />
                   <span>{INTAKE_LABELS[k]}</span>
                 </label>
               ))}
