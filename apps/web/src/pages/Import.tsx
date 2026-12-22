@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { unzipSync } from "fflate";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
   EXPENSE_CATEGORIES,
   EXPENSE_METHODS,
@@ -670,6 +670,17 @@ export function Import() {
             {finished ? "What was imported" : "What we found"}
           </h2>
           {finished && <Alert kind={finished.kind}>{finished.text}</Alert>}
+          {finished && business.permissions.includes("marketing:write") && items.some((i) => i.outcome?.kind === "success" && ["clients", "appointments", "calendar"].includes(i.kind ?? "")) && (
+            <section className="card stack" aria-labelledby="import-moved-title">
+              <h3 id="import-moved-title" style={{ margin: 0 }}>
+                Tell your clients you&rsquo;ve moved
+              </h3>
+              <p style={{ margin: 0 }}>Clients who booked with your old app still have the old link. There&rsquo;s an email ready with your new booking link; you check it and choose when it goes out.</p>
+              <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to="/marketing/campaigns/new?start=moved">
+                Look at the email
+              </Link>
+            </section>
+          )}
           {items.map((item) => (
             <ItemCard
               key={item.id}

@@ -8,6 +8,7 @@ import { HelpButton, HelpProvider } from "./HelpButton";
 import { IdleWarning } from "./IdleWarning";
 import { PlanBanner } from "./PlanBanner";
 import { PracticeBanner } from "./PracticeBanner";
+import { ServiceNotice } from "./ServiceNotice";
 import { PoweredBy, SasLogo } from "./SasLogo";
 
 const NAV = [
@@ -96,6 +97,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       <main id="main" ref={main} tabIndex={-1}>
         <PracticeBanner />
         <PlanBanner />
+        {me && showNav && <ServiceNotice />}
         {children}
       </main>
       <IdleWarning />

@@ -1,6 +1,7 @@
 // The background worker for the hosted version: reminders, scheduled gift
 // certificates and upkeep, without serving web requests. Run one of these and set
 // RUN_JOBS=false on the app copies. Start: node --import tsx src/worker.ts
+import { watchStripe } from "./service-health.js";
 import { loadConfig } from "./config.js";
 import { cryptoFromConfig } from "./crypto.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
@@ -22,7 +23,7 @@ const stop = startJobs({
   log,
   intervalSeconds: config.REMINDER_INTERVAL_SECONDS || 300,
   publicUrl: config.PUBLIC_URL,
-  stripe: stripeApi(config.STRIPE_API_BASE),
+  stripe: stripeApi(config.STRIPE_API_BASE, fetch, watchStripe(db)),
   plaidApiBase: config.PLAID_API_BASE,
   metaApiBase: config.META_API_BASE,
   sms: createSmsSender(config),

@@ -73,6 +73,13 @@ export function campaignStarters(business: string, thing = "visit"): CampaignSta
       body: `Hi {first name},\n\nThank you for choosing ${business}. It means a lot to a small business like ours.\n\nIf you have a moment, a review on Google helps others find us.`,
       buttonText: "Leave a review",
     },
+    {
+      id: "moved",
+      label: "We've moved our booking",
+      subject: `${business}: we've moved our booking`,
+      body: `Hi {first name},\n\nWe've moved to a new booking system. Any ${thing} you already have with us is still on; there's nothing you need to do.\n\nFrom now on, please book with the button below, and save the new link. The old booking page won't work anymore.\n\nWe look forward to seeing you!`,
+      buttonText: "Book here from now on",
+    },
   ];
 }
 

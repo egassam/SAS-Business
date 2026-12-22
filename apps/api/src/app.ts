@@ -67,6 +67,8 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerNotesToFinish } from "./notes-to-finish.js";
+import { registerProblems } from "./routes/problems.js";
+import { watchStripe } from "./service-health.js";
 import { registerGettingStarted } from "./routes/getting-started.js";
 import { registerSaleDrafts } from "./routes/sale-drafts.js";
 import { registerPos } from "./routes/pos.js";
@@ -136,7 +138,7 @@ export function coachScreen(path: string): string {
     .slice(0, 80) || "/";
 }
 
-export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, accountMailer, stripe = stripeApi(config.STRIPE_API_BASE), kisi = kisiApi(config.KISI_API_BASE) }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, ai = createAiProvider(config), codeMailer, portalMailer, accountMailer, stripe = stripeApi(config.STRIPE_API_BASE, fetch, watchStripe(db)), kisi = kisiApi(config.KISI_API_BASE) }: AppDeps): Promise<FastifyInstance> {
   const crypto = cryptoFromConfig(config);
   // Item and package names stored before they were encrypted (migration 080).
   await encryptPlainNames(db, crypto);
@@ -871,6 +873,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerStatementSettings(app, { db, crypto });
   registerLedger(app, { db, crypto });
   registerGettingStarted(app, { db });
+  registerProblems(app, { db, crypto, config });
   registerBank(app, { db, crypto, stripe });
   registerBankLink(app, { db, crypto, stripe, plaidApiBase: config.PLAID_API_BASE, publicUrl: config.PUBLIC_URL });
   registerBills(app, { db, crypto });

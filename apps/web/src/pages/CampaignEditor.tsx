@@ -51,6 +51,9 @@ function CampaignPage() {
   const name = business?.branding.displayName ?? "";
   const starters = campaignStarters(name, THING[business?.templateId ?? ""] ?? "visit");
 
+  // ?start= opens on one of the ideas (the Import screen offers "We've moved our booking").
+  const start = new URLSearchParams(useLocation().search).get("start");
+
   const load = useCallback(() => {
     if (!businessId) return;
     Promise.all([api.settings(businessId), campaignId ? api.get(businessId, campaignId) : null])
@@ -61,7 +64,7 @@ function CampaignPage() {
           setC(camp);
           setF((x) => x ?? { subject: camp.subject, body: camp.body, buttonText: camp.buttonText, buttonUrl: camp.buttonUrl, audience: camp.audience, audienceDays: camp.audienceDays });
         } else {
-          const st = starters[0]!;
+          const st = starters.find((x) => x.id === start) ?? starters[0]!;
           setF((x) => x ?? { subject: st.subject, body: st.body, buttonText: st.buttonText, buttonUrl: booking, audience: "all", audienceDays: 90 });
         }
       })

@@ -1,3 +1,4 @@
+import { watchStripe } from "./service-health.js";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { cryptoFromConfig } from "./crypto.js";
@@ -32,7 +33,7 @@ const stopJobs =
         log: app.log,
         intervalSeconds: config.REMINDER_INTERVAL_SECONDS,
         publicUrl: config.PUBLIC_URL,
-        stripe: stripeApi(config.STRIPE_API_BASE),
+        stripe: stripeApi(config.STRIPE_API_BASE, fetch, watchStripe(db)),
         plaidApiBase: config.PLAID_API_BASE,
         metaApiBase: config.META_API_BASE,
         sms: createSmsSender(config),

@@ -76,8 +76,9 @@ const STRIPE_VERSION = "2025-03-31.basil";
 /** Surcharges are only in this (public preview) version (docs.stripe.com/payments/cards/surcharge, checked 2026-12-08). */
 export const STRIPE_SURCHARGE_VERSION = "2026-03-25.preview";
 
-export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch = fetch): StripeApi {
+export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch = fetch, answered?: (ok: boolean) => void): StripeApi {
   async function call<T>(secret: string, method: "GET" | "POST", path: string, form?: Record<string, string>, idempotencyKey?: string, version = STRIPE_VERSION): Promise<T> {
+    // No answer at all, or an error on Stripe's side, counts against Stripe; a refused card or key doesn't.
     const res = await fetchFn(`${base}${path}`, {
       method,
       headers: {
@@ -88,7 +89,11 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
       },
       body: form ? new URLSearchParams(form).toString() : undefined,
       signal: AbortSignal.timeout(30_000),
+    }).catch((err: unknown) => {
+      answered?.(false);
+      throw err;
     });
+    answered?.(res.status < 500);
     const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; type?: string; code?: string } } & T;
     if (!res.ok) throw new StripeError(body.error?.message ?? `Stripe answered ${res.status}.`, res.status, body.error?.type, body.error?.code);
     return body;

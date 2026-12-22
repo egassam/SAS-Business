@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import { guideForPath } from "@sas/core";
 import { HelpContext, useHelp } from "../lib/help";
 import { CoachPanel, type CoachMessage } from "./CoachPanel";
@@ -79,6 +79,12 @@ export function HelpProvider({ businessId, children }: { businessId: string | nu
                 </section>
               )}
               <CoachPanel businessId={businessId} screen={location.pathname} messages={messages} setMessages={setMessages} headingLevel={guide ? 2 : 1} />
+              <p style={{ margin: 0 }}>
+                Something not working?{" "}
+                <Link to="/report-problem" state={{ from: location.pathname }} onClick={close}>
+                  Report a problem
+                </Link>
+              </p>
             </div>
           )}
         </dialog>

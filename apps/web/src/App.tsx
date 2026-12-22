@@ -93,6 +93,8 @@ import { Retention } from "./pages/Retention";
 import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
+import { ProblemReports } from "./pages/ProblemReports";
+import { ReportProblem } from "./pages/ReportProblem";
 import { OwnerTodos } from "./pages/OwnerTodos";
 import { GettingStarted } from "./pages/GettingStarted";
 import { More } from "./pages/More";
@@ -443,6 +445,8 @@ export function App() {
         <Route path="/check-in" element={<CheckIn />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/your-to-do" element={<OwnerTodos />} />
+        <Route path="/problem-reports" element={<ProblemReports />} />
+        <Route path="/report-problem" element={<ReportProblem />} />
         <Route path="/getting-started" element={<GettingStarted />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />

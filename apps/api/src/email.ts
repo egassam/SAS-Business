@@ -7,6 +7,7 @@ import { emailFormsLink } from "./intake-links.js";
 import { emailChangeLink } from "./visit-links.js";
 import { cancelPolicyFor } from "./cancel-policy.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
+import { noteService } from "./service-health.js";
 import { recordAudit } from "./audit.js";
 import { OptedOutError, textErrorText, type SmsSender } from "./sms.js";
 import { portalHtml, portalText, portalUrl } from "./portal-link.js";
@@ -29,6 +30,8 @@ export interface MailSettings {
   repliesRead?: boolean;
   /** The business's address (the business page's, else the marketing one), at the foot of every client email. */
   address?: string;
+  /** Told whether each email went (review idea 21): the server not answering, or refusing the sign-in, not one bad address. */
+  answered?: (ok: boolean) => void;
 }
 
 export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: string): Promise<MailSettings | null> {
@@ -50,6 +53,7 @@ export async function mailSettings(db: Db, crypto: FieldCrypto, businessId: stri
     fromAddress: b.email_from_address,
     repliesRead: b.email_replies_read,
     address: (typeof b.page?.address === "string" && b.page.address.trim()) || (b.marketing_address_enc ? crypto.decrypt(b.marketing_address_enc).trim() : "") || undefined,
+    answered: (ok) => void noteService(db, "email", businessId, ok).catch(() => undefined),
   };
 }
 
@@ -76,6 +80,11 @@ export async function sendMail(
   });
   try {
     await transport.sendMail({ from: { name: s.fromName, address: s.fromAddress }, to, subject, text, html, ...(attachments.length ? { attachments } : {}), ...(Object.keys(headers).length ? { headers } : {}) });
+    s.answered?.(true);
+  } catch (err) {
+    const e = err as { code?: string; responseCode?: number };
+    if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "ENOTFOUND", "ECONNREFUSED", "EDNS", "EAUTH"].includes(e.code ?? "") || e.responseCode === 535) s.answered?.(false);
+    throw err;
   } finally {
     transport.close();
   }
