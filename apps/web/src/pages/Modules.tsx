@@ -66,7 +66,7 @@ export function Modules() {
           <legend className="legend">Also in your menu</legend>
           <p className="hint">Hide the ones you don't use from More. Nothing already set up stops working.</p>
           <div className="choice-list">
-            {MENU_EXTRAS.filter((x) => x.id !== "intake" || business.hipaa).map((x) => (
+            {MENU_EXTRAS.filter((x) => (x.id !== "intake" && x.id !== "insurance") || business.hipaa).map((x) => (
               <label key={x.id} className="choice">
                 <input type="checkbox" checked={!off.includes(x.id)} onChange={(e) => setOff(e.target.checked ? off.filter((o) => o !== x.id) : [...off, x.id])} />
                 <span>

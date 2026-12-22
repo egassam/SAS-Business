@@ -243,6 +243,13 @@ export const APP_GUIDE: GuideSection[] = [
     text: `Accounting, Books, Bank and cards: bring in a bank or card file (or connect the bank), then sort each line. Lines that match your books are matched by themselves, and rules you make sort the rest. A transfer between your own accounts is recognized: if it says "Looks like a transfer", tap "Yes, it's a transfer". Each sorted line says why, with Undo beside it. Reconcile goes in 4 steps: enter the statement's date and ending balance, sort every line up to that date, compare (it lists likely reasons for a difference), then finish.`,
   },
   {
+    id: "insurance",
+    title: "Insurance billing",
+    paths: ["/insurance", "/insurance/claims/:claimId", "/clients/:clientId/insurance"],
+    keywords: ["insurance", "claim", "claims", "cms-1500", "cms 1500", "hcfa", "denied", "denial", "payer", "icd", "cpt", "workers comp", "auto accident", "secondary insurance", "eob"],
+    text: `Bill health, auto and workers' comp insurance on paper CMS-1500 claims. It starts off: turn on Insurance billing in More, Modules (health businesses only). In More, Insurance billing, add the insurance companies and your procedure codes (typed by you; the CPT list belongs to the AMA and isn't included). Your tax ID, address and NPI numbers come from Statements for insurance. Then open the client, Insurance and claims: add their coverage and details, tick the visits, and Start the claim. Save and check the claim lists what's missing before you send it. Print it onto the red CMS-1500 (02/12) form at 100% size (try plain paper first; move the typing under Printing on the form), or use the box-by-box list to type it into the insurer's website. Then mark it as sent. When the insurer answers, add what it paid, wrote off and left for the client, or Denied. Payments go into your books and reports by themselves, and a claim for the client's second insurance is made for you. Denied claims and those with no answer in 30 days are under To follow up; Correct it and send again fixes one. Claims aren't sent electronically. Only the client's own providers see claims, not the front desk or the bookkeeper.`,
+  },
+  {
     id: "time-clock",
     title: "Time clock",
     paths: ["/time-clock"],

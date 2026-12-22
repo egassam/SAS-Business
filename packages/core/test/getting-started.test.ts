@@ -5,9 +5,10 @@ describe("menu parts", () => {
   it("covers every part once and starts off by business type", () => {
     expect(MENU_EXTRAS.map((e) => e.id)).toEqual([...MENU_EXTRA_IDS]);
     const off = Object.fromEntries(TEMPLATES.map((t) => [t.id, defaultMenuOff(t)]));
-    expect(off.wellness).toEqual([]);
-    expect(off.other).toEqual([]);
-    expect(off.massage).toEqual(["memberships", "classes", "check_in"]);
+    // Insurance billing starts off for everyone.
+    expect(off.wellness).toEqual(["insurance"]);
+    expect(off.other).toEqual(["insurance"]);
+    expect(off.massage).toEqual(["memberships", "classes", "check_in", "insurance"]);
     expect(off.retail).toContain("intake");
     // Email is where confirmations and reminders are set up: never off to begin with.
     for (const list of Object.values(off)) expect(list).not.toContain("email");

@@ -23,8 +23,8 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 10. **Faster notes: start from the last visit's note.** (Built 2026-12-20: Start from last visit on a new note.) Jane's most common complaint is too many clicks to chart. Not in the app.
 11. **SOAP notes that work fully on a phone.** (Built 2026-12-20: saved as you type, one part at a time on a phone, quick phrases, a voice typing tip, Notes to finish with Write note, and an evening email with the count.) ClinicSense reviewers complained they had to wait until they got home to write notes. Check every note template on a phone.
 
-## Insurance billing (when built; still open on the roadmap)
-12. Catch mistakes (codes, modifiers, missing details) before a claim is sent, send secondary insurance automatically after the primary pays, and keep a list of denied claims to follow up. Those are the praise and complaints that come up most in chiropractic billing reviews.
+## Insurance billing (paper claims built 2026-12-22)
+12. **Built 2026-12-22.** Catch mistakes (codes, modifiers, missing details) before a claim is sent, send secondary insurance automatically after the primary pays, and keep a list of denied claims to follow up. Those are the praise and complaints that come up most in chiropractic billing reviews.
 
 ## Memberships and group classes
 13. **Move a person from one class to another** without cancelling and rebooking. (Built 2026-12-22: Move on the class's page.) A fitness studio on Vagaro said it couldn't. Not found in the app.

@@ -104,6 +104,7 @@ export function defaultChart(entity: EntityType, owners: string[] = []): Account
     { code: "4500", name: "Credit card surcharges", type: "income", key: "surcharges" },
     { code: "4600", name: "Gift certificates and packages kept", type: "income", key: "prepaid_kept" },
     { code: "4700", name: "Software subscriptions", type: "income", key: "software" },
+    { code: "4750", name: "Insurance payments", type: "income", key: "insurance_payments" },
     { code: "4800", name: "Other sales", type: "income", key: "sales_other" },
     { code: "4900", name: "Discounts", type: "income", key: "discounts", contra: true },
     { code: "4910", name: "Refunds", type: "income", key: "refunds", contra: true },
@@ -564,6 +565,13 @@ export function softwareInvoiceEntries(p: { paidOn: string; periodStart: string 
 export function softwareBalanceEntry(kind: "fee" | "refund", date: string, cents: number): JournalEntry | null {
   if (cents <= 0) return null;
   return kind === "fee" ? entry(date, "both", [dr("payment_fees", cents), cr("card_clearing", cents)]) : entry(date, "both", [dr("refunds", cents), cr("card_clearing", cents)]);
+}
+
+/** Money from an insurance company on a claim: income the day it's paid, on both books. Money it takes back is a minus. */
+export function claimPaymentEntry(date: string, cents: number): JournalEntry | null {
+  if (!cents) return null;
+  const n = Math.abs(cents);
+  return entry(date, "both", cents > 0 ? [dr("checking", n), cr("insurance_payments", n)] : [dr("insurance_payments", n), cr("checking", n)]);
 }
 
 export interface InvoiceLine {

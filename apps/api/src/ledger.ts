@@ -27,6 +27,7 @@ import {
   saleParts,
   softwareBalanceEntry,
   softwareInvoiceEntries,
+  claimPaymentEntry,
   type EntityType,
   type ExpenseCategory,
   type ExpenseMethod,
@@ -330,6 +331,13 @@ export async function syncInvoice(db: Q, crypto: FieldCrypto, businessId: string
   await syncSet(db, crypto, businessId, "invoice", invoiceId, want, userId);
 }
 
+/** Brings the books in line with one answer from an insurance company on a claim (removed: its entry is reversed). */
+export async function syncClaimAnswer(db: Q, businessId: string, answerId: string, userId?: string | null): Promise<void> {
+  await ensureChart(db, businessId);
+  const a = (await db.query("SELECT answer_date, paid_cents FROM claim_answers WHERE id = $1 AND business_id = $2 AND removed_at IS NULL", [answerId, businessId])).rows[0];
+  await syncSource(db, null, businessId, "claim", answerId, a ? claimPaymentEntry(a.answer_date, Number(a.paid_cents)) : null, userId);
+}
+
 /** Brings the books in line with a software company's subscriptions read from its Stripe account (after each read). */
 export async function syncSoftwareBooks(db: Q, businessId: string): Promise<void> {
   await ensureChart(db, businessId);
@@ -410,6 +418,7 @@ export async function syncBusinessBooks(db: Db, crypto: FieldCrypto, businessId:
     [(c, id) => syncBill(c, crypto, businessId, id), await ids("SELECT id FROM bills WHERE business_id = $1")],
     [(c, id) => syncAsset(c, crypto, businessId, id), await ids("SELECT id FROM fixed_assets WHERE business_id = $1")],
     [(c, id) => syncLoan(c, crypto, businessId, id), await ids("SELECT id FROM loans WHERE business_id = $1")],
+    [(c, id) => syncClaimAnswer(c, businessId, id), await ids("SELECT id FROM claim_answers WHERE business_id = $1 AND removed_at IS NULL AND paid_cents <> 0")],
     [(c) => syncYearClose(c, businessId), [businessId]],
     [(c) => syncSoftwareBooks(c, businessId), (await db.query("SELECT 1 FROM software_invoices WHERE business_id = $1 UNION SELECT 1 FROM software_balance WHERE business_id = $1 LIMIT 1", [businessId])).rowCount ? [businessId] : []],
   ];

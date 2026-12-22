@@ -76,6 +76,7 @@ const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Busi
 /** For the No SAS Business admin only: steps outside the app still to take. */
 const PROBLEMS = { to: "/problem-reports", label: "Problem reports", hint: "What people using the app say went wrong, your answers, and a notice for every business." };
 /** For everyone (it says so when it isn't on for them); owners and admins turn it on for people and fix hours (review idea 19). */
+const INSURANCE = { to: "/insurance", label: "Insurance billing", hint: "Paper CMS-1500 claims checked before you send them, what insurers paid, and denied claims to follow up." };
 const CLOCK = { to: "/time-clock", label: "Time clock", hint: "Clock in and out, breaks, and hours worked with overtime, for people paid by the hour." };
 /** Everyone on a team can say what went wrong (review idea 20). */
 const REPORT = { to: "/report-problem", label: "Report a problem", hint: "Tell No SAS Business what went wrong, and see the answers." };
@@ -106,7 +107,7 @@ const GROUPS: Array<{ title: string; items: string[] }> = [
   { title: "Clients", items: ["/bring-back", "/retention", "/emergency-access", "/intake-settings", "/statement-settings"] },
   { title: "Marketing", items: ["/early-list", "/marketing"] },
   { title: "Memberships and classes", items: ["/check-in", "/classes", "/memberships"] },
-  { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables", "/software"] },
+  { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables", "/software", "/insurance"] },
   { title: "Selling", items: ["/surcharge", "/gift-certificates", "/invoices", "/packages", "/payments", "/online-gifts"] },
   { title: "Team and HR", items: ["/hr", "/team", "/time-clock"] },
   { title: "You", items: ["/account", "/install", "/appearance", "/report-problem"] },
@@ -134,7 +135,7 @@ const NEEDS_MODULE: Record<string, ModuleId> = {
 };
 
 /** Shown only where HIPAA applies (More → HIPAA). */
-const HEALTH_ONLY = new Set(["/intake-settings", "/statement-settings", "/emergency-access"]);
+const HEALTH_ONLY = new Set(["/intake-settings", "/statement-settings", "/emergency-access", "/insurance"]);
 
 const abc = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
 
@@ -175,6 +176,7 @@ export function More() {
     ...ITEMS,
     REPORT,
     CLOCK,
+    ...(perms.includes("notes:write") ? [INSURANCE] : []),
     ...(payrollLinks && perms.includes("payroll:manage") ? [PAYROLL] : payrollLinks && perms.includes("payroll:taxes") ? [TAX_TABLES] : []),
     ...(perms.includes("payroll:manage") ? [HR] : []),
     ...(perms.includes("software:read") ? [SOFTWARE] : []),

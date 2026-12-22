@@ -33,6 +33,8 @@ export const MOVED_TABLES = [
   "sale_drafts",
   "portal_invites",
   "booking_deposits",
+  "client_policies",
+  "claims",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */
@@ -42,6 +44,7 @@ export const DEDUPED_TABLES: Record<string, string[]> = {
   campaign_recipients: ["campaign_id"],
   auto_email_log: ["kind", "occasion"],
   client_rewards: ["kind", "occasion"],
+  client_billing: ["business_id"],
 };
 
 /**

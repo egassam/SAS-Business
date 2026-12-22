@@ -275,6 +275,14 @@ export function ClientDetail() {
           </div>
         </section>
       )}
+      {!client.limited && canWrite && business.hipaa && !business.menuOff.includes("insurance") && (
+        <section className="card stack" aria-labelledby="client-insurance-title">
+          <h2 id="client-insurance-title">Insurance</h2>
+          <Link className="btn btn-secondary" to={`/clients/${client.id}/insurance`} style={{ justifySelf: "start" }}>
+            Insurance and claims
+          </Link>
+        </section>
+      )}
       {client.limited && (
         <p className="hint">Front desk view: contact, visits, forms status and payments. Notes, form answers and health details are only for the client's providers.</p>
       )}

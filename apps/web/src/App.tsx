@@ -94,6 +94,9 @@ import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
 import { TimeClock } from "./pages/TimeClock";
+import { Insurance } from "./pages/Insurance";
+import { ClientInsurance } from "./pages/ClientInsurance";
+import { Claim } from "./pages/Claim";
 import { ProblemReports } from "./pages/ProblemReports";
 import { ReportProblem } from "./pages/ReportProblem";
 import { OwnerTodos } from "./pages/OwnerTodos";
@@ -447,6 +450,9 @@ export function App() {
         <Route path="/modules" element={<Modules />} />
         <Route path="/your-to-do" element={<OwnerTodos />} />
         <Route path="/time-clock" element={<TimeClock />} />
+        <Route path="/insurance" element={<Insurance />} />
+        <Route path="/insurance/claims/:claimId" element={<Claim />} />
+        <Route path="/clients/:clientId/insurance" element={<ClientInsurance />} />
         <Route path="/problem-reports" element={<ProblemReports />} />
         <Route path="/report-problem" element={<ReportProblem />} />
         <Route path="/getting-started" element={<GettingStarted />} />

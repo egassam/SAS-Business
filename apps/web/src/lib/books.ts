@@ -143,5 +143,6 @@ export const SOURCE_LABELS: Record<string, string> = {
   bill: "Bill",
   asset: "Asset",
   loan: "Loan",
+  claim: "Insurance payment",
 };
 export const sourceLabel = (s: string) => SOURCE_LABELS[s] ?? "Entry";
