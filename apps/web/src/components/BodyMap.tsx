@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent, type Ref } from "react";
-import { BODY_MAP_HEIGHT, BODY_MAP_WIDTH, BODY_REGIONS, CLIENT_MARK_KINDS, MARK_KINDS, MARK_LABELS, MAX_MARKS, MAX_STROKE_POINTS, MAX_STROKES, type BodyMark, type BodyStroke, type MarkKind } from "@sas/core";
+import { BODY_MAP_HEIGHT, BODY_MAP_WIDTH, BODY_REGIONS, CLIENT_MARK_KINDS, MARK_KINDS, MARK_LABELS, MAX_MARKS, MAX_STROKE_POINTS, MAX_STROKES, regionLabel, type BodyMark, type BodyStroke, type MarkKind } from "@sas/core";
 import { BACK, FRONT, type Shape } from "./BodyDiagram";
 
 /**
@@ -13,7 +13,6 @@ import { BACK, FRONT, type Shape } from "./BodyDiagram";
  */
 
 const BACK_OFFSET = 115;
-const regionLabel = (id: string) => BODY_REGIONS.find((r) => r.id === id)?.label ?? id;
 const shapeOf = (id: string): { s: Shape; dx: number } | null => (FRONT[id] ? { s: FRONT[id]!, dx: 0 } : BACK[id] ? { s: BACK[id]!, dx: BACK_OFFSET } : null);
 const centerOf = (id: string) => {
   const f = shapeOf(id);
@@ -365,6 +364,47 @@ export function BodyMap({
             </button>
           </div>
         </fieldset>
+      </div>
+    </div>
+  );
+}
+
+/** One sore spot: tap the figure, or choose from the list (the same thing in words). */
+export function SpotPicker({ value, onChange, error }: { value: string; onChange: (region: string) => void; error?: string }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const tap = (clientX: number, clientY: number) => {
+    const r = svgRef.current?.getBoundingClientRect();
+    if (!r) return;
+    // The drawing keeps its shape inside its box: centered when the box is wider or taller.
+    const k = Math.min(r.width / BODY_MAP_WIDTH, r.height / BODY_MAP_HEIGHT);
+    const hit = regionAt((clientX - r.left - (r.width - BODY_MAP_WIDTH * k) / 2) / k, (clientY - r.top - (r.height - BODY_MAP_HEIGHT * k) / 2) / k);
+    if (hit) onChange(hit);
+  };
+  return (
+    <div className="stack">
+      <Drawing areas={value ? [value] : []} marks={value ? [{ region: value, kind: "pain" }] : []} svgRef={svgRef} onTap={tap} />
+      <div className="field">
+        <label htmlFor="sore-spot">Where does it hurt?</label>
+        <span className="hint" id="sore-spot-hint">
+          Tap the drawing, or choose here.
+        </span>
+        <select id="sore-spot" value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? "sore-spot-hint sore-spot-error" : "sore-spot-hint"}>
+          <option value="">Choose a spot</option>
+          {(["front", "back"] as const).map((v) => (
+            <optgroup key={v} label={v === "front" ? "Front of body" : "Back of body"}>
+              {BODY_REGIONS.filter((r) => r.view === v).map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        {error && (
+          <span id="sore-spot-error" className="error-text">
+            {error}
+          </span>
+        )}
       </div>
     </div>
   );

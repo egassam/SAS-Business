@@ -1,0 +1,201 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "../src/db.js";
+import { H, lastPortalCode, portalCodes, setupApp, signUp, uniqueEmail } from "./helpers.js";
+
+let app: FastifyInstance;
+let db: Db;
+beforeAll(async () => {
+  ({ app, db } = await setupApp({ PUBLIC_URL: "https://app.example.com" }));
+});
+afterAll(async () => {
+  await app.close();
+  await db.end();
+});
+
+const PLAN = { name: "Unlimited", access: "unlimited", period: "month", priceCents: 0, signupFeeCents: 0, minTermMonths: 0, earlyCancelFeeCents: 0, discountPercent: 0, family: "none", addonCents: 0, maxPeople: 1, taxable: false };
+type M = "GET" | "POST" | "PUT" | "DELETE";
+
+async function gym() {
+  const { cookie } = await signUp(app);
+  const id = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Iron Oak Gym", templateId: "salon", timezone: "UTC" } })).json().id as string;
+  const req = (method: M, url: string, payload?: object, c = cookie) => app.inject({ method, url: `/api/businesses/${id}${url}`, headers: method === "GET" ? { cookie: c } : { ...H, cookie: c }, ...(payload ? { payload } : {}) });
+  const staff = async (role: string) => {
+    const u = await signUp(app);
+    const userId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: u.cookie } })).json().user.id as string;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,$3)", [id, userId, role]);
+    return { cookie: u.cookie, userId };
+  };
+  const client = async (name: string, email = uniqueEmail()) => ({ id: (await req("POST", "/clients", { name, email })).json().id as string, email });
+  const planId = (await req("POST", "/membership-plans", PLAN)).json().id as string;
+  const join = async (clientId: string) => (await req("POST", "/memberships", { planId, clientId, agreed: true, signedName: "Jamie Rivera" })).json().id as string;
+  expect((await req("PUT", "/fitness", { on: true })).statusCode).toBe(200);
+  expect((await req("POST", "/fitness/exercises/starter", {})).json().added).toBeGreaterThan(20);
+  const code = (await req("GET", "/fitness")).json().link.split("/").pop() as string;
+  const pub = (method: M, url: string, payload?: object, c = "") => app.inject({ method, url: `/api/workouts/${code}${url}`, headers: { ...H, ...(c ? { cookie: c } : {}) }, ...(payload ? { payload } : {}) });
+  const phone = async (email: string) => {
+    expect((await pub("POST", "/code", { email })).statusCode).toBe(200);
+    const r = await pub("POST", "/login", { email, code: lastPortalCode(email) });
+    expect(r.statusCode, r.body).toBe(200);
+    const k = r.cookies.find((x) => x.name === "sas_workout")!;
+    return { cookie: `sas_workout=${k.value}`, k, people: r.json().people as Array<{ id: string; name: string; access: string }> };
+  };
+  const exercises = (await pub("GET", "")).json().exercises as Array<{ id: string; code: string; name: string; swaps: string[]; areas: string[] }>;
+  const ex = (name: string) => exercises.find((e) => e.name === name)!;
+  return { id, cookie, req, staff, client, join, code, pub, phone, ex };
+}
+const aSet = (exerciseId: string, extra: object = {}) => ({ id: randomUUID(), exerciseId, at: new Date().toISOString(), set: { weight: 135, reps: 8 }, ...extra });
+
+describe("workouts: the sign on a machine", () => {
+  it("shows anyone how to use it, takes a broken report, and nothing about people; off means not found", async () => {
+    const t = await gym();
+    const page = await t.pub("GET", "");
+    expect(page.json()).toMatchObject({ business: "Iron Oak Gym", people: [] });
+    const press = t.ex("Leg press");
+    expect((await t.pub("POST", `/exercises/${press.code}/broken`, { note: "The seat is stuck" })).statusCode).toBe(201);
+    for (let i = 0; i < 5; i++) await db.query("SELECT 1");
+    expect((await db.query("SELECT note_enc FROM fitness_broken WHERE business_id = $1", [t.id])).rows[0].note_enc).not.toContain("seat");
+    expect((await t.pub("GET", "")).json().exercises.find((e: { name: string }) => e.name === "Leg press").broken).toBe(true);
+    // Everyone on the team sees it, the front desk too, and marks it fixed.
+    const desk = await t.staff("front_desk");
+    const b = (await t.req("GET", "/fitness", undefined, desk.cookie)).json().broken;
+    expect(b).toMatchObject([{ name: "Leg press", note: "The seat is stuck" }]);
+    expect((await t.req("POST", `/fitness/broken/${b[0].id}/fixed`, {}, desk.cookie)).statusCode).toBe(200);
+    expect((await t.req("GET", "/fitness")).json().broken).toEqual([]);
+    const signs = (await t.req("GET", "/fitness/signs")).json().signs;
+    expect(signs.find((s: { name: string }) => s.name === "Leg press").url).toBe(`https://app.example.com/workout/${t.code}/${press.code}`);
+    await t.req("PUT", "/fitness", { on: false });
+    expect((await t.pub("GET", "")).statusCode).toBe(404);
+  });
+
+  it("the exercise list: only providers change it, links must be https, and logged ones keep what's written down", async () => {
+    const t = await gym();
+    const desk = await t.staff("front_desk");
+    const body = { name: "Sled push", measure: "weight_reps", areas: ["thighs"], swaps: [t.ex("Leg curl").id] };
+    expect((await t.req("POST", "/fitness/exercises", body, desk.cookie)).statusCode).toBe(403);
+    expect((await t.req("POST", "/fitness/exercises", { ...body, videoUrl: "javascript:alert(1)" })).statusCode).toBe(400);
+    const other = await gym();
+    expect((await t.req("POST", "/fitness/exercises", { ...body, swaps: [other.ex("Leg curl").id] })).statusCode).toBe(400);
+    const id = (await t.req("POST", "/fitness/exercises", { ...body, videoUrl: "https://youtu.be/abc" })).json().id;
+    expect((await other.req("PUT", `/fitness/exercises/${id}`, body)).statusCode).toBe(404);
+    const c = await t.client("Jamie Rivera");
+    await t.join(c.id);
+    const p = await t.phone(c.email);
+    await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(id)] }, p.cookie);
+    expect((await t.req("PUT", `/fitness/exercises/${id}`, { ...body, measure: "reps" })).statusCode).toBe(409);
+    expect((await t.req("DELETE", `/fitness/exercises/${id}`)).statusCode).toBe(200);
+    expect((await t.pub("GET", `/people/${c.id}/history`, undefined, p.cookie)).json().sets).toHaveLength(1);
+    // Adding the app's list again brings nothing back that's there or was removed.
+    await t.req("DELETE", `/fitness/exercises/${t.ex("Plank").id}`);
+    expect((await t.req("POST", "/fitness/exercises/starter", {})).json().added).toBe(0);
+  });
+});
+
+describe("workouts: a member's phone", () => {
+  it("signs in once with an emailed code, only for people who may use it, and says the same to everyone", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const before = portalCodes.length;
+    const no = await t.pub("POST", "/code", { email: c.email });
+    expect(no.statusCode).toBe(200);
+    expect(portalCodes.length).toBe(before);
+    await t.join(c.id);
+    const yes = await t.pub("POST", "/code", { email: c.email });
+    expect(yes.json()).toEqual(no.json());
+    const code = lastPortalCode(c.email);
+    expect((await t.pub("POST", "/login", { email: c.email, code: code === "000000" ? "111111" : "000000" })).statusCode).toBe(401);
+    // The same code twice at once: one phone.
+    const both = await Promise.all([1, 2].map(() => t.pub("POST", "/login", { email: c.email, code })));
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 401]);
+    const k = both.find((r) => r.statusCode === 200)!.cookies.find((x) => x.name === "sas_workout")!;
+    expect(k).toMatchObject({ httpOnly: true, sameSite: "Strict", path: `/api/workouts/${t.code}` });
+    const cookie = `sas_workout=${k.value}`;
+    expect((await t.pub("GET", "", undefined, cookie)).json().people).toEqual([{ id: c.id, name: "Jamie", access: "full" }]);
+    // Another gym's page doesn't know this phone.
+    const other = await gym();
+    expect((await other.pub("GET", "", undefined, cookie)).json().people).toEqual([]);
+    await t.pub("POST", "/logout", {}, cookie);
+    expect((await t.pub("GET", `/people/${c.id}/history`, undefined, cookie)).statusCode).toBe(401);
+  });
+
+  it("keeps each set once however often it's sent, encrypted, with last time shown, and refuses what can't be saved", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const stranger = await t.client("Sam Lee");
+    await t.join(c.id);
+    const p = await t.phone(c.email);
+    const e = t.ex("Leg press");
+    const s = aSet(e.id);
+    const older = aSet(e.id, { at: new Date(Date.now() - 2 * 86_400_000).toISOString(), set: { weight: 120, reps: 10 } });
+    const send = (sets: object[], who = c.id) => t.pub("POST", `/people/${who}/sets`, { sets }, p.cookie);
+    expect((await send([s, older])).json()).toEqual({ saved: 2, refused: [] });
+    expect((await send([s])).json()).toEqual({ saved: 0, refused: [] });
+    const bad = [aSet(e.id, { set: { weight: 10 } }), aSet(randomUUID()), aSet(e.id, { at: "2020-01-01T00:00:00Z" })];
+    expect((await send(bad)).json().refused.map((r: { id: string }) => r.id)).toEqual(bad.map((b) => b.id));
+    expect((await send([aSet(e.id)], stranger.id)).statusCode).toBe(404);
+    expect((await db.query("SELECT set_enc FROM fitness_sets WHERE id = $1", [s.id])).rows[0].set_enc).toMatch(/^v2\./);
+    const view = (await t.pub("GET", `/people/${c.id}/exercises/${e.id}`, undefined, p.cookie)).json();
+    expect(view.today).toMatchObject([{ id: s.id, set: { weight: 135, reps: 8 } }]);
+    expect(view.last.sets).toMatchObject([{ set: { weight: 120, reps: 10 } }]);
+    expect((await t.pub("DELETE", `/people/${c.id}/sets/${older.id}`, undefined, p.cookie)).statusCode).toBe(404);
+    expect((await t.pub("DELETE", `/people/${c.id}/sets/${s.id}`, undefined, p.cookie)).statusCode).toBe(200);
+    const audit = JSON.stringify((await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'fitness.%'", [t.id])).rows);
+    expect(audit).toContain("fitness.sets_add");
+    expect(audit).not.toMatch(/135|Jamie|Leg press/);
+  });
+
+  it("looks but doesn't add once the membership is over, unless a trainer has them", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const account = await t.join(c.id);
+    const p = await t.phone(c.email);
+    const e = t.ex("Leg press");
+    await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(e.id)] }, p.cookie);
+    await db.query("UPDATE member_accounts SET start_date = start_date - 40, cancelled_at = now(), ends_on = (now() - interval '3 days')::date WHERE id = $1", [account]);
+    expect((await t.pub("GET", "", undefined, p.cookie)).json().people[0].access).toBe("look");
+    expect((await t.pub("GET", `/people/${c.id}/history`, undefined, p.cookie)).json().sets).toHaveLength(1);
+    expect((await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(e.id)] }, p.cookie)).statusCode).toBe(403);
+    const trainer = await t.staff("staff");
+    expect((await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] })).statusCode).toBe(200);
+    expect((await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(e.id)] }, p.cookie)).statusCode).toBe(200);
+  });
+});
+
+describe("workouts: who on the team sees what", () => {
+  it("only the person's trainer and the owner see workouts; This hurts without a trainer goes to the owner and managers", async () => {
+    const t = await gym();
+    const [trainer, other, manager, desk] = await Promise.all([t.staff("staff"), t.staff("staff"), t.staff("manager"), t.staff("front_desk")]);
+    const c = await t.client("Jamie Rivera");
+    await t.join(c.id);
+    const p = await t.phone(c.email);
+    const e = t.ex("Leg press");
+    await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(e.id)] }, p.cookie);
+    const hurt = () => t.pub("POST", `/people/${c.id}/hurts`, { id: randomUUID(), exerciseId: e.id, region: "knee_l", note: "Sharp pain" }, p.cookie);
+    const first = await hurt();
+    // Approved swaps, without the ones that load the knee.
+    expect(first.json().swaps.map((s: { name: string }) => s.name)).toEqual(["Glute bridge", "Leg curl", "Seated row", "Chest press"]);
+    expect((await db.query("SELECT detail_enc FROM fitness_hurts WHERE business_id = $1", [t.id])).rows[0].detail_enc).not.toMatch(/knee|Sharp/);
+    const hurts = async (cookie: string) => (await t.req("GET", "/fitness/hurts", undefined, cookie)).json().hurts as Array<{ id: string; clientId: string | null; where: string; note: string }>;
+    const sees = async (cookie: string) => (await t.req("GET", `/fitness/people/${c.id}`, undefined, cookie)).statusCode;
+    expect(await hurts(t.cookie)).toMatchObject([{ clientId: c.id, where: "Left knee", note: "Sharp pain" }]);
+    expect(await hurts(manager.cookie)).toMatchObject([{ clientId: null, where: "Left knee" }]);
+    expect(await hurts(trainer.cookie)).toEqual([]);
+    expect(await hurts(desk.cookie)).toEqual([]);
+    expect(await Promise.all([t.cookie, trainer.cookie, manager.cookie, desk.cookie].map(sees))).toEqual([200, 404, 404, 403]);
+    // A provider can't make themselves the trainer of someone they can't see.
+    expect((await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [other.userId] }, other.cookie)).statusCode).toBe(404);
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    expect(await sees(trainer.cookie)).toBe(200);
+    expect(await sees(other.cookie)).toBe(404);
+    expect(await hurts(manager.cookie)).toEqual([]);
+    const mine = await hurts(trainer.cookie);
+    expect(mine).toHaveLength(1);
+    expect((await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId, other.userId] }, trainer.cookie)).statusCode).toBe(403);
+    expect((await t.req("POST", `/fitness/hurts/${mine[0]!.id}/seen`, {}, other.cookie)).statusCode).toBe(404);
+    expect((await t.req("POST", `/fitness/hurts/${mine[0]!.id}/seen`, {}, trainer.cookie)).statusCode).toBe(200);
+    expect(await hurts(t.cookie)).toEqual([]);
+    expect((await t.req("GET", "/fitness/people", undefined, trainer.cookie)).json().people).toMatchObject([{ id: c.id, name: "Jamie Rivera", yours: true }]);
+    expect((await t.req("GET", "/fitness/people", undefined, other.cookie)).json().people).toEqual([]);
+  });
+});

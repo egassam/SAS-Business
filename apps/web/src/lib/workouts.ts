@@ -1,0 +1,175 @@
+import type { LoadArea, Measure, SetEntry } from "@sas/core";
+import { api, ApiError, type BrandPalette } from "./api";
+
+export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; swaps: string[] }
+export interface PublicExercise extends Exercise { broken: boolean }
+export interface WorkoutPerson { id: string; name: string; access: "full" | "look" }
+export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[] }
+export interface LoggedSet { id: string; exerciseId: string; name: string; measure: Measure; day: string; at: string; set: SetEntry; byTrainer: boolean }
+export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null }
+
+// ---- The member's phone ---------------------------------------------------------------
+const w = (gym: string) => `/api/workouts/${encodeURIComponent(gym)}`;
+export const workouts = {
+  page: (gym: string) => api<GymPage>(w(gym)),
+  code: (gym: string, email: string) => api<{ sentTo: string }>(`${w(gym)}/code`, { body: { email } }),
+  login: (gym: string, email: string, code: string) => api<{ people: WorkoutPerson[] }>(`${w(gym)}/login`, { body: { email, code } }),
+  logout: (gym: string) => api(`${w(gym)}/logout`, { body: {} }),
+  broken: (gym: string, code: string, note: string) => api(`${w(gym)}/exercises/${code}/broken`, { body: { note } }),
+  exercise: (gym: string, person: string, exercise: string) => api<ExerciseLog>(`${w(gym)}/people/${person}/exercises/${exercise}`),
+  history: (gym: string, person: string) => api<{ sets: LoggedSet[] }>(`${w(gym)}/people/${person}/history`),
+  removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
+};
+
+/** No answer at all: no signal, or the server can't be reached. */
+export const noSignal = (err: unknown) => !(err instanceof ApiError);
+
+/**
+ * What waits on this phone until it's sent. Kept in the browser's own storage, so closing the page or losing signal
+ * never loses a set; taken out as soon as the server has it. Only on the person's own signed-in phone.
+ */
+export type Waiting =
+  | { kind: "set"; id: string; personId: string; exerciseId: string; at: string; set: SetEntry }
+  | { kind: "hurt"; id: string; personId: string; exerciseId: string; at: string; region: string; note: string };
+
+const memory = new Map<string, string>();
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key) ?? memory.get(key) ?? null;
+    } catch {
+      return memory.get(key) ?? null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+      memory.delete(key);
+    } catch {
+      memory.set(key, value);
+    }
+  },
+  remove(key: string) {
+    memory.delete(key);
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Nothing was stored.
+    }
+  },
+};
+const queueKey = (gym: string) => `sas-workout-queue:${gym}`;
+const pageKey = (gym: string) => `sas-workout-page:${gym}`;
+const read = <T,>(key: string): T | null => {
+  try {
+    return JSON.parse(store.get(key) ?? "null") as T | null;
+  } catch {
+    return null;
+  }
+};
+
+/** The server takes a set for up to 14 days; after that nothing could save it, so it doesn't stay on the phone either. */
+const KEEP_MS = 14 * 86_400_000;
+export const waiting = (gym: string): Waiting[] => (read<Waiting[]>(queueKey(gym)) ?? []).filter((x) => Date.parse(x.at) > Date.now() - KEEP_MS);
+const save = (gym: string, q: Waiting[]) => (q.length ? store.set(queueKey(gym), JSON.stringify(q)) : store.remove(queueKey(gym)));
+export const addWaiting = (gym: string, item: Waiting) => save(gym, [...waiting(gym), item]);
+export const dropWaiting = (gym: string, ids: string[]) => save(gym, waiting(gym).filter((x) => !ids.includes(x.id)));
+
+/** The gym's page as last seen, so a machine still opens with no signal. */
+export const rememberPage = (gym: string, page: GymPage) => store.set(pageKey(gym), JSON.stringify(page));
+export const rememberedPage = (gym: string): GymPage | null => read<GymPage>(pageKey(gym));
+/** Signing out leaves nothing about the person on the phone. */
+export const forgetPhone = (gym: string) => {
+  store.remove(queueKey(gym));
+  store.remove(pageKey(gym));
+};
+
+export interface SendResult {
+  sent: number;
+  /** What the server said no to for good, in words. */
+  refused: string[];
+  problem: "none" | "no_signal" | "signed_out" | "look_only" | "other";
+}
+const sending = new Map<string, Promise<SendResult>>();
+
+/** Sends what's waiting for the people signed in here. One at a time per gym; anything not sent stays for the next try. */
+export function sendWaiting(gym: string, people: string[]): Promise<SendResult> {
+  const running = sending.get(gym);
+  if (running) return running;
+  const work = (async (): Promise<SendResult> => {
+    const out: SendResult = { sent: 0, refused: [], problem: "none" };
+    const all = waiting(gym).filter((x) => people.includes(x.personId));
+    for (const person of new Set(all.map((x) => x.personId))) {
+      const mine = all.filter((x) => x.personId === person);
+      try {
+        for (const h of mine.filter((x) => x.kind === "hurt")) {
+          try {
+            await api(`${w(gym)}/people/${person}/hurts`, { body: { id: h.id, exerciseId: h.exerciseId, region: h.region, note: h.note } });
+            out.sent++;
+          } catch (err) {
+            if (!(err instanceof ApiError) || (err.status !== 400 && err.code !== "not_found")) throw err;
+            out.refused.push(err.message);
+          }
+          dropWaiting(gym, [h.id]);
+        }
+        const sets = mine.filter((x) => x.kind === "set");
+        for (let i = 0; i < sets.length; i += 100) {
+          const batch = sets.slice(i, i + 100);
+          const r = await api<{ saved: number; refused: Array<{ id: string; message: string }> }>(`${w(gym)}/people/${person}/sets`, { body: { sets: batch.map(({ id, exerciseId, at, set }) => ({ id, exerciseId, at, set })) } });
+          dropWaiting(gym, batch.map((x) => x.id));
+          out.sent += batch.length - r.refused.length;
+          out.refused.push(...r.refused.map((x) => x.message));
+        }
+      } catch (err) {
+        if (!(err instanceof ApiError)) return { ...out, problem: "no_signal" };
+        if (err.status === 401) return { ...out, problem: "signed_out" };
+        out.problem = err.code === "look_only" ? "look_only" : "other";
+      }
+    }
+    return out;
+  })().finally(() => sending.delete(gym));
+  sending.set(gym, work);
+  return work;
+}
+
+/** Lets the workout pages open with no signal (the built app only; nothing about people is kept by it). */
+export function openWithoutSignal(): void {
+  if (import.meta.env.PROD && "serviceWorker" in navigator) navigator.serviceWorker.register("/workout-sw.js", { scope: "/workout/" }).catch(() => undefined);
+}
+
+// ---- The team -----------------------------------------------------------------------------
+export interface BrokenReport { id: string; exerciseId: string; name: string; note: string; at: string }
+export interface Hurt { id: string; clientId: string | null; name: string; exercise: string; where: string; note: string; at: string }
+export interface FitnessHome { on: boolean; link: string | null; canManage: boolean; canEdit: boolean; exercises: Exercise[]; broken: BrokenReport[] }
+export interface ExerciseBody { name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; swaps: string[] }
+export interface Trainers { on: boolean; people: Array<{ userId: string; name: string; trainer: boolean; isYou: boolean }>; canSeeWorkouts: boolean; canChooseAnyone: boolean }
+
+const f = (id: string) => `/api/businesses/${id}/fitness`;
+export const fitness = {
+  home: (id: string) => api<FitnessHome>(f(id)),
+  turnOn: (id: string, on: boolean) => api(f(id), { method: "PUT", body: { on } }),
+  addStarter: (id: string) => api<{ added: number }>(`${f(id)}/exercises/starter`, { body: {} }),
+  add: (id: string, body: ExerciseBody) => api<{ id: string }>(`${f(id)}/exercises`, { body }),
+  change: (id: string, exercise: string, body: ExerciseBody) => api(`${f(id)}/exercises/${exercise}`, { method: "PUT", body }),
+  remove: (id: string, exercise: string) => api(`${f(id)}/exercises/${exercise}`, { method: "DELETE" }),
+  photo: (id: string, exercise: string, image: string | null) => api(`${f(id)}/exercises/${exercise}/photo`, { method: "PUT", body: { image } }),
+  signs: (id: string) => api<{ signs: Array<{ id: string; name: string; url: string; qrSvg: string }> }>(`${f(id)}/signs`),
+  fixed: (id: string, report: string) => api(`${f(id)}/broken/${report}/fixed`, { body: {} }),
+  hurts: (id: string) => api<{ hurts: Hurt[] }>(`${f(id)}/hurts`),
+  hurtSeen: (id: string, hurt: string) => api(`${f(id)}/hurts/${hurt}/seen`, { body: {} }),
+  people: (id: string) => api<{ people: Array<{ id: string; name: string; lastDay: string | null; yours: boolean }> }>(`${f(id)}/people`),
+  person: (id: string, client: string) => api<{ name: string; today: string; sets: LoggedSet[] }>(`${f(id)}/people/${client}`),
+  trainers: (id: string, client: string) => api<Trainers>(`${f(id)}/clients/${client}/trainers`),
+  setTrainers: (id: string, client: string, trainers: string[]) => api(`${f(id)}/clients/${client}/trainers`, { method: "PUT", body: { trainers } }),
+};
+
+/** Sets in days, newest day first, each day's exercises in the order they were done. */
+export function byDay(sets: LoggedSet[]): Array<{ day: string; exercises: Array<{ id: string; name: string; sets: LoggedSet[] }> }> {
+  const days = new Map<string, Map<string, LoggedSet[]>>();
+  for (const s of [...sets].reverse()) {
+    const d = days.get(s.day) ?? new Map<string, LoggedSet[]>();
+    d.set(s.exerciseId, [...(d.get(s.exerciseId) ?? []), s]);
+    days.set(s.day, d);
+  }
+  return [...days.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([day, m]) => ({ day, exercises: [...m.entries()].map(([id, list]) => ({ id, name: list[0]!.name, sets: list })) }));
+}

@@ -3,6 +3,7 @@ import { EstTaxDueCard } from "../components/EstTaxDueCard";
 import { BillsDueCard } from "../components/BillsDueCard";
 import { CardsToChargeCard } from "../components/CardsToCharge";
 import { NotesToFinish } from "../components/NotesToFinish";
+import { WorkoutsCard } from "../components/WorkoutsCard";
 import { BringBackCard } from "../components/BringBackCard";
 import { TimeClockCard } from "../components/TimeClockCard";
 import { GettingStartedCard } from "../components/GettingStartedCard";
@@ -43,6 +44,7 @@ export function Dashboard() {
       {!business.mfaRequired && business.permissions.includes("notes:write") && business.permissions.includes("phi:read") && <NotesToFinish businessId={business.id} card />}
       {!business.mfaRequired && business.permissions.includes("sales:write") && <CardsToChargeCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
+      {!business.mfaRequired && business.permissions.includes("schedule:read") && !business.menuOff.includes("workouts") && <WorkoutsCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("finance:write") && <BillsDueCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("business:manage") && <EstTaxDueCard businessId={business.id} />}
       {business.mfaRequired && (

@@ -43,6 +43,9 @@ export const BODY_REGIONS: BodyRegion[] = [
   { id: "calf_r", label: "Right calf", view: "back" },
 ];
 
+/** A body area's name, like "Left knee". */
+export const regionLabel = (id: string): string => BODY_REGIONS.find((r) => r.id === id)?.label ?? id;
+
 // ---- Body map marks and drawing (owner, 2026-12-20) ---------------------------------------
 /** What was found at a spot. The client marks only pain, tension and numbness on the intake form. */
 export const MARK_KINDS = ["pain", "tension", "trigger", "numbness"] as const;

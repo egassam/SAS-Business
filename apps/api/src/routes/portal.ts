@@ -36,7 +36,20 @@ const IDLE_MINUTES = 30;
 const MAX_HOURS = 8;
 
 /** Emails a 6-digit code: to sign in, or (purpose "email_change") to confirm a new email address. */
-export type PortalMailer = (to: string, business: { id: string; name: string }, code: string, purpose?: "sign_in" | "email_change") => Promise<void>;
+export type PortalMailer = (to: string, business: { id: string; name: string }, code: string, purpose?: "sign_in" | "email_change" | "workouts") => Promise<void>;
+
+/** Sends codes from the business's own email, or the app's when it has none. */
+export function defaultPortalMailer(db: Db, crypto: FieldCrypto, config: Config): PortalMailer {
+  return async (to, business, code, purpose = "sign_in") => {
+    const settings = (await mailSettings(db, crypto, business.id)) ?? systemMailSettings(config);
+    if (!settings) throw new HttpError(503, "email_not_set_up", "Codes can't be emailed yet. Please contact the business.");
+    const what =
+      purpose === "email_change" ? `to confirm this as your new email address at ${business.name}` : purpose === "workouts" ? `to sign this phone in at ${business.name}` : `to sign in to ${business.name}'s client portal`;
+    const text = `${code} is your code ${what}. It works for ${CODE_MINUTES} minutes.\n\nIf you didn't ask for it, you can ignore this email.`;
+    const html = `<p><strong style="font-size:1.4em;letter-spacing:0.1em">${code}</strong></p><p>Your code ${escapeHtml(what)}. It works for ${CODE_MINUTES} minutes.</p><p>If you didn't ask for it, you can ignore this email.</p>`;
+    await sendClientMail(settings, to, purpose === "email_change" ? `${code} is your code to confirm your email` : `${code} is your sign-in code`, text, html);
+  };
+}
 
 const slugParam = z.object({ slug: z.string().min(1).max(60) });
 const emailBody = z.object({ email: z.email("Enter your email address, like name@example.com.").max(254) });
@@ -68,16 +81,7 @@ export interface PortalClient {
 export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; mailer?: PortalMailer }): void {
   const { db, crypto, config } = deps;
 
-  const mailer: PortalMailer =
-    deps.mailer ??
-    (async (to, business, code, purpose = "sign_in") => {
-      const settings = (await mailSettings(db, crypto, business.id)) ?? systemMailSettings(config);
-      if (!settings) throw new HttpError(503, "email_not_set_up", "Codes can't be emailed yet. Please contact the business.");
-      const what = purpose === "email_change" ? `to confirm this as your new email address at ${business.name}` : `to sign in to ${business.name}'s client portal`;
-      const text = `${code} is your code ${what}. It works for ${CODE_MINUTES} minutes.\n\nIf you didn't ask for it, you can ignore this email.`;
-      const html = `<p><strong style="font-size:1.4em;letter-spacing:0.1em">${code}</strong></p><p>Your code ${escapeHtml(what)}. It works for ${CODE_MINUTES} minutes.</p><p>If you didn't ask for it, you can ignore this email.</p>`;
-      await sendClientMail(settings, to, purpose === "email_change" ? `${code} is your code to confirm your email` : `${code} is your sign-in code`, text, html);
-    });
+  const mailer = deps.mailer ?? defaultPortalMailer(db, crypto, config);
 
   const emailHash = (businessId: string, email: string) => crypto.lookup(`portal-email:${businessId}:${email.trim().toLowerCase()}`);
   const codeHash = (businessId: string, hash: string, code: string) => crypto.lookup(`portal-code:${businessId}:${hash}:${code}`);

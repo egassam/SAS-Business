@@ -21,6 +21,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
 import { IntakeSection } from "../components/IntakeSection";
+import { ClientTrainers } from "../components/ClientTrainers";
 import { ClientSharing } from "../components/ClientSharing";
 import { emergency } from "../lib/emergency";
 import { scheduling, type Service } from "../lib/scheduling";
@@ -198,6 +199,7 @@ export function ClientDetail() {
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}
       <ClientSharing businessId={business.id} clientId={client.id} clientName={client.name} />
+      {business.permissions.includes("notes:write") && !business.menuOff.includes("workouts") && <ClientTrainers businessId={business.id} clientId={client.id} clientName={client.name} />}
       {business.permissions.includes("schedule:read") && (
         <section className="card stack" aria-labelledby="client-visits-title">
           <h2 id="client-visits-title" style={{ margin: 0 }}>

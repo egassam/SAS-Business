@@ -8,7 +8,7 @@ describe("menu parts", () => {
     // Insurance billing starts off for everyone.
     expect(off.wellness).toEqual(["insurance"]);
     expect(off.other).toEqual(["insurance"]);
-    expect(off.massage).toEqual(["memberships", "classes", "check_in", "insurance"]);
+    expect(off.massage).toEqual(["memberships", "classes", "check_in", "workouts", "insurance"]);
     expect(off.retail).toContain("intake");
     // Email is where confirmations and reminders are set up: never off to begin with.
     for (const list of Object.values(off)) expect(list).not.toContain("email");

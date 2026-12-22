@@ -75,6 +75,11 @@ import { GiftBuyPage } from "./pages/GiftBuyPage";
 import { PayInvoicePage } from "./pages/PayInvoicePage";
 import { CardPayPage } from "./pages/CardPayPage";
 import { OnlineGiftSettings } from "./pages/OnlineGiftSettings";
+import { WorkoutPage } from "./pages/WorkoutPage";
+import { Workouts } from "./pages/Workouts";
+import { WorkoutExercise } from "./pages/WorkoutExercise";
+import { WorkoutSigns } from "./pages/WorkoutSigns";
+import { WorkoutPerson } from "./pages/WorkoutPerson";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
 import { ForgotPassword, ResetPassword } from "./pages/ForgotPassword";
@@ -203,6 +208,17 @@ export function App() {
     return (
       <Routes>
         <Route path="/p/:slug" element={<PublicBusinessPage />} />
+      </Routes>
+    );
+  }
+
+  // Workouts: the page a machine's QR code opens. Members sign a phone in with an emailed code; no app menus.
+  if (location.pathname.startsWith("/workout/")) {
+    return (
+      <Routes>
+        <Route path="/workout/:gym" element={<WorkoutPage />} />
+        <Route path="/workout/:gym/:code" element={<WorkoutPage />} />
+        <Route path="*" element={<WorkoutPage />} />
       </Routes>
     );
   }
@@ -447,6 +463,10 @@ export function App() {
         <Route path="/memberships/:accountId" element={<MembershipDetail />} />
         <Route path="/memberships/:accountId/cards" element={<MemberCards />} />
         <Route path="/check-in" element={<CheckIn />} />
+        <Route path="/workouts" element={<Workouts />} />
+        <Route path="/workouts/exercises/:exerciseId" element={<WorkoutExercise />} />
+        <Route path="/workouts/signs" element={<WorkoutSigns />} />
+        <Route path="/workouts/people/:clientId" element={<WorkoutPerson />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/your-to-do" element={<OwnerTodos />} />
         <Route path="/time-clock" element={<TimeClock />} />

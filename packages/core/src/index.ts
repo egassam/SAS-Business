@@ -61,3 +61,4 @@ export * from "./visit-email.js";
 export * from "./time-clock.js";
 export * from "./insurance.js";
 export * from "./online-pay.js";
+export * from "./fitness.js";
