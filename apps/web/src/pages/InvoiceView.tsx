@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, parseDollars, type InvoicePaymentMethod, ReachBy } from "@sas/core";
+import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, onlineTypeLabel, parseDollars, type InvoicePaymentMethod, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
@@ -17,6 +17,10 @@ const dayDate = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC
 type Panel = null | "send" | "pay" | "void" | "delete";
 
 /** One invoice. Opening another invoice (for example a copy) starts the page afresh. */
+
+/** "Card online (Stripe)", or the bank account or Cash App it came from. */
+const payLabel = (p: { method: InvoicePaymentMethod; onlineType?: string | null }) =>
+  p.method === "card_online" && p.onlineType && p.onlineType !== "card" ? `${onlineTypeLabel(p.onlineType)} online (Stripe)` : INVOICE_PAYMENT_METHOD_LABELS[p.method];
 export function InvoiceView() {
   const { invoiceId } = useParams();
   return <InvoicePage key={invoiceId} />;
@@ -175,6 +179,7 @@ function InvoicePage() {
         <p className="row">
           <StatusBadge status={inv.status} daysOverdue={inv.daysOverdue} />
           {inv.state === "sent" && <span>{inv.balanceCents > 0 ? `${formatCents(inv.balanceCents)} still owed` : "Paid in full"}</span>}
+          {inv.state === "sent" && (inv.bankPendingCents ?? 0) > 0 && <span className="badge">Bank payment pending: {formatCents(inv.bankPendingCents!)}</span>}
           {lastEmail && <span className="hint">{lastEmail.status === "sent" ? `Emailed ${shortDate(dayIn(lastEmail.at, business?.timezone))}` : lastEmail.status === "failed" ? "The last email did not go out" : ""}</span>}
         </p>
         <div ref={messageRef} tabIndex={-1}>
@@ -397,7 +402,7 @@ function InvoicePage() {
           {activePayments.map((p) => (
             <div key={p.id} style={{ display: "contents" }}>
               <dt>
-                Paid {shortDate(p.date)} by {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
+                Paid {shortDate(p.date)} by {payLabel(p)}
                 {p.reference && ` (${p.reference})`}
               </dt>
               <dd>−{formatCents(p.amountCents)}</dd>
@@ -483,7 +488,7 @@ function InvoicePage() {
               return (
                 <li key={p.id} className="row" style={{ justifyContent: "space-between" }}>
                   <span>
-                    <strong>{formatCents(p.amountCents)}</strong> · {INVOICE_PAYMENT_METHOD_LABELS[p.method]}
+                    <strong>{formatCents(p.amountCents)}</strong> · {payLabel(p)}
                     {p.feeCents ? ` (plus ${formatCents(p.feeCents)} credit card surcharge)` : ""}
                     {p.reference && ` · ${p.reference}`} · {shortDate(p.date)}
                     {p.removed && <span className="badge"> {p.method === "card_online" ? "Refunded" : "Removed"}</span>}

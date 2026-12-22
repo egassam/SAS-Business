@@ -59,11 +59,13 @@ export interface Invoice {
   totalCents: number;
   paidCents: number;
   balanceCents: number;
+  /** A bank payment (ACH) sent online and still clearing. */
+  bankPendingCents?: number;
   opening: boolean;
   sentAt: string | null;
   voidedDate: string | null;
   lines: Array<Required<InvoiceLine>>;
-  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; /** Credit card surcharge paid on top (not part of the invoice). */ feeCents?: number; reference: string; removed: boolean }>;
+  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; /** Credit card surcharge paid on top (not part of the invoice). */ feeCents?: number; reference: string; removed: boolean; /** For a payment made online: card, us_bank_account or cashapp. */ onlineType?: string | null }>;
   emails: Array<{ kind: "invoice" | "reminder"; status: "sending" | "sent" | "failed"; at: string }>;
   /** Where it was emailed; reminders go here. */
   emailTo: string;

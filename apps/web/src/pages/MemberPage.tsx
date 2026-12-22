@@ -33,7 +33,8 @@ export function MemberPage() {
   const [reason, setReason] = useState("");
   const panelRef = useRef<HTMLHeadingElement>(null);
   const messageRef = useRef<HTMLDivElement>(null);
-  const card = useStripeCard(panel === "card" ? view?.publishableKey : null, view?.dueCents ?? null);
+  const card = useStripeCard(panel === "card" ? view?.publishableKey : null, view?.dueCents ?? null, true, view?.methodTypes);
+  const choices = (view?.methodTypes?.length ?? 0) > 1;
 
   const load = useCallback(() => {
     if (!token) return setLoadError("This link is not complete. Open it again from your email or the QR code.");
@@ -72,7 +73,12 @@ export function MemberPage() {
     if (r.status === "paid") {
       setPanel(null);
       setQuote(null);
-      setMessage({ kind: "success", text: "Your card is saved. Your membership payments will be made with it automatically." });
+      setMessage({ kind: "success", text: choices ? "Saved. Your membership payments will be made with it automatically." : "Your card is saved. Your membership payments will be made with it automatically." });
+      load();
+    } else if (r.status === "pending") {
+      setPanel(null);
+      setQuote(null);
+      setMessage({ kind: "success", text: `${r.message} Your next membership payments will be made from this account automatically.` });
       load();
     } else {
       setQuote(null);
@@ -86,7 +92,7 @@ export function MemberPage() {
 
   async function review(e: FormEvent) {
     e.preventDefault();
-    if (!card.ready) return setMessage({ kind: "error", text: "Enter your card details." });
+    if (!card.ready) return setMessage({ kind: "error", text: choices ? "Enter your payment details." : "Enter your card details." });
     setBusy(true);
     setMessage(null);
     try {
@@ -227,21 +233,29 @@ export function MemberPage() {
           <p>Nothing is due.</p>
         )}
         <p>{v.autopay && v.card ? `Paid automatically with your ${v.card}.` : "Paid at the front desk."}</p>
-        {v.cardPayments && panel !== "card" && (v.dueCents > 0 || canChange) && (
+        {(v.bankPendingCents ?? 0) > 0 && (
+          <Alert kind="info">Bank payment pending: {formatCents(v.bankPendingCents!)} was sent from a bank account and is clearing (3 to 5 business days). It counts as paid once it clears.</Alert>
+        )}
+        {v.cardPayments && panel !== "card" && !(v.bankPendingCents ?? 0) && (v.dueCents > 0 || canChange) && (
           <div>
             <button type="button" className="btn" onClick={() => setPanel("card")}>
-              {v.autopay ? (v.dueCents > 0 ? "Update card and pay" : "Update card") : v.dueCents > 0 ? "Pay and save a card" : "Save a card for automatic payments"}
+              {choices
+                ? v.autopay
+                  ? v.dueCents > 0 ? "Change how I pay, and pay" : "Change how I pay"
+                  : v.dueCents > 0 ? "Pay and set up automatic payments" : "Set up automatic payments"
+                : v.autopay ? (v.dueCents > 0 ? "Update card and pay" : "Update card") : v.dueCents > 0 ? "Pay and save a card" : "Save a card for automatic payments"}
             </button>
           </div>
         )}
         {panel === "card" && (
           <form className="stack" onSubmit={review} noValidate>
             <h3 ref={panelRef} tabIndex={-1}>
-              {v.autopay ? "Your new card" : "Your card"}
+              {choices ? "How you'll pay" : v.autopay ? "Your new card" : "Your card"}
             </h3>
             <p className="hint">
-              Saved securely with Stripe; your card number never reaches {v.business}. Your membership payments are charged to it when they come up
+              Saved securely with Stripe; your {choices ? "card or account" : "card"} number never reaches {v.business}. Your membership payments are charged to it when they come up
               {v.dueCents > 0 ? `, starting with the ${formatCents(v.dueCents)} due now` : ""}.{v.surchargeNotice ? ` ${v.surchargeNotice}` : ""}
+              {v.methodTypes?.includes("us_bank_account") ? " A bank payment takes 3 to 5 business days to clear." : ""}
             </p>
             {card.error && <Alert kind="error">{card.error}</Alert>}
             <div ref={card.ref} />
@@ -250,7 +264,7 @@ export function MemberPage() {
             ) : (
               <div className="row">
                 <button className="btn" type="submit" disabled={busy}>
-                  {busy ? "Checking…" : v.dueCents > 0 ? "Review" : "Save card"}
+                  {busy ? "Checking…" : v.dueCents > 0 ? "Review" : choices ? "Save" : "Save card"}
                 </button>
                 <button className="btn btn-secondary" type="button" onClick={() => setPanel(null)} disabled={busy}>
                   Not now

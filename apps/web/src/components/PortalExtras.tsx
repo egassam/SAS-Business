@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { formatCents, PAYMENT_METHOD_LABELS, type PaymentMethod } from "@sas/core";
+import { formatCents, PAYMENT_METHOD_LABELS, onlineTypeLabel, type PaymentMethod } from "@sas/core";
 import { Alert } from "./Alert";
 import { Field } from "./Field";
 import { SurchargeReview, type SurchargeQuote } from "./SurchargeReview";
@@ -15,9 +15,17 @@ export interface Owed {
   feesByCard: boolean;
   publishableKey: string | null;
   surchargeNotice: string | null;
+  /** Card, plus a bank account (us_bank_account) and Cash App Pay (cashapp) where the business takes them. */
+  methodTypes?: string[];
+  /** Charges paid from a bank account and still clearing. */
+  feesPendingCents?: number;
 }
 
-type FeeResult = { status: "paid"; receiptId: string } | { status: "action"; attemptId: string; clientSecret: string } | { status: "failed"; message: string };
+type FeeResult =
+  | { status: "paid"; receiptId: string }
+  | { status: "action"; attemptId: string; clientSecret: string }
+  | { status: "failed"; message: string }
+  | { status: "pending"; message: string };
 
 const errText = (err: unknown, fallback: string) => (err instanceof ApiError || err instanceof Error ? err.message : fallback);
 const feeName = (kind: string) => (kind === "no_show" ? "No-show fee" : "Late-cancel fee");
@@ -36,6 +44,7 @@ export function OwedSection(props: {
   const { slug, owed, several } = props;
   const [error, setError] = useState<string | null>(null);
   const [paidReceipt, setPaidReceipt] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
   // Fees grouped by person: each person's fees are paid together.
   const people = [...new Set(owed.fees.map((f) => f.clientId))].map((id) => ({ id, name: owed.fees.find((f) => f.clientId === id)!.clientName, fees: owed.fees.filter((f) => f.clientId === id) }));
 
@@ -63,6 +72,10 @@ export function OwedSection(props: {
         </div>
       )}
       {error && <Alert kind="error">{error}</Alert>}
+      {sent && <Alert kind="info">{sent}</Alert>}
+      {!sent && (owed.feesPendingCents ?? 0) > 0 && (
+        <Alert kind="info">Bank payment pending: {formatCents(owed.feesPendingCents!)} was sent from a bank account and is clearing (3 to 5 business days). It counts as paid once it clears.</Alert>
+      )}
       {!owed.invoices.length && !owed.fees.length ? (
         <p className="muted">Nothing is owed. Thank you!</p>
       ) : (
@@ -105,6 +118,10 @@ export function OwedSection(props: {
                 setPaidReceipt(receiptId);
                 await props.reload();
               }}
+              onSent={async (message) => {
+                setSent(message);
+                await props.reload();
+              }}
             />
           ))}
         </>
@@ -121,6 +138,7 @@ function FeePay(props: {
   contact: string;
   signedOut: (err: unknown) => boolean;
   onPaid: (receiptId: string) => Promise<void>;
+  onSent: (message: string) => Promise<void>;
 }) {
   const { slug, owed, person } = props;
   const total = person.fees.reduce((t, f) => t + f.cents, 0);
@@ -128,21 +146,27 @@ function FeePay(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [quote, setQuote] = useState<(SurchargeQuote & { tokenId: string }) | null>(null);
-  const card = useStripeCard(open ? owed.publishableKey : null, total, false);
+  const card = useStripeCard(open ? owed.publishableKey : null, total, false, owed.methodTypes);
+  const choices = (owed.methodTypes?.length ?? 0) > 1;
+  const pending = (owed.feesPendingCents ?? 0) > 0;
   const formTitle = `fee-pay-${person.id}`;
   const surcharged = !!owed.surchargeNotice;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!card.ready) return setError("Enter your card details.");
+    if (!card.ready) return setError(choices ? "Enter your payment details." : "Enter your card details.");
     setBusy(true);
     setError(null);
     try {
       const tokenId = await card.token();
       if (surcharged) {
-        setQuote({ tokenId, ...(await api<SurchargeQuote>(`/api/portal/${slug}/fees/quote`, { body: { clientId: person.id, confirmationTokenId: tokenId } })) });
-        setBusy(false);
-        return;
+        const q = await api<SurchargeQuote>(`/api/portal/${slug}/fees/quote`, { body: { clientId: person.id, confirmationTokenId: tokenId } });
+        // A bank account, Cash App or a card without a surcharge: pay now.
+        if (q.feeCents > 0) {
+          setQuote({ tokenId, ...q });
+          setBusy(false);
+          return;
+        }
       }
       await pay(tokenId, total, total);
     } catch (err) {
@@ -164,6 +188,10 @@ function FeePay(props: {
         setOpen(false);
         setQuote(null);
         await props.onPaid(r.receiptId);
+      } else if (r.status === "pending") {
+        setOpen(false);
+        setQuote(null);
+        await props.onSent(r.message);
       } else {
         setQuote(null);
         setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Reload this page in a few minutes.");
@@ -193,19 +221,23 @@ function FeePay(props: {
       </ul>
       {!owed.feesByCard ? (
         <p className="hint">To pay, {props.contact}.</p>
-      ) : !open ? (
+      ) : pending ? null : !open ? (
         <button className="btn" type="button" style={{ justifySelf: "start" }} onClick={() => setOpen(true)}>
-          Pay {formatCents(total)} by card
+          Pay {formatCents(total)}{choices ? "" : " by card"}
           {props.several && <span className="visually-hidden">{` for ${person.name}`}</span>}
         </button>
       ) : (
         <>
           <form className="stack" onSubmit={submit} noValidate aria-labelledby={formTitle}>
-            <h3 id={formTitle}>Pay {formatCents(total)} by card{props.several ? ` for ${person.name}` : ""}</h3>
-            <p className="hint">Paid securely through Stripe; your card number never reaches the business.</p>
+            <h3 id={formTitle}>Pay {formatCents(total)}{choices ? "" : " by card"}{props.several ? ` for ${person.name}` : ""}</h3>
+            <p className="hint">
+              {choices
+                ? `Paid securely through Stripe; your card or account number never reaches the business.${owed.methodTypes!.includes("us_bank_account") ? " A bank payment takes 3 to 5 business days to clear." : ""}`
+                : "Paid securely through Stripe; your card number never reaches the business."}
+            </p>
             {owed.surchargeNotice && <p className="hint">{owed.surchargeNotice} You'll see the total before you pay.</p>}
             <fieldset disabled={!!quote} style={{ border: 0, padding: 0, margin: 0 }}>
-              <legend className="visually-hidden">Card details</legend>
+              <legend className="visually-hidden">{choices ? "Payment details" : "Card details"}</legend>
               <div ref={card.ref} />
             </fieldset>
             {(error || card.error) && <Alert kind="error">{error ?? card.error}</Alert>}
@@ -249,11 +281,11 @@ interface ReceiptData {
   taxRateBps: number;
   tipCents: number;
   totalCents: number;
-  payments: Array<{ method: string; amountCents: number }>;
+  payments: Array<{ method: string; amountCents: number; onlineType?: string | null }>;
   refunds: Array<{ date: string; amountCents: number }>;
 }
 
-const methodLabel = (m: string) => (m === "card_online" ? "Card" : (PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? "Other"));
+const methodLabel = (m: string, onlineType?: string | null) => (m === "card_online" ? onlineTypeLabel(onlineType) : (PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? "Other"));
 
 /** One receipt: print it, download the PDF, or email it to yourself. */
 export function PortalReceipt(props: { slug: string; receiptId: string; onBack: () => void; signedOut: (err: unknown) => boolean }) {
@@ -372,7 +404,7 @@ export function PortalReceipt(props: { slug: string; receiptId: string; onBack: 
               </div>
               {r.payments.map((p, i) => (
                 <div key={`p${i}`}>
-                  <dt>Paid: {methodLabel(p.method)}</dt>
+                  <dt>Paid: {methodLabel(p.method, p.onlineType)}</dt>
                   <dd>{formatCents(p.amountCents)}</dd>
                 </div>
               ))}

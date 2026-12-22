@@ -62,7 +62,9 @@ export function MembershipJoinPage() {
   const plan = info?.plans.find((p) => p.id === planId) ?? null;
   const people = 1 + others.length;
   const firstCents = plan ? plan.signupFeeCents + periodCents({ priceCents: plan.priceCents, family: plan.family, addonCents: plan.addonCents }, people) : null;
-  const card = useStripeCard(info?.publishableKey, firstCents && firstCents > 0 ? firstCents : 100);
+  const card = useStripeCard(info?.publishableKey, firstCents && firstCents > 0 ? firstCents : 100, true, info?.methodTypes);
+  const choices = (info?.methodTypes?.length ?? 0) > 1;
+  const [sent, setSent] = useState<string | null>(null);
 
   useEffect(() => setQuote(null), [planId, people]);
   useEffect(() => {
@@ -80,7 +82,10 @@ export function MembershipJoinPage() {
 
   function finished(r: PayDone) {
     if (r.status === "paid") setDone({ memberLink: r.memberLink ?? null });
-    else {
+    else if (r.status === "pending") {
+      setSent(r.message);
+      setDone({ memberLink: null });
+    } else {
       setQuote(null);
       setError(r.status === "failed" ? r.message : "It isn't finished yet. Please check your email in a few minutes.");
     }
@@ -97,7 +102,7 @@ export function MembershipJoinPage() {
     if (others.some((o) => o.name.trim().length < 2)) return "Enter each person's full name, or remove the empty one.";
     if (!agreed) return "Agree to the membership terms and the waiver to join.";
     if (signedName.trim().length < 2) return "Type your full name to sign.";
-    if (!card.ready) return "Enter your card details.";
+    if (!card.ready) return choices ? "Enter your payment details." : "Enter your card details.";
     return null;
   }
 
@@ -147,12 +152,19 @@ export function MembershipJoinPage() {
         <h1>Become a member of {info.name}</h1>
       </header>
 
-      {done ? (
+      {done && sent ? (
+        <section className="card stack" aria-labelledby="join-done">
+          <h2 id="join-done" ref={doneRef} tabIndex={-1}>
+            Bank payment pending
+          </h2>
+          <p>{sent} Your membership starts then, and your welcome email brings your check-in {people === 1 ? "code" : "codes"}.</p>
+        </section>
+      ) : done ? (
         <section className="card stack" aria-labelledby="join-done">
           <h2 id="join-done" ref={doneRef} tabIndex={-1}>
             Welcome! You're a member.
           </h2>
-          <p>Your payment went through and your card is saved for your next payments. Your membership page has your check-in {people === 1 ? "code" : "codes"}: bookmark it, or find the link in your welcome email.</p>
+          <p>Your payment went through and your {choices ? "way to pay is" : "card is"} saved for your next payments. Your membership page has your check-in {people === 1 ? "code" : "codes"}: bookmark it, or find the link in your welcome email.</p>
           {done.memberLink && (
             <p>
               <a className="btn" href={new URL(done.memberLink).pathname + new URL(done.memberLink).hash}>
@@ -248,12 +260,13 @@ export function MembershipJoinPage() {
 
           <section className="card stack" aria-labelledby="join-card">
             <h2 id="join-card" className="legend">
-              4. Card
+              4. {choices ? "How you'll pay" : "Card"}
             </h2>
             <p className="hint">
-              Saved securely with Stripe; your card number never reaches {info.name}. You pay {plan && plan.signupFeeCents ? "the sign-up fee and " : ""}the first {period} now, then each {period} automatically.
+              Saved securely with Stripe; your {choices ? "card or account" : "card"} number never reaches {info.name}. You pay {plan && plan.signupFeeCents ? "the sign-up fee and " : ""}the first {period} now, then each {period} automatically.
               {info.taxRateBps > 0 && plan?.taxable ? " Sales tax is added." : ""}
               {info.surchargeNotice ? ` ${info.surchargeNotice}` : ""}
+              {info.methodTypes?.includes("us_bank_account") ? " A bank payment takes 3 to 5 business days to clear; your membership starts once it does." : ""}
             </p>
             {card.error && <Alert kind="error">{card.error}</Alert>}
             <div ref={card.ref} />

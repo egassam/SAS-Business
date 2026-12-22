@@ -23,6 +23,9 @@ export function PaymentSettings() {
   const [policyNote, setPolicyNote] = useState("");
   const [lateFull, setLateFull] = useState(false);
   const [noShowFull, setNoShowFull] = useState(false);
+  const [ach, setAch] = useState(false);
+  const [cashApp, setCashApp] = useState(false);
+  const [stripeOn, setStripeOn] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [pName, setPName] = useState("");
   const [pPrice, setPPrice] = useState("");
@@ -66,6 +69,9 @@ export function PaymentSettings() {
       setPolicyNote(s.cancelPolicyNote ?? "");
       setLateFull(s.lateCancelFullPrice === true);
       setNoShowFull(s.noShowFullPrice === true);
+      setAch(s.achPayments === true);
+      setCashApp(s.cashAppPayments === true);
+      setStripeOn(s.stripeConnected === true);
       setLoaded(true);
     });
     loadProducts();
@@ -90,7 +96,7 @@ export function PaymentSettings() {
     try {
       await api(`/api/businesses/${business!.id}/pos/settings`, {
         method: "PUT",
-        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours, lateCancelFullPrice: lateFull, noShowFullPrice: noShowFull, cancelPolicyNote: policyNote },
+        body: { taxRateBps, venmoUsername: venmo, cashtag, noShowFeeCents, lateCancelFeeCents, lateCancelHours, lateCancelFullPrice: lateFull, noShowFullPrice: noShowFull, cancelPolicyNote: policyNote, achPayments: ach, cashAppPayments: cashApp },
       });
       setMessage({ kind: "success", text: "Payment settings saved." });
     } catch (err) {
@@ -185,6 +191,29 @@ export function PaymentSettings() {
           <Field label="Cash App $cashtag (optional)" hint="For example $HealingHands." value={cashtag} onChange={(e) => setCashtag(e.target.value)} autoComplete="off" />
           <Field label="Sales tax rate in percent" hint="0 if you do not charge sales tax. It applies only to items marked taxable." inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} />
           <p className="hint">Checkout also takes cash, checks, cards on another device, and other payments.</p>
+        </fieldset>
+        <fieldset disabled={!canManage} className="stack">
+          <legend className="legend">Ways clients can pay online</legend>
+          <p className="hint" style={{ margin: 0 }}>
+            On invoice pay links, the client portal and memberships, through your Stripe account. Cards are always taken. Turn each of these on in your Stripe account too (Settings, Payment methods), or Stripe won't show it.
+          </p>
+          {!stripeOn && <p className="hint" style={{ margin: 0 }}>Connect Stripe first (More, Sell gift certificates online).</p>}
+          <div className="choice-list">
+            <label className="choice">
+              <input type="checkbox" checked={ach} onChange={(e) => setAch(e.target.checked)} />
+              <span>
+                Bank account (ACH)
+                <span className="hint">Paid from a checking or savings account. Takes 3 to 5 business days to clear; it counts as paid only then, and if it fails, you and the client get an email. No card surcharge.</span>
+              </span>
+            </label>
+            <label className="choice">
+              <input type="checkbox" checked={cashApp} onChange={(e) => setCashApp(e.target.checked)} />
+              <span>
+                Cash App Pay
+                <span className="hint">The client pays in their Cash App. Paid right away. No card surcharge.</span>
+              </span>
+            </label>
+          </div>
         </fieldset>
         <fieldset disabled={!canManage} className="stack">
           <legend className="legend">Cancellation policy and fees</legend>

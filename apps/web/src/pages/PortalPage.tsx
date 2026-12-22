@@ -239,6 +239,9 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         if (r.status === "paid") {
           setFinishing("Thank you! Your payment went through. A receipt is on its way by email.");
           await props.reload();
+        } else if (r.status === "pending" && r.message) {
+          setFinishing(r.message);
+          await props.reload();
         } else setError(r.message ?? "The payment isn't finished yet. Reload this page in a few minutes.");
       })
       .catch((err) => {
