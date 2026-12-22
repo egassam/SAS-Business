@@ -676,10 +676,19 @@ function ReconcileSection({ stamp, businessId, account, today, canWrite, onChang
     return liability ? -signed : signed;
   };
 
+  // Moves to the step's heading once it's on the screen (a frame's wait could come before it).
+  const moveTo = useRef(false);
+  useEffect(() => {
+    if (!moveTo.current || !view) return;
+    moveTo.current = false;
+    heading.current?.focus();
+  }, [view]);
+
   async function look(c: number) {
     try {
-      setView(await bank.reconcileView(businessId, account.id, date, c));
-      requestAnimationFrame(() => heading.current?.focus());
+      const next = await bank.reconcileView(businessId, account.id, date, c);
+      moveTo.current = true;
+      setView(next);
     } catch (err) {
       setError(errText(err, "Could not check."));
     }

@@ -62,6 +62,19 @@ describe("payroll", () => {
     expect(JSON.stringify(audit)).not.toMatch(/Jordan|6789/);
   });
 
+  it("starts a pay run with hours from the time clock, for people paid by the hour", async () => {
+    const t = await setup();
+    await t.req("PUT", "/payroll/settings", settings);
+    await t.req("PUT", "/payroll/states/TX", { withholdingAccount: "", unemploymentAccount: "99-999999-9", suiRateBps: 270, suiWageBaseCents: 900000 });
+    await t.req("POST", "/payroll/people", employee({ userId: t.staffId }));
+    expect((await t.req("POST", "/payroll/tax-tables/US-2026/approve", { revision: 1 })).statusCode).toBe(200);
+    await db.query("INSERT INTO time_entries (business_id, user_id, started_at, ended_at) VALUES ($1,$2,'2026-12-14T09:00Z','2026-12-14T16:30Z')", [t.businessId, t.staffId]);
+    const id = (await t.req("POST", "/payroll/runs", { periodStart: "2026-12-13", periodEnd: "2026-12-19", payDate: "2026-12-18" })).json().id as string;
+    const line = (await t.req("GET", `/payroll/runs/${id}`)).json().lines[0];
+    expect(line.work).toMatchObject({ hours: 7.5, overtimeHours: 0 });
+    expect(line.check.grossCents).toBe(18750);
+  });
+
   it("runs payroll: hours, commission and tips from checkouts, taxes, approve into Accounting, then void", async () => {
     const t = await setup();
     const day = today();

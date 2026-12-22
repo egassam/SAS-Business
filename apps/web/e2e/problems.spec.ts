@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, uid } from "./helpers";
 
 const e2eDb = () => Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString();
 async function sql(query: string, params: unknown[] = []) {
@@ -32,7 +32,7 @@ test("report a problem from Help; the No SAS Business admin answers it and it sh
   test.setTimeout(90_000);
   await massagePractice(page);
   const me = await (await page.request.get("/api/auth/me")).json();
-  const words = `The Save button does nothing (${test.info().project.name} ${Date.now()})`;
+  const words = `The Save button does nothing (${test.info().project.name} ${uid()})`;
   await page.goto("/services");
   await page.getByRole("button", { name: "Help" }).click();
   await page.getByRole("dialog").getByRole("link", { name: "Report a problem" }).click();
@@ -68,7 +68,7 @@ test("a notice says when emails aren't going out, and goes away when they are", 
   await sql("UPDATE businesses SET smtp_host = '127.0.0.1' WHERE id = $1", [id]);
   await sql("INSERT INTO service_failures (service, business_id, fails) VALUES ('email', $1, 3)", [id]);
   await page.goto("/services");
-  const notice = page.getByRole("status").filter({ hasText: "Emails to your clients aren’t going out" });
+  const notice = page.locator(".alert").filter({ hasText: "Emails to your clients aren’t going out" });
   await expect(notice).toBeVisible();
   await expect(notice.getByRole("link", { name: "Check your email settings" })).toBeVisible();
   await check(page, "service notice");

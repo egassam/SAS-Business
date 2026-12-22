@@ -1,3 +1,4 @@
+import { clockHours } from "./time-clock.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -511,7 +512,10 @@ export async function registerPayroll(app: FastifyInstance, { db, crypto }: { db
       ).rows[0]!;
       for (const p of people) {
         const fromSales = await workFromSales(c, m.businessId, p.user_id, b.periodStart, b.periodEnd);
-        await saveLine(c, r, p, { hours: 0, overtimeHours: 0, bonusCents: 0, ...fromSales, tipsCents: p.tips_through_payroll ? fromSales.tipsCents : 0 });
+        // Hours from the time clock, for people paid by the hour; still theirs to change here. Contractors don't get overtime.
+        const clock = p.hourly_cents > 0 ? await clockHours(c, m.businessId, p.user_id, b.periodStart, b.periodEnd) : null;
+        const hours = !clock ? { hours: 0, overtimeHours: 0 } : p.kind === "contractor" ? { hours: Math.round((clock.hours + clock.overtimeHours) * 100) / 100, overtimeHours: 0 } : clock;
+        await saveLine(c, r, p, { ...hours, bonusCents: 0, ...fromSales, tipsCents: p.tips_through_payroll ? fromSales.tipsCents : 0 });
       }
       return r.id;
     });

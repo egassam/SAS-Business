@@ -33,7 +33,7 @@ export function ServiceNotice() {
   const sells = business?.permissions.includes("sales:write");
   // The live region is always there, so a notice that appears is read out.
   return (
-    <div role="status" className="no-print">
+    <div aria-live="polite" className="no-print">
       {s && (cards || email || s.notice) && (
         <div className="alert alert-info stack" style={{ marginBottom: "1rem", gap: "0.5rem" }}>
           {s.notice && (

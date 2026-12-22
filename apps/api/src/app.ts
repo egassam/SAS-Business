@@ -67,6 +67,7 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerNotesToFinish } from "./notes-to-finish.js";
+import { registerTimeClock } from "./routes/time-clock.js";
 import { registerProblems } from "./routes/problems.js";
 import { watchStripe } from "./service-health.js";
 import { registerGettingStarted } from "./routes/getting-started.js";
@@ -874,6 +875,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerLedger(app, { db, crypto });
   registerGettingStarted(app, { db });
   registerProblems(app, { db, crypto, config });
+  registerTimeClock(app, { db, crypto });
   registerBank(app, { db, crypto, stripe });
   registerBankLink(app, { db, crypto, stripe, plaidApiBase: config.PLAID_API_BASE, publicUrl: config.PUBLIC_URL });
   registerBills(app, { db, crypto });

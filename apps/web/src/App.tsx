@@ -93,6 +93,7 @@ import { Retention } from "./pages/Retention";
 import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
+import { TimeClock } from "./pages/TimeClock";
 import { ProblemReports } from "./pages/ProblemReports";
 import { ReportProblem } from "./pages/ReportProblem";
 import { OwnerTodos } from "./pages/OwnerTodos";
@@ -445,6 +446,7 @@ export function App() {
         <Route path="/check-in" element={<CheckIn />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/your-to-do" element={<OwnerTodos />} />
+        <Route path="/time-clock" element={<TimeClock />} />
         <Route path="/problem-reports" element={<ProblemReports />} />
         <Route path="/report-problem" element={<ReportProblem />} />
         <Route path="/getting-started" element={<GettingStarted />} />

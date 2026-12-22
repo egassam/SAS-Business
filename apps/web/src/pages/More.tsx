@@ -75,6 +75,8 @@ const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Busi
 
 /** For the No SAS Business admin only: steps outside the app still to take. */
 const PROBLEMS = { to: "/problem-reports", label: "Problem reports", hint: "What people using the app say went wrong, your answers, and a notice for every business." };
+/** For everyone (it says so when it isn't on for them); owners and admins turn it on for people and fix hours (review idea 19). */
+const CLOCK = { to: "/time-clock", label: "Time clock", hint: "Clock in and out, breaks, and hours worked with overtime, for people paid by the hour." };
 /** Everyone on a team can say what went wrong (review idea 20). */
 const REPORT = { to: "/report-problem", label: "Report a problem", hint: "Tell No SAS Business what went wrong, and see the answers." };
 const TODOS = { to: "/your-to-do", label: "Your to-do", hint: "Steps outside the app still waiting on you, each with a link and where it stands." };
@@ -106,7 +108,7 @@ const GROUPS: Array<{ title: string; items: string[] }> = [
   { title: "Memberships and classes", items: ["/check-in", "/classes", "/memberships"] },
   { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables", "/software"] },
   { title: "Selling", items: ["/surcharge", "/gift-certificates", "/invoices", "/packages", "/payments", "/online-gifts"] },
-  { title: "Team and HR", items: ["/hr", "/team"] },
+  { title: "Team and HR", items: ["/hr", "/team", "/time-clock"] },
   { title: "You", items: ["/account", "/install", "/appearance", "/report-problem"] },
 ];
 const OTHER_GROUP = "Your business";
@@ -172,6 +174,7 @@ export function More() {
   const all: Item[] = [
     ...ITEMS,
     REPORT,
+    CLOCK,
     ...(payrollLinks && perms.includes("payroll:manage") ? [PAYROLL] : payrollLinks && perms.includes("payroll:taxes") ? [TAX_TABLES] : []),
     ...(perms.includes("payroll:manage") ? [HR] : []),
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
