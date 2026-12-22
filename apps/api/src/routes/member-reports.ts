@@ -29,6 +29,32 @@ import { businessToday, catchUp } from "./memberships.js";
  * answers and tells the server when one is downloaded, so that is audited too.
  */
 
+/**
+ * Everyone who may come in now, with the days since their last visit (or since they joined, when they've never come in).
+ * With `viewerId`, only those the viewer may see by the client privacy rules. Call catchUp first.
+ */
+export async function membersAway(db: Pick<Db, "query">, businessId: string, today: string, graceDays: number, viewerId?: string) {
+  const rows = (
+    await db.query<{ account_id: string; client_id: string; name_enc: string; plan_name: string; start_date: string; added: string; ends_on: string | null; frozen: boolean; oldest_due: string | null; last_visit: string | null }>(
+      `SELECT a.id AS account_id, mm.client_id, c.name_enc, p.name AS plan_name, a.start_date::text, (mm.added_at AT TIME ZONE b.timezone)::date::text AS added,
+              a.ends_on::text, a.frozen_at IS NOT NULL AS frozen,
+              (SELECT MIN(due_date)::text FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due' AND ch.kind IN ('period','signup')) AS oldest_due,
+              (SELECT MAX(k.visit_date)::text FROM membership_checkins k LEFT JOIN class_bookings cb ON cb.id = k.class_booking_id
+                WHERE k.member_id = mm.id AND (k.class_booking_id IS NULL OR cb.status = 'attended')) AS last_visit
+         FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id JOIN membership_plans p ON p.id = a.plan_id
+         JOIN clients c ON c.id = mm.client_id JOIN businesses b ON b.id = a.business_id
+        WHERE a.business_id = $1 AND mm.removed_at IS NULL AND c.archived_at IS NULL${viewerId ? ` AND (NOT b.hipaa OR ${visibleSql("c", 2)})` : ""}`,
+      viewerId ? [businessId, viewerId] : [businessId],
+    )
+  ).rows;
+  return rows.flatMap((r) => {
+    const st = memberStatus({ startDate: r.start_date, frozen: r.frozen, endsOn: r.ends_on, oldestUnpaid: r.oldest_due, today, graceDays });
+    if (!mayEnter(st)) return [];
+    const since = r.last_visit ?? (r.added > r.start_date ? r.added : r.start_date);
+    return [{ accountId: r.account_id, clientId: r.client_id, nameEnc: r.name_enc, planName: r.plan_name, lastVisit: r.last_visit, daysAway: daysBetween(since, today), pastDue: st === "past_due" }];
+  });
+}
+
 const REPORT_ROLES = new Set(["owner", "admin", "manager"]);
 const REPORTS = ["members", "busy", "classes", "at_risk"] as const;
 const PERIOD_DAYS = [30, 90, 180, 365] as const;
@@ -222,29 +248,9 @@ export async function registerMemberReports(app: FastifyInstance, deps: { db: Db
     const days = q.days ?? s.at_risk_days;
     const today = await businessToday(db, m.businessId);
     await catchUp(db, m.businessId, today);
-    const rows = (
-      await db.query<{ account_id: string; client_id: string; name_enc: string; plan_name: string; start_date: string; added: string; ends_on: string | null; frozen: boolean; oldest_due: string | null; last_visit: string | null }>(
-        `SELECT a.id AS account_id, mm.client_id, c.name_enc, p.name AS plan_name, a.start_date::text, (mm.added_at AT TIME ZONE b.timezone)::date::text AS added,
-                a.ends_on::text, a.frozen_at IS NOT NULL AS frozen,
-                (SELECT MIN(due_date)::text FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due' AND ch.kind IN ('period','signup')) AS oldest_due,
-                (SELECT MAX(k.visit_date)::text FROM membership_checkins k LEFT JOIN class_bookings cb ON cb.id = k.class_booking_id
-                  WHERE k.member_id = mm.id AND (k.class_booking_id IS NULL OR cb.status = 'attended')) AS last_visit
-           FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id JOIN membership_plans p ON p.id = a.plan_id
-           JOIN clients c ON c.id = mm.client_id JOIN businesses b ON b.id = a.business_id
-          WHERE a.business_id = $1 AND mm.removed_at IS NULL AND c.archived_at IS NULL AND (NOT b.hipaa OR ${visibleSql("c", 2)})`,
-        [m.businessId, m.userId],
-      )
-    ).rows;
-    const out = [];
-    for (const r of rows) {
-      const st = memberStatus({ startDate: r.start_date, frozen: r.frozen, endsOn: r.ends_on, oldestUnpaid: r.oldest_due, today, graceDays: s.member_grace_days });
-      if (!mayEnter(st)) continue;
-      // Since the last visit, or since they joined when they've never come in.
-      const since = r.last_visit ?? (r.added > r.start_date ? r.added : r.start_date);
-      const away = daysBetween(since, today);
-      if (away < days) continue;
-      out.push({ accountId: r.account_id, clientId: r.client_id, name: crypto.decrypt(r.name_enc), planName: r.plan_name, lastVisit: r.last_visit, daysAway: away, pastDue: st === "past_due" });
-    }
+    const out = (await membersAway(db, m.businessId, today, s.member_grace_days, m.userId))
+      .filter((r) => r.daysAway >= days)
+      .map(({ nameEnc, ...r }) => ({ ...r, name: crypto.decrypt(nameEnc) }));
     out.sort((a, b) => b.daysAway - a.daysAway || a.name.localeCompare(b.name));
     await audit(m, req, "at_risk", { days, count: out.length });
     return { today, days, savedDays: s.at_risk_days, choices: AT_RISK_DAY_CHOICES, members: out };

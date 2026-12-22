@@ -21,6 +21,13 @@ async function check(page: Page, name: string) {
 }
 const H = { "x-sas-request": "1" };
 
+async function sql(q: string, values: unknown[]) {
+  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+  await db.connect();
+  await db.query(q, values);
+  await db.end();
+}
+
 /** A practice with workouts on, the app's list added, and a client. */
 async function gym(page: Page) {
   await massagePractice(page);
@@ -30,13 +37,10 @@ async function gym(page: Page) {
   const modules = (business.business ?? business).modules as string[];
   expect((await page.request.put(`${base}/modules`, { headers: H, data: { modules, menuOff: ["insurance"] } })).ok()).toBe(true);
   // Online, the app's own address is always known; the test server has none.
-  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
-  await db.connect();
-  await db.query("UPDATE businesses SET public_base_url = 'https://app.example.com' WHERE id = $1", [businessId]);
-  await db.end();
+  await sql("UPDATE businesses SET public_base_url = 'https://app.example.com' WHERE id = $1", [businessId]);
   const email = `member${uid()}@example.com`;
   const clientId = (await (await page.request.post(`${base}/clients`, { headers: H, data: { name: "Jamie Rivera", email } })).json()).id as string;
-  return { base, email, clientId };
+  return { base, email, clientId, businessId };
 }
 
 /** Signs a phone in with the emailed code. */
@@ -335,6 +339,70 @@ test("progress: a personal best, goals that follow the sets, measurements, priva
   await expect(m.getByRole("region", { name: "Personal bests" })).toBeVisible();
   await expect(m.getByRole("region", { name: "Progress photos" })).toHaveCount(0);
   await expect(m.getByRole("region", { name: "Body measurements" })).toHaveCount(0);
+  await phone.close();
+});
+
+test("the team: a weekly check-in, notes with the client's OK, and a message to someone slipping away", async ({ page, browser }, info) => {
+  test.setTimeout(150_000);
+  page.setDefaultTimeout(15_000);
+  const { base, email, clientId, businessId } = await gym(page);
+  const ok = async (r: Promise<{ ok(): boolean }>) => expect((await r).ok()).toBe(true);
+  await ok(page.request.put(`${base}/fitness`, { headers: H, data: { on: true } }));
+  await ok(page.request.post(`${base}/fitness/exercises/starter`, { headers: H, data: {} }));
+  const trainers = await (await page.request.get(`${base}/fitness/clients/${clientId}/trainers`)).json();
+  await ok(page.request.put(`${base}/fitness/clients/${clientId}/trainers`, { headers: H, data: { trainers: [trainers.people[0].userId] } }));
+  const home = await (await page.request.get(`${base}/fitness`)).json();
+  await page.goto(`/clients/${clientId}`);
+  await expect(page.getByRole("region", { name: "Notes between trainer and therapist" })).toContainText("Jamie hasn't agreed yet");
+
+  const phone = await browser.newContext({ ...info.project.use });
+  const m = await phone.newPage();
+  m.setDefaultTimeout(15_000);
+  await m.goto(new URL(home.link).pathname);
+  await signIn(m, email);
+  const team = m.getByRole("region", { name: "Weekly check-in" });
+  await team.getByRole("button", { name: "Check in" }).click();
+  await team.getByRole("button", { name: "Send to Casey" }).click();
+  await expect(team.getByRole("alert")).toContainText("Answer all three questions.");
+  await team.getByRole("group", { name: "How did your workouts go?" }).getByRole("radio", { name: "Good" }).check();
+  await team.getByRole("group", { name: "How is your energy?" }).getByRole("radio", { name: "Rough" }).check();
+  await team.getByRole("group", { name: "How are you sleeping?" }).getByRole("radio", { name: "OK" }).check();
+  await team.getByLabel("Anything Casey should know? (optional)").fill("Travelling next week");
+  await check(m, "weekly check-in");
+  await team.getByRole("button", { name: "Send to Casey" }).click();
+  await expect(team).toContainText("This week: Workouts: Good, Energy: Rough, Sleep: OK.");
+  await team.getByRole("checkbox", { name: /share notes about me/ }).check();
+  await expect(team).toContainText("They can share notes about you.");
+  await check(m, "after the check-in");
+
+  // Notes, now that the client said yes.
+  await page.reload();
+  const notes = page.getByRole("region", { name: "Notes between trainer and therapist" });
+  await notes.getByLabel("New note").fill("Tight left shoulder, go easy overhead");
+  await notes.getByRole("button", { name: "Add note" }).click();
+  await expect(notes.getByRole("listitem")).toContainText("Tight left shoulder");
+  await check(page, "a client's page with notes");
+
+  // Three weeks later, with nothing logged since: on the list, with a message ready.
+  const press = home.exercises.find((e: { name: string }) => e.name === "Leg press");
+  await ok(page.request.post(`${base}/fitness/people/${clientId}/sets`, { headers: H, data: { sets: [{ id: randomUUID(), exerciseId: press.id, at: new Date().toISOString(), set: { weight: 90, reps: 8 } }] } }));
+  await sql("UPDATE fitness_sets SET day = day - 21, done_at = done_at - interval '21 days' WHERE client_id = $1", [clientId]);
+  await sql("UPDATE businesses SET smtp_host = '127.0.0.1', smtp_port = 2526, smtp_secure = false, email_from_address = 'gym@example.com', marketing_address_enc = (SELECT name_enc FROM clients WHERE id = $2) WHERE id = $1", [businessId, clientId]);
+  await page.goto("/workouts");
+  await expect(page.getByRole("region", { name: "New check-ins" })).toContainText("Travelling next week");
+  const slip = page.getByRole("region", { name: "Who's slipping away" });
+  await expect(slip).toContainText("No workout logged for 21 days");
+  await slip.getByText("Send a message").click();
+  await expect(slip.getByLabel("Message to Jamie Rivera")).toHaveValue(/^Hi Jamie,/);
+  await check(page, "workouts, with check-ins and who's slipping away");
+  await slip.getByRole("button", { name: "Email it to Jamie Rivera" }).click();
+  await expect(page.getByText("Emailed Jamie Rivera.")).toBeVisible();
+  await expect.poll(() => mailTo(email).some((x) => /haven't seen you in a little while/.test(x))).toBe(true);
+  await page.getByRole("button", { name: "Mark read Jamie Rivera" }).click();
+  await expect(page.getByRole("region", { name: "New check-ins" })).toHaveCount(0);
+  await m.reload();
+  await expect(team).toContainText("Casey read it.");
+  await expect(team.getByRole("button", { name: "Change my answers" })).toHaveCount(0);
   await phone.close();
 });
 

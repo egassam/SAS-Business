@@ -43,7 +43,7 @@ export function WorkoutPrograms() {
       ) : (
         <ul className="visit-list">
           {programs.map((p) => (
-            <li key={p.id} className="stack" style={{ gap: "0.25rem" }}>
+            <li key={p.id} className="lines">
               <Link to={`/workouts/programs/${p.id}`}>{p.name}</Link>
               <span className="muted">
                 {p.days.length} {p.days.length === 1 ? "day" : "days"}{p.forMembers ? " · members can choose it" : ""}

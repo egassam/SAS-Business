@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { setText, type SetEntry } from "@sas/core";
+import { checkinText, setText, type SetEntry } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ProgramEditor } from "../components/ProgramEditor";
 import { todaysDay } from "../components/ProgramToday";
+import { TeamNotes } from "../components/TeamNotes";
 import { ProgressView } from "../components/ProgressView";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { longDate } from "../lib/dates";
+import { longDate, shortDate } from "../lib/dates";
 import { fitness, type Exercise, type SavedProgram } from "../lib/workouts";
 
 type Data = Awaited<ReturnType<typeof fitness.person>>;
@@ -45,10 +46,34 @@ export function WorkoutPerson() {
       </p>
       <PersonProgram businessId={id} clientId={clientId} data={data} exercises={exercises} programs={programs} onChange={load} />
       {exercises.length > 0 && <LogSession businessId={id} clientId={clientId} data={data} exercises={exercises} onChange={load} />}
+      <Checkins businessId={id} clientId={clientId} />
+      <TeamNotes businessId={id} clientId={clientId} first={data.name.split(" ")[0]!} />
       <ProgressView at={fitness.progress(id, clientId)} exercises={exercises} mine={false} reload={data.sets.length} />
       <h2 style={{ margin: 0 }}>What they've done</h2>
       {data.sets.length === 0 ? <p className="muted">Nothing logged yet.</p> : <WorkoutDays sets={data.sets} today={data.today} />}
     </div>
+  );
+}
+
+function Checkins({ businessId, clientId }: { businessId: string; clientId: string }) {
+  const [list, setList] = useState<Awaited<ReturnType<typeof fitness.checkins>>["checkins"]>([]);
+  useEffect(() => {
+    fitness.checkins(businessId, clientId).then((r) => setList(r.checkins)).catch(() => setList([]));
+  }, [businessId, clientId]);
+  if (!list.length) return null;
+  return (
+    <section className="card stack" aria-labelledby="checkins-title">
+      <h2 id="checkins-title" style={{ margin: 0 }}>Weekly check-ins</h2>
+      <ul className="visit-list">
+        {list.map((c) => (
+          <li key={c.id} className="lines">
+            <strong>Week of {shortDate(c.week)}</strong>
+            <span>{checkinText(c.answers)}</span>
+            {c.answers.note && <span>“{c.answers.note}”</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

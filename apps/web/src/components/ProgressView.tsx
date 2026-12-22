@@ -100,7 +100,7 @@ function Goals({ at, data, mine, run, busy, exercises }: Part & { exercises: Exe
           const pct = goalPercent(goal, data.bests);
           const name = goalText(goal);
           return (
-            <li key={id} className="stack" style={{ gap: "0.4rem" }}>
+            <li key={id} className="lines">
               <span>
                 <strong>{name}</strong>
                 {goal.by && !reachedOn && ` by ${shortDate(goal.by)}`}
@@ -169,7 +169,7 @@ function Bests({ data }: Part) {
       ) : (
         <ul className="visit-list">
           {data.bests.map((b) => (
-            <li key={b.exerciseId} className="stack" style={{ gap: "0.35rem" }}>
+            <li key={b.exerciseId} className="lines">
               <span><strong>{b.name}</strong>: {bestText(b)} <span className="muted">({shortDate(b.day)})</span></span>
               {b.points.length > 1 && (
                 <details>
@@ -312,7 +312,7 @@ function Photos(part: Part) {
       {data.photos.length === 0 && <p className="muted" style={{ margin: 0 }}>No photos yet.</p>}
       <ul className="progress-photos">
         {data.photos.map((p, i) => (
-          <li key={p.id} className="stack" style={{ gap: "0.4rem" }}>
+          <li key={p.id} className="lines">
             <img src={`${at.base}/photos/${p.id}`} alt={`Progress photo ${data.photos.length - i}, ${shortDate(p.day)}`} loading="lazy" />
             <span>{shortDate(p.day)}</span>
             {mine && (

@@ -64,3 +64,4 @@ export * from "./online-pay.js";
 export * from "./fitness.js";
 export * from "./fitness-programs.js";
 export * from "./fitness-progress.js";
+export * from "./fitness-checkin.js";

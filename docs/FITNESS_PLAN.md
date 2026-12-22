@@ -1,6 +1,6 @@
 # Fitness: workouts for gym members and trainers (plan, 2026-12-22)
 
-**Status: being built (started 2026-12-22).** The owner's answers at the end decide what's in it.
+**Status: built and tested 2026-12-22** (all four parts; see that day's session log in `docs/ROADMAP.md`). Not yet used in a real gym.
 
 Owner, 2026-12-22: "Analyze trainerize. Read reviews is that something we could add to the fitness business part?", then "I do not want to copy it. I want to make the idea better", then "When the other session finished the list it's working on we can start this" (that list was finished the same day).
 

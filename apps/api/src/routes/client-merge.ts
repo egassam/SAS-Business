@@ -41,6 +41,7 @@ export const MOVED_TABLES = [
   "fitness_goals",
   "fitness_measures",
   "fitness_photos",
+  "fitness_notes",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */
@@ -54,6 +55,8 @@ export const DEDUPED_TABLES: Record<string, string[]> = {
   fitness_trainers: ["user_id"],
   fitness_people: ["business_id"],
   fitness_photo_viewers: ["user_id"],
+  fitness_checkins: ["week"],
+  fitness_notes_ok: ["business_id"],
 };
 
 /**
@@ -113,6 +116,11 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       // Under 18 on either record: under 18, so no measurements or photos (owner, 2026-12-22).
       const minor = await client.query("UPDATE fitness_people SET minor = true, adult_at = NULL WHERE client_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM fitness_people WHERE client_id = ANY($1::uuid[]) AND minor)", [[keepId, duplicateId]]);
       if (minor.rowCount) for (const table of ["fitness_measures", "fitness_photos"]) await client.query(`DELETE FROM ${table} WHERE client_id = $1`, [keepId]);
+      // Notes the client took back their OK for stay hidden: with such notes on either record, it's asked again.
+      await client.query(
+        "DELETE FROM fitness_notes_ok WHERE client_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM fitness_notes n WHERE n.client_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM fitness_notes_ok o WHERE o.client_id = n.client_id))",
+        [[keepId, duplicateId]],
+      );
       // Who may see progress photos was chosen for each record's own photos: with two sets of photos in one, it's asked again.
       await client.query("DELETE FROM fitness_photo_viewers WHERE client_id = ANY($1::uuid[])", [[keepId, duplicateId]]);
       for (const [table, key] of Object.entries(DEDUPED_TABLES)) {

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { BODY_MEASURES, bestText, bestsOf, bodyProblem, bodyText, goalText, setText, type BodyEntry, type Goal } from "@sas/core";
+import { BODY_MEASURES, bestText, bestsOf, bodyProblem, bodyText, checkinText, goalText, setText, type BodyEntry, type Goal } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -8,6 +8,7 @@ import type { Db } from "../db.js";
 import { csvCell } from "../export.js";
 import { keptUntil, setsOf } from "../fitness.js";
 import { jpegSize } from "../social.js";
+import { checkinsOf } from "./fitness-team.js";
 import { businessToday } from "./memberships.js";
 import { inTransaction } from "./scheduling.js";
 
@@ -225,6 +226,7 @@ export function registerProgress(app: FastifyInstance, { db, crypto }: { db: Db;
     for (const b of bestsOf([...sets].reverse())) rows.push([b.day, "Personal best", b.name, bestText(b)]);
     for (const g of await goals(w)) rows.push([g.goal.by ?? "", "Goal", goalText(g.goal), g.reachedOn ? `Reached ${g.reachedOn}` : ""]);
     if ((await bodyState(w)) === "ok") for (const m of (await measures(w)).reverse()) rows.push([m.day, "Measurements", "Body", bodyText(m.body)]);
+    for (const k of (await checkinsOf(db, crypto, w.clientId, 1000)).reverse()) rows.push([k.week, "Weekly check-in", checkinText(k.answers), k.answers.note]);
     await audit(req, w, "fitness.download", { count: rows.length - 1 });
     return reply.type("text/csv; charset=utf-8").header("Content-Disposition", 'attachment; filename="workouts.csv"').send(`\uFEFF${rows.map((r) => r.map(csvCell).join(",")).join("\r\n")}\r\n`);
   });

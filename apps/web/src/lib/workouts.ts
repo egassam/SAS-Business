@@ -1,4 +1,4 @@
-import type { Best, BodyEntry, Goal, LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
+import type { Best, BodyEntry, Checkin, Goal, LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
 import { api, ApiError, type BrandPalette } from "./api";
 
 export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; swaps: string[] }
@@ -38,6 +38,10 @@ export const progressAt = (base: string) => ({
   sharePhotos: (userIds: string[]) => api(`${base}/photo-viewers`, { method: "PUT", body: { userIds } }),
 });
 export type ProgressApi = ReturnType<typeof progressAt>;
+export interface MyTeamInfo { trainers: string[]; week: string; checkin: (Checkin & { seen: boolean }) | null; notesOk: boolean }
+export interface TeamNotesInfo { ok: boolean; byClient: boolean; hasTrainer: boolean; notes: Array<{ id: string; text: string; at: string; by: string; mine: boolean }> }
+export interface NewCheckin { id: string; clientId: string; name: string; week: string; answers: Checkin }
+export interface Slipping { clientId: string; name: string; reasons: string[]; phone: string | null; lastSent: string | null; message: string; cantEmail: string | null }
 export interface PlanInfo { plan: Plan | null; choices: Array<{ id: string; program: Program }> }
 export interface SavedProgram extends Program { id: string; forMembers: boolean }
 
@@ -53,6 +57,9 @@ export const workouts = {
   history: (gym: string, person: string) => api<{ sets: LoggedSet[] }>(`${w(gym)}/people/${person}/history`),
   plan: (gym: string, person: string) => api<PlanInfo>(`${w(gym)}/people/${person}/plan`),
   choosePlan: (gym: string, person: string, programId: string | null) => api(`${w(gym)}/people/${person}/plan`, { method: "PUT", body: { programId } }),
+  team: (gym: string, person: string) => api<MyTeamInfo>(`${w(gym)}/people/${person}/team`),
+  checkin: (gym: string, person: string, answers: Checkin) => api(`${w(gym)}/people/${person}/checkin`, { method: "PUT", body: answers }),
+  notesOk: (gym: string, person: string, ok: boolean) => api(`${w(gym)}/people/${person}/notes-ok`, { method: "PUT", body: { ok } }),
   progress: (gym: string, person: string) => progressAt(`${w(gym)}/people/${person}`),
   removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
 };
@@ -215,6 +222,15 @@ export const fitness = {
   removeProgram: (id: string, program: string) => api(`${f(id)}/programs/${program}`, { method: "DELETE" }),
   addStarterPrograms: (id: string) => api<{ added: number }>(`${f(id)}/programs/starter`, { body: {} }),
   draftProgram: (id: string, ask: ProgramAsk) => api<{ program: Program; provider: string }>(`${f(id)}/programs/draft`, { body: ask }),
+  newCheckins: (id: string) => api<{ checkins: NewCheckin[] }>(`${f(id)}/checkins`),
+  checkinSeen: (id: string, checkin: string) => api(`${f(id)}/checkins/${checkin}/seen`, { body: {} }),
+  checkins: (id: string, client: string) => api<{ checkins: Array<{ id: string; week: string; answers: Checkin; seen: boolean }> }>(`${f(id)}/people/${client}/checkins`),
+  slipping: (id: string) => api<{ people: Slipping[] }>(`${f(id)}/slipping`),
+  sendMessage: (id: string, client: string, text: string) => api(`${f(id)}/people/${client}/message`, { body: { text } }),
+  notes: (id: string, client: string) => api<TeamNotesInfo>(`${f(id)}/clients/${client}/notes`),
+  setNotesOk: (id: string, client: string, ok: boolean) => api(`${f(id)}/clients/${client}/notes-ok`, { method: "PUT", body: { ok, clientAgreed: ok } }),
+  addNote: (id: string, client: string, text: string) => api(`${f(id)}/clients/${client}/notes`, { body: { text } }),
+  removeNote: (id: string, client: string, note: string) => api(`${f(id)}/clients/${client}/notes/${note}`, { method: "DELETE" }),
   progress: (id: string, client: string) => progressAt(`${f(id)}/people/${client}`),
   setMinor: (id: string, client: string, minor: boolean) => api(`${f(id)}/clients/${client}/minor`, { method: "PUT", body: { minor } }),
   trainers: (id: string, client: string) => api<Trainers>(`${f(id)}/clients/${client}/trainers`),

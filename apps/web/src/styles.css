@@ -298,6 +298,11 @@ dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 
 /* ---- Scheduling ---- */
 .visit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+/* An item of several lines, each on its own. */
+.visit-list > li.lines, .progress-photos > li.lines { display: grid; gap: 0.4rem; justify-items: start; }
+.visit-list > li.lines > * { min-width: 0; max-width: 100%; }
+.visit-list > li.lines > :is(details, .goal-bar, .field, .alert) { width: 100%; }
+.stack > .hint + .visit-list { margin-top: 0.75rem; }
 .visit-list > li { min-width: 0; overflow-wrap: anywhere; }
 .device-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .device-list > li { padding: 0.75rem 0; border-top: 1px solid var(--border); }
@@ -968,5 +973,5 @@ h1 { overflow-wrap: break-word; }
 .trend-dot { fill: var(--primary); stroke: var(--surface); stroke-width: 2; }
 .goal-bar { height: 0.6rem; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
 .goal-bar > span { display: block; height: 100%; background: var(--primary); }
-.progress-photos { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
+.progress-photos { list-style: none; margin-bottom: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
 .progress-photos img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--radius); background: var(--surface-2); display: block; }

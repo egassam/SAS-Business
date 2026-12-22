@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
+import { checkinText } from "@sas/core";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
+import { SlippingAway } from "../components/SlippingAway";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { dayIn, shortDate } from "../lib/dates";
-import { fitness, type FitnessHome, type Hurt } from "../lib/workouts";
+import { fitness, type FitnessHome, type Hurt, type NewCheckin, type Slipping } from "../lib/workouts";
 
 type Person = { id: string; name: string; lastDay: string | null; yours: boolean };
 
@@ -15,6 +17,8 @@ export function Workouts() {
   const [home, setHome] = useState<FitnessHome | null>(null);
   const [hurts, setHurts] = useState<Hurt[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
+  const [checkins, setCheckins] = useState<NewCheckin[]>([]);
+  const [slipping, setSlipping] = useState<Slipping[]>([]);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -24,7 +28,9 @@ export function Workouts() {
     if (!id) return;
     const h = await fitness.home(id);
     if (h.on && h.canEdit) {
-      const [a, b] = await Promise.all([fitness.hurts(id), fitness.people(id)]);
+      const [a, b, c, s] = await Promise.all([fitness.hurts(id), fitness.people(id), fitness.newCheckins(id), fitness.slipping(id)]);
+      setCheckins(c.checkins);
+      setSlipping(s.people);
       setHurts(a.hurts);
       setPeople(b.people);
     }
@@ -79,7 +85,7 @@ export function Workouts() {
               <h2 id="hurts-title" style={{ margin: 0 }}>This hurts</h2>
               <ul className="visit-list">
                 {hurts.map((h) => (
-                  <li key={h.id} className="stack" style={{ gap: "0.4rem" }}>
+                  <li key={h.id} className="lines">
                     <span>
                       <strong>{h.clientId ? <Link to={`/workouts/people/${h.clientId}`}>{h.name}</Link> : h.name}</strong>: {h.where}, on {h.exercise} ({day(h.at)})
                     </span>
@@ -99,7 +105,7 @@ export function Workouts() {
                 {[...new Map(home.broken.map((b) => [b.exerciseId, b])).values()].map((b) => {
                   const reports = home.broken.filter((x) => x.exerciseId === b.exerciseId);
                   return (
-                    <li key={b.exerciseId} className="stack" style={{ gap: "0.4rem" }}>
+                    <li key={b.exerciseId} className="lines">
                       <strong>{b.name}</strong>
                       {reports.map((r) => (
                         <span key={r.id}>{day(r.at)}{r.note ? `: “${r.note}”` : ""}</span>
@@ -113,6 +119,27 @@ export function Workouts() {
               </ul>
             </section>
           )}
+          {checkins.length > 0 && (
+            <section className="stack" aria-labelledby="checkins-title">
+              <h2 id="checkins-title" style={{ margin: 0 }}>New check-ins</h2>
+              <ul className="visit-list">
+                {checkins.map((c) => (
+                  <li key={c.id} className="lines">
+                    <span><strong><Link to={`/workouts/people/${c.clientId}`}>{c.name}</Link></strong>, week of {shortDate(c.week)}</span>
+                    <span>{checkinText(c.answers)}</span>
+                    {c.answers.note && <span>“{c.answers.note}”</span>}
+                    <button className="btn btn-secondary" style={{ justifySelf: "start" }} type="button" disabled={busy} onClick={() => void run(async () => (await fitness.checkinSeen(business.id, c.id), "Marked as read."))}>
+                      Mark read<span className="visually-hidden"> {c.name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {home.canEdit && <SlippingAway people={slipping} dayOf={(at) => dayIn(at, business.timezone)} send={async (p, text) => {
+              await fitness.sendMessage(business.id, p.clientId, text);
+              await load();
+            }} />}
           {home.canEdit && (
             <section className="stack" aria-labelledby="people-title">
               <h2 id="people-title" style={{ margin: 0 }}>People</h2>

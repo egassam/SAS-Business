@@ -7,6 +7,7 @@ import { BrandTheme } from "../components/BrandTheme";
 import { EmailCodeSignIn } from "../components/EmailCodeSignIn";
 import { PoweredBy } from "../components/SasLogo";
 import { ProgramToday, todaysDay } from "../components/ProgramToday";
+import { MyTeam } from "../components/MyTeam";
 import { ProgressView } from "../components/ProgressView";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
@@ -266,7 +267,7 @@ function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page
           <h2 id="choose-title" style={{ margin: 0 }}>Choose a program</h2>
           <ul className="visit-list">
             {choices.map((c) => (
-              <li key={c.id} className="stack" style={{ gap: "0.4rem" }}>
+              <li key={c.id} className="lines">
                 <strong>{c.program.name}</strong>
                 {c.program.about && <span>{c.program.about}</span>}
                 <button className="btn" style={{ justifySelf: "start" }} type="button" onClick={() => void choose(c.id)}>
@@ -281,6 +282,7 @@ function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page
           </div>
         </section>
       )}
+      {person && <MyTeam key={person.id} gym={gym} personId={person.id} canAdd={person.access === "full"} />}
       <section className="stack" aria-labelledby="exercises-title">
         <h2 id="exercises-title" style={{ margin: 0 }}>Exercises</h2>
         <div className="field">

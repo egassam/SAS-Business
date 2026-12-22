@@ -1,13 +1,14 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { bestsOf, brandPalette, isBodyRegion, swapsFor, utcToZoned, type Measure, type Program } from "@sas/core";
+import { bestsOf, brandPalette, isBodyRegion, swapsFor, utcToZoned, weekOf, type Measure, type Program } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { endPlans, hasWorkoutsSql, planOf, saveSets, setsBody, setsOf, startPlan, workoutAccess, type WorkoutAccess } from "../fitness.js";
+import { checkinBody, checkinsOf, setNotesOk } from "./fitness-team.js";
 import { registerProgress } from "./fitness-progress.js";
 import type { PortalMailer } from "./portal.js";
 
@@ -262,6 +263,42 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     const g = await gymOf(gym);
     const p = await person(req, g, personId);
     return { businessId: g.id, clientId: p.id, userId: null, canAdd: p.access === "full" };
+  });
+
+  const log = (req: FastifyRequest, g: Gym, p: Person, action: string, metadata: Record<string, boolean> = {}) =>
+    recordAudit(db, { action, outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true, ...metadata } });
+  // ---- Their team: the weekly check-in, and the OK to share notes ---------------------------
+  app.get<PP>("/api/workouts/:gym/people/:personId/team", async (req) => {
+    const g = await gymOf(req.params.gym);
+    const p = await person(req, g, req.params.personId);
+    const trainers = (await db.query("SELECT u.name_enc FROM fitness_trainers t JOIN memberships m ON m.business_id = t.business_id AND m.user_id = t.user_id JOIN users u ON u.id = t.user_id WHERE t.client_id = $1 ORDER BY t.created_at", [p.id])).rows;
+    const now = (await checkinsOf(db, crypto, p.id, 1))[0];
+    const week = weekOf(todayOf(g));
+    const notesOk = !!(await db.query("SELECT 1 FROM fitness_notes_ok WHERE client_id = $1", [p.id])).rowCount;
+    await log(req, g, p, "fitness.team_view");
+    return { trainers: trainers.map((t) => crypto.decrypt(t.name_enc).split(" ")[0]!), week, checkin: now?.week === week ? { ...now.answers, seen: now.seen } : null, notesOk };
+  });
+  /** This week's check-in. It can be changed until the trainer has read it. */
+  app.put<PP>("/api/workouts/:gym/people/:personId/checkin", async (req) => {
+    const g = await gymOf(req.params.gym);
+    const p = await person(req, g, req.params.personId, true);
+    const b = checkinBody.parse(req.body);
+    const r = await db.query(
+      `INSERT INTO fitness_checkins (business_id, client_id, week, answers_enc) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (client_id, week) DO UPDATE SET answers_enc = $4 WHERE fitness_checkins.seen_at IS NULL`,
+      [g.id, p.id, weekOf(todayOf(g)), crypto.encrypt(JSON.stringify(b))],
+    );
+    if (!r.rowCount) throw new HttpError(409, "already_read", "Your trainer already read this week's check-in, so it can't be changed.");
+    await log(req, g, p, "fitness.checkin_save");
+    return { ok: true };
+  });
+  app.put<PP>("/api/workouts/:gym/people/:personId/notes-ok", async (req) => {
+    const g = await gymOf(req.params.gym);
+    const p = await person(req, g, req.params.personId);
+    const { ok } = z.object({ ok: z.boolean() }).parse(req.body);
+    await setNotesOk(db, g.id, p.id, ok, null);
+    await log(req, g, p, "fitness.notes_ok", { ok });
+    return { ok: true };
   });
 
   // ---- Their program -------------------------------------------------------------------------

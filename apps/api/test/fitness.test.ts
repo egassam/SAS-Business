@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
+import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
 import { forgetFormerMembers } from "../src/fitness.js";
@@ -9,7 +11,7 @@ let app: FastifyInstance;
 let db: Db;
 let ai: RecordingAi;
 beforeAll(async () => {
-  ({ app, db, ai } = await setupApp({ PUBLIC_URL: "https://app.example.com" }));
+  ({ app, db, ai } = await setupApp({ PUBLIC_URL: "https://app.example.com", RATE_LIMIT_PER_MINUTE: "2000" }));
 });
 afterAll(async () => {
   await app.close();
@@ -387,5 +389,114 @@ describe("workouts: progress", () => {
     await forgetFormerMembers(db);
     expect((await db.query("SELECT 1 FROM fitness_sets WHERE client_id = $1", [c.id])).rowCount).toBe(0);
     expect((await db.query("SELECT 1 FROM clients WHERE id = $1", [c.id])).rowCount).toBe(1);
+  });
+});
+
+describe("workouts: a gym's shared Wi-Fi", () => {
+  it("members' pages don't use up the limit the rest of the app has for one internet address", async () => {
+    const small = await setupApp({ RATE_LIMIT_PER_MINUTE: "20" });
+    const get = (url: string) => small.app.inject({ method: "GET", url });
+    for (let i = 0; i < 40; i++) expect((await get("/api/workouts/NOTAGYM1")).statusCode).toBe(404);
+    expect((await get("/api/auth/me")).statusCode).toBe(401);
+    for (let i = 0; i < 20; i++) await get("/api/auth/me");
+    expect((await get("/api/auth/me")).statusCode).toBe(429);
+    await small.app.close();
+    await small.db.end();
+  });
+});
+
+describe("workouts: the team side", () => {
+  const smtpMail: string[] = [];
+  let smtp: SMTPServer;
+  beforeAll(async () => {
+    smtp = new SMTPServer({ authOptional: true, disabledCommands: ["STARTTLS", "AUTH"], onData: (s, _x, done) => { let d = ""; s.on("data", (c) => (d += c)); s.on("end", () => { smtpMail.push(d); done(); }); } });
+    await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  });
+  afterAll(() => new Promise<void>((r) => smtp.close(() => r())));
+  const ANSWERS = { week: 4, energy: 2, sleep: 3, note: "Knee felt sore on Friday" };
+
+  it("weekly check-in: one a week, encrypted, changed until read, read only by the trainer and the owner", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const [trainer, other] = [await t.staff("staff"), await t.staff("staff")];
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    const p = await t.phone(c.email);
+    const me = (method: M, url: string, payload?: object) => t.pub(method, `/people/${c.id}${url}`, payload, p.cookie);
+    expect((await me("PUT", "/checkin", { week: 4 })).statusCode).toBe(400);
+    expect((await me("PUT", "/checkin", ANSWERS)).statusCode).toBe(200);
+    expect((await me("PUT", "/checkin", { ...ANSWERS, week: 5 })).statusCode).toBe(200);
+    const team = (await me("GET", "/team")).json();
+    expect(team).toMatchObject({ checkin: { week: 5, seen: false }, notesOk: false });
+    expect(team.trainers).toHaveLength(1);
+    expect((await db.query("SELECT answers_enc FROM fitness_checkins WHERE client_id = $1", [c.id])).rows[0].answers_enc).not.toContain("Knee");
+    expect((await t.req("GET", "/fitness/checkins", undefined, other.cookie)).json().checkins).toEqual([]);
+    const mine = (await t.req("GET", "/fitness/checkins", undefined, trainer.cookie)).json().checkins;
+    expect(mine).toMatchObject([{ name: "Jamie Rivera", answers: { week: 5, note: ANSWERS.note } }]);
+    expect((await t.req("POST", `/fitness/checkins/${mine[0].id}/seen`, {}, other.cookie)).statusCode).toBe(404);
+    expect((await t.req("POST", `/fitness/checkins/${mine[0].id}/seen`, {}, trainer.cookie)).statusCode).toBe(200);
+    expect((await me("PUT", "/checkin", ANSWERS)).statusCode).toBe(409);
+    expect((await t.req("GET", `/fitness/people/${c.id}/checkins`)).json().checkins).toHaveLength(1);
+    expect((await me("GET", "/download")).body).toContain("Weekly check-in");
+  });
+
+  it("notes: only with the client's OK, only the trainer and those who see the record, and hidden when it's taken back", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const [trainer, other] = [await t.staff("staff"), await t.staff("staff")];
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    const url = `/fitness/clients/${c.id}/notes`;
+    const text = "Tight left shoulder, go easy overhead";
+    expect((await t.req("POST", url, { text }, trainer.cookie)).statusCode).toBe(409);
+    expect((await t.req("PUT", `${url}-ok`, { ok: true }, trainer.cookie)).statusCode).toBe(400);
+    const p = await t.phone(c.email);
+    expect((await t.pub("PUT", `/people/${c.id}/notes-ok`, { ok: true }, p.cookie)).statusCode).toBe(200);
+    // The owner added the client, so is their provider here (the massage therapist).
+    expect((await t.req("POST", url, { text })).statusCode).toBe(201);
+    const read = (await t.req("GET", url, undefined, trainer.cookie)).json();
+    expect(read).toMatchObject({ ok: true, byClient: true, notes: [{ text, mine: false }] });
+    expect((await db.query("SELECT note_enc FROM fitness_notes WHERE client_id = $1", [c.id])).rows[0].note_enc).not.toContain("shoulder");
+    expect((await t.req("GET", url, undefined, other.cookie)).statusCode).toBe(404);
+    expect((await t.req("DELETE", `${url}/${read.notes[0].id}`, undefined, trainer.cookie)).statusCode).toBe(404);
+    await t.pub("PUT", `/people/${c.id}/notes-ok`, { ok: false }, p.cookie);
+    expect((await t.req("GET", url, undefined, trainer.cookie)).json()).toMatchObject({ ok: false, notes: [] });
+    expect((await t.req("POST", url, { text }, trainer.cookie)).statusCode).toBe(409);
+    const audits = (await db.query("SELECT metadata::text AS m FROM audit_events WHERE business_id = $1 AND action LIKE 'fitness.note%'", [t.id])).rows;
+    expect(audits.length).toBeGreaterThan(3);
+    expect(audits.map((a) => a.m).join()).not.toContain("shoulder");
+  });
+
+  it("slipping away: says why, only to the trainer and owner, and sends the message once, never to someone who said no", async () => {
+    const t = await gym();
+    const [c, fine] = [await t.client("Jamie Rivera"), await t.client("Robin Chen")];
+    const account = await t.join(c.id);
+    await t.join(fine.id);
+    const [trainer, other] = [await t.staff("staff"), await t.staff("staff")];
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    await db.query("UPDATE member_accounts SET start_date = start_date - 40 WHERE id = $1", [account]);
+    await db.query("UPDATE membership_members SET added_at = added_at - interval '40 days' WHERE account_id = $1", [account]);
+    const p = await t.phone(c.email);
+    await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(t.ex("Leg press").id)] }, p.cookie);
+    await db.query("UPDATE fitness_sets SET day = day - 20 WHERE client_id = $1", [c.id]);
+    const list = async (cookie?: string) => (await t.req("GET", "/fitness/slipping", undefined, cookie ?? t.cookie)).json().people;
+    const [x] = await list(trainer.cookie);
+    expect(x).toMatchObject({ name: "Jamie Rivera", cantEmail: null, lastSent: null });
+    expect(x.reasons).toEqual(["Hasn't come in for 40 days", "No workout logged for 20 days"]);
+    expect(x.message).not.toMatch(/leg press|workout/i);
+    expect(await list()).toHaveLength(1);
+    expect(await list(other.cookie)).toEqual([]);
+    const send = (cookie = trainer.cookie) => t.req("POST", `/fitness/people/${c.id}/message`, { text: x.message }, cookie);
+    expect((await send(other.cookie)).statusCode).toBe(404);
+    expect((await send()).json().error).toBe("email_not_set_up");
+    await db.query("UPDATE businesses SET smtp_host = '127.0.0.1', smtp_port = $2, smtp_secure = false, smtp_user = NULL, email_from_address = 'gym@example.com', marketing_address_enc = (SELECT name_enc FROM clients WHERE id = $3) WHERE id = $1", [t.id, (smtp.server.address() as AddressInfo).port, c.id]);
+    const sent = await send();
+    expect(sent.statusCode, sent.body).toBe(200);
+    expect(smtpMail).toHaveLength(1);
+    expect(smtpMail[0]).toContain(c.email);
+    expect(smtpMail[0]).toMatch(/unsubscribe/i);
+    expect((await send()).statusCode).toBe(409);
+    expect((await list())[0].lastSent).not.toBeNull();
+    await db.query("UPDATE clients SET marketing_emails = false WHERE id = $1", [c.id]);
+    expect((await send()).json().error).toBe("cannot_email");
+    expect((await list())[0].cantEmail).toMatch(/Call or text/);
   });
 });

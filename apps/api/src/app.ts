@@ -51,6 +51,7 @@ import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerDoor } from "./routes/door.js";
 import { registerClasses } from "./routes/classes.js";
 import { registerFitness } from "./routes/fitness.js";
+import { registerFitnessTeam } from "./routes/fitness-team.js";
 import { registerFitnessPrograms } from "./routes/fitness-programs.js";
 import { registerWorkouts } from "./routes/workouts.js";
 import { registerMemberReports } from "./routes/member-reports.js";
@@ -223,6 +224,11 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     return payload;
   });
   await app.register(cookie);
+  // The limit is per internet address, and everyone in a gym shares one Wi-Fi: the members' workout pages get their own,
+  // larger allowance, so logging sets at a busy time never blocks them or the front desk (found 2026-12-22).
+  app.addHook("onRoute", (r) => {
+    if (r.url.startsWith("/api/workouts/")) r.config = { rateLimit: { max: Math.max(1500, config.RATE_LIMIT_PER_MINUTE), timeWindow: "1 minute" }, ...r.config };
+  });
   await app.register(rateLimit, { max: config.RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" });
 
   app.decorateRequest("auth", null);
@@ -858,6 +864,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerMemberReports(app, { db, crypto });
   registerFitness(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   registerFitnessPrograms(app, { db, crypto, ai, aiLimit: config.AI_DAILY_LIMIT_PER_BUSINESS });
+  registerFitnessTeam(app, { db, crypto });
   registerWorkouts(app, { db, crypto, config, mailer: portalMailer ?? defaultPortalMailer(db, crypto, config) });
   await registerBalances(app, { db, crypto });
   await registerImports(app, { db, crypto });
