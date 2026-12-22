@@ -170,7 +170,7 @@ describe("overdue reminders", () => {
     const v = (await t.req("GET", `/invoices/${emailed}`)).json();
     expect(v.emails.filter((e: { kind: string }) => e.kind === "reminder")).toHaveLength(2);
     expect(v.emailTo).toBe("ap@lakeside.example");
-    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'invoice.reminder'", [t.businessId])).rows;
+    const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'invoice.reminder' ORDER BY seq", [t.businessId])).rows;
     expect(audit.map((a) => a.metadata.step)).toEqual([3, 14]);
     expect(JSON.stringify(audit)).not.toContain("lakeside");
   });
