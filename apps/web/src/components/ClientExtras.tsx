@@ -86,7 +86,7 @@ export function ClientExtras({
         <form className="stack" onSubmit={save} noValidate>
           <Field
             label="Birthday (optional)"
-            hint="Month and day, like 3/14. For the birthday email."
+            hint="Month and day, like 3/14. For the birthday email. Their next intake form replaces it."
             value={text}
             onChange={(e) => setText(e.target.value)}
             inputMode="numeric"

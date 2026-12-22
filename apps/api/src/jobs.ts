@@ -35,6 +35,7 @@ import { syncAllAssets } from "./assets.js";
 import { postAllBillRepeats, remindBills } from "./bills.js";
 import { remindHrExpiries } from "./routes/hr.js";
 import { remindEstimatedTax } from "./estimated-tax.js";
+import { fillBirthdaysFromForms } from "./form-birthdays.js";
 import { backfillDueBusinesses, syncExpiredGifts } from "./ledger.js";
 import { checkDueBooks } from "./routes/accounting.js";
 import { checkWaitingPackPayments, expirePacks, sendClassReminders, sendPackNotices, syncAllPackUses } from "./class-packs.js";
@@ -197,6 +198,9 @@ export function startJobs(opts: {
       // Gift certificates that just expired: unused money becomes income in the accrual books.
       const eg = await syncExpiredGifts(db, crypto);
       if (eg) log.info({ synced: eg }, "expired gift certificates put in the books");
+      // Birthdays from intake forms filled in before 2026-12-22, once for each business.
+      const bd = await fillBirthdaysFromForms(db, crypto);
+      if (bd.filled) log.info(bd, "birthdays filled in from intake forms");
       // Records made before the books existed: one business per run, then the daily books-equal-reports check.
       const bf = await backfillDueBusinesses(db, crypto);
       if (bf.done || bf.failed) log.info({ businesses: bf.done, failed: bf.failed }, "past records put in the books");

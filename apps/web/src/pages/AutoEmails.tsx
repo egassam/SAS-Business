@@ -91,7 +91,7 @@ export function AutoEmails() {
       </p>
       {list?.map((e) => <AutoEmailCard key={e.kind} businessId={business.id} email={e} booking={booking} onSaved={load} />)}
       <p className="hint" style={{ margin: 0 }}>
-        Add birthdays on each client's page. See who's past their usual time on <Link to="/bring-back">Bring clients back</Link>.
+        Birthdays come from the date of birth on the client's intake form, or add one on their page. See who's past their usual time on <Link to="/bring-back">Bring clients back</Link>.
       </p>
     </div>
   );

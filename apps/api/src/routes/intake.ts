@@ -1,3 +1,4 @@
+import { birthdayFromForm, getsBirthdayEmail } from "../form-birthdays.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -473,6 +474,8 @@ export async function registerIntake(
       insuranceOnFile: (r.kinds as IntakeKind[]).includes("insurance") && (await insuranceOnFile(r.client_id)).dobs.length > 0,
       today: utcToZoned(Date.now(), r.timezone).date,
       inPerson: r.mode === "in_person",
+      /** The birthday email is on and would go to this client: the form says so under the date of birth. */
+      birthdayEmail: await getsBirthdayEmail(db, r.client_id),
     };
   });
 
@@ -539,6 +542,7 @@ export async function registerIntake(
 
     const client = await db.connect();
     const ids: string[] = [];
+    let birthdaySet = false;
     try {
       await client.query("BEGIN");
       // Claim the request first, so the same link can never be submitted twice.
@@ -568,6 +572,9 @@ export async function registerIntake(
           for (const c of cards) await client.query("INSERT INTO intake_cards (business_id, form_id, policy, side, file_enc) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", [r.business_id, formId, c.policy, c.side, crypto.sealFile(c.bytes)]);
         }
       }
+      // Their birthday, for the birthday email (owner, 2026-12-22): what the client typed is used, even if the page had another.
+      const dob = hh?.dateOfBirth || insurance?.person.dob;
+      if (dob) birthdaySet = await birthdayFromForm(client, crypto, r.client_id, dob);
       // The client's own signed answer decides whether every provider here may see their information.
       if (kinds.includes("consent") && r.several_providers) {
         await client.query("UPDATE clients SET share_all = $2, share_all_source = 'consent_form', share_all_at = now(), share_all_by = NULL WHERE id = $1", [r.client_id, share]);
@@ -582,6 +589,7 @@ export async function registerIntake(
     for (const id of ids) {
       await recordAudit(db, { action: "intake.submit", outcome: "success", businessId: r.business_id, resourceType: "intake_form", resourceId: id, ip: req.ip, metadata: { mode: r.mode, signature: drawn ? "drawn" : "typed" } });
     }
+    if (birthdaySet) await recordAudit(db, { action: "client.update", outcome: "success", businessId: r.business_id, resourceType: "client", resourceId: r.client_id, ip: req.ip, metadata: { fields: "birthday", from: "intake_form" } });
     return { ok: true, inPerson: r.mode === "in_person" };
   });
 }

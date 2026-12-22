@@ -15,7 +15,7 @@ type Err = (key: string) => string | undefined;
 type Fid = (key: string) => string;
 
 /** One person's details as the insurance has them. `at` is where they sit in the answers, for errors. */
-function Person({ p, at, set, err, fid, own, hideDob }: { p: ClaimPerson; at: string; set: (v: Partial<ClaimPerson>) => void; err: Err; fid: Fid; own?: boolean; hideDob?: boolean }) {
+function Person({ p, at, set, err, fid, own, hideDob, dobHint }: { p: ClaimPerson; at: string; set: (v: Partial<ClaimPerson>) => void; err: Err; fid: Fid; own?: boolean; hideDob?: boolean; dobHint?: string }) {
   const f = (k: keyof ClaimPerson) => ({ id: fid(`${at}.${k}`), error: err(`${at}.${k}`), value: p[k], autoComplete: "off" });
   const auto = (v: string) => (own ? v : "off");
   return (
@@ -23,7 +23,7 @@ function Person({ p, at, set, err, fid, own, hideDob }: { p: ClaimPerson; at: st
       <Field {...f("firstName")} label="First name" autoComplete={auto("given-name")} maxLength={40} onChange={(e) => set({ firstName: e.target.value })} />
       <Field {...f("middle")} label="Middle initial (optional)" maxLength={20} onChange={(e) => set({ middle: e.target.value })} />
       <Field {...f("lastName")} label="Last name" autoComplete={auto("family-name")} maxLength={40} onChange={(e) => set({ lastName: e.target.value })} />
-      {!hideDob && <Field {...f("dob")} label={own ? "Your date of birth" : "Their date of birth"} type="date" onChange={(e) => set({ dob: e.target.value })} />}
+      {!hideDob && <Field {...f("dob")} label={own ? "Your date of birth" : "Their date of birth"} hint={dobHint} type="date" onChange={(e) => set({ dob: e.target.value })} />}
       <fieldset id={fid(`${at}.sex`)} tabIndex={-1} aria-describedby={err(`${at}.sex`) ? `${fid(`${at}.sex`)}-error` : undefined}>
         <legend className="legend">Sex on the insurance</legend>
         <p className="hint" style={{ margin: 0 }}>Insurance claims only have F and M. Choose what the insurance company has.</p>
@@ -82,7 +82,7 @@ function CardInput({ label, photo, onPhoto }: { label: string; photo?: string; o
 }
 
 /** The insurance part of the client's form (owner, 2026-12-22). */
-export function InsuranceIntakeForm({ v, set, cards, setCards, err, fid, business, permissionText, dobAsked, onFile, onFill }: {
+export function InsuranceIntakeForm({ v, set, cards, setCards, err, fid, business, permissionText, dobAsked, dobHint, onFile, onFill }: {
   v: InsuranceIntake;
   set: (v: InsuranceIntake) => void;
   cards: CardPhoto[];
@@ -93,6 +93,8 @@ export function InsuranceIntakeForm({ v, set, cards, setCards, err, fid, busines
   permissionText: string;
   /** The health history above asks the date of birth already. */
   dobAsked: boolean;
+  /** Said under their own date of birth. */
+  dobHint?: string;
   /** Details are on file, to fill in once the date of birth matches. */
   onFile: boolean;
   onFill: (dob: string) => Promise<void>;
@@ -148,7 +150,7 @@ export function InsuranceIntakeForm({ v, set, cards, setCards, err, fid, busines
           </p>
           <fieldset className="card stack">
             <legend className="legend">About you, as your insurance has it</legend>
-            <Person own at="insurance.person" p={v.person} set={(p) => set({ ...v, person: { ...v.person, ...p } })} err={err} fid={fid} hideDob={dobAsked} />
+            <Person own at="insurance.person" p={v.person} set={(p) => set({ ...v, person: { ...v.person, ...p } })} err={err} fid={fid} hideDob={dobAsked} dobHint={dobHint} />
           </fieldset>
           <fieldset className="card stack">
             <legend className="legend">Because of an accident?</legend>

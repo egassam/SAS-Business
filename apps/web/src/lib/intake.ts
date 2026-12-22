@@ -59,6 +59,7 @@ export interface IntakePageInfo {
   questions: CustomQuestion[];
   insuranceText: string | null;
   insuranceOnFile: boolean;
+  birthdayEmail: boolean;
   today: string;
   inPerson: boolean;
 }

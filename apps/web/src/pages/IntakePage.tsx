@@ -29,6 +29,9 @@ import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
 import { intake, type IntakePageInfo } from "../lib/intake";
 
+/** Only when the birthday email is on and this client would get it (owner, 2026-12-22). */
+const BIRTHDAY_NOTE = "We may email you on your birthday. You can unsubscribe anytime.";
+
 /** Field ids for error links ("healthHistory.dateOfBirth" -> "f-healthHistory-dateOfBirth"). */
 const fid = (key: string) => `f-${key.replace(/\./g, "-")}`;
 const prefix = (p: string, o: Record<string, string>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [`${p}.${k}`, v]));
@@ -190,7 +193,7 @@ export function IntakePage() {
               <h2>Health history</h2>
               <fieldset className="card stack">
                 <legend className="legend">About you</legend>
-                <Field id={fid("healthHistory.dateOfBirth")} label="Date of birth" type="date" max={info.today} value={hh.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} error={err("healthHistory.dateOfBirth")} autoComplete="bday" />
+                <Field id={fid("healthHistory.dateOfBirth")} label="Date of birth" hint={info.birthdayEmail ? BIRTHDAY_NOTE : undefined} type="date" max={info.today} value={hh.dateOfBirth} onChange={(e) => set("dateOfBirth", e.target.value)} error={err("healthHistory.dateOfBirth")} autoComplete="bday" />
                 <Field id={fid("healthHistory.emergencyName")} label="Emergency contact's name" value={hh.emergencyName} onChange={(e) => set("emergencyName", e.target.value)} error={err("healthHistory.emergencyName")} />
                 <Field id={fid("healthHistory.emergencyPhone")} label="Emergency contact's phone" type="tel" value={hh.emergencyPhone} onChange={(e) => set("emergencyPhone", e.target.value)} error={err("healthHistory.emergencyPhone")} />
               </fieldset>
@@ -295,6 +298,7 @@ export function IntakePage() {
               business={info.business}
               permissionText={info.insuranceText ?? ""}
               dobAsked={both}
+              dobHint={info.birthdayEmail ? BIRTHDAY_NOTE : undefined}
               onFile={info.insuranceOnFile}
               onFill={async (dob) => {
                 const r = await intake.prefill(token, dob);

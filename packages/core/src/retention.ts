@@ -189,7 +189,7 @@ export interface AutoEmailSetting {
 export const AUTO_EMAIL_INFO: Record<AutoEmailKind, { title: string; when: string; daysLabel: string | null; dayChoices: number[] }> = {
   miss_you: { title: "We miss you", when: "When a client is past their usual time and hasn't booked.", daysLabel: "Days past their usual time", dayChoices: [0, 3, 7, 14, 21, 30] },
   first_visit: { title: "Thanks for your first visit", when: "A few days after a new client's first visit.", daysLabel: "Days after the first visit", dayChoices: [1, 2, 3, 5, 7] },
-  birthday: { title: "Happy birthday", when: "On the client's birthday (if you've added it to their page).", daysLabel: null, dayChoices: [0] },
+  birthday: { title: "Happy birthday", when: "On the client's birthday (from their intake form, or added on their page).", daysLabel: null, dayChoices: [0] },
   review: {
     title: "Ask for a review",
     when: "The day after a visit, at most once every 6 months per client. Skipped after a no-show or late cancel, while they owe money, when you've ticked Don't ask on their page, or right after the first-visit thank-you.",
