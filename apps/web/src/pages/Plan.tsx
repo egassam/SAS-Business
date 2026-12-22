@@ -185,7 +185,7 @@ export function Plan() {
               )}
               <p className="hint" style={{ margin: 0 }}>
                 {planPriceText(p.prices)}
-                {p.prices.placeholder ? " These prices aren't final yet." : ""}
+                {p.prices.placeholder ? " These prices aren't final yet." : ""} <Link to="/fees">Every price and fee</Link>
               </p>
               {canSubscribe && (
                 <p className="hint" style={{ margin: 0 }}>

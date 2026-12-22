@@ -47,7 +47,7 @@ export function Terms() {
           {P.marketingTextsTeam.toLocaleString()} on Team, once texting is available), and the live bank connection for up to {P.bankLinkAccounts} connected accounts ({$(P.bankLinkExtraCents)} a month for each one
           after that). We don't charge fees on your clients or on bookings. Card payments your clients make go through Stripe at Stripe's own fee, with nothing added by us.
         </p>
-        <p>Prices are in US dollars, plus any sales tax that applies.</p>
+        <p>Prices are in US dollars, plus any sales tax that applies. <Link to="/fees">Every price and fee, with what your business would pay</Link>.</p>
       </section>
 
       <section className="stack" aria-labelledby="t-billing">

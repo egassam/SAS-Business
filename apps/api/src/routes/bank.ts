@@ -10,6 +10,7 @@ import {
   importLines,
   loadRules,
   matchLine,
+  openTransfers,
   applyRules,
   reconcile,
   reconcileView,
@@ -102,9 +103,16 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
     await bankAccount(db, m.businessId, q.accountId);
     await tx((c) => refreshLines(c, q.accountId));
     const rules = await loadRules(db, crypto, m.businessId);
+    // The other side of each open line that looks like a transfer between the business's own accounts.
+    const names = new Map((await db.query("SELECT id, name FROM ledger_accounts WHERE business_id = $1", [m.businessId])).rows.map((a) => [a.id as string, a.name as string]));
+    const transfers = new Map((await openTransfers(db, crypto, m.businessId)).flatMap((t) => [[t.out.id, t.in] as const, [t.in.id, t.out] as const]));
     const rows = (
       await db.query(
-        `SELECT bl.id, bl.line_date, bl.amount_cents, bl.description_enc, bl.status, bl.sort_kind, bl.entry_id, bl.expense_id, bl.reconciliation_id, bl.rule_id,
+        `SELECT bl.id, bl.line_date, bl.amount_cents, bl.description_enc, bl.status, bl.sort_kind, bl.entry_id, bl.expense_id, bl.reconciliation_id, bl.rule_id, bl.how,
+                -- The other account of a transfer: from the line's own entry, or the entry it matched.
+                (SELECT o.account_id FROM journal_entries t JOIN journal_lines o ON o.entry_id = t.id AND o.account_id <> bl.account_id
+                  WHERE t.business_id = bl.business_id AND t.source = 'bank_line' AND t.reversed_by IS NULL
+                    AND ((bl.sort_kind = 'transfer' AND t.source_id = bl.id::text) OR (bl.status = 'matched' AND t.id = bl.entry_id)) LIMIT 1) AS other_account,
                 e.entry_date AS entry_date, e.source AS entry_source, x.category AS expense_category
            FROM bank_lines bl LEFT JOIN journal_entries e ON e.id = bl.entry_id LEFT JOIN expenses x ON x.id = bl.expense_id
           WHERE bl.account_id = $1 AND ($2 = 'all' OR bl.status = 'open') AND ($3::text IS NULL OR bl.line_date >= $3) AND ($4::text IS NULL OR bl.line_date <= $4)
@@ -126,6 +134,11 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
         matched: r.entry_id ? { entryId: r.entry_id, date: r.entry_date, source: r.entry_source } : null,
         reconciled: !!r.reconciliation_id,
         byRule: !!r.rule_id,
+        /** Why: "match" (same amount in the books), "transfer", "rule" or "hand"; null on lines from before this was kept. */
+        how: r.how as "match" | "transfer" | "rule" | "hand" | null,
+        ruleWords: r.rule_id ? (rules.find((x) => x.id === r.rule_id)?.text ?? null) : null,
+        otherAccount: r.other_account ? (names.get(r.other_account) ?? null) : null,
+        suggestedTransfer: ((t) => (t ? { accountId: t.accountId, account: names.get(t.accountId) ?? "", date: t.date } : null))(transfers.get(r.id)),
         suggestedRule: rule ? { id: rule.id, action: rule.action } : null,
         ruleText: ruleTextFrom(description),
       };
@@ -186,7 +199,7 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
         ).rows[0]!.id;
       }
       await sortLine(c, crypto, m.businessId, lineId, b.action as SortAction, m.userId, ruleId);
-      const alsoSorted = ruleId ? await applyRules(c, crypto, m.businessId, accountId, m.userId) : 0;
+      const alsoSorted = ruleId ? await applyRules(c, crypto, m.businessId, accountId, m.userId, ruleId) : 0;
       return { ruleId, alsoSorted };
     });
     await recordAudit(db, { action: "bank.line_sort", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { lineId, kind: b.action.kind, ruleId: out.ruleId, alsoSorted: out.alsoSorted } });
@@ -229,7 +242,9 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
     const m = await member(req, req.params.id, "finance:read");
     const q = z.object({ accountId: z.uuid(), date: day, endingCents: z.coerce.number().int().min(-1e11).max(1e11) }).parse(req.query);
     await bankAccount(db, m.businessId, q.accountId);
-    return tx((c) => reconcileView(c, m.businessId, q.accountId, q.date, q.endingCents));
+    const view = await tx((c) => reconcileView(c, crypto, m.businessId, q.accountId, q.date, q.endingCents));
+    await recordAudit(db, { action: "bank.reconcile_check", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { accountId: q.accountId, hints: view.hints.length } });
+    return view;
   });
 
   /** Reconcile (owner, bookkeeper): locks the lines up to the statement date. */
@@ -240,7 +255,7 @@ export function registerBank(app: FastifyInstance, { db, crypto, stripe }: { db:
     const id = await tx(async (c) => {
       // One reconciliation at a time per account.
       await c.query("SELECT id FROM ledger_accounts WHERE id = $1 FOR UPDATE", [b.accountId]);
-      return reconcile(c, m.businessId, b.accountId, b.date, b.endingCents, m.userId);
+      return reconcile(c, crypto, m.businessId, b.accountId, b.date, b.endingCents, m.userId);
     });
     await recordAudit(db, { action: "bank.reconcile", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { accountId: b.accountId, reconciliationId: id } });
     return { id };

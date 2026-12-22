@@ -129,7 +129,7 @@ function UploadSection({ businessId, account, handed, onDone }: { businessId: st
         r.duplicates ? `${r.duplicates} already here` : "",
         r.before ? `${r.before} skipped (before your books start, in closed books, or already reconciled)` : "",
       ].filter(Boolean);
-      setMsg({ kind: "success", text: `${parts.join(", ")}. ${r.matched} matched to your books, ${r.sorted} sorted by your rules.` });
+      setMsg({ kind: "success", text: `${parts.join(", ")}. ${r.matched} matched to your books, ${r.sorted} sorted by your rules${r.transfers ? `, ${r.transfers} ${r.transfers === 1 ? "transfer" : "transfers"} between your own accounts recognized` : ""}.` });
       setFile(null);
       onDone();
     } catch (err) {
@@ -211,6 +211,18 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
     }
   }
 
+  /** The other side of a line that looks like a transfer: one tap puts both in the books as one. */
+  async function transfer(l: BankLine) {
+    setMsg(null);
+    try {
+      await bank.sort(businessId, l.id, { kind: "transfer", accountId: l.suggestedTransfer!.accountId }, null);
+      setMsg({ kind: "success", text: `${l.description}: saved as a transfer. The line in ${l.suggestedTransfer!.account} is matched to it.` });
+      onChange();
+    } catch (err) {
+      setMsg({ kind: "error", text: errText(err, "Could not save.") });
+    }
+  }
+
   const what = (l: BankLine) => {
     if (l.status === "matched") return `Matched: ${l.matched ? `${sourceLabel(l.matched.source)}, ${shortDate(l.matched.date)}` : "in the books"}`;
     if (l.status === "ignored") return "Ignored";
@@ -218,14 +230,14 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
     if (l.sortKind === "bill") return "Bill payment";
     if (l.sortKind === "loan") return "Loan payment";
     if (l.sortKind === "income") return "Income";
-    if (l.sortKind === "transfer") return "Transfer";
+    if (l.sortKind === "transfer") return l.otherAccount ? `Transfer ${l.amountCents > 0 ? "from" : "to"} ${l.otherAccount}` : "Transfer";
     if (l.sortKind === "owner") return "Owner money";
     return "To sort";
   };
 
   return (
     <section className="stack" aria-labelledby="bank-lines-title">
-      <h2 id="bank-lines-title" style={{ margin: 0 }}>
+      <h2 id="bank-lines-title" tabIndex={-1} style={{ margin: 0 }}>
         {show === "open" ? `Lines to sort${lines ? ` (${lines.length})` : ""}` : "All lines"}
       </h2>
       <div className="chip-row" role="group" aria-label="Which lines">
@@ -255,6 +267,11 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
                       {l.byRule ? " (by your rule)" : ""}
                       {l.reconciled ? " · Reconciled" : ""}
                     </span>
+                    {l.status !== "open" && why(l) && (
+                      <span className="hint" style={{ display: "block" }}>
+                        Why: {why(l)}
+                      </span>
+                    )}
                   </span>
                   {canWrite && l.status === "open" && (
                     <button className="btn btn-secondary" aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)}>
@@ -267,6 +284,16 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
                     </button>
                   )}
                 </div>
+                {canWrite && l.status === "open" && l.suggestedTransfer && open !== l.id && (
+                  <div className="row">
+                    <span className="hint" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      Looks like a transfer {l.amountCents > 0 ? "from" : "to"} {l.suggestedTransfer.account}: the same amount {l.amountCents > 0 ? "left" : "came in"} there on {shortDate(l.suggestedTransfer.date)}.
+                    </span>
+                    <button className="btn btn-secondary" onClick={() => transfer(l)}>
+                      Yes, it&rsquo;s a transfer<span className="visually-hidden">: {l.description}, {amount}</span>
+                    </button>
+                  </div>
+                )}
                 {open === l.id && (
                   <SortForm
                     businessId={businessId}
@@ -290,6 +317,20 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
       )}
     </section>
   );
+}
+
+/** Why the app (or a person) matched or sorted a line, in plain words. */
+function why(l: BankLine): string | null {
+  if (l.how === "hand") return "someone on your team chose this.";
+  if (l.how === "rule") return l.ruleWords ? `your rule for “${l.ruleWords}”.` : "a rule you've since removed.";
+  if (l.how === "transfer") {
+    return `the same amount ${l.amountCents > 0 ? "left" : "went into"} ${l.otherAccount ?? "your other account"} within a few days, so it's counted once.`;
+  }
+  if (l.how === "match" && l.matched) {
+    const gap = Math.round(Math.abs(Date.parse(`${l.date}T00:00:00Z`) - Date.parse(`${l.matched.date}T00:00:00Z`)) / 86400000);
+    return `same amount, ${gap === 0 ? "same day" : `${gap} ${gap === 1 ? "day" : "days"} apart`}.`;
+  }
+  return null;
 }
 
 type Choice = "expense" | "bill" | "loan" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
@@ -601,6 +642,9 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
 
 // ---- Reconciling ------------------------------------------------------------------------------
 
+const REC_STEPS = ["The statement", "Sort every line", "Compare", "Finish"];
+
+/** Reconciling, one step at a time (review idea 18): the statement's numbers, sort what's left, compare, finish. */
 function ReconcileSection({ stamp, businessId, account, today, canWrite, onChange }: { stamp: number; businessId: string; account: BankAccount; today: string; canWrite: boolean; onChange: () => void }) {
   const liability = account.type === "liability";
   const [date, setDate] = useState(today);
@@ -609,11 +653,19 @@ function ReconcileSection({ stamp, businessId, account, today, canWrite, onChang
   const [past, setPast] = useState<Reconciliation[]>([]);
   const [msg, setMsg] = useState<Msg>(null);
   const [error, setError] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Where they are: no numbers yet, lines to sort, a difference, or ready.
+  const step = !view ? 0 : view.openCount > 0 ? 1 : view.differenceCents !== 0 ? 2 : 3;
 
   const loadPast = useCallback(() => {
     bank.reconciliations(businessId, account.id).then((r) => setPast(r.reconciliations)).catch(() => {});
   }, [businessId, account.id, stamp]);
   useEffect(loadPast, [loadPast]);
+
+  // Sorting or undoing a line above moves the steps along by itself.
+  useEffect(() => {
+    if (view) bank.reconcileView(businessId, account.id, view.date, view.endingCents).then(setView).catch(() => {});
+  }, [stamp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const endingCents = () => {
     const t = ending.trim();
@@ -624,17 +676,26 @@ function ReconcileSection({ stamp, businessId, account, today, canWrite, onChang
     return liability ? -signed : signed;
   };
 
-  async function check(e: FormEvent) {
+  async function look(c: number) {
+    try {
+      setView(await bank.reconcileView(businessId, account.id, date, c));
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch (err) {
+      setError(errText(err, "Could not check."));
+    }
+  }
+  function check(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setMsg(null);
     const c = endingCents();
     if (!date || c === null) return setError("Enter the statement date and its ending balance in dollars, like 1520.25.");
-    try {
-      setView(await bank.reconcileView(businessId, account.id, date, c));
-    } catch (err) {
-      setError(errText(err, "Could not check."));
-    }
+    void look(c);
+  }
+  /** The ending balance was typed wrong: the right one, checked again. */
+  function fixEnding(c: number) {
+    setEnding(((liability ? -c : c) / 100).toFixed(2));
+    void look(c);
   }
   async function save() {
     if (!view) return;
@@ -660,6 +721,36 @@ function ReconcileSection({ stamp, businessId, account, today, canWrite, onChang
     }
   }
   const show = (c: number) => formatCents(liability ? -c : c);
+  const hint = (h: ReconcileView["hints"][number], i: number) => {
+    if (h.kind === "sign" || h.kind === "swapped") {
+      return (
+        <li key={i}>
+          {h.kind === "sign" ? "The ending balance may have the wrong sign (a minus)." : "Two digits of the ending balance may be swapped."} Your books say {show(h.endingCents)}.{" "}
+          <button type="button" className="btn btn-secondary" onClick={() => fixEnding(h.endingCents)}>
+            Use {show(h.endingCents)}
+          </button>
+        </li>
+      );
+    }
+    if (h.kind === "opening") {
+      return (
+        <li key={i}>
+          This is the first time this account is reconciled. If it had {show(h.cents)} in it before your first line here, add that under{" "}
+          <Link to="/accounting/books/opening">Opening balances</Link>.
+        </li>
+      );
+    }
+    return (
+      <li key={i}>
+        <strong>{h.description}</strong>, {shortDate(h.date)}, {formatCents(Math.abs(h.cents))}:{" "}
+        {h.kind === "ignored"
+          ? "you ignored this line, and it's exactly the difference. If it's on the statement, find it under All lines, undo it and sort it."
+          : h.twice
+            ? "this line is here twice, and one is exactly the difference. If it's on the statement once, undo one under All lines and choose Ignore."
+            : "without this line the difference would be zero. Check that it's on this statement."}
+      </li>
+    );
+  };
 
   return (
     <section className="card stack" aria-labelledby="bank-rec-title">
@@ -667,46 +758,88 @@ function ReconcileSection({ stamp, businessId, account, today, canWrite, onChang
         Reconcile
       </h2>
       <p className="hint" style={{ margin: 0 }}>
-        Each month, check that your books agree with the statement. Sort every line up to the statement date first.
+        Once a month, check that your books agree with the bank&rsquo;s statement. It takes four short steps.
       </p>
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       {canWrite && (
-        <form className="stack" onSubmit={check} noValidate>
-          <div className="row">
-            <Field label="Statement date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-            <Field label={liability ? "Balance owed on the statement" : "Ending balance on the statement"} inputMode="decimal" value={ending} onChange={(e) => setEnding(e.target.value)} autoComplete="off" style={{ maxWidth: "12rem" }} error={error ?? undefined} />
-          </div>
-          <button className="btn btn-secondary" type="submit" style={{ justifySelf: "start" }}>
-            Check
-          </button>
-        </form>
+        <>
+          <ol className="steps" aria-label="Reconcile steps" style={{ margin: 0 }}>
+            {REC_STEPS.map((s, i) => (
+              <li key={s} aria-current={i === step ? "step" : undefined}>
+                {i + 1}. {s}
+                {i < step && <span className="visually-hidden"> (done)</span>}
+              </li>
+            ))}
+          </ol>
+          <form className="stack" onSubmit={check} noValidate>
+            <p style={{ margin: 0 }}>Have your statement in front of you. Copy its closing date and the {liability ? "balance owed" : "ending balance"}, just as printed.</p>
+            <div className="row">
+              <Field label="Statement date" type="date" value={date} onChange={(e) => (setDate(e.target.value), setView(null))} />
+              <Field
+                label={liability ? "Balance owed on the statement" : "Ending balance on the statement"}
+                inputMode="decimal"
+                value={ending}
+                onChange={(e) => (setEnding(e.target.value), setView(null))}
+                autoComplete="off"
+                style={{ maxWidth: "12rem" }}
+                error={error ?? undefined}
+              />
+            </div>
+            <button className={view ? "btn btn-secondary" : "btn"} type="submit" style={{ justifySelf: "start" }}>
+              {view ? "Check again" : "Check"}
+            </button>
+          </form>
+        </>
       )}
       {view && (
         <div className="stack" aria-live="polite">
-          <dl className="summary-cards">
-            <div className="summary-card">
-              <dt>Statement ending balance</dt>
-              <dd>{show(view.endingCents)}</dd>
-            </div>
-            <div className="summary-card">
-              <dt>Cleared in your books</dt>
-              <dd>{show(view.clearedCents)}</dd>
-            </div>
-            <div className="summary-card">
-              <dt>Difference</dt>
-              <dd>
-                <strong>{show(view.differenceCents)}</strong>
-              </dd>
-            </div>
-          </dl>
-          {view.openCount > 0 && <Alert kind="info">{`${view.openCount} ${view.openCount === 1 ? "line" : "lines"} up to ${shortDate(view.date)} still need sorting.`}</Alert>}
-          {view.openCount === 0 && view.differenceCents !== 0 && <Alert kind="info">The difference isn&rsquo;t zero. Check the ending balance, and that every line on the statement has been brought in.</Alert>}
-          {view.uncleared.length > 0 && (
+          <h3 ref={heading} tabIndex={-1} style={{ margin: 0 }}>
+            Step {step + 1}: {REC_STEPS[step]}
+          </h3>
+          {step === 1 && (
+            <>
+              <p style={{ margin: 0 }}>
+                {view.openCount} {view.openCount === 1 ? "line" : "lines"} up to {shortDate(view.date)} still {view.openCount === 1 ? "needs" : "need"} sorting. Say what each one is, and this moves on by itself.
+              </p>
+              <a className="btn btn-secondary" href="#bank-lines-title" style={{ justifySelf: "start" }}>
+                Go to the lines to sort
+              </a>
+            </>
+          )}
+          {step >= 2 && (
+            <dl className="summary-cards">
+              <div className="summary-card">
+                <dt>Statement ending balance</dt>
+                <dd>{show(view.endingCents)}</dd>
+              </div>
+              <div className="summary-card">
+                <dt>Cleared in your books</dt>
+                <dd>{show(view.clearedCents)}</dd>
+              </div>
+              <div className="summary-card">
+                <dt>Difference</dt>
+                <dd>
+                  <strong>{show(view.differenceCents)}</strong>
+                </dd>
+              </div>
+            </dl>
+          )}
+          {step === 2 && (
+            <>
+              <p style={{ margin: 0 }}>These should be the same. {view.hints.length ? "It could be:" : ""}</p>
+              {view.hints.length > 0 && <ul className="stack" style={{ margin: 0 }}>{view.hints.map(hint)}</ul>}
+              <p style={{ margin: 0 }}>
+                {view.hints.length ? "Otherwise check" : "Check"} the ending balance you typed, and that every line on the statement is here. If some are missing, bring in the statement&rsquo;s file above; lines already here are skipped.
+              </p>
+            </>
+          )}
+          {step === 3 && <p style={{ margin: 0 }}>Your books agree with the statement. Reconcile to lock these lines, so nothing in them changes by mistake.</p>}
+          {step >= 2 && view.uncleared.length > 0 && (
             <p className="hint" style={{ margin: 0 }}>
-              {view.uncleared.length} {view.uncleared.length === 1 ? "entry" : "entries"} in your books {view.uncleared.length === 1 ? "isn't" : "aren't"} on a statement yet (for example, a check not cashed).
+              {view.uncleared.length} {view.uncleared.length === 1 ? "entry" : "entries"} in your books {view.uncleared.length === 1 ? "isn't" : "aren't"} on a statement yet (for example, a check not cashed). That&rsquo;s fine: they&rsquo;ll show up on a later one.
             </p>
           )}
-          {view.openCount === 0 && view.differenceCents === 0 && (
+          {step === 3 && (
             <button className="btn" onClick={save} style={{ justifySelf: "start" }}>
               Reconcile through {shortDate(view.date)}
             </button>

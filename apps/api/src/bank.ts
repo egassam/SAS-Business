@@ -1,7 +1,7 @@
 // Replace QuickBooks, part 3 (owner's answers 2026-12-16): bank and card lines, matching them to the books,
 // sorting the rest (with rules), reconciling, and Stripe payouts read from the business's own Stripe account.
 // Descriptions are encrypted; audits carry ids and counts only.
-import { EXPENSE_CATEGORY_IDS, actionFits, autoMatch, lineKeys, ruleFor, type BankRule, type BookLine, type JournalEntry, type SortAction, type StatementLine } from "@sas/core";
+import { EXPENSE_CATEGORY_IDS, actionFits, autoMatch, differenceHints, findTransfers, lineKeys, ruleFor, type BankRule, type BookLine, type DifferenceHint, type JournalEntry, type SortAction, type StatementLine, type TransferLine } from "@sas/core";
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -56,7 +56,7 @@ export async function refreshLines(db: Q, accountId: string): Promise<void> {
   for (const r of rows) {
     if (r.cur && r.status === "matched" && r.cur !== r.entry_id) await db.query("UPDATE bank_lines SET entry_id = $2 WHERE id = $1", [r.id, r.cur]);
     else if (!r.cur && !r.reconciliation_id) {
-      await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, loan_payment_id = NULL, rule_id = NULL WHERE id = $1", [r.id]);
+      await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, loan_payment_id = NULL, rule_id = NULL, how = NULL WHERE id = $1", [r.id]);
     }
   }
 }
@@ -81,13 +81,16 @@ export async function bookCandidates(db: Q, businessId: string, accountId: strin
 
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-/** Open lines on an account matched to entries already in the books (same amount, within 10 days). Returns how many. */
-export async function matchOpenLines(db: Q, businessId: string, accountId: string): Promise<number> {
-  const open = (await db.query<{ id: string; line_date: string; amount_cents: string }>("SELECT id, line_date, amount_cents FROM bank_lines WHERE account_id = $1 AND status = 'open' ORDER BY line_date, created_at", [accountId])).rows;
+/**
+ * Open lines on an account matched to entries already in the books (same amount, within 10 days). Returns how many.
+ * Lines someone undid are left alone. With `entryId`, only that entry is matched (the other side of a transfer).
+ */
+export async function matchOpenLines(db: Q, businessId: string, accountId: string, entryId: string | null = null): Promise<number> {
+  const open = (await db.query<{ id: string; line_date: string; amount_cents: string }>("SELECT id, line_date, amount_cents FROM bank_lines WHERE account_id = $1 AND status = 'open' AND ($2 OR NOT auto_off) ORDER BY line_date, created_at", [accountId, !!entryId])).rows;
   if (!open.length) return 0;
-  const books = await bookCandidates(db, businessId, accountId, addDays(open[0]!.line_date, -15), addDays(open[open.length - 1]!.line_date, 15));
+  const books = (await bookCandidates(db, businessId, accountId, addDays(open[0]!.line_date, -15), addDays(open[open.length - 1]!.line_date, 15))).filter((b) => !entryId || b.entryId === entryId);
   const pairs = autoMatch(open.map((l) => ({ date: l.line_date, amountCents: Number(l.amount_cents) })), books);
-  for (const [i, entryId] of pairs) await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2 WHERE id = $1", [open[i]!.id, entryId]);
+  for (const [i, e] of pairs) await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2, how = $3 WHERE id = $1", [open[i]!.id, e, entryId ? "transfer" : "match"]);
   return pairs.size;
 }
 
@@ -100,16 +103,16 @@ export async function loadRules(db: Q, crypto: FieldCrypto, businessId: string):
   }));
 }
 
-/** Open lines a rule fits are sorted by it (lines in closed books are left). Returns how many. */
-export async function applyRules(db: Q, crypto: FieldCrypto, businessId: string, accountId: string, userId: string | null): Promise<number> {
+/** Open lines a rule fits are sorted by it (lines in closed books, or that someone undid, are left; a rule just made does those too). Returns how many. */
+export async function applyRules(db: Q, crypto: FieldCrypto, businessId: string, accountId: string, userId: string | null, newRuleId: string | null = null): Promise<number> {
   const rules = await loadRules(db, crypto, businessId);
   if (!rules.length) return 0;
-  const open = (await db.query("SELECT id, description_enc, amount_cents FROM bank_lines WHERE account_id = $1 AND status = 'open'", [accountId])).rows;
+  const open = (await db.query("SELECT id, description_enc, amount_cents, auto_off FROM bank_lines WHERE account_id = $1 AND status = 'open'", [accountId])).rows;
   let n = 0;
   for (const l of open) {
     const amountCents = Number(l.amount_cents);
     const rule = ruleFor({ description: crypto.decrypt(l.description_enc), amountCents }, rules);
-    if (!rule || !actionFits(rule.action, amountCents)) continue;
+    if (!rule || !actionFits(rule.action, amountCents) || (l.auto_off && rule.id !== newRuleId)) continue;
     try {
       await db.query("SAVEPOINT rule_line");
       await sortLine(db, crypto, businessId, l.id, rule.action, userId, rule.id);
@@ -155,10 +158,56 @@ export async function importLines(db: Q, crypto: FieldCrypto, businessId: string
   await refreshLines(db, accountId);
   const matched = await matchOpenLines(db, businessId, accountId);
   const sorted = await applyRules(db, crypto, businessId, accountId, userId);
-  return { importId: imp, added, duplicates, before, matched, sorted };
+  const transfers = await sortTransfers(db, crypto, businessId, userId);
+  return { importId: imp, added, duplicates, before, matched, sorted, transfers };
+}
+
+/** Open lines in two of the business's own accounts that look like one transfer (review idea 16). */
+export async function openTransfers(db: Q, crypto: FieldCrypto, businessId: string) {
+  const rows = (
+    await db.query<{ id: string; account_id: string; line_date: string; amount_cents: string; description_enc: string; auto_off: boolean; type: string; key: string | null }>(
+      // Only lines whose opposite amount is open in another account, so most descriptions are never opened. Loan
+      // payments are split into interest and principal, so the loans account is never a transfer.
+      `SELECT bl.id, bl.account_id, bl.line_date, bl.amount_cents, bl.description_enc, bl.auto_off, a.type, a.key
+         FROM bank_lines bl JOIN ledger_accounts a ON a.id = bl.account_id
+        WHERE bl.business_id = $1 AND bl.status = 'open' AND a.key IS DISTINCT FROM 'loans'
+          AND EXISTS (SELECT 1 FROM bank_lines o JOIN ledger_accounts oa ON oa.id = o.account_id
+                       WHERE o.business_id = $1 AND o.status = 'open' AND o.account_id <> bl.account_id AND o.amount_cents = -bl.amount_cents AND oa.key IS DISTINCT FROM 'loans')`,
+      [businessId],
+    )
+  ).rows;
+  const off = new Set(rows.filter((r) => r.auto_off).map((r) => r.id));
+  const lines: TransferLine[] = rows.map((r) => ({
+    id: r.id,
+    accountId: r.account_id,
+    kind: r.type === "asset" ? "bank" : r.key === "credit_card" ? "card" : "debt",
+    date: r.line_date,
+    amountCents: Number(r.amount_cents),
+    description: crypto.decrypt(r.description_enc),
+  }));
+  return findTransfers(lines).map((t) => ({ ...t, sure: t.sure && !off.has(t.out.id) && !off.has(t.in.id) }));
+}
+
+/** Transfers the descriptions make plain are put in the books, once, on the day the money left. Returns how many. */
+async function sortTransfers(db: Q, crypto: FieldCrypto, businessId: string, userId: string | null): Promise<number> {
+  let n = 0;
+  for (const t of await openTransfers(db, crypto, businessId)) {
+    if (!t.sure) continue;
+    try {
+      await db.query("SAVEPOINT transfer_line");
+      await sortLine(db, crypto, businessId, t.out.id, { kind: "transfer", accountId: t.in.accountId }, userId, null, "transfer");
+      await db.query("RELEASE SAVEPOINT transfer_line");
+      n++;
+    } catch {
+      // Closed books, for example: both lines stay open.
+      await db.query("ROLLBACK TO SAVEPOINT transfer_line");
+    }
+  }
+  return n;
 }
 
 interface LineRow {
+  how: string | null;
   id: string;
   account_id: string;
   line_date: string;
@@ -181,7 +230,7 @@ async function lineFor(db: Q, businessId: string, lineId: string): Promise<LineR
 }
 
 /** Owner money, an expense, income, a transfer or ignore, for one open line (run in a transaction). */
-export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, lineId: string, action: SortAction, userId: string | null, ruleId: string | null = null): Promise<void> {
+export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, lineId: string, action: SortAction, userId: string | null, ruleId: string | null = null, how: "transfer" | "rule" | "hand" = ruleId ? "rule" : "hand"): Promise<void> {
   const l = await lineFor(db, businessId, lineId);
   if (l.status !== "open") throw new HttpError(409, "This line is already sorted or matched.");
   const amount = Number(l.amount_cents);
@@ -233,7 +282,7 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
     ).rows[0]!.id;
     await syncOwnerMoney(db, crypto, businessId, set.ownerMoneyId, userId);
   }
-  await db.query("UPDATE bank_lines SET status = $2, sort_kind = $3, expense_id = $4, owner_money_id = $5, rule_id = $6, bill_payment_id = $7, loan_payment_id = $8, entry_id = NULL WHERE id = $1", [
+  await db.query("UPDATE bank_lines SET status = $2, sort_kind = $3, expense_id = $4, owner_money_id = $5, rule_id = $6, bill_payment_id = $7, loan_payment_id = $8, entry_id = NULL, how = $9, auto_off = false WHERE id = $1", [
     l.id,
     action.kind === "ignore" ? "ignored" : "sorted",
     action.kind,
@@ -242,7 +291,13 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
     ruleId,
     set.billPaymentId,
     set.loanPaymentId,
+    how,
   ]);
+  if (action.kind === "transfer") {
+    // The other account's own line for the same money is matched to it, so it's never counted twice.
+    const entry = (await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = 'bank_line' AND source_id = $2 AND reversed_by IS NULL", [businessId, l.id])).rows[0];
+    if (entry) await matchOpenLines(db, businessId, action.accountId, entry.id);
+  }
 }
 
 /** Matches an open line to an entry already in the books (same amount). */
@@ -252,7 +307,7 @@ export async function matchLine(db: Q, businessId: string, lineId: string, entry
   const hit = (await bookCandidates(db, businessId, l.account_id)).find((b) => b.entryId === entryId);
   if (!hit) throw new HttpError(400, "That entry is already matched, or isn't on this account.");
   if (hit.netCents !== Number(l.amount_cents)) throw new HttpError(400, "The amounts don't agree. Choose an entry with the same amount, or sort the line instead.");
-  await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2 WHERE id = $1", [l.id, entryId]);
+  await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2, how = 'hand', auto_off = false WHERE id = $1", [l.id, entryId]);
 }
 
 /** Back to open: what sorting made is taken away (the expense or owner money removed, the entry reversed). */
@@ -277,7 +332,11 @@ export async function undoLine(db: Q, crypto: FieldCrypto, businessId: string, l
       if (!(e instanceof HttpError && e.status === 404)) throw e;
     });
   }
-  await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, loan_payment_id = NULL, rule_id = NULL WHERE id = $1", [l.id]);
+  await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, loan_payment_id = NULL, rule_id = NULL, how = NULL, auto_off = $2 WHERE id = $1", [
+    l.id,
+    // What the app did by itself isn't done again: it's only suggested from now on.
+    l.how !== "hand",
+  ]);
 }
 
 // ---- Reconciling ------------------------------------------------------------------------------
@@ -296,9 +355,11 @@ export interface ReconcileView {
   uncleared: Array<{ entryId: string; date: string; cents: number; source: string }>;
   lineCount: number;
   lastReconciled: string | null;
+  /** When the difference isn't zero: what could explain it. */
+  hints: Array<DifferenceHint & { description?: string }>;
 }
 
-export async function reconcileView(db: Q, businessId: string, accountId: string, date: string, endingCents: number): Promise<ReconcileView> {
+export async function reconcileView(db: Q, crypto: FieldCrypto, businessId: string, accountId: string, date: string, endingCents: number): Promise<ReconcileView> {
   await refreshLines(db, accountId);
   const lastReconciled = await reconciledThrough(db, accountId);
   const counts = (
@@ -317,7 +378,16 @@ export async function reconcileView(db: Q, businessId: string, accountId: string
     (await net("e.source = 'opening' AND e.reversed_by IS NULL AND e.entry_date <= $2", [date]));
   const booksCents = await net("e.business_id = $2 AND e.basis IN ('both', 'cash') AND e.entry_date <= $3", [businessId, date]);
   const uncleared = (await bookCandidates(db, businessId, accountId, undefined, date)).map((b) => ({ entryId: b.entryId, date: b.date, cents: b.netCents, source: b.source }));
+  let hints: ReconcileView["hints"] = [];
+  if (!counts.open && endingCents !== cleared) {
+    const lines = (
+      await db.query("SELECT id, line_date, amount_cents, description_enc, status FROM bank_lines WHERE account_id = $1 AND line_date <= $2 AND reconciliation_id IS NULL ORDER BY line_date DESC LIMIT 5000", [accountId, date])
+    ).rows.map((r) => ({ id: r.id as string, date: r.line_date as string, amountCents: Number(r.amount_cents), description: crypto.decrypt(r.description_enc), ignored: r.status === "ignored" }));
+    const byId = new Map(lines.map((l) => [l.id, l.description]));
+    hints = differenceHints({ endingCents, clearedCents: cleared, first: !lastReconciled, lines }).map((h) => ("lineId" in h ? { ...h, description: byId.get(h.lineId)! } : h));
+  }
   return {
+    hints,
     date,
     endingCents,
     openCount: counts.open,
@@ -331,8 +401,8 @@ export async function reconcileView(db: Q, businessId: string, accountId: string
 }
 
 /** Saves a reconciliation when everything up to the date is sorted and the difference is zero; the lines are then locked. */
-export async function reconcile(db: Q, businessId: string, accountId: string, date: string, endingCents: number, userId: string | null): Promise<string> {
-  const v = await reconcileView(db, businessId, accountId, date, endingCents);
+export async function reconcile(db: Q, crypto: FieldCrypto, businessId: string, accountId: string, date: string, endingCents: number, userId: string | null): Promise<string> {
+  const v = await reconcileView(db, crypto, businessId, accountId, date, endingCents);
   if (v.lastReconciled && date <= v.lastReconciled) throw new HttpError(409, `This account is already reconciled through ${v.lastReconciled}. Choose a later statement date.`);
   if (v.openCount) throw new HttpError(409, `${v.openCount} ${v.openCount === 1 ? "line" : "lines"} up to the statement date still need matching or sorting.`);
   if (v.differenceCents !== 0) throw new HttpError(409, "The difference isn't zero yet. Check the ending balance and the lines.");

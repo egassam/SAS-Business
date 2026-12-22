@@ -1,4 +1,4 @@
-import type { SortAction, Statement, StatementLine } from "@sas/core";
+import type { DifferenceHint, SortAction, Statement, StatementLine } from "@sas/core";
 import { api } from "./api";
 
 export interface BankAccount {
@@ -24,6 +24,13 @@ export interface BankLine {
   matched: { entryId: string; date: string; source: string } | null;
   reconciled: boolean;
   byRule: boolean;
+  /** Why it was matched or sorted; null on lines from before this was kept. */
+  how: "match" | "transfer" | "rule" | "hand" | null;
+  ruleWords: string | null;
+  /** The other account of a transfer. */
+  otherAccount: string | null;
+  /** An open line that looks like the other side of a line in another of the business's accounts. */
+  suggestedTransfer: { accountId: string; account: string; date: string } | null;
   ruleText: string;
 }
 
@@ -45,6 +52,7 @@ export interface ReconcileView {
   uncleared: Array<{ entryId: string; date: string; cents: number; source: string }>;
   lineCount: number;
   lastReconciled: string | null;
+  hints: Array<DifferenceHint & { description?: string }>;
 }
 
 export interface Reconciliation {
@@ -83,7 +91,7 @@ export const bank = {
   lines: (id: string, accountId: string, show: "open" | "all") => api<{ lines: BankLine[] }>(`${b(id)}/lines?accountId=${accountId}&show=${show}`),
   candidates: (id: string, lineId: string) => api<{ candidates: Candidate[] }>(`${b(id)}/lines/${lineId}/candidates`),
   importLines: (id: string, accountId: string, lines: StatementLine[]) =>
-    api<{ added: number; duplicates: number; before: number; matched: number; sorted: number }>(`${b(id)}/import`, { body: { accountId, lines } }),
+    api<{ added: number; duplicates: number; before: number; matched: number; sorted: number; transfers: number }>(`${b(id)}/import`, { body: { accountId, lines } }),
   sort: (id: string, lineId: string, action: SortAction, rule: { text: string; direction: "in" | "out" | "any" } | null) =>
     api<{ ruleId: string | null; alsoSorted: number }>(`${b(id)}/lines/${lineId}/sort`, { body: { action, rule } }),
   match: (id: string, lineId: string, entryId: string) => api(`${b(id)}/lines/${lineId}/match`, { body: { entryId } }),

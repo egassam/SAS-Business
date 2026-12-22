@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionFits, autoMatch, flipStatement, lineKeys, looksLikeStatement, parseCsv, readStatement, ruleFor, ruleTextFrom, type BankRule } from "../src/index.js";
+import { differenceHints, findTransfers, actionFits, autoMatch, flipStatement, lineKeys, looksLikeStatement, parseCsv, readStatement, ruleFor, ruleTextFrom, type BankRule } from "../src/index.js";
 
 // Fake data only.
 describe("reading statements", () => {
@@ -82,5 +82,36 @@ describe("matching and rules", () => {
     expect(ruleTextFrom("POS PURCHASE FAKE COFFEE #1234 12/01")).toBe("fake coffee");
     expect(actionFits({ kind: "expense", category: "rent" }, 100)).toBe(false);
     expect(actionFits({ kind: "transfer", accountId: "a" }, 100)).toBe(true);
+  });
+
+  it("pairs transfers between the business's own accounts, only when one line fits, and is sure only when the words say so", () => {
+    const l = (id: string, accountId: string, amountCents: number, description: string, date = "2027-12-10", kind: "bank" | "card" | "debt" = "bank") => ({ id, accountId, amountCents, description, date, kind });
+    const ids = (r: ReturnType<typeof findTransfers>) => r.map((t) => [t.out.id, t.in.id, t.sure]);
+    expect(ids(findTransfers([l("a", "chk", -50000, "ONLINE TRANSFER TO SAV"), l("b", "sav", 50000, "DEPOSIT", "2027-12-12")]))).toEqual([["a", "b", true]]);
+    expect(ids(findTransfers([l("a", "chk", -50000, "CHECK 1042"), l("b", "sav", 50000, "DEPOSIT")]))).toEqual([["a", "b", false]]);
+    // A card payment says so in its own words; "payment" alone isn't enough between two bank accounts; a loan is only suggested.
+    expect(ids(findTransfers([l("a", "chk", -20000, "FAKE BANK CRCARD"), l("b", "cc", 20000, "PAYMENT THANK YOU", "2027-12-11", "card")]))).toEqual([["a", "b", true]]);
+    expect(ids(findTransfers([l("a", "chk", -20000, "RENT PAYMENT"), l("b", "sav", 20000, "DEPOSIT")]))).toEqual([["a", "b", false]]);
+    expect(ids(findTransfers([l("a", "chk", -20000, "TRANSFER"), l("b", "loan", 20000, "PAYMENT", "2027-12-10", "debt")]))).toEqual([["a", "b", false]]);
+    // Too far apart, the same account, or two that could fit: nothing.
+    expect(findTransfers([l("a", "chk", -50000, "TRANSFER"), l("b", "sav", 50000, "TRANSFER", "2027-12-20")])).toEqual([]);
+    expect(findTransfers([l("a", "chk", -50000, "TRANSFER"), l("b", "chk", 50000, "TRANSFER")])).toEqual([]);
+    expect(findTransfers([l("a", "chk", -50000, "TRANSFER"), l("b", "sav", 50000, "TRANSFER"), l("c", "sav", 50000, "TRANSFER")])).toEqual([]);
+  });
+
+  it("says what could explain a reconciling difference", () => {
+    const lines = [
+      { id: "1", date: "2027-12-01", amountCents: -2500, description: "FAKE STORE", ignored: false },
+      { id: "2", date: "2027-12-01", amountCents: -2500, description: "Fake store", ignored: false },
+      { id: "3", date: "2027-12-02", amountCents: 900, description: "FAKE REFUND", ignored: true },
+    ];
+    const kinds = (endingCents: number, clearedCents: number, first = false) => differenceHints({ endingCents, clearedCents, first, lines }).map((h) => h.kind);
+    expect(kinds(10000, 10000, true)).toEqual([]);
+    expect(kinds(12500, 10000)).toEqual(["extra", "extra"]);
+    expect(differenceHints({ endingCents: 12500, clearedCents: 10000, first: false, lines })[0]).toMatchObject({ lineId: "1", twice: true });
+    expect(kinds(10900, 10000)).toEqual(["ignored"]);
+    expect(kinds(152025, 125025)).toEqual(["swapped"]);
+    expect(kinds(33698, -33698)).toEqual(["sign"]);
+    expect(kinds(700, 0, true)).toEqual(["opening"]);
   });
 });

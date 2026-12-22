@@ -160,3 +160,23 @@ test("plan: the subscription terms page is public and readable", async ({ page }
   await expectAccessible(page, "subscription terms");
   await noHorizontalScroll(page);
 });
+
+test("plan: the fees page is public and works out what a business would pay, matching the bill (review idea 7)", async ({ page }) => {
+  await page.goto("/fees");
+  await expect(page.getByRole("heading", { level: 1, name: "Prices and fees" })).toBeVisible();
+  const total = page.getByRole("region", { name: "What your business would pay" }).getByRole("status");
+  await expect(total).toContainText("$49.00 a month, or $490.00 for a year paid up front");
+  // 7 people, 2 locations, 6 bank accounts: 99 + 20 + 20 + 2.
+  await page.getByLabel("People on your team").fill("7");
+  await page.getByLabel("Locations").fill("2");
+  await page.getByLabel("Connected bank accounts").fill("6");
+  await expect(total).toContainText("$141.00 a month, or $1,410.00 for a year paid up front");
+  await expectAccessible(page, "prices and fees");
+  await noHorizontalScroll(page);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await noHorizontalScroll(page);
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"));
+  await noHorizontalScroll(page);
+  await page.getByRole("link", { name: "subscription terms" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "No SAS Business subscription terms" })).toBeVisible();
+});

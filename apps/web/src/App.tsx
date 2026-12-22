@@ -66,6 +66,7 @@ import { MembershipDetail } from "./pages/MembershipDetail";
 import { MemberCards } from "./pages/MemberCards";
 import { CheckIn } from "./pages/CheckIn";
 import { BookingPage } from "./pages/BookingPage";
+import { Fees } from "./pages/Fees";
 import { Terms } from "./pages/Terms";
 import { Privacy } from "./pages/Privacy";
 import { DataDeletion } from "./pages/DataDeletion";
@@ -236,11 +237,11 @@ export function App() {
     );
   }
 
-  // The subscription terms: public (linked from Stripe's payment page and emails), no app menus.
-  if (location.pathname === "/terms") {
+  // The subscription terms and the fees page: public (linked from Stripe's payment page and emails), no app menus.
+  if (location.pathname === "/terms" || location.pathname === "/fees") {
     return (
       <Layout showNav={false}>
-        <Terms />
+        {location.pathname === "/fees" ? <Fees /> : <Terms />}
       </Layout>
     );
   }

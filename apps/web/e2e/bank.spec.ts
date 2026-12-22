@@ -98,3 +98,61 @@ test("bank and cards: bring in a statement, sort lines with a rule, reconcile, a
   await page.getByRole("button", { name: "Remove the rule for fake office store" }).click();
   await expect(page.getByRole("status").filter({ hasText: 'Removed the rule for "fake office store"' })).toBeVisible();
 });
+
+test("bank and cards: a transfer between the business's accounts is recognized, says why, and reconciling goes step by step", async ({ page }) => {
+  test.setTimeout(150_000);
+  await massagePractice(page);
+  const y = new Date(Date.now() - 86400000);
+  const d = `${String(y.getMonth() + 1).padStart(2, "0")}/${String(y.getDate()).padStart(2, "0")}/${y.getFullYear()}`;
+  const bring = async (name: string, rows: string[]) => {
+    await page.getByLabel("Statement file").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(["Date,Description,Amount", ...rows].join("\n")) });
+    await page.getByRole("button", { name: /^Bring in \d/ }).click();
+  };
+  await page.goto("/accounting/books/bank");
+  await expect(page.getByLabel("Account", { exact: true })).toHaveValue(/.+/);
+  await bring("checking.csv", [`${d},ONLINE TRANSFER TO FAKE SAV,-500.00`, `${d},FAKE CHECK 1042,-75.00`, `${d},FAKE FEE,-4.00`]);
+  await expect(page.getByRole("heading", { name: "Lines to sort (3)" })).toBeVisible();
+  await page.getByLabel("Account", { exact: true }).selectOption({ label: "1010 Savings" });
+  await bring("savings.csv", [`${d},DEPOSIT,500.00`, `${d},DEPOSIT FAKE,75.00`]);
+  await expect(page.getByRole("status").filter({ hasText: "1 transfer between your own accounts recognized" })).toBeVisible();
+
+  // The other one only looks like a transfer: one tap says yes.
+  await expect(page.getByText(/Looks like a transfer from Checking: the same amount left there on/)).toBeVisible();
+  await expectAccessible(page, "a suggested transfer");
+  await narrowAndZoomed(page);
+  await page.getByRole("button", { name: "Yes, it’s a transfer: DEPOSIT FAKE, Money in $75.00" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "saved as a transfer. The line in Checking is matched to it." })).toBeVisible();
+
+  // Every line says why, and one tap undoes it.
+  const checking = await page.getByLabel("Account", { exact: true }).locator("option", { hasText: "Checking" }).getAttribute("value");
+  await page.getByLabel("Account", { exact: true }).selectOption(checking!);
+  await page.getByRole("button", { name: "All lines" }).click();
+  await expect(page.getByText("Why: the same amount went into Savings within a few days, so it's counted once.")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Undo ONLINE TRANSFER TO FAKE SAV, Money out $500.00" })).toBeVisible();
+  await expectAccessible(page, "why lines were sorted");
+  await narrowAndZoomed(page);
+
+  // Reconcile: step 2 until the fee is sorted, then a difference with the reason, then done.
+  const rec = page.getByRole("region", { name: "Reconcile", exact: true });
+  await rec.getByLabel("Ending balance on the statement").fill("-579.00");
+  await rec.getByRole("button", { name: "Check" }).click();
+  await expect(rec.getByRole("heading", { name: "Step 2: Sort every line" })).toBeFocused();
+  await expect(rec).toContainText("1 line up to");
+  await expectAccessible(page, "reconcile, lines left");
+  await page.getByRole("button", { name: "Sort FAKE FEE, Money out $4.00" }).click();
+  const form = page.getByRole("form", { name: "Sort FAKE FEE" });
+  await form.getByRole("radio", { name: /^Ignore/ }).check();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(rec.getByRole("heading", { name: "Step 3: Compare" })).toBeVisible();
+  await expect(rec).toContainText("you ignored this line, and it's exactly the difference");
+  await expectAccessible(page, "reconcile, a difference explained");
+  await narrowAndZoomed(page);
+  await page.getByRole("button", { name: "Undo FAKE FEE, Money out $4.00" }).click();
+  await page.getByRole("button", { name: "Sort FAKE FEE, Money out $4.00" }).click();
+  await form.getByRole("radio", { name: /^Owner money/ }).check();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(rec.getByRole("heading", { name: "Step 4: Finish" })).toBeVisible();
+  await expectAccessible(page, "reconcile, ready");
+  await rec.getByRole("button", { name: /^Reconcile through/ }).click();
+  await expect(rec.getByRole("status").filter({ hasText: /Reconciled through/ })).toBeVisible();
+});

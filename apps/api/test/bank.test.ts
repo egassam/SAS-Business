@@ -171,6 +171,61 @@ describe("bank and card accounts", () => {
     expect(audit).not.toContain("office");
   });
 
+  it("recognizes a transfer between its own accounts, says why, and leaves alone what someone undid (review ideas 16 and 17)", async () => {
+    const { req, ok, day } = await business("Bank Transfer Spa");
+    const accounts = (await req("GET", "/ledger/accounts")).json().accounts as Array<{ id: string; key: string }>;
+    const acct = (key: string) => accounts.find((a) => a.key === key)!.id;
+    const [checking, savings] = [acct("checking"), acct("savings")];
+    type L = { id: string; description: string; status: string; how: string | null; otherAccount: string | null; suggestedTransfer: { account: string } | null; ruleWords: string | null };
+    const lines = async (id: string) => (await req("GET", `/bank/lines?accountId=${id}&show=all`)).json().lines as L[];
+    const inn = (accountId: string, amountCents: number, description: string, date = day) => ok("POST", "/bank/import", { accountId, lines: [{ date, amountCents, description, ref: null }] });
+    const balance = async (id: string) => (await req("GET", "/bank")).json().accounts.find((a: { id: string }) => a.id === id).booksCents as number;
+
+    expect(await inn(checking, -50000, "ONLINE TRANSFER TO FAKE SAV")).toMatchObject({ transfers: 0 });
+    expect(await inn(savings, 50000, "DEPOSIT")).toMatchObject({ transfers: 1 });
+    expect((await lines(checking))[0]).toMatchObject({ status: "sorted", how: "transfer", otherAccount: "Savings" });
+    expect((await lines(savings))[0]).toMatchObject({ status: "matched", how: "transfer", otherAccount: "Checking" });
+    // Counted once.
+    expect([await balance(checking), await balance(savings)]).toEqual([-50000, 50000]);
+
+    // Undone: both lines are open again, only suggested, and bringing in more doesn't do it over.
+    await ok("POST", `/bank/lines/${(await lines(checking))[0]!.id}/undo`);
+    expect(await balance(savings)).toBe(0);
+    expect((await lines(savings))[0]).toMatchObject({ status: "open", how: null, suggestedTransfer: { account: "Checking" } });
+    expect(await inn(checking, -700, "FAKE PARKING")).toMatchObject({ transfers: 0 });
+    // One tap from either side.
+    await ok("POST", `/bank/lines/${(await lines(savings))[0]!.id}/sort`, { action: { kind: "transfer", accountId: checking } });
+    expect((await lines(checking)).find((l) => l.description.includes("TRANSFER"))).toMatchObject({ status: "matched", how: "transfer" });
+    expect([await balance(checking), await balance(savings)]).toEqual([-50000, 50000]);
+
+    // A rule says which words; undone, the rule leaves that line alone.
+    const parking = (await lines(checking)).find((l) => l.description === "FAKE PARKING")!;
+    await ok("POST", `/bank/lines/${parking.id}/sort`, { action: { kind: "expense", category: "supplies" }, rule: { text: "fake parking", direction: "out" } });
+    await inn(checking, -800, "FAKE PARKING LOT 2");
+    const second = (await lines(checking)).find((l) => l.description === "FAKE PARKING LOT 2")!;
+    expect(second).toMatchObject({ how: "rule", ruleWords: "fake parking" });
+    await ok("POST", `/bank/lines/${second.id}/undo`);
+    await inn(checking, -900, "FAKE PARKING LOT 3");
+    const now = await lines(checking);
+    expect(now.find((l) => l.id === second.id)!.status).toBe("open");
+    expect(now.find((l) => l.description === "FAKE PARKING LOT 3")!.status).toBe("sorted");
+  });
+
+  it("says what could explain a difference when reconciling (review idea 18)", async () => {
+    const { req, ok, day } = await business("Bank Steps Spa");
+    const checking = ((await req("GET", "/ledger/accounts")).json().accounts as Array<{ id: string; key: string }>).find((a) => a.key === "checking")!.id;
+    await ok("POST", "/bank/import", { accountId: checking, lines: [{ date: day, amountCents: 1500, description: "FAKE INTEREST", ref: null }, { date: day, amountCents: -400, description: "FAKE FEE", ref: null }] });
+    const view = async (endingCents: number) => (await req("GET", `/bank/reconcile?accountId=${checking}&date=${day}&endingCents=${endingCents}`)).json();
+    expect(await view(1100)).toMatchObject({ openCount: 2, hints: [] });
+    const open = (await req("GET", `/bank/lines?accountId=${checking}`)).json().lines as Array<{ id: string; description: string }>;
+    await ok("POST", `/bank/lines/${open.find((l) => l.description === "FAKE INTEREST")!.id}/sort`, { action: { kind: "owner", owner: 0 } });
+    await ok("POST", `/bank/lines/${open.find((l) => l.description === "FAKE FEE")!.id}/sort`, { action: { kind: "ignore" } });
+    const v = await view(1100);
+    expect(v.differenceCents).toBe(-400);
+    expect(v.hints[0]).toMatchObject({ kind: "ignored", description: "FAKE FEE", cents: -400 });
+    expect((await view(1500)).hints).toEqual([]);
+  });
+
   it("a matched entry that changes follows the new one; deleting a sorted expense opens its line", async () => {
     const { businessId, req, ok, day } = await business("Bank Follow Spa");
     const accounts = (await req("GET", "/ledger/accounts")).json().accounts as Array<{ id: string; key: string }>;

@@ -274,3 +274,92 @@ export function actionFits(action: SortAction, amountCents: number): boolean {
   if (action.kind === "income") return amountCents > 0;
   return true;
 }
+
+// ---- Transfers between the business's own accounts (review idea 16) ----------------------------
+
+/** How many days apart the two sides of a transfer can be. */
+export const TRANSFER_DAYS = 5;
+
+export interface TransferLine {
+  id: string;
+  accountId: string;
+  /** "card" for a credit card; "debt" for another account that's owed on (it might be a loan, so it's only suggested). */
+  kind: "bank" | "card" | "debt";
+  date: string;
+  amountCents: number;
+  description: string;
+}
+
+const TRANSFER_WORDS = /\b(transfer|xfer|xfr|tfr|trnsfr|trfr|transf)\b/;
+const CARD_PAYMENT_WORDS = /\b(transfer|xfer|xfr|payment|pymt|pmt|autopay|epay|epayment|thank you)\b/;
+
+/**
+ * Lines in two of the business's own accounts that look like one transfer: the same amount out of one and into the
+ * other, within TRANSFER_DAYS, and no other line either could pair with. `sure` when a description also says so.
+ */
+export function findTransfers(lines: TransferLine[]): Array<{ out: TransferLine; in: TransferLine; sure: boolean }> {
+  const byAmount = new Map<number, TransferLine[]>();
+  for (const l of lines) byAmount.set(Math.abs(l.amountCents), [...(byAmount.get(Math.abs(l.amountCents)) ?? []), l]);
+  const found: Array<{ out: TransferLine; in: TransferLine; sure: boolean }> = [];
+  for (const group of byAmount.values()) {
+    const fits = (o: TransferLine, i: TransferLine) => o.accountId !== i.accountId && days(o.date, i.date) <= TRANSFER_DAYS;
+    const outs = group.filter((l) => l.amountCents < 0);
+    const ins = group.filter((l) => l.amountCents > 0);
+    for (const o of outs) {
+      const to = ins.filter((i) => fits(o, i));
+      if (to.length !== 1 || outs.filter((x) => fits(x, to[0]!)).length !== 1) continue;
+      const i = to[0]!;
+      const a = norm(o.description);
+      const b = norm(i.description);
+      const cards = o.kind === "card" || i.kind === "card";
+      const says = TRANSFER_WORDS.test(a) || TRANSFER_WORDS.test(b) || (cards && CARD_PAYMENT_WORDS.test(i.kind === "card" ? b : a));
+      found.push({ out: o, in: i, sure: says && o.kind !== "debt" && i.kind !== "debt" });
+    }
+  }
+  return found;
+}
+
+// ---- Why a reconciliation doesn't come out to zero (review idea 18) -----------------------------
+
+export type DifferenceHint =
+  /** An ignored line of exactly the difference. */
+  | { kind: "ignored"; lineId: string; date: string; cents: number }
+  /** A line that, taken away, makes it zero: maybe not on this statement, or in twice. */
+  | { kind: "extra"; lineId: string; date: string; cents: number; twice: boolean }
+  /** Two digits swapped in the ending balance as typed. */
+  | { kind: "swapped"; endingCents: number }
+  /** The ending balance has the wrong sign. */
+  | { kind: "sign"; endingCents: number }
+  /** Never reconciled before: the balance the account started with may be missing. */
+  | { kind: "opening"; cents: number };
+
+/** What could explain a difference, likeliest first. */
+export function differenceHints(v: {
+  endingCents: number;
+  clearedCents: number;
+  first: boolean;
+  lines: Array<{ id: string; date: string; amountCents: number; description: string; ignored: boolean }>;
+}): DifferenceHint[] {
+  const diff = v.endingCents - v.clearedCents;
+  if (diff === 0) return [];
+  const out: DifferenceHint[] = [];
+  if (v.clearedCents !== 0 && v.endingCents === -v.clearedCents) out.push({ kind: "sign", endingCents: v.clearedCents });
+  const e = String(Math.abs(v.endingCents));
+  const c = String(Math.abs(v.clearedCents));
+  if (Math.sign(v.endingCents) === Math.sign(v.clearedCents) && e.length === c.length) {
+    for (let k = 0; k < e.length - 1; k++) {
+      if (e.slice(0, k) + e[k + 1] + e[k] + e.slice(k + 2) === c) {
+        out.push({ kind: "swapped", endingCents: v.clearedCents });
+        break;
+      }
+    }
+  }
+  for (const l of v.lines) if (l.ignored && l.amountCents === diff) out.push({ kind: "ignored", lineId: l.id, date: l.date, cents: l.amountCents });
+  for (const l of v.lines) {
+    if (l.ignored || l.amountCents !== -diff) continue;
+    const twice = v.lines.some((x) => x.id !== l.id && !x.ignored && x.date === l.date && x.amountCents === l.amountCents && norm(x.description) === norm(l.description));
+    out.push({ kind: "extra", lineId: l.id, date: l.date, cents: l.amountCents, twice });
+  }
+  if (v.first) out.push({ kind: "opening", cents: diff });
+  return out.slice(0, 5);
+}
