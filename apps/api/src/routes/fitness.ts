@@ -10,6 +10,7 @@ import type { Db } from "../db.js";
 import { newCode, planOf, runsTheGym, seesHurtSql, seesWorkoutsSql, setsOf } from "../fitness.js";
 import { publicBase } from "../intake-links.js";
 import { jpegSize } from "../social.js";
+import { registerProgress, setMinor } from "./fitness-progress.js";
 import { businessToday } from "./memberships.js";
 import { inTransaction } from "./scheduling.js";
 
@@ -280,6 +281,23 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     return { name: crypto.decrypt(c.name_enc), today: await businessToday(db, m.businessId), sets, plan: await planOf(db, crypto, clientId) };
   });
 
+  registerProgress(app, { db, crypto }, "/api/businesses/:id/fitness/people/:clientId", async (req) => {
+    const { id, clientId } = req.params as { id: string; clientId: string };
+    const m = await requireMembership(db, req, id, "notes:write");
+    return { businessId: m.businessId, clientId: await seen(m, clientId), userId: m.userId, canAdd: true };
+  });
+
+  /** Under 18 or not. Marking someone under 18 deletes any measurements and photos. */
+  app.put<PC>("/api/businesses/:id/fitness/clients/:clientId/minor", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "notes:write");
+    const clientId = uuid(req.params.clientId);
+    if (!(await canSeeClient(db, m.businessId, m.userId, clientId))) await seen(m, clientId);
+    const { minor } = z.object({ minor: z.boolean() }).parse(req.body);
+    await setMinor(db, m.businessId, clientId, minor);
+    await audit(req, m, "fitness.minor_set", "client", clientId, { minor });
+    return { ok: true };
+  });
+
   /** A client's trainers, on their client page: who they are, and who could be. */
   app.get<PC>("/api/businesses/:id/fitness/clients/:clientId/trainers", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "notes:write");
@@ -293,7 +311,8 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
         [m.businessId, clientId, NON_PROVIDER_ROLES],
       )
     ).rows;
-    return { on, people: rows.map((r) => ({ userId: r.id, name: crypto.decrypt(r.name_enc), trainer: r.trainer, isYou: r.id === m.userId })), canSeeWorkouts: m.role === "owner" || rows.some((r) => r.trainer && r.id === m.userId), canChooseAnyone: runsTheGym(m.role) };
+    const minor = !!(await db.query("SELECT 1 FROM fitness_people WHERE client_id = $1 AND minor", [clientId])).rowCount;
+    return { on, minor, people: rows.map((r) => ({ userId: r.id, name: crypto.decrypt(r.name_enc), trainer: r.trainer, isYou: r.id === m.userId })), canSeeWorkouts: m.role === "owner" || rows.some((r) => r.trainer && r.id === m.userId), canChooseAnyone: runsTheGym(m.role) };
   });
 
   /** Sets a client's trainers. The owner, admins and managers choose anyone; a provider only adds or removes themselves. */

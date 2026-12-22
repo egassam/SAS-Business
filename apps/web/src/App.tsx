@@ -219,6 +219,7 @@ export function App() {
     return (
       <Routes>
         <Route path="/workout/:gym" element={<WorkoutPage />} />
+        <Route path="/workout/:gym/progress" element={<WorkoutPage progress />} />
         <Route path="/workout/:gym/:code" element={<WorkoutPage />} />
         <Route path="*" element={<WorkoutPage />} />
       </Routes>

@@ -33,6 +33,19 @@ export function ClientTrainers({ businessId, clientId, clientName }: { businessI
       setBusy(false);
     }
   }
+  async function changeMinor(minor: boolean) {
+    if (minor && !window.confirm(`Mark ${first} as under 18? Any body measurements and progress photos of ${first} are deleted for good.`)) return;
+    setMessage(null);
+    setData((d) => d && { ...d, minor });
+    try {
+      await fitness.setMinor(businessId, clientId, minor);
+      await load();
+      setMessage({ kind: "success", text: minor ? `${first} is marked as under 18.` : `${first} is no longer marked as under 18.` });
+    } catch (err) {
+      setData((d) => d && { ...d, minor: !minor });
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "That didn't save. Try again." });
+    }
+  }
   return (
     <section className="card stack" aria-labelledby="trainers-title">
       <h2 id="trainers-title" style={{ margin: 0 }}>Trainers</h2>
@@ -51,6 +64,13 @@ export function ClientTrainers({ businessId, clientId, clientName }: { businessI
           ))}
         </div>
       </fieldset>
+      <label className="choice">
+        <input type="checkbox" checked={data.minor} onChange={(e) => void changeMinor(e.target.checked)} />
+        <span>
+          <strong>{first} is under 18</strong>
+          <span className="hint">Workouts and programs work. Body measurements and progress photos are off.</span>
+        </span>
+      </label>
       {data.canSeeWorkouts && (
         <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to={`/workouts/people/${clientId}`}>
           See {first}'s workouts

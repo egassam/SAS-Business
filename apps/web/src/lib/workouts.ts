@@ -1,4 +1,4 @@
-import type { LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
+import type { Best, BodyEntry, Goal, LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
 import { api, ApiError, type BrandPalette } from "./api";
 
 export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; swaps: string[] }
@@ -6,9 +6,38 @@ export interface PublicExercise extends Exercise { broken: boolean }
 export interface WorkoutPerson { id: string; name: string; access: "full" | "look" }
 export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[] }
 export interface LoggedSet { id: string; exerciseId: string; name: string; measure: Measure; day: string; at: string; set: SetEntry; byTrainer: boolean }
-export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null }
+export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null; best: SetEntry | null }
 
 export interface Plan { id: string; program: Program; self: boolean; startedAt: string }
+export interface Progress {
+  today: string;
+  canAdd: boolean;
+  /** Measurements and photos: open, asked for 18 or older first, or closed (under 18). */
+  body: "ok" | "ask" | "minor";
+  keptUntil: string | null;
+  bests: Best[];
+  goals: Array<{ id: string; goal: Goal; reachedOn: string | null }>;
+  measures: Array<{ id: string; day: string; body: BodyEntry; byTrainer: boolean }>;
+  photosOpen: boolean;
+  photos: Array<{ id: string; day: string }>;
+  viewers: Array<{ userId: string; name: string; sees: boolean }>;
+}
+export type NewGoal = { kind: "own"; text: string; by: string | null } | { kind: "lift"; exerciseId: string; weight: number; by: string | null };
+/** Progress works the same from the person's phone and from the team's side; only the address differs. */
+export const progressAt = (base: string) => ({
+  base,
+  get: () => api<Progress>(`${base}/progress`),
+  age: (adult: boolean) => api(`${base}/age`, { body: { adult } }),
+  addMeasure: (day: string, body: BodyEntry) => api(`${base}/measures`, { body: { day, body } }),
+  removeMeasure: (id: string) => api(`${base}/measures/${id}`, { method: "DELETE" }),
+  addGoal: (goal: NewGoal) => api(`${base}/goals`, { body: goal }),
+  markGoal: (id: string, reached: boolean) => api(`${base}/goals/${id}`, { method: "PUT", body: { reached } }),
+  removeGoal: (id: string) => api(`${base}/goals/${id}`, { method: "DELETE" }),
+  addPhoto: (image: string) => api(`${base}/photos`, { body: { image } }),
+  removePhoto: (id: string) => api(`${base}/photos/${id}`, { method: "DELETE" }),
+  sharePhotos: (userIds: string[]) => api(`${base}/photo-viewers`, { method: "PUT", body: { userIds } }),
+});
+export type ProgressApi = ReturnType<typeof progressAt>;
 export interface PlanInfo { plan: Plan | null; choices: Array<{ id: string; program: Program }> }
 export interface SavedProgram extends Program { id: string; forMembers: boolean }
 
@@ -24,6 +53,7 @@ export const workouts = {
   history: (gym: string, person: string) => api<{ sets: LoggedSet[] }>(`${w(gym)}/people/${person}/history`),
   plan: (gym: string, person: string) => api<PlanInfo>(`${w(gym)}/people/${person}/plan`),
   choosePlan: (gym: string, person: string, programId: string | null) => api(`${w(gym)}/people/${person}/plan`, { method: "PUT", body: { programId } }),
+  progress: (gym: string, person: string) => progressAt(`${w(gym)}/people/${person}`),
   removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
 };
 
@@ -97,8 +127,11 @@ export const forgetPhone = (gym: string) => {
   store.remove(planKey(gym));
 };
 
+export type WaitingSet = Extract<Waiting, { kind: "set" }>;
 export interface SendResult {
   sent: number;
+  /** The sets the server took, so the screen keeps showing them until it has read its list again. */
+  sets: WaitingSet[];
   /** What the server said no to for good, in words. */
   refused: string[];
   problem: "none" | "no_signal" | "signed_out" | "look_only" | "other";
@@ -110,7 +143,7 @@ export function sendWaiting(gym: string, people: string[]): Promise<SendResult> 
   const running = sending.get(gym);
   if (running) return running;
   const work = (async (): Promise<SendResult> => {
-    const out: SendResult = { sent: 0, refused: [], problem: "none" };
+    const out: SendResult = { sent: 0, sets: [], refused: [], problem: "none" };
     const all = waiting(gym).filter((x) => people.includes(x.personId));
     for (const person of new Set(all.map((x) => x.personId))) {
       const mine = all.filter((x) => x.personId === person);
@@ -131,6 +164,7 @@ export function sendWaiting(gym: string, people: string[]): Promise<SendResult> 
           const r = await api<{ saved: number; refused: Array<{ id: string; message: string }> }>(`${w(gym)}/people/${person}/sets`, { body: { sets: batch.map(({ id, exerciseId, at, set }) => ({ id, exerciseId, at, set })) } });
           dropWaiting(gym, batch.map((x) => x.id));
           out.sent += batch.length - r.refused.length;
+          out.sets.push(...batch.filter((x) => !r.refused.some((y) => y.id === x.id)));
           out.refused.push(...r.refused.map((x) => x.message));
         }
       } catch (err) {
@@ -155,7 +189,7 @@ export interface BrokenReport { id: string; exerciseId: string; name: string; no
 export interface Hurt { id: string; clientId: string | null; name: string; exercise: string; where: string; note: string; at: string }
 export interface FitnessHome { on: boolean; link: string | null; canManage: boolean; canEdit: boolean; exercises: Exercise[]; broken: BrokenReport[] }
 export interface ExerciseBody { name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; swaps: string[] }
-export interface Trainers { on: boolean; people: Array<{ userId: string; name: string; trainer: boolean; isYou: boolean }>; canSeeWorkouts: boolean; canChooseAnyone: boolean }
+export interface Trainers { on: boolean; minor: boolean; people: Array<{ userId: string; name: string; trainer: boolean; isYou: boolean }>; canSeeWorkouts: boolean; canChooseAnyone: boolean }
 
 const f = (id: string) => `/api/businesses/${id}/fitness`;
 export const fitness = {
@@ -181,6 +215,8 @@ export const fitness = {
   removeProgram: (id: string, program: string) => api(`${f(id)}/programs/${program}`, { method: "DELETE" }),
   addStarterPrograms: (id: string) => api<{ added: number }>(`${f(id)}/programs/starter`, { body: {} }),
   draftProgram: (id: string, ask: ProgramAsk) => api<{ program: Program; provider: string }>(`${f(id)}/programs/draft`, { body: ask }),
+  progress: (id: string, client: string) => progressAt(`${f(id)}/people/${client}`),
+  setMinor: (id: string, client: string, minor: boolean) => api(`${f(id)}/clients/${client}/minor`, { method: "PUT", body: { minor } }),
   trainers: (id: string, client: string) => api<Trainers>(`${f(id)}/clients/${client}/trainers`),
   setTrainers: (id: string, client: string, trainers: string[]) => api(`${f(id)}/clients/${client}/trainers`, { method: "PUT", body: { trainers } }),
 };

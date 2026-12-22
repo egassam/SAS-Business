@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ProgramEditor } from "../components/ProgramEditor";
 import { todaysDay } from "../components/ProgramToday";
+import { ProgressView } from "../components/ProgressView";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
@@ -44,6 +45,7 @@ export function WorkoutPerson() {
       </p>
       <PersonProgram businessId={id} clientId={clientId} data={data} exercises={exercises} programs={programs} onChange={load} />
       {exercises.length > 0 && <LogSession businessId={id} clientId={clientId} data={data} exercises={exercises} onChange={load} />}
+      <ProgressView at={fitness.progress(id, clientId)} exercises={exercises} mine={false} reload={data.sets.length} />
       <h2 style={{ margin: 0 }}>What they've done</h2>
       {data.sets.length === 0 ? <p className="muted">Nothing logged yet.</p> : <WorkoutDays sets={data.sets} today={data.today} />}
     </div>

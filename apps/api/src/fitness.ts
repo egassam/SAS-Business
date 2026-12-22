@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { PROGRAM_MAX_DAYS, PROGRAM_MAX_ITEMS, cleanSet, mayEnter, newFitnessCode, setProblem, utcToZoned, type Measure, type Program, type Role, type SetEntry } from "@sas/core";
+import { PROGRAM_MAX_DAYS, PROGRAM_MAX_ITEMS, WORKOUT_KEEP_DAYS, cleanSet, mayEnter, newFitnessCode, setProblem, utcToZoned, type Measure, type Program, type Role, type SetEntry } from "@sas/core";
+import { recordAudit } from "./audit.js";
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
@@ -33,7 +34,61 @@ export async function workoutAccess(db: Q, businessId: string, clientId: string,
       if (a && mayEnter(await statusOf(db, a, today, grace))) return "full";
     }
   }
-  return (await db.query("SELECT 1 FROM fitness_sets WHERE client_id = $1 LIMIT 1", [clientId])).rowCount ? "look" : "none";
+  // A year after it ended there's nothing left to see, whether or not the nightly clean-up has run yet.
+  const r = (await db.query<{ has: boolean }>(`SELECT ${hasWorkoutsSql("$1::uuid")} AND NOT EXISTS (SELECT 1 FROM fitness_people p WHERE p.client_id = $1 AND p.lapsed_on < $2::date - ${WORKOUT_KEEP_DAYS}) AS has`, [clientId, today])).rows[0]!;
+  return r.has ? "look" : "none";
+}
+
+/** Everything a person's workouts are made of. All of it is deleted a year after their access ends. */
+const PERSON_TABLES = ["fitness_sets", "fitness_hurts", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos", "fitness_photo_viewers", "fitness_trainers", "fitness_people"];
+/** SQL: this client has something of their own saved. */
+export const hasWorkoutsSql = (clientCol: string) => `(${["fitness_sets", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos"].map((t) => `EXISTS (SELECT 1 FROM ${t} h WHERE h.client_id = ${clientCol})`).join(" OR ")})`;
+
+/** The last day a former member can still look: a year after their access ended. */
+export async function keptUntil(db: Q, businessId: string, clientId: string): Promise<string> {
+  return (
+    await db.query<{ d: string }>(
+      `SELECT (COALESCE((SELECT lapsed_on FROM fitness_people WHERE client_id = $2), (now() AT TIME ZONE b.timezone)::date) + ${WORKOUT_KEEP_DAYS})::text AS d FROM businesses b WHERE b.id = $1`,
+      [businessId, clientId],
+    )
+  ).rows[0]!.d;
+}
+
+/**
+ * Keeps track of whose access has ended, and deletes their workouts a year later (owner, 2026-12-22). Coming back
+ * before then starts it over.
+ */
+export async function forgetFormerMembers(db: Db): Promise<{ deleted: number }> {
+  const people = (
+    await db.query<{ client_id: string; business_id: string; today: string; lapsed_on: string | null }>(
+      `SELECT c.id AS client_id, c.business_id, (now() AT TIME ZONE b.timezone)::date::text AS today, p.lapsed_on::text AS lapsed_on
+         FROM clients c JOIN businesses b ON b.id = c.business_id LEFT JOIN fitness_people p ON p.client_id = c.id
+        WHERE ${hasWorkoutsSql("c.id")} OR p.client_id IS NOT NULL OR EXISTS (SELECT 1 FROM fitness_hurts h WHERE h.client_id = c.id)`,
+    )
+  ).rows;
+  let deleted = 0;
+  for (const p of people) {
+    if ((await workoutAccess(db, p.business_id, p.client_id, p.today)) === "full") {
+      if (p.lapsed_on) await db.query("UPDATE fitness_people SET lapsed_on = NULL WHERE client_id = $1", [p.client_id]);
+    } else if (!p.lapsed_on) {
+      await db.query("INSERT INTO fitness_people (client_id, business_id, lapsed_on) VALUES ($1,$2,$3) ON CONFLICT (client_id) DO UPDATE SET lapsed_on = $3", [p.client_id, p.business_id, p.today]);
+    } else if (Date.parse(p.today) - Date.parse(p.lapsed_on) > WORKOUT_KEEP_DAYS * 86_400_000) {
+      const c = await db.connect();
+      try {
+        await c.query("BEGIN");
+        for (const t of PERSON_TABLES) await c.query(`DELETE FROM ${t} WHERE client_id = $1`, [p.client_id]);
+        await c.query("COMMIT");
+      } catch (err) {
+        await c.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        c.release();
+      }
+      await recordAudit(db, { action: "fitness.former_member_deleted", outcome: "success", businessId: p.business_id, resourceType: "client", resourceId: p.client_id });
+      deleted++;
+    }
+  }
+  return { deleted };
 }
 
 /** SQL: the user in `$n` sees the workouts of the client in `clientCol` (their trainer, or the owner). */

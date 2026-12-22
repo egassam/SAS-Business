@@ -14,6 +14,7 @@ import { sendPortalInviteBatch } from "./routes/portal-invite.js";
 import { publishDuePosts } from "./social.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
+import { forgetFormerMembers } from "./fitness.js";
 import { deleteOldSaleDrafts } from "./routes/sale-drafts.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
@@ -101,6 +102,7 @@ export function startJobs(opts: {
   let lastMonthlyBillingRun = 0;
   let lastRenewalRun = 0;
   let lastAssetRun = 0;
+  let lastWorkoutRun = 0;
   const tick = async () => {
     if (running) return;
     running = true;
@@ -182,6 +184,12 @@ export function startJobs(opts: {
         lastRenewalRun = Date.now();
         const mr = await sendMembershipRenewals(db, crypto, publicUrl);
         if (mr.sent || mr.failed) log.info({ sent: mr.sent, failed: mr.failed }, "membership renewal reminders");
+      }
+      // Former members' workouts: noted when their access ends, deleted a year later (owner, 2026-12-22).
+      if (Date.now() - lastWorkoutRun > 6 * 60 * 60 * 1000) {
+        lastWorkoutRun = Date.now();
+        const fm = await forgetFormerMembers(db);
+        if (fm.deleted) log.info({ deleted: fm.deleted }, "former members' workouts deleted after a year");
       }
       // Sales in progress left untouched for 7 days (owner, 2026-12-20).
       const sd = await deleteOldSaleDrafts(db);

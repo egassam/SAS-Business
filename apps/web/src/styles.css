@@ -181,7 +181,7 @@ main { overflow-wrap: break-word; }
 .page-title h1 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .help-here { flex: none; border-radius: 999px; padding: 0; width: var(--tap-sm); font-weight: 700; }
 .setup-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
-.setup-list .btn { max-width: 100%; overflow-wrap: anywhere; }
+.setup-list .btn, .card .btn { max-width: 100%; overflow-wrap: anywhere; }
 .narrow { max-width: 30rem; margin-inline: auto; }
 
 .btn {
@@ -960,3 +960,13 @@ h1 { overflow-wrap: break-word; }
 .workout-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; overflow-wrap: anywhere; }
 .exercise-photo { width: 100%; max-height: 22rem; object-fit: contain; border-radius: var(--radius); background: var(--surface-2); }
 .how-to { margin: 0; padding-inline-start: 1.4rem; display: grid; gap: 0.35rem; }
+.trend { display: grid; gap: 0.35rem; }
+.trend-plot { touch-action: pan-y; border-radius: 6px; }
+.trend-plot svg { display: block; width: 100%; height: auto; max-height: 14rem; }
+.trend-line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.trend-axis { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.trend-dot { fill: var(--primary); stroke: var(--surface); stroke-width: 2; }
+.goal-bar { height: 0.6rem; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.goal-bar > span { display: block; height: 100%; background: var(--primary); }
+.progress-photos { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
+.progress-photos img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--radius); background: var(--surface-2); display: block; }

@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { HURTS_ADVICE, setText, swapsFor, type ProgramItem, type SetEntry } from "@sas/core";
+import { HURTS_ADVICE, beats, setText, swapsFor, type ProgramItem, type SetEntry } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { SpotPicker } from "../components/BodyMap";
 import { BrandTheme } from "../components/BrandTheme";
 import { EmailCodeSignIn } from "../components/EmailCodeSignIn";
 import { PoweredBy } from "../components/SasLogo";
 import { ProgramToday, todaysDay } from "../components/ProgramToday";
+import { ProgressView } from "../components/ProgressView";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
 import {
   addWaiting, dropWaiting, forgetPhone, noSignal, openWithoutSignal, forgetPlans, rememberPage, rememberPlan, rememberedPage, rememberedPlan, sendWaiting, waiting, workouts,
-  type ExerciseLog, type GymPage, type LoggedSet, type PlanInfo, type PublicExercise, type Waiting, type WorkoutPerson,
+  type ExerciseLog, type GymPage, type LoggedSet, type PlanInfo, type PublicExercise, type Waiting, type WaitingSet, type WorkoutPerson,
 } from "../lib/workouts";
 
 const say = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
@@ -24,7 +25,7 @@ type Problem = "none" | "no_signal" | "signed_out" | "look_only" | "other";
  * What a machine's QR code opens (owner, 2026-12-22; docs/FITNESS_PLAN.md). Anyone: how to use it, and report it broken.
  * Signed in once with an emailed code: last time, log sets, and "This hurts". Works with no signal: sets wait on the phone.
  */
-export function WorkoutPage() {
+export function WorkoutPage({ progress = false }: { progress?: boolean }) {
   const { gym = "", code } = useParams();
   const [page, setPage] = useState<GymPage | null>(null);
   const [offline, setOffline] = useState(false);
@@ -62,11 +63,16 @@ export function WorkoutPage() {
   const person = people.find((p) => p.id === personId) ?? people[0] ?? null;
   const mine = queue.filter((x) => people.some((p) => p.id === x.personId));
 
+  // Sent, but not in a list read since: still shown, so a set never seems to vanish when the signal drops right after.
+  const [justSent, setJustSent] = useState<WaitingSet[]>([]);
+  const settled = useCallback((gone: string[]) => setJustSent((x) => x.filter((s) => !gone.includes(s.id))), []);
+
   const send = useCallback(async () => {
     const list = ids ? ids.split(",") : [];
     if (!waiting(gym).some((x) => list.includes(x.personId))) return;
     const r = await sendWaiting(gym, list);
     setQueue(waiting(gym));
+    setJustSent((x) => [...x, ...r.sets]);
     setProblem(r.problem);
     if (r.problem !== "no_signal") setOffline(false);
     if (r.refused.length) setNotice(`${r.refused.length === 1 ? "One entry" : `${r.refused.length} entries`} couldn't be saved: ${[...new Set(r.refused)].join(" ")}`);
@@ -117,7 +123,7 @@ export function WorkoutPage() {
   };
 
   const exercise = code ? page?.exercises.find((e) => e.code === code) : undefined;
-  const title = exercise?.name ?? "Workouts";
+  const title = progress ? "Your progress" : (exercise?.name ?? "Workouts");
   useEffect(() => {
     if (page) document.title = `${title}: ${page.business}`;
   }, [page, title]);
@@ -145,9 +151,9 @@ export function WorkoutPage() {
         <h1>{title}</h1>
         {exercise?.equipment && <p className="muted">{exercise.equipment}</p>}
       </header>
-      {code && (
+      {(code || progress) && (
         <p style={{ margin: 0 }}>
-          <Link to={`/workout/${gym}`}>All exercises</Link>
+          <Link to={`/workout/${gym}`}>{progress ? "Back to workouts" : "All exercises"}</Link>
         </p>
       )}
       {notice && <Alert kind="info">{notice}</Alert>}
@@ -186,8 +192,10 @@ export function WorkoutPage() {
         </div>
       )}
       {code && !exercise && <Alert kind="error">This exercise isn't in the list any more. Choose another one.</Alert>}
-      {exercise ? (
-        <ExerciseView key={`${exercise.id}:${person?.id ?? ""}`} gym={gym} page={page} e={exercise} person={person} info={mineInfo} queue={mine} saved={saved} add={add} setQueue={() => setQueue(waiting(gym))} onRemoved={() => setPlanRound((n) => n + 1)} />
+      {progress ? (
+        person && <ProgressView key={person.id} at={workouts.progress(gym, person.id)} exercises={page.exercises} mine businessName={page.business} reload={saved} />
+      ) : exercise ? (
+        <ExerciseView key={`${exercise.id}:${person?.id ?? ""}`} gym={gym} page={page} e={exercise} person={person} info={mineInfo} queue={mine} justSent={justSent} settled={settled} saved={saved} add={add} setQueue={() => setQueue(waiting(gym))} onRemoved={() => setPlanRound((n) => n + 1)} />
       ) : (
         <GymHome gym={gym} page={page} person={person} info={mineInfo} queue={mine} onPlan={() => setPlanRound((n) => n + 1)} />
       )}
@@ -294,6 +302,7 @@ function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page
       {person && (
         <section className="stack" aria-labelledby="past-title">
           <h2 id="past-title" style={{ margin: 0 }}>{page.people.length > 1 ? `${person.name}'s workouts` : "Your workouts"}</h2>
+          <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to={`/workout/${gym}/progress`}>Progress and goals</Link>
           {person.access === "look" && <Alert kind="info">You can look at your workouts but not add to them, because your membership isn't active.</Alert>}
           {info?.error ? <Alert kind="info">{info.error}</Alert> : !sets ? <p role="status">Loading…</p> : sets.length === 0 ? <p className="muted">Nothing logged yet. Open an exercise, or scan the code on a machine.</p> : null}
           {sets && <WorkoutDays sets={all ? sets : sets.filter((s) => recent.includes(s.day))} today={page.today} />}
@@ -310,29 +319,35 @@ function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page
 
 type Panel = "none" | "hurts" | "broken";
 
-function ExerciseView({ gym, page, e, person, info, queue, saved, add, setQueue, onRemoved }: { gym: string; page: GymPage; e: PublicExercise; person: WorkoutPerson | null; info: Mine; queue: Waiting[]; saved: number; add: (w: Waiting) => void; setQueue: () => void; onRemoved: () => void }) {
+function ExerciseView({ gym, page, e, person, info, queue, justSent, settled, saved, add, setQueue, onRemoved }: { gym: string; page: GymPage; e: PublicExercise; person: WorkoutPerson | null; info: Mine; queue: Waiting[]; justSent: WaitingSet[]; settled: (ids: string[]) => void; saved: number; add: (w: Waiting) => void; setQueue: () => void; onRemoved: () => void }) {
   const [log, setLog] = useState<ExerciseLog | null>(null);
   const [logError, setLogError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
   const [said, setSaid] = useState("");
   const [reported, setReported] = useState(false);
   const [round, setRound] = useState(0);
+  /** The best before this visit to the page, and since: a set that beats it is a personal best. */
+  const [bestNow, setBestNow] = useState<SetEntry | null>(null);
   const id = person?.id;
+  const latestSent = useRef(justSent);
+  latestSent.current = justSent;
 
   useEffect(() => {
     if (!id) return;
     let on = true;
+    const before = latestSent.current.filter((s) => s.exerciseId === e.id).map((s) => s.id);
     workouts
       .exercise(gym, id, e.id)
-      .then((r) => on && (setLog(r), setLogError(null)))
+      .then((r) => on && (setLog(r), setLogError(null), settled(before)))
       .catch((err) => on && setLogError(say(err, "What you did last time shows when there's signal.")));
     return () => {
       on = false;
     };
-  }, [gym, id, e.id, saved, round]);
+  }, [gym, id, e.id, saved, round, settled]);
 
-  const unsent = queue.filter((x): x is Extract<Waiting, { kind: "set" }> => x.kind === "set" && x.personId === id && x.exerciseId === e.id && !log?.today.some((s) => s.id === x.id));
-  const today: Array<{ id: string; set: SetEntry; sent: boolean }> = [...(log?.today ?? []).map((s) => ({ id: s.id, set: s.set, sent: true })), ...unsent.map((x) => ({ id: x.id, set: x.set, sent: false }))];
+  const notListed = (x: Waiting): x is WaitingSet => x.kind === "set" && x.personId === id && x.exerciseId === e.id && !log?.today.some((s) => s.id === x.id);
+  const unsent = queue.filter(notListed);
+  const today: Array<{ id: string; set: SetEntry; sent: boolean }> = [...(log?.today ?? []).map((s) => ({ id: s.id, set: s.set, sent: true })), ...justSent.filter(notListed).map((x) => ({ id: x.id, set: x.set, sent: true })), ...unsent.map((x) => ({ id: x.id, set: x.set, sent: false }))];
   const latest = today.at(-1)?.set ?? log?.last?.sets[0]?.set;
 
   const day = info?.plan.plan ? todaysDay(info.plan.plan.program, info.sets ?? [], [...waitingIds(queue, id), ...(today.length ? [e.id] : [])], page.today) : null;
@@ -342,8 +357,11 @@ function ExerciseView({ gym, page, e, person, info, queue, saved, add, setQueue,
 
   async function takeBack(s: { id: string; sent: boolean }) {
     try {
-      if (s.sent) await workouts.removeSet(gym, id!, s.id);
-      else {
+      if (s.sent) {
+        await workouts.removeSet(gym, id!, s.id);
+        settled([s.id]);
+        setLog((l) => l && { ...l, today: l.today.filter((x) => x.id !== s.id) });
+      } else {
         dropWaiting(gym, [s.id]);
         setQueue();
       }
@@ -404,7 +422,10 @@ function ExerciseView({ gym, page, e, person, info, queue, saved, add, setQueue,
               start={latest}
               onSave={(set) => {
                 add({ kind: "set", id: crypto.randomUUID(), personId: person.id, exerciseId: e.id, at: new Date().toISOString(), set });
-                setSaid(`Set ${today.length + 1} saved: ${setText(e.measure, set)}.`);
+                const before = bestNow ?? log?.best;
+                const record = !!before && beats(e.measure, set, before);
+                if (record || !before) setBestNow(set);
+                setSaid(`Set ${today.length + 1} saved: ${setText(e.measure, set)}.${record ? " A new personal best!" : ""}`);
               }}
             />
           ) : (

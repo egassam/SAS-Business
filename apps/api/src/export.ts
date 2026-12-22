@@ -30,6 +30,8 @@ export function isSecretColumn(table: string, column: string): boolean {
   if (table === "businesses" && column === "early_list_key_enc") return true;
   // A new hire's page, not sent yet: theirs until they send it.
   if (table === "hr_packets" && column === "draft_enc") return true;
+  // A member's private progress photos: theirs, seen only by who they chose (owner, 2026-12-22).
+  if (table === "fitness_photos" && column === "file_enc") return true;
   return false;
 }
 
@@ -139,7 +141,8 @@ What's inside
   when, by ids. Each entry's hash links it to the one before it.
 
 Not included, on purpose: passwords, PINs, two-step sign-in secrets, link tokens and
-your email account's password. Cell values a spreadsheet would treat as a formula
+your email account's password. Members' progress photos aren't included either:
+each person downloads their own. Cell values a spreadsheet would treat as a formula
 start with an apostrophe (').
 `;
 

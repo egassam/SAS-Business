@@ -116,10 +116,16 @@ test("workouts: the owner turns it on, adds machines and prints signs; a member 
   await expect(form.getByRole("alert")).toContainText("Enter the weight");
   await form.getByLabel("Weight (pounds)").fill("90");
   await form.getByLabel("Reps").fill("8");
+  const reading = /\/people\/[^/]+\/exercises\//;
+  await m.route(reading, (r) => r.abort());
+  const sent = m.waitForResponse((r) => r.url().endsWith("/sets") && r.ok());
   await form.getByRole("button", { name: "Save set" }).click();
+  await sent;
   const sets = m.getByRole("list", { name: "Today's sets" });
+  // Even if the signal drops right after a set is sent, before the list is read again, it stays on the screen.
   await expect(sets).toContainText("Set 1: 90 lb × 8");
   await expect(sets.getByText("(on this phone)")).toHaveCount(0);
+  await m.unroute(reading);
 
   // No signal: kept on the phone, sent when it's back, and only once.
   await phone.setOffline(true);
@@ -164,7 +170,7 @@ test("workouts: the owner turns it on, adds machines and prints signs; a member 
   await page.getByRole("button", { name: /^Mark fixed/ }).click();
   await expect(page.getByText("Sled push is marked fixed.")).toBeVisible();
   await page.getByRole("region", { name: "This hurts" }).getByRole("link", { name: "Jamie Rivera" }).click();
-  await expect(page.getByText("90 lb × 8")).toBeVisible();
+  await expect(page.getByText("Sled push: 90 lb × 8", { exact: true })).toBeVisible();
   await check(page, "a person's workouts");
   await page.goto("/workouts");
   await page.getByRole("button", { name: /^Mark handled/ }).click();
@@ -242,6 +248,93 @@ test("programs: ready-made, an AI draft, given to a client and changed for them;
   await program.getByRole("link", { name: "Leg press" }).click();
   await expect(m.getByText(/Your program: 2 sets of 10 to 12 reps. Go slow/)).toBeVisible();
   await expect(m.getByText("Next in your program:")).toContainText("Exercise bike");
+  await phone.close();
+});
+
+test("progress: a personal best, goals that follow the sets, measurements, private photos, under 18 and the download", async ({ page, browser }, info) => {
+  test.setTimeout(150_000);
+  page.setDefaultTimeout(15_000);
+  const { base, email, clientId } = await gym(page);
+  const ok = async (r: Promise<{ ok(): boolean }>) => expect((await r).ok()).toBe(true);
+  await ok(page.request.put(`${base}/fitness`, { headers: H, data: { on: true } }));
+  await ok(page.request.post(`${base}/fitness/exercises/starter`, { headers: H, data: {} }));
+  const trainers = await (await page.request.get(`${base}/fitness/clients/${clientId}/trainers`)).json();
+  await ok(page.request.put(`${base}/fitness/clients/${clientId}/trainers`, { headers: H, data: { trainers: [trainers.people[0].userId] } }));
+  const home = await (await page.request.get(`${base}/fitness`)).json();
+  const press = home.exercises.find((e: { name: string }) => e.name === "Leg press");
+  const past = [8, 5, 2].map((d, i) => ({ id: randomUUID(), exerciseId: press.id, at: new Date(Date.now() - d * 86400_000).toISOString(), set: { weight: 80 + i * 10, reps: 8 } }));
+  await ok(page.request.post(`${base}/fitness/people/${clientId}/sets`, { headers: H, data: { sets: past } }));
+
+  const phone = await browser.newContext({ ...info.project.use, acceptDownloads: true });
+  const m = await phone.newPage();
+  m.setDefaultTimeout(15_000);
+  m.on("dialog", (d) => void d.accept());
+  const link = new URL(home.link).pathname;
+  await m.goto(`${link}/${press.code}`);
+  await signIn(m, email);
+  await expect(m.getByText(/Last time/)).toBeVisible();
+  const form = m.getByRole("form", { name: "Log a set" });
+  await form.getByLabel("Weight (pounds)").fill("110");
+  await form.getByRole("button", { name: "Save set" }).click();
+  await expect(m.getByText("Set 1 saved: 110 lb × 8. A new personal best!")).toBeVisible();
+
+  await m.getByRole("link", { name: "All exercises" }).click();
+  await m.getByRole("link", { name: "Progress and goals" }).click();
+  const bests = m.getByRole("region", { name: "Personal bests" });
+  await expect(bests).toContainText("Leg press: 110 lb × 8");
+  await bests.getByText("See how it went").click();
+  const chart = bests.getByRole("slider", { name: "Leg press over time" });
+  await chart.focus();
+  await m.keyboard.press("ArrowLeft");
+  await expect(chart).toHaveAttribute("aria-valuetext", /^100 lb/);
+
+  const goals = m.getByRole("region", { name: "Goals" });
+  await goals.getByRole("button", { name: "Add a goal" }).click();
+  await goals.getByRole("button", { name: "Save goal" }).click();
+  await expect(goals.getByRole("alert")).toContainText("Write the goal.");
+  await goals.getByRole("radio", { name: /A weight to lift/ }).check();
+  await goals.getByLabel("Exercise").selectOption({ label: "Leg press" });
+  await goals.getByLabel("Pounds").fill("220");
+  await check(m, "add a goal");
+  await goals.getByRole("button", { name: "Save goal" }).click();
+  await expect(goals).toContainText("50% of the way");
+
+  const body = m.getByRole("region", { name: "Body measurements" });
+  await body.getByRole("button", { name: "I'm 18 or older" }).click();
+  for (const [day, weight] of [["2026-01-05", "185"], ["2026-02-05", "181.5"]] as const) {
+    await body.getByRole("button", { name: "Add measurements" }).click();
+    await body.getByLabel("Date").fill(day);
+    await body.getByLabel("Body weight (pounds)").fill(weight);
+    await body.getByRole("button", { name: "Save measurements" }).click();
+    await expect(body.getByRole("form")).toHaveCount(0);
+  }
+  await expect(body.getByRole("slider", { name: "Body weight over time" })).toHaveAttribute("aria-valuetext", /^181.5 lb/);
+  const photos = m.getByRole("region", { name: "Progress photos" });
+  await m.getByLabel("Choose a progress photo").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await expect(photos.getByRole("img")).toHaveCount(1);
+  await check(m, "the member's progress");
+  const [file] = await Promise.all([m.waitForEvent("download"), m.getByRole("button", { name: "Download my workouts" }).click()]);
+  expect(file.suggestedFilename()).toBe("workouts.csv");
+
+  // The trainer sees all but the photos, until the member says so.
+  await page.goto(`/workouts/people/${clientId}`);
+  await expect(page.getByRole("region", { name: "Personal bests" })).toContainText("Leg press: 110 lb × 8");
+  await expect(page.getByText(/They choose who sees their photos/)).toBeVisible();
+  await check(page, "a person's progress, for the trainer");
+  await photos.getByRole("checkbox", { name: "Casey Therapist" }).check();
+  await expect(m.getByText("Casey Therapist can see your photos.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Progress photos" }).getByRole("img")).toHaveCount(1);
+
+  // Under 18: both are gone, for everyone.
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(`/clients/${clientId}`);
+  await page.getByRole("checkbox", { name: /Jamie is under 18/ }).check();
+  await expect(page.getByText("Jamie is marked as under 18.")).toBeVisible();
+  await m.reload();
+  await expect(m.getByRole("region", { name: "Personal bests" })).toBeVisible();
+  await expect(m.getByRole("region", { name: "Progress photos" })).toHaveCount(0);
+  await expect(m.getByRole("region", { name: "Body measurements" })).toHaveCount(0);
   await phone.close();
 });
 

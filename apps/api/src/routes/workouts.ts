@@ -1,13 +1,14 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { brandPalette, isBodyRegion, swapsFor, utcToZoned, type Measure, type Program } from "@sas/core";
+import { bestsOf, brandPalette, isBodyRegion, swapsFor, utcToZoned, type Measure, type Program } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { endPlans, planOf, saveSets, setsBody, setsOf, startPlan, workoutAccess, type WorkoutAccess } from "../fitness.js";
+import { endPlans, hasWorkoutsSql, planOf, saveSets, setsBody, setsOf, startPlan, workoutAccess, type WorkoutAccess } from "../fitness.js";
+import { registerProgress } from "./fitness-progress.js";
 import type { PortalMailer } from "./portal.js";
 
 /**
@@ -57,7 +58,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
       await db.query(
         `SELECT c.id, c.name_enc, c.email_enc FROM clients c WHERE c.business_id = $1 AND c.email_enc IS NOT NULL AND c.archived_at IS NULL
            AND (EXISTS (SELECT 1 FROM membership_members mm WHERE mm.client_id = c.id AND mm.removed_at IS NULL) OR EXISTS (SELECT 1 FROM fitness_trainers t WHERE t.client_id = c.id)
-                OR EXISTS (SELECT 1 FROM fitness_sets s WHERE s.client_id = c.id))
+                OR ${hasWorkoutsSql("c.id")})
          ORDER BY c.created_at`,
         [g.id],
       )
@@ -145,8 +146,9 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
   });
 
   // ---- Signing a phone in ---------------------------------------------------------------
+  // The limits are per internet connection, and a whole gym shares one Wi-Fi. Each email has its own: a code every 30 seconds, 5 tries.
   /** Emails a code. The answer is the same whether or not the email is on file. */
-  app.post<P>("/api/workouts/:gym/code", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+  app.post<P>("/api/workouts/:gym/code", { config: { rateLimit: { max: 40, timeWindow: "1 minute" } } }, async (req) => {
     const g = await gymOf(req.params.gym);
     const { email } = emailBody.parse(req.body);
     const hash = emailHash(g.id, email);
@@ -173,7 +175,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     return same;
   });
 
-  app.post<P>("/api/workouts/:gym/login", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post<P>("/api/workouts/:gym/login", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
     const g = await gymOf(req.params.gym);
     const { email, code } = emailBody.extend({ code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code from the email.") }).parse(req.body);
     const hash = emailHash(g.id, email);
@@ -219,10 +221,12 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     const g = await gymOf(req.params.gym);
     const p = await person(req, g, req.params.personId);
     const today = todayOf(g);
-    const sets = await setsOf(db, crypto, p.id, { exerciseId: uuid(req.params.exerciseId), limit: 200 });
+    const sets = await setsOf(db, crypto, p.id, { exerciseId: uuid(req.params.exerciseId), limit: 5000 });
     await recordAudit(db, { action: "fitness.sets_view", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true } });
+    // The best of all, to say when a new set beats it.
+    const best = bestsOf(sets)[0]?.set ?? null;
     const lastDay = sets.find((s) => s.day < today)?.day;
-    return { today: sets.filter((s) => s.day === today).reverse(), last: lastDay ? { day: lastDay, sets: sets.filter((s) => s.day === lastDay).reverse() } : null };
+    return { today: sets.filter((s) => s.day === today).reverse(), last: lastDay ? { day: lastDay, sets: sets.filter((s) => s.day === lastDay).reverse() } : null, best };
   });
 
   app.get<PP>("/api/workouts/:gym/people/:personId/history", async (req) => {
@@ -251,6 +255,13 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     if (!r.rowCount) throw new HttpError(404, "not_found", "That set isn't there any more.");
     await recordAudit(db, { action: "fitness.set_remove", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true, set: req.params.setId } });
     return { ok: true };
+  });
+
+  registerProgress(app, { db, crypto }, "/api/workouts/:gym/people/:personId", async (req) => {
+    const { gym, personId } = req.params as { gym: string; personId: string };
+    const g = await gymOf(gym);
+    const p = await person(req, g, personId);
+    return { businessId: g.id, clientId: p.id, userId: null, canAdd: p.access === "full" };
   });
 
   // ---- Their program -------------------------------------------------------------------------
