@@ -63,7 +63,9 @@ test("Getting started: the home card gives the next step, steps tick themselves 
   await expect(page.getByRole("heading", { name: "Bring in your clients (done)" })).toBeVisible();
   const show = page.getByRole("checkbox", { name: /Show this on my home screen/ });
   await expect(show).not.toBeChecked();
-  await show.click();
+  const saved = page.waitForResponse((r) => r.url().endsWith("/getting-started") && r.request().method() === "PUT");
+  await show.check();
+  await saved;
   await expect(show).toBeChecked();
   await page.goto("/");
   await expect(card).toBeVisible();

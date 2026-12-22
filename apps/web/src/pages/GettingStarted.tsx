@@ -21,9 +21,13 @@ export function GettingStarted() {
   if (!business) return <p role="status">Loading…</p>;
   async function save(body: { hidden?: boolean; skip?: { id: SetupStepId; on: boolean } }) {
     setError(null);
+    const before = s;
+    // The box changes right away; it goes back if saving fails.
+    if (body.hidden !== undefined) setS((x) => x && { ...x, hidden: body.hidden! });
     try {
       setS(await gettingStarted.save(id!, body));
     } catch (e) {
+      setS(before);
       setError(e instanceof ApiError ? e.message : "Could not save. Try again.");
     }
   }

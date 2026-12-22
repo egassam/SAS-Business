@@ -11,7 +11,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 2. **Clients never left wondering if they booked.** (Built 2026-12-20: a "You're booked!" screen with Add to calendar, a calendar file in the confirmation and reminder emails, Directions, the forms link and Book another visit. The text confirmation waits for the toll-free number.) A Vagaro owner lost $700 in one day when clients didn't get a confirmation and cancelled. The app emails one; add a clear "You're booked" screen with Add to calendar, and a text confirmation once the toll-free number is approved.
 3. **Reply to a reminder text to confirm or cancel** (two-way texting). Reviewers value confirming by text. Needs the toll-free number first.
 4. **Text the waiting list when a time opens.** The waiting list exists; reviewers and vendors point to a text blast for last-minute openings. Needs the toll-free number.
-5. **Don't flood clients with messages.** Fresha businesses heard complaints about too many notifications. One setting for how many messages a client gets, and combine messages sent close together.
+5. **Don't flood clients with messages.** (Built 2026-12-22: a weekly limit on marketing emails, and one reminder for two visits the same day.) Fresha businesses heard complaints about too many notifications. One setting for how many messages a client gets, and combine messages sent close together.
 
 ## Point of sale and payments
 6. **Never lose a sale in progress.** (Built 2026-12-20: Sales in progress, saved on the server as it's filled in.) Square reviewers lost sales when the app glitched mid-sale. Save the checkout as it's filled in, so a refresh or dropped signal brings it back.
@@ -31,7 +31,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 
 ## Marketing
 14. **Ask for a review automatically after a visit** (email now, text later). (Built by email 2026-12-20; texting waits for its own opt-in and the toll-free number.) The app has a "Leave us a review" button on the business page, but doesn't ask. MassageBook reviewers credit automatic review requests with building their Google listing.
-15. **Scheduled campaigns go out on time, with a sent report.** Vagaro reviewers said planned emails went out late, texts days late, and some customers were missed. Show who each campaign went to and when.
+15. **Scheduled campaigns go out on time, with a sent report.** (Built 2026-12-22.) Vagaro reviewers said planned emails went out late, texts days late, and some customers were missed. Show who each campaign went to and when.
 
 ## Accounting
 16. **Recognize transfers between the business's own accounts by themselves.** QuickBooks reviewers say transfers often get mislabeled and need fixing at reconciliation.
