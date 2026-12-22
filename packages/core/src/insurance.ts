@@ -158,7 +158,7 @@ export interface ClaimProblem {
   kind: "fix" | "check";
   text: string;
   /** Where to put it right. */
-  where: "claim" | "client" | "payer" | "practice";
+  where: "claim" | "client" | "payer" | "practice" | "phone";
 }
 
 function personProblems(p: ClaimPerson, who: string, where: ClaimProblem["where"]): ClaimProblem[] {
@@ -188,7 +188,7 @@ export function claimProblems(f: FullClaim, today: string): ClaimProblem[] {
   if (!filled(practice.npi)) check("practice", "Your business has no NPI. The provider's NPI is used as the billing NPI.");
   else if (!isNpi(practice.npi)) fix("practice", "Your business NPI has a wrong digit. Check it.");
   if (!filled(practice.address)) fix("practice", "Add your business address.");
-  if (!filled(practice.phone)) check("practice", "Your business phone number is missing.");
+  if (!filled(practice.phone)) check("phone", "Your business phone number is missing.");
 
   if (!c.diagnoses.length) fix("claim", "Add at least one diagnosis code.");
   if (c.diagnoses.length > MAX_DIAGNOSES) fix("claim", `A claim holds up to ${MAX_DIAGNOSES} diagnosis codes.`);

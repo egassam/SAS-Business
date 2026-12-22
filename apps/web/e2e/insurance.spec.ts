@@ -66,7 +66,7 @@ test("insurance billing: from a visit to a printed claim, a denial, the payment 
   const code = page.getByRole("form", { name: "Add a code" });
   await code.getByLabel("Code", { exact: true }).fill("zz001");
   await code.getByLabel("Charge for all the units ($)").fill("100");
-  await code.getByLabel("Units").fill("4");
+  await code.getByLabel("Units", { exact: true }).fill("4");
   await code.getByRole("button", { name: "Save code" }).click();
   await status(page, "ZZ001 saved.");
   await check(page, "insurance billing");
@@ -143,5 +143,5 @@ test("insurance billing: from a visit to a printed claim, a denial, the payment 
   await page.getByRole("link", { name: "claim 1002" }).click();
   await expect(page.getByRole("heading", { level: 1, name: /^Claim 1002/ })).toBeVisible();
   await expect(page.getByText("The first one paid $60.00.")).toBeVisible();
-  await expect(problems).toContainText("Nothing is missing.");
+  await expect(problems).toContainText("Nothing has to be fixed.");
 });

@@ -107,7 +107,7 @@ export function Claim() {
 
 function Problems({ problems, clientId }: { problems: ClaimProblem[]; clientId: string }) {
   const link = (w: ClaimProblem["where"]) =>
-    w === "client" ? <Link to={`/clients/${clientId}/insurance`}>Client's insurance</Link> : w === "payer" ? <Link to="/insurance">Insurance companies</Link> : w === "practice" ? <Link to="/statement-settings">Your details</Link> : null;
+    w === "client" ? <Link to={`/clients/${clientId}/insurance`}>Client's insurance</Link> : w === "payer" ? <Link to="/insurance">Insurance companies</Link> : w === "practice" ? <Link to="/statement-settings">Your details</Link> : w === "phone" ? <Link to="/email">Phone number for changes</Link> : null;
   const list = (kind: ClaimProblem["kind"], title: string) => {
     const items = problems.filter((p) => p.kind === kind);
     return items.length ? (
@@ -122,7 +122,7 @@ function Problems({ problems, clientId }: { problems: ClaimProblem[]; clientId: 
   return (
     <section className="card stack" aria-labelledby="claim-check">
       <h2 id="claim-check" style={{ margin: 0 }}>Checked for you</h2>
-      {problems.length === 0 && <p style={{ margin: 0 }}>Nothing is missing. It's ready to print.</p>}
+      {!problems.some((p) => p.kind === "fix") && <p style={{ margin: 0 }}>Nothing has to be fixed. It's ready to print.</p>}
       {list("fix", "Fix before sending")}
       {list("check", "Take a look")}
     </section>
