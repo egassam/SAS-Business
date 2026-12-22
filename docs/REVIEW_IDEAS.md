@@ -15,7 +15,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 
 ## Point of sale and payments
 6. **Never lose a sale in progress.** (Built 2026-12-20: Sales in progress, saved on the server as it's filled in.) Square reviewers lost sales when the app glitched mid-sale. Save the checkout as it's filled in, so a refresh or dropped signal brings it back.
-7. **Every fee shown plainly, in one place, with no paid add-ons for basics.** The most common complaint across Vagaro, Mindbody, Fresha, Booksy and MassageBook is being "nickeled and dimed": text credits, marketplace fees on clients the business found itself, forms as an add-on. A plain fees page that matches what's charged would set No SAS Business apart.
+7. **Every fee shown plainly, in one place, with no paid add-ons for basics.** (Built 2026-12-22.) The most common complaint across Vagaro, Mindbody, Fresha, Booksy and MassageBook is being "nickeled and dimed": text credits, marketplace fees on clients the business found itself, forms as an add-on. A plain fees page that matches what's charged would set No SAS Business apart.
 8. **A plan for when card payments are down.** (Built 2026-12-20: Card, charge later, with a reason, a Cards to charge list, pay links and morning emails.) Square reviewers were stuck during outages. Let staff record a sale as "card to charge later" and finish it once payments are back.
 
 ## Intake forms and SOAP notes
@@ -34,17 +34,17 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 15. **Scheduled campaigns go out on time, with a sent report.** (Built 2026-12-22.) Vagaro reviewers said planned emails went out late, texts days late, and some customers were missed. Show who each campaign went to and when.
 
 ## Accounting
-16. **Recognize transfers between the business's own accounts by themselves.** QuickBooks reviewers say transfers often get mislabeled and need fixing at reconciliation.
-17. **Show why a bank line was matched or sorted**, with one tap to undo. Reviewers found QuickBooks' sorting errors slow to find.
-18. **Walk people through reconciling step by step.** Even QuickBooks users who like the bank feed call reconciling "not straightforward".
+16. **Recognize transfers between the business's own accounts by themselves.** (Built 2026-12-22.) QuickBooks reviewers say transfers often get mislabeled and need fixing at reconciliation.
+17. **Show why a bank line was matched or sorted** (Built 2026-12-22.), with one tap to undo. Reviewers found QuickBooks' sorting errors slow to find.
+18. **Walk people through reconciling step by step.** (Built 2026-12-22.) Even QuickBooks users who like the bank feed call reconciling "not straightforward".
 
 ## Payroll and HR
-19. **Time clock for hourly staff** (clock in and out, breaks paid or unpaid) that feeds payroll. Gusto leaves it out of its cheapest plan, and a reviewer couldn't track a paid lunch break. Not in the app.
+19. **Time clock for hourly staff** (Built 2026-12-22.) (clock in and out, breaks paid or unpaid) that feeds payroll. Gusto leaves it out of its cheapest plan, and a reviewer couldn't track a paid lunch break. Not in the app.
 
 ## Everywhere
-20. **Fast help.** Slow or inconsistent support is the top complaint about Mindbody, Gusto and QuickBooks. The AI coach helps; add a "Report a problem" button that sends the screen's name and what went wrong straight to the No SAS Business admin.
-21. **Say when something is down.** Reviewers of Square and Mindbody were left guessing during outages. A short notice in the app when a service (email, texts, card payments) isn't working.
-22. **Help businesses tell their clients they've switched.** Switching guides say clients who booked on the old app need to be told. A ready-made "We've moved our booking" email for the business's client list, offered at the end of import.
+20. **Fast help.** (Built 2026-12-22.) Slow or inconsistent support is the top complaint about Mindbody, Gusto and QuickBooks. The AI coach helps; add a "Report a problem" button that sends the screen's name and what went wrong straight to the No SAS Business admin.
+21. **Say when something is down.** (Built 2026-12-22.) Reviewers of Square and Mindbody were left guessing during outages. A short notice in the app when a service (email, texts, card payments) isn't working.
+22. **Help businesses tell their clients they've switched.** (Built 2026-12-22.) Switching guides say clients who booked on the old app need to be told. A ready-made "We've moved our booking" email for the business's client list, offered at the end of import.
 
 ## Already in No SAS Business (left out above)
 Confirmation emails; changing or cancelling from the email link; a waiting list; memberships that retry failed cards after 1, 3 and 7 days with emails and a way for members to update their card; deposits and no-show fees; intake forms that go out of date after 12 months; a call button for the client on the schedule; one-button import from other apps; clear review link on the business page; two-step sign-in with remember this device.

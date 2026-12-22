@@ -25,6 +25,8 @@ export function TimeClock() {
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [people, setPeople] = useState<PersonHours[] | null>(null);
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  /** Counts saved on/off changes, so the clock at the top looks again. */
+  const [turned, setTurned] = useState(0);
   const id = business?.id;
   useEffect(() => {
     if (!business) return;
@@ -47,10 +49,15 @@ export function TimeClock() {
     load();
   };
   async function turn(p: PersonHours, on: boolean) {
+    // The box changes right away, and goes back if it couldn't be saved.
+    const show = (v: boolean) => setPeople((list) => list && list.map((x) => (x.userId === p.userId ? { ...x, on: v } : x)));
+    show(on);
     try {
       await timeClock.setOn(business!.id, p.userId, on);
+      setTurned((n) => n + 1);
       saved(`The time clock is ${on ? "on" : "off"} for ${p.name}.`);
     } catch (err) {
+      show(!on);
       setMsg({ kind: "error", text: errText(err, "Could not save.") });
     }
   }
@@ -70,7 +77,7 @@ export function TimeClock() {
   return (
     <div className="stack">
       <PageTitle sub="Hours worked, for people paid by the hour.">Time clock</PageTitle>
-      <TimeClockCard key={`${business.id}-${shown.map((p) => p.on).join()}`} businessId={business.id} timezone={tz} onChange={load} />
+      <TimeClockCard key={`${business.id}-${turned}`} businessId={business.id} timezone={tz} onChange={load} />
       {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       <section className="stack" aria-labelledby="hours-title">
         <h2 id="hours-title" style={{ margin: 0 }}>
