@@ -201,6 +201,28 @@ describe("software company module", () => {
     expect(cashIncome).toBe(120000 + 4900 * 4);
   });
 
+  it("shows software payments in Money in and out and the Sales tax report", async () => {
+    const t = await company();
+    await t.req("PUT", "/stripe", { publishableKey: "pk_test_software", secretKey: KEY });
+    await t.req("POST", "/software/sync");
+    const range = `?from=${ymd(ago(105))}&to=${ymd(ago(0))}`;
+    type Doc = { summary: Array<{ label: string; cents: number }>; notes: string[]; tables: Array<{ caption: string; rows: Array<{ cells: Array<string | number> }> }> };
+    const table = (d: Doc, caption: string) => d.tables.find((x) => x.caption.startsWith(caption))!.rows.map((r) => r.cells);
+    const money = (await t.req("GET", `/reports/money-in-out${range}`)).json() as Doc;
+    const fees = 172 + 3771 + 50;
+    // Four monthly payments and the yearly one with its tax; $10 refunded.
+    expect(table(money, "By payment method")).toContainEqual(["Software subscriptions (Stripe)", 4900 * 4 + 129000, 1000, fees, 4900 * 4 + 129000 - 1000 - fees]);
+    expect(money.summary[0]!.cents).toBe(4900 * 4 + 129000);
+    const tax = (await t.req("GET", `/reports/sales-tax${range}`)).json() as Doc;
+    expect(tax.summary.map((s) => s.cents)).toEqual([9000, 120000, 4900 * 4]);
+    expect(table(tax, "Software subscriptions by state")).toEqual([["KS", 0, 4900 * 4, 0], ["TX", 120000, 0, 9000], ["Total", 120000, 4900 * 4, 9000]]);
+    // Nobody else's reports change.
+    const other = await company();
+    const none = (await other.req("GET", `/reports/sales-tax${range}`)).json() as Doc;
+    expect(none.tables).toHaveLength(1);
+    expect(none.notes.join(" ")).not.toContain("Software");
+  });
+
   it("reads only what's new after the first time, on its own every 6 hours, and says in plain words when the key stops working", async () => {
     const t = await company();
     await t.req("PUT", "/stripe", { publishableKey: "pk_test_software", secretKey: KEY });

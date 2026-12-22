@@ -29,7 +29,7 @@ import {
 } from "@sas/core";
 import { assetBooksIn } from "../assets.js";
 import { billExpensesIn } from "../bills.js";
-import { softwareBooks } from "../software-books.js";
+import { softwareBooks, softwarePayments } from "../software-books.js";
 import { recordAudit } from "../audit.js";
 import { assertOpen, booksTotals, syncExpense, syncYearClose } from "../ledger.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -687,7 +687,15 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       // Account credit: money paid ahead comes in; credit paid back to a client goes out.
       for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'received' AND entry_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "in", Number(r.c));
       for (const r of await q(`SELECT method, SUM(-amount_cents) AS c FROM client_credit_entries WHERE business_id = $1 AND kind = 'paid_back' AND entry_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "refunded", Number(r.c));
-      const order = ["Cash", "Check", "Venmo", "Cash App", "Zelle", "Card", "Card online (Stripe)", "Bank transfer", "Other"];
+      // Software subscriptions (the software company module): paid in, refunded, and the fees Stripe kept.
+      const software = await softwarePayments(db, m.businessId, from, to);
+      const stripeMoves = (await db.query<{ kind: "fee" | "refund"; c: string }>("SELECT kind, SUM(cents) AS c FROM software_balance WHERE business_id = $1 AND on_date BETWEEN $2 AND $3 GROUP BY kind", [m.businessId, from, to])).rows;
+      const SOFTWARE = "Software subscriptions (Stripe)";
+      if (software.length || stripeMoves.length) {
+        const of = (kind: string) => Number(stripeMoves.find((r) => r.kind === kind)?.c ?? 0);
+        rows.set(SOFTWARE, { in: software.reduce((t, p) => t + p.paidCents, 0), refunded: of("refund"), out: of("fee") });
+      }
+      const order = ["Cash", "Check", "Venmo", "Cash App", "Zelle", "Card", "Card online (Stripe)", "Bank transfer", SOFTWARE, "Other"];
       const list = [...rows.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
       const tot = list.reduce((t, [, r]) => ({ in: t.in + r.in, refunded: t.refunded + r.refunded, out: t.out + r.out }), { in: 0, refunded: 0, out: 0 });
       const net = tot.in - tot.refunded - tot.out;
@@ -723,6 +731,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       doc.notes = [
         "Visits paid with package sessions or gift certificates bring in no new money; that money came in when the package or certificate was sold.",
         "Invoice payments count on the day they were paid. The daily list below shows sales only.",
+        ...(rows.has(SOFTWARE) ? ["Software subscriptions count when the customer paid, with the sales tax Stripe collected. Expenses paid on that line are Stripe's fees."] : []),
       ];
     }
 
@@ -820,6 +829,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
 
     if (id === "sales-tax") {
       const f = await facts(m.businessId, from, to);
+      // Software payments, with the tax Stripe collected on them, in the month they were paid (as in the books).
+      const software = await softwarePayments(db, m.businessId, from, to);
       const rate = (await db.query<{ r: number }>("SELECT tax_rate_bps AS r FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.r;
       const rows = monthsIn(from, to).map((ym) => {
         const sales = f.sales.filter((s) => s.date.startsWith(ym));
@@ -829,7 +840,8 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         const tax = sales.reduce((t, s) => t + s.parts.taxCents, 0);
         const back = refunds.reduce((t, r) => t + r.parts.taxCents, 0);
         const inv = pl(f, (d) => d.startsWith(ym));
-        return { ym, taxable: taxable + inv.invoiceTaxable, nonTaxable: nonTaxable + inv.invoiceNonTaxable, tax: tax + inv.invoiceTax, back };
+        const soft = software.filter((p) => p.date.startsWith(ym)).reduce((a, p) => ({ taxable: a.taxable + p.taxableCents, nonTaxable: a.nonTaxable + p.nonTaxableCents, tax: a.tax + p.taxCents }), { taxable: 0, nonTaxable: 0, tax: 0 });
+        return { ym, taxable: taxable + inv.invoiceTaxable + soft.taxable, nonTaxable: nonTaxable + inv.invoiceNonTaxable + soft.nonTaxable, tax: tax + inv.invoiceTax + soft.tax, back };
       });
       const t = rows.reduce((a, r) => ({ taxable: a.taxable + r.taxable, nonTaxable: a.nonTaxable + r.nonTaxable, tax: a.tax + r.tax, back: a.back + r.back }), { taxable: 0, nonTaxable: 0, tax: 0, back: 0 });
       doc.summary = [
@@ -852,6 +864,27 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         "Packages, gift certificates and tips are never taxed. Refunds return tax in proportion to the sale.",
         "Invoices count in the month of their invoice date (a voided invoice comes off in the month it was voided).",
       ];
+      if (software.length) {
+        // Tax is filed state by state, and software is often sold in many.
+        const places = new Map<string, { taxable: number; nonTaxable: number; tax: number }>();
+        for (const p of software) {
+          const a = places.get(p.place) ?? { taxable: 0, nonTaxable: 0, tax: 0 };
+          places.set(p.place, { taxable: a.taxable + p.taxableCents, nonTaxable: a.nonTaxable + p.nonTaxableCents, tax: a.tax + p.taxCents });
+        }
+        const list = [...places.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        doc.tables.push({
+          caption: "Software subscriptions by state (included above)",
+          columns: [{ label: "State", type: "text" }, { label: "Taxable sales", type: "money" }, { label: "Non-taxable sales", type: "money" }, { label: "Tax collected", type: "money" }],
+          rows: [
+            ...list.map(([place, a]) => ({ cells: [place, a.taxable, a.nonTaxable, a.tax] as ReportTable["rows"][number]["cells"] })),
+            { cells: ["Total", ...(["taxable", "nonTaxable", "tax"] as const).map((k) => list.reduce((t, [, a]) => t + a[k], 0))] as ReportTable["rows"][number]["cells"], style: "total" },
+          ],
+        });
+        doc.notes.push(
+          "Software subscriptions count in the month they were paid, with the tax Stripe collected. An invoice with tax on it counts as taxable.",
+          "Stripe doesn't say here how much of a software refund was tax, so tax given back on those isn't taken off. Check Stripe's tax report before filing.",
+        );
+      }
     }
 
     if (id === "tips") {

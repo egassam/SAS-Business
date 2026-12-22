@@ -83,4 +83,12 @@ test("software company: connect Stripe, then the numbers, customer accounts, sal
   await expect(page.getByRole("heading", { level: 1, name: "Profit and loss" })).toBeVisible();
   await expect(page.getByRole("rowheader", { name: "Software subscriptions", exact: true })).toBeVisible();
   await expect(page.getByRole("row", { name: /Bank and card fees/ })).toBeVisible();
+
+  // Money in and out, and the Sales tax report with a table by state.
+  await page.goto("/accounting/reports/money-in-out");
+  await expect(page.getByRole("rowheader", { name: "Software subscriptions (Stripe)" })).toBeVisible();
+  await page.goto("/accounting/reports/sales-tax");
+  await expect(page.getByRole("table", { name: /Software subscriptions by state/ })).toBeVisible();
+  await expectAccessible(page, "sales tax with software by state");
+  await fitsNarrow(page);
 });

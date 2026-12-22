@@ -47,3 +47,23 @@ export async function softwareBooks(db: Pick<Db, "query">, businessId: string, f
     paidAheadCents,
   };
 }
+
+/** Software payments on the day they were paid, for Money in and out and the Sales tax report (whatever the basis). */
+export async function softwarePayments(db: Pick<Db, "query">, businessId: string, from: string, to: string) {
+  const rows = (
+    await db.query<{ d: string; subtotal_cents: string; tax_cents: string; paid_cents: string; country: string | null; state: string | null }>(
+      `SELECT paid_on::text AS d, subtotal_cents, tax_cents, paid_cents, country, state FROM software_invoices
+        WHERE business_id = $1 AND status = 'paid' AND paid_on BETWEEN $2 AND $3`,
+      [businessId, from, to],
+    )
+  ).rows;
+  return rows.map((r) => ({
+    date: r.d,
+    paidCents: Number(r.paid_cents),
+    taxCents: Number(r.tax_cents),
+    // An invoice Stripe collected tax on is taxable; one it didn't isn't.
+    taxableCents: Number(r.tax_cents) ? Number(r.subtotal_cents) : 0,
+    nonTaxableCents: Number(r.tax_cents) ? 0 : Number(r.subtotal_cents),
+    place: r.state ?? (r.country && r.country !== "US" ? "Outside the US" : "Not known"),
+  }));
+}
