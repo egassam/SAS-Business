@@ -1,6 +1,6 @@
 # Fitness: workouts for gym members and trainers (plan, 2026-12-22)
 
-**Status: not built.** Owner's build questions being asked; answers go at the end of this file.
+**Status: being built (started 2026-12-22).** The owner's answers at the end decide what's in it.
 
 Owner, 2026-12-22: "Analyze trainerize. Read reviews is that something we could add to the fitness business part?", then "I do not want to copy it. I want to make the idea better", then "When the other session finished the list it's working on we can start this" (that list was finished the same day).
 
@@ -9,7 +9,7 @@ Read: about 21 Trustpilot reviews (3.0 of 5 from 104) and a few on the App Store
 - Liked: everything in one place, seeing progress, accountability to a trainer.
 - Complaints: workouts not saved, slow support, hard to cancel, paid add-ons, slow program building, weak exercise library, generic meal plans.
 
-## The idea (proposed to the owner, not yet agreed item by item)
+## The idea
 1. Scan and go: a QR code on each machine shows how to use it, what the member lifted last time, and logs the set. Works without a trainer.
 2. "This hurts": tap the sore spot on the body map; offers a swap the trainer approved; the trainer is told.
 3. Training and recovery together: with the client's OK, a short note between massage therapist and trainer on the same team. Separate businesses need their own signed permission.
@@ -18,11 +18,22 @@ Read: about 21 Trustpilot reviews (3.0 of 5 from 104) and a few on the App Store
 6. Never loses a workout: each set saves at once, also with no signal, and sends later.
 7. No add-on fees, easy to cancel, no download.
 
-Suggested first build: 1, 2 and 6. Skipped for now: meal plans; Apple Watch and Apple Health (need an App Store app).
+Skipped for now: meal plans; Apple Watch and Apple Health (need an App Store app).
 
 ## Keep in mind
 - Workouts tied to a person, weight, measurements, injuries, sore spots and photos: encrypted, audited, never in logs, links, emails or AI prompts. QR codes on machines name the machine only, never a person.
 - Exercise videos: the business's own or YouTube links are free. MuscleWiki API: $10 to $199.99 a month; its videos can't be stored, its branding must stay, and it must be credited in the terms or privacy policy.
 
-## Owner's answers
-(none yet)
+## Owner's answers (2026-12-22)
+- **For:** members on their own and trainers with clients, both in the first build.
+- **Machine page:** how to use it, their last workout on it, log sets (saved right away, also with no signal), report it broken.
+- **Pictures and videos:** the business's own and YouTube links; a written exercise list comes with the app.
+- **This hurts:** tell staff and offer a swap the business approved.
+- **Who can use it:** active members, plus any client a trainer gives a program to, even without a membership.
+- **Who sees it:** the person's trainer and the owner. Other staff see only broken machines. With no trainer, "This hurts" goes to the owner and managers.
+- **Programs:** build by hand and reuse; AI writes a draft the trainer approves; the trainer logs during a session; ready-made starter programs.
+- **Progress:** strength and personal bests, body weight and measurements, goals, progress photos (seen by the member and whoever they allow).
+- **Signing in:** a code by email, once per phone. Without signing in: how to use the machine and report it broken.
+- **Under 18:** workouts and programs yes; no progress photos or body measurements.
+- **When they leave:** look and download but not add, for 1 year; picks up again if they come back; then deleted.
+- **Also in this build:** who's slipping away, massage and trainer notes (client's OK), weekly check-in.
