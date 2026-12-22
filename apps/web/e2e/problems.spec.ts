@@ -48,6 +48,8 @@ test("report a problem from Help; the No SAS Business admin answers it and it sh
   await check(page, "report a problem");
 
   // Only the admin has the list.
+  // (The very first business in an empty database is never billed, and so the admin; this one may be it.)
+  await sql("UPDATE businesses SET plan_status = 'none' WHERE id = $1", [me.businesses[0].id]);
   await page.goto("/problem-reports");
   await expect(page.getByText("This page is for the owner of No SAS Business.")).toBeVisible();
   await sql("UPDATE businesses SET plan_status = 'comped' WHERE id = $1", [me.businesses[0].id]);
