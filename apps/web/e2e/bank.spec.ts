@@ -120,7 +120,7 @@ test("bank and cards: a transfer between the business's accounts is recognized, 
   await expect(page.getByText(/Looks like a transfer from Checking: the same amount left there on/)).toBeVisible();
   await expectAccessible(page, "a suggested transfer");
   await narrowAndZoomed(page);
-  await page.getByRole("button", { name: "Yes, it’s a transfer: DEPOSIT FAKE, Money in $75.00" }).click();
+  await page.getByRole("button", { name: "Yes, it’s a transfer DEPOSIT FAKE, Money in $75.00" }).click();
   await expect(page.getByRole("status").filter({ hasText: "saved as a transfer. The line in Checking is matched to it." })).toBeVisible();
 
   // Every line says why, and one tap undoes it.

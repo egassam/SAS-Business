@@ -290,7 +290,7 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
                       Looks like a transfer {l.amountCents > 0 ? "from" : "to"} {l.suggestedTransfer.account}: the same amount {l.amountCents > 0 ? "left" : "came in"} there on {shortDate(l.suggestedTransfer.date)}.
                     </span>
                     <button className="btn btn-secondary" onClick={() => transfer(l)}>
-                      Yes, it&rsquo;s a transfer<span className="visually-hidden">: {l.description}, {amount}</span>
+                      Yes, it&rsquo;s a transfer<span className="visually-hidden"> {l.description}, {amount}</span>
                     </button>
                   </div>
                 )}
