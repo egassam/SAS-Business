@@ -1,7 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand, type Message } from "@aws-sdk/client-bedrock-runtime";
-import { builtInGiftIdeas, captionSystemPrompt, cleanCaptionIdeas, cleanDesignWords, cleanGiftIdeas, designWordsSystemPrompt, guideForPath, guideText } from "@sas/core";
+import { builtInGiftIdeas, builtInProgram, cleanProgramDraft, programPrompt, captionSystemPrompt, cleanCaptionIdeas, cleanDesignWords, cleanGiftIdeas, designWordsSystemPrompt, guideForPath, guideText } from "@sas/core";
 import { builtInPostIdeas } from "./mock.js";
-import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type CoachReply, type CoachRequest, type GiftIdeasReply, type GiftIdeasRequest, type PostIdeasReply, type PostIdeasRequest } from "./provider.js";
+import { COACH_SYSTEM_PROMPT, GIFT_IDEAS_SYSTEM_PROMPT, type AiProvider, type CoachReply, type CoachRequest, type GiftIdeasReply, type GiftIdeasRequest, type PostIdeasReply, type PostIdeasRequest, type ProgramDraftReply, type ProgramDraftRequest } from "./provider.js";
 
 /** The coach's instructions: the rules, then the whole guide to the app (the same every time, so it can be cached). */
 export const COACH_SYSTEM = `${COACH_SYSTEM_PROMPT}\n\n# Guide to No SAS Business\n\n${guideText()}`;
@@ -109,5 +109,26 @@ export class BedrockProvider implements AiProvider {
       // Fall through to the built-in ideas; nothing about the request is logged.
     }
     return builtInPostIdeas(req);
+  }
+
+  /** Claude drafts a program from the business's exercises; anything unusable falls back to a built-in one. */
+  async programDraft(req: ProgramDraftRequest): Promise<ProgramDraftReply> {
+    try {
+      const out = await this.client.send(
+        new ConverseCommand({
+          modelId: this.modelId,
+          system: [{ text: programPrompt(req.ask, req.exercises) }],
+          messages: [{ role: "user", content: [{ text: "Write the program." }] }],
+          inferenceConfig: { maxTokens: 4000 },
+        }),
+      );
+      const text = out.output?.message?.content?.map((c) => ("text" in c ? c.text : "")).join("") ?? "";
+      const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+      const program = json ? cleanProgramDraft(JSON.parse(json), req.ask, req.exercises) : null;
+      if (program) return { program, provider: this.name };
+    } catch {
+      // Fall through to the built-in draft.
+    }
+    return { program: builtInProgram(req.ask, req.exercises), provider: "built-in" };
   }
 }

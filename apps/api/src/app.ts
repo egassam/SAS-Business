@@ -5,6 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
 import { ACCOUNTING_BASES, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
+import { requireAiLeft } from "./ai/limit.js";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { logSafeUrl } from "./log-url.js";
@@ -50,6 +51,7 @@ import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerDoor } from "./routes/door.js";
 import { registerClasses } from "./routes/classes.js";
 import { registerFitness } from "./routes/fitness.js";
+import { registerFitnessPrograms } from "./routes/fitness-programs.js";
 import { registerWorkouts } from "./routes/workouts.js";
 import { registerMemberReports } from "./routes/member-reports.js";
 import { registerSoftware } from "./routes/software.js";
@@ -855,6 +857,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClasses(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   await registerMemberReports(app, { db, crypto });
   registerFitness(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  registerFitnessPrograms(app, { db, crypto, ai, aiLimit: config.AI_DAILY_LIMIT_PER_BUSINESS });
   registerWorkouts(app, { db, crypto, config, mailer: portalMailer ?? defaultPortalMailer(db, crypto, config) });
   await registerBalances(app, { db, crypto });
   await registerImports(app, { db, crypto });
@@ -903,13 +906,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         history: z.array(z.object({ from: z.enum(["you", "coach"]), text: z.string().max(6000) })).max(20).default([]),
       })
       .parse(req.body);
-    const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
-      [m.businessId],
-    );
-    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
-      throw new HttpError(429, "ai_limit_reached", "Your business reached today's coach limit. It resets at midnight UTC.");
-    }
+    await requireAiLeft(db, m.businessId, config.AI_DAILY_LIMIT_PER_BUSINESS, "coach");
     const b = (await db.query("SELECT name, template_id, modules FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     // Safety net: strip identifiers before anything reaches the AI provider (the earlier turns too).
     const { text, redactions } = redactPhi(body.message);
@@ -935,13 +932,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const body = z
       .object({ prompt: z.string().trim().min(1).max(GIFT_IDEA_PROMPT_MAX), today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
       .parse(req.body);
-    const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
-      [m.businessId],
-    );
-    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
-      throw new HttpError(429, "ai_limit_reached", "Your business reached today's AI limit. It resets at midnight UTC.");
-    }
+    await requireAiLeft(db, m.businessId, config.AI_DAILY_LIMIT_PER_BUSINESS);
     const b = (await db.query("SELECT template_id FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     // Safety net: strip identifiers before anything reaches the AI provider.
     const { text, redactions } = redactPhi(body.prompt);
@@ -964,13 +955,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         designLabel: z.string().trim().max(60).optional(),
       })
       .parse(req.body);
-    const used = await db.query<{ n: string }>(
-      "SELECT count(*) AS n FROM audit_events WHERE business_id = $1 AND action IN ('ai.coach', 'ai.gift_ideas', 'ai.post_ideas') AND outcome = 'success' AND occurred_at > date_trunc('day', now())",
-      [m.businessId],
-    );
-    if (Number(used.rows[0]!.n) >= config.AI_DAILY_LIMIT_PER_BUSINESS) {
-      throw new HttpError(429, "ai_limit_reached", "Your business reached today's AI limit. It resets at midnight UTC.");
-    }
+    await requireAiLeft(db, m.businessId, config.AI_DAILY_LIMIT_PER_BUSINESS);
     const b = (await db.query("SELECT name, template_id, modules, state FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     // Safety net: strip identifiers before anything reaches the AI provider.
     const { text, redactions } = redactPhi(body.prompt);

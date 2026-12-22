@@ -1,5 +1,5 @@
-import { builtInCaptionIdeas, builtInDesignWords, builtInGiftIdeas, guideForPath, searchGuide } from "@sas/core";
-import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest, PostIdeasReply, PostIdeasRequest } from "./provider.js";
+import { builtInCaptionIdeas, builtInDesignWords, builtInGiftIdeas, builtInProgram, guideForPath, searchGuide } from "@sas/core";
+import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest, PostIdeasReply, PostIdeasRequest, ProgramDraftReply, ProgramDraftRequest } from "./provider.js";
 
 /**
  * Built-in guidance used in development and whenever no BAA-covered AI provider
@@ -25,6 +25,10 @@ export class MockProvider implements AiProvider {
 
   async postIdeas(req: PostIdeasRequest): Promise<PostIdeasReply> {
     return builtInPostIdeas(req, this.name);
+  }
+
+  async programDraft(req: ProgramDraftRequest): Promise<ProgramDraftReply> {
+    return { program: builtInProgram(req.ask, req.exercises), provider: this.name };
   }
 }
 

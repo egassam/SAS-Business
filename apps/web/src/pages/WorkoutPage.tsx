@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
-import { HURTS_ADVICE, setText, swapsFor, type SetEntry } from "@sas/core";
+import { HURTS_ADVICE, setText, swapsFor, type ProgramItem, type SetEntry } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { SpotPicker } from "../components/BodyMap";
 import { BrandTheme } from "../components/BrandTheme";
 import { EmailCodeSignIn } from "../components/EmailCodeSignIn";
 import { PoweredBy } from "../components/SasLogo";
+import { ProgramToday, todaysDay } from "../components/ProgramToday";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
 import {
-  addWaiting, dropWaiting, forgetPhone, noSignal, openWithoutSignal, rememberPage, rememberedPage, sendWaiting, waiting, workouts,
-  type ExerciseLog, type GymPage, type LoggedSet, type PublicExercise, type Waiting, type WorkoutPerson,
+  addWaiting, dropWaiting, forgetPhone, noSignal, openWithoutSignal, forgetPlans, rememberPage, rememberPlan, rememberedPage, rememberedPlan, sendWaiting, waiting, workouts,
+  type ExerciseLog, type GymPage, type LoggedSet, type PlanInfo, type PublicExercise, type Waiting, type WorkoutPerson,
 } from "../lib/workouts";
 
 const say = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
@@ -39,6 +40,7 @@ export function WorkoutPage() {
     try {
       const p = await workouts.page(gym);
       rememberPage(gym, p);
+      if (!p.people.length) forgetPlans(gym);
       setPage(p);
       setOffline(false);
       setError(null);
@@ -86,6 +88,27 @@ export function WorkoutPage() {
       clearInterval(timer);
     };
   }, [send, load]);
+
+  // Their program and recent sets, for what's next. The program is kept on the phone for when there's no signal.
+  const who = person?.id;
+  const [mineInfo, setMineInfo] = useState<{ plan: PlanInfo; sets: LoggedSet[] | null; error: string | null } | null>(null);
+  const [planRound, setPlanRound] = useState(0);
+  useEffect(() => {
+    if (!who) return setMineInfo(null);
+    let on = true;
+    void Promise.allSettled([workouts.plan(gym, who), workouts.history(gym, who)]).then(([p, h]) => {
+      if (!on) return;
+      if (p.status === "fulfilled") rememberPlan(gym, who, p.value.plan);
+      setMineInfo({
+        plan: p.status === "fulfilled" ? p.value : { plan: rememberedPlan(gym, who), choices: [] },
+        sets: h.status === "fulfilled" ? h.value.sets : null,
+        error: h.status === "fulfilled" ? null : say(h.reason, "Your past workouts show when there's signal."),
+      });
+    });
+    return () => {
+      on = false;
+    };
+  }, [gym, who, saved, planRound]);
 
   const add = (item: Waiting) => {
     addWaiting(gym, item);
@@ -164,9 +187,9 @@ export function WorkoutPage() {
       )}
       {code && !exercise && <Alert kind="error">This exercise isn't in the list any more. Choose another one.</Alert>}
       {exercise ? (
-        <ExerciseView key={`${exercise.id}:${person?.id ?? ""}`} gym={gym} page={page} e={exercise} person={person} queue={mine} saved={saved} add={add} setQueue={() => setQueue(waiting(gym))} />
+        <ExerciseView key={`${exercise.id}:${person?.id ?? ""}`} gym={gym} page={page} e={exercise} person={person} info={mineInfo} queue={mine} saved={saved} add={add} setQueue={() => setQueue(waiting(gym))} onRemoved={() => setPlanRound((n) => n + 1)} />
       ) : (
-        <GymHome gym={gym} page={page} person={person} saved={saved} />
+        <GymHome gym={gym} page={page} person={person} info={mineInfo} queue={mine} onPlan={() => setPlanRound((n) => n + 1)} />
       )}
       {!person && (
         <section className="card stack" aria-labelledby="workout-signin-title">
@@ -196,29 +219,60 @@ export function WorkoutPage() {
   );
 }
 
-function GymHome({ gym, page, person, saved }: { gym: string; page: GymPage; person: WorkoutPerson | null; saved: number }) {
+type Mine = { plan: PlanInfo; sets: LoggedSet[] | null; error: string | null } | null;
+const waitingIds = (queue: Waiting[], person?: string) => queue.filter((x): x is Extract<Waiting, { kind: "set" }> => x.kind === "set" && x.personId === person).map((x) => x.exerciseId);
+
+function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page: GymPage; person: WorkoutPerson | null; info: Mine; queue: Waiting[]; onPlan: () => void }) {
   const [search, setSearch] = useState("");
-  const [sets, setSets] = useState<LoggedSet[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const id = person?.id;
-  useEffect(() => {
-    if (!id) return setSets(null);
-    let on = true;
-    workouts
-      .history(gym, id)
-      .then((r) => on && (setSets(r.sets), setError(null)))
-      .catch((err) => on && setError(say(err, "Your past workouts show when there's signal.")));
-    return () => {
-      on = false;
-    };
-  }, [gym, id, saved]);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const sets = info?.sets ?? null;
+  async function choose(programId: string | null) {
+    try {
+      await workouts.choosePlan(gym, person!.id, programId);
+      setPlanError(null);
+      setChoosing(false);
+      onPlan();
+    } catch (err) {
+      setPlanError(say(err, NO_SIGNAL));
+    }
+  }
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const list = page.exercises.filter((e) => words.every((x) => `${e.name} ${e.equipment}`.toLowerCase().includes(x)));
   const days = new Set((sets ?? []).map((s) => s.day));
   const recent = [...days].sort().reverse().slice(0, 3);
+  const plan = info?.plan.plan;
+  const choices = info?.plan.choices ?? [];
   return (
     <>
+      {person && planError && <Alert kind="error">{planError}</Alert>}
+      {person && plan && <ProgramToday gym={gym} plan={plan} exercises={page.exercises} sets={sets ?? []} waiting={waitingIds(queue, person.id)} today={page.today} />}
+      {person && choices.length > 0 && !choosing && (
+        <button className="btn btn-secondary btn-block" type="button" onClick={() => setChoosing(true)}>
+          {plan ? "Change program" : "Choose a program"}
+        </button>
+      )}
+      {person && choosing && (
+        <section className="card stack" aria-labelledby="choose-title">
+          <h2 id="choose-title" style={{ margin: 0 }}>Choose a program</h2>
+          <ul className="visit-list">
+            {choices.map((c) => (
+              <li key={c.id} className="stack" style={{ gap: "0.4rem" }}>
+                <strong>{c.program.name}</strong>
+                {c.program.about && <span>{c.program.about}</span>}
+                <button className="btn" style={{ justifySelf: "start" }} type="button" onClick={() => void choose(c.id)}>
+                  Start<span className="visually-hidden"> {c.program.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="row">
+            {plan && <button className="btn btn-secondary" type="button" onClick={() => void choose(null)}>Stop my program</button>}
+            <button className="btn btn-secondary" type="button" onClick={() => setChoosing(false)}>Close</button>
+          </div>
+        </section>
+      )}
       <section className="stack" aria-labelledby="exercises-title">
         <h2 id="exercises-title" style={{ margin: 0 }}>Exercises</h2>
         <div className="field">
@@ -241,7 +295,7 @@ function GymHome({ gym, page, person, saved }: { gym: string; page: GymPage; per
         <section className="stack" aria-labelledby="past-title">
           <h2 id="past-title" style={{ margin: 0 }}>{page.people.length > 1 ? `${person.name}'s workouts` : "Your workouts"}</h2>
           {person.access === "look" && <Alert kind="info">You can look at your workouts but not add to them, because your membership isn't active.</Alert>}
-          {error ? <Alert kind="info">{error}</Alert> : !sets ? <p role="status">Loading…</p> : sets.length === 0 ? <p className="muted">Nothing logged yet. Open an exercise, or scan the code on a machine.</p> : null}
+          {info?.error ? <Alert kind="info">{info.error}</Alert> : !sets ? <p role="status">Loading…</p> : sets.length === 0 ? <p className="muted">Nothing logged yet. Open an exercise, or scan the code on a machine.</p> : null}
           {sets && <WorkoutDays sets={all ? sets : sets.filter((s) => recent.includes(s.day))} today={page.today} />}
           {!all && days.size > 3 && (
             <button className="btn btn-secondary" style={{ justifySelf: "start" }} type="button" onClick={() => setAll(true)}>
@@ -256,7 +310,7 @@ function GymHome({ gym, page, person, saved }: { gym: string; page: GymPage; per
 
 type Panel = "none" | "hurts" | "broken";
 
-function ExerciseView({ gym, page, e, person, queue, saved, add, setQueue }: { gym: string; page: GymPage; e: PublicExercise; person: WorkoutPerson | null; queue: Waiting[]; saved: number; add: (w: Waiting) => void; setQueue: () => void }) {
+function ExerciseView({ gym, page, e, person, info, queue, saved, add, setQueue, onRemoved }: { gym: string; page: GymPage; e: PublicExercise; person: WorkoutPerson | null; info: Mine; queue: Waiting[]; saved: number; add: (w: Waiting) => void; setQueue: () => void; onRemoved: () => void }) {
   const [log, setLog] = useState<ExerciseLog | null>(null);
   const [logError, setLogError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
@@ -281,6 +335,11 @@ function ExerciseView({ gym, page, e, person, queue, saved, add, setQueue }: { g
   const today: Array<{ id: string; set: SetEntry; sent: boolean }> = [...(log?.today ?? []).map((s) => ({ id: s.id, set: s.set, sent: true })), ...unsent.map((x) => ({ id: x.id, set: x.set, sent: false }))];
   const latest = today.at(-1)?.set ?? log?.last?.sets[0]?.set;
 
+  const day = info?.plan.plan ? todaysDay(info.plan.plan.program, info.sets ?? [], [...waitingIds(queue, id), ...(today.length ? [e.id] : [])], page.today) : null;
+  const at = day ? day.items.findIndex((x) => x.exerciseId === e.id) : -1;
+  const planned: ProgramItem | undefined = day?.items[at];
+  const after = day && at >= 0 ? day.items.slice(at + 1).map((x) => page.exercises.find((y) => y.id === x.exerciseId)).find((x) => !!x) : undefined;
+
   async function takeBack(s: { id: string; sent: boolean }) {
     try {
       if (s.sent) await workouts.removeSet(gym, id!, s.id);
@@ -289,6 +348,7 @@ function ExerciseView({ gym, page, e, person, queue, saved, add, setQueue }: { g
         setQueue();
       }
       setRound((n) => n + 1);
+      onRemoved();
       setSaid("Set removed.");
     } catch (err) {
       setSaid(say(err, NO_SIGNAL));
@@ -301,6 +361,11 @@ function ExerciseView({ gym, page, e, person, queue, saved, add, setQueue }: { g
       {person && (
         <section className="card stack" aria-labelledby="log-title">
           <h2 id="log-title" style={{ margin: 0 }}>{page.people.length > 1 ? `${person.name}'s sets` : "Your sets"}</h2>
+          {planned && (
+            <p style={{ margin: 0 }}>
+              <strong>Your program:</strong> {planned.sets} {planned.sets === 1 ? "set" : "sets"}{planned.target && ` of ${planned.target}`}{planned.note && `. ${planned.note}`}
+            </p>
+          )}
           {logError ? (
             <p className="hint" style={{ margin: 0 }}>{logError}</p>
           ) : !log ? (
@@ -346,6 +411,11 @@ function ExerciseView({ gym, page, e, person, queue, saved, add, setQueue }: { g
             <Alert kind="info">You can look at your workouts but not add to them, because your membership isn't active.</Alert>
           )}
         </section>
+      )}
+      {after && (
+        <p style={{ margin: 0 }}>
+          Next in your program: <Link to={`/workout/${gym}/${after.code}`}>{after.name}</Link>
+        </p>
       )}
       {person && panel !== "hurts" && (
         <button className="btn btn-danger btn-block" type="button" onClick={() => setPanel("hurts")}>

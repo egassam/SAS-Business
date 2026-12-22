@@ -1,3 +1,4 @@
+import type { AskExercise, Program, ProgramAsk } from "@sas/core";
 import { GIFT_HEADLINE_MAX, GIFT_IDEA_COUNT, giftDesignMenu, type DesignWords, type GiftIdea, type PostWriterContext, type PostWriterKind } from "@sas/core";
 
 export interface CoachTurn {
@@ -54,11 +55,22 @@ export interface PostIdeasReply {
   provider: string;
 }
 
+/** Choices from lists and the business's exercise names. Nothing about a client, and nothing typed. */
+export interface ProgramDraftRequest {
+  ask: ProgramAsk;
+  exercises: AskExercise[];
+}
+export interface ProgramDraftReply {
+  program: Program;
+  provider: string;
+}
+
 export interface AiProvider {
   readonly name: string;
   coach(req: CoachRequest): Promise<CoachReply>;
   giftIdeas(req: GiftIdeasRequest): Promise<GiftIdeasReply>;
   postIdeas(req: PostIdeasRequest): Promise<PostIdeasReply>;
+  programDraft(req: ProgramDraftRequest): Promise<ProgramDraftReply>;
 }
 
 export const GIFT_IDEAS_SYSTEM_PROMPT = `You help a small business design a gift certificate. From a few words about

@@ -39,6 +39,17 @@ async function gym(page: Page) {
   return { base, email, clientId };
 }
 
+/** Signs a phone in with the emailed code. */
+async function signIn(m: Page, email: string) {
+  await m.getByLabel("Email").fill(email);
+  await m.getByRole("button", { name: "Email me a code" }).click();
+  await expect(m.getByLabel("6-digit code")).toBeFocused();
+  const code = () => mailTo(email).map((x) => /^Subject: (\d{6}) is your sign-in code/m.exec(x)?.[1]).filter(Boolean).at(-1);
+  await expect.poll(code).toBeTruthy();
+  await m.getByLabel("6-digit code").fill(code()!);
+  await m.getByRole("button", { name: "Sign in" }).click();
+}
+
 test("workouts: the owner turns it on, adds machines and prints signs; a member scans, signs in, logs, and says it hurts", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
   // A missing button fails in seconds, not at the end of the test.
@@ -97,13 +108,7 @@ test("workouts: the owner turns it on, adds machines and prints signs; a member 
   await check(m, "report broken");
   await m.getByRole("button", { name: "Tell the team" }).click();
   await expect(m.getByText("Thank you. The team has been told.")).toBeVisible();
-  await m.getByLabel("Email").fill(email);
-  await m.getByRole("button", { name: "Email me a code" }).click();
-  await expect(m.getByLabel("6-digit code")).toBeFocused();
-  const code = () => mailTo(email).map((x) => /^Subject: (\d{6}) is your sign-in code/m.exec(x)?.[1]).filter(Boolean).at(-1);
-  await expect.poll(code).toBeTruthy();
-  await m.getByLabel("6-digit code").fill(code()!);
-  await m.getByRole("button", { name: "Sign in" }).click();
+  await signIn(m, email);
   await expect(m.getByText("You haven't done this one yet.")).toBeVisible();
 
   const form = m.getByRole("form", { name: "Log a set" });
@@ -173,6 +178,70 @@ test("workouts: the owner turns it on, adds machines and prints signs; a member 
   await m.getByRole("button", { name: "Sign out" }).click();
   await expect(m.getByText("You're signed out on this phone.")).toBeVisible();
   expect(await m.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("sas-workout-queue")))).toEqual([]);
+  await phone.close();
+});
+
+test("programs: ready-made, an AI draft, given to a client and changed for them; the trainer logs a session; the client sees what's next", async ({ page, browser }, info) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(15_000);
+  const { base, email, clientId } = await gym(page);
+  expect((await page.request.put(`${base}/fitness`, { headers: H, data: { on: true } })).ok()).toBe(true);
+  expect((await page.request.post(`${base}/fitness/exercises/starter`, { headers: H, data: {} })).ok()).toBe(true);
+  await page.goto("/workouts");
+  await page.getByRole("link", { name: "Open programs" }).click();
+  await page.getByRole("button", { name: "Add the ready-made programs" }).click();
+  await expect(page.getByText("4 ready-made programs added.")).toBeVisible();
+  await check(page, "programs");
+
+  await page.getByRole("link", { name: "Make a program" }).click();
+  await page.getByLabel("Days a week").selectOption("2");
+  await page.getByRole("button", { name: "Write a draft" }).click();
+  await expect(page.getByText(/Here's a draft. Check every day/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Day 2" })).toBeVisible();
+  await check(page, "a program draft");
+  await page.getByLabel("Program name").fill("");
+  await page.getByRole("button", { name: "Save program" }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter the program's name.");
+  await page.getByLabel("Program name").fill("Our own plan");
+  await page.getByRole("button", { name: "Save program" }).click();
+  await expect(page.getByRole("link", { name: "Our own plan" })).toBeVisible();
+
+  await page.goto(`/workouts/people/${clientId}`);
+  await page.getByLabel("Give a program").selectOption({ label: "First month, 2 days a week" });
+  await page.getByRole("button", { name: "Give program" }).click();
+  await expect(page.getByText("They'll see it on their phone.")).toBeVisible();
+  await page.getByRole("button", { name: "Change it for this person" }).click();
+  const day1 = page.getByRole("group", { name: "Day 1" });
+  await day1.getByRole("button", { name: "Move up Leg press" }).click();
+  await day1.getByRole("group", { name: "Leg press" }).getByLabel("Tip (optional)").fill("Go slow");
+  await check(page, "changing a person's program");
+  await page.getByRole("button", { name: "Save for this person" }).click();
+  await expect(page.getByText("Saved for this person.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Log a session" }).click();
+  await page.getByLabel("Exercise", { exact: true }).selectOption({ label: "Leg press" });
+  await expect(page.getByText(/2 sets of 10 to 12 reps. Go slow/)).toBeVisible();
+  const form = page.getByRole("form", { name: "Log a set" });
+  await form.getByLabel("Weight (pounds)").fill("100");
+  await form.getByLabel("Reps").fill("12");
+  await form.getByRole("button", { name: "Save set" }).click();
+  await expect(page.getByText("Set 1 saved: 100 lb × 12.")).toBeVisible();
+  await check(page, "logging a session");
+
+  // No membership: the program is what lets them in.
+  const link = new URL((await (await page.request.get(`${base}/fitness`)).json()).link).pathname;
+  const phone = await browser.newContext({ ...info.project.use });
+  const m = await phone.newPage();
+  m.setDefaultTimeout(15_000);
+  await m.goto(link);
+  await signIn(m, email);
+  const program = m.getByRole("region", { name: "First month, 2 days a week" });
+  await expect(program.getByRole("heading", { name: "Today: Day 1" })).toBeVisible();
+  await expect(program.getByRole("listitem").first()).toContainText("Leg press: 2 sets of 10 to 12 reps (1 done)");
+  await check(m, "the member's program");
+  await program.getByRole("link", { name: "Leg press" }).click();
+  await expect(m.getByText(/Your program: 2 sets of 10 to 12 reps. Go slow/)).toBeVisible();
+  await expect(m.getByText("Next in your program:")).toContainText("Exercise bike");
   await phone.close();
 });
 

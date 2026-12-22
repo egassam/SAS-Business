@@ -79,6 +79,8 @@ import { WorkoutPage } from "./pages/WorkoutPage";
 import { Workouts } from "./pages/Workouts";
 import { WorkoutExercise } from "./pages/WorkoutExercise";
 import { WorkoutSigns } from "./pages/WorkoutSigns";
+import { WorkoutPrograms } from "./pages/WorkoutPrograms";
+import { WorkoutProgram } from "./pages/WorkoutProgram";
 import { WorkoutPerson } from "./pages/WorkoutPerson";
 import { PortalPage } from "./pages/PortalPage";
 import { BookingSettings } from "./pages/BookingSettings";
@@ -466,6 +468,8 @@ export function App() {
         <Route path="/workouts" element={<Workouts />} />
         <Route path="/workouts/exercises/:exerciseId" element={<WorkoutExercise />} />
         <Route path="/workouts/signs" element={<WorkoutSigns />} />
+        <Route path="/workouts/programs" element={<WorkoutPrograms />} />
+        <Route path="/workouts/programs/:programId" element={<WorkoutProgram />} />
         <Route path="/workouts/people/:clientId" element={<WorkoutPerson />} />
         <Route path="/modules" element={<Modules />} />
         <Route path="/your-to-do" element={<OwnerTodos />} />

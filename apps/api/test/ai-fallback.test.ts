@@ -14,6 +14,9 @@ const broken: AiProvider = {
   postIdeas: async () => {
     throw new Error("down");
   },
+  programDraft: async () => {
+    throw new Error("down");
+  },
 };
 
 describe("AI fallback", () => {
@@ -32,6 +35,8 @@ describe("AI fallback", () => {
     expect(posts.captions).toHaveLength(3);
     const words = await ai.postIdeas({ kind: "design", prompt: "spring special", context });
     expect(words.words).toHaveLength(3);
+    const program = await ai.programDraft({ ask: { goal: "general", level: "new", days: 2, minutes: 30 }, exercises: [{ id: "x", name: "Leg press", equipment: "", measure: "weight_reps", areas: ["thighs"] }] });
+    expect(program.program.days).toHaveLength(2);
     expect(logs).toContain("AI post ideas fell back to built-in ideas: Error");
   });
 });

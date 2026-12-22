@@ -7,7 +7,7 @@ import { HttpError, requireMembership, type MembershipContext } from "../auth.js
 import { canSeeClient } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { newCode, runsTheGym, seesHurtSql, seesWorkoutsSql, setsOf } from "../fitness.js";
+import { newCode, planOf, runsTheGym, seesHurtSql, seesWorkoutsSql, setsOf } from "../fitness.js";
 import { publicBase } from "../intake-links.js";
 import { jpegSize } from "../social.js";
 import { businessToday } from "./memberships.js";
@@ -24,6 +24,13 @@ const uuid = (v: string) => {
   return r.data;
 };
 
+/** 404 unless this person sees the client's workouts, so ids can't be probed. */
+export async function requireWorkouts(db: Db, m: MembershipContext, clientId: string): Promise<string> {
+  const r = await db.query(`SELECT 1 FROM clients c WHERE c.id = $1 AND c.business_id = $2 AND $3::uuid IS NOT NULL AND ${seesWorkoutsSql("c.id", 3, m.role)}`, [uuid(clientId), m.businessId, m.userId]);
+  if (!r.rowCount) throw new HttpError(404, "not_found");
+  return clientId;
+}
+
 export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }: { db: Db; crypto: FieldCrypto; publicUrl?: string }): void {
   type P = { Params: { id: string } };
   type PE = { Params: { id: string; exerciseId: string } };
@@ -38,12 +45,7 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     if (!e) throw new HttpError(404, "not_found");
     return e;
   }
-  /** 404 unless this person sees the client's workouts, so ids can't be probed. */
-  async function seen(m: MembershipContext, clientId: string): Promise<string> {
-    const r = await db.query(`SELECT 1 FROM clients c WHERE c.id = $1 AND c.business_id = $2 AND $3::uuid IS NOT NULL AND ${seesWorkoutsSql("c.id", 3, m.role)}`, [uuid(clientId), m.businessId, m.userId]);
-    if (!r.rowCount) throw new HttpError(404, "not_found");
-    return clientId;
-  }
+  const seen = (m: MembershipContext, clientId: string) => requireWorkouts(db, m, clientId);
 
   app.get<P>("/api/businesses/:id/fitness", async (req) => {
     const m = await team(req, req.params.id);
@@ -275,7 +277,7 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     const c = (await db.query("SELECT name_enc FROM clients WHERE id = $1", [clientId])).rows[0];
     const sets = await setsOf(db, crypto, clientId, { limit: 500 });
     await audit(req, m, "fitness.sets_view", "client", clientId, { count: sets.length });
-    return { name: crypto.decrypt(c.name_enc), today: await businessToday(db, m.businessId), sets };
+    return { name: crypto.decrypt(c.name_enc), today: await businessToday(db, m.businessId), sets, plan: await planOf(db, crypto, clientId) };
   });
 
   /** A client's trainers, on their client page: who they are, and who could be. */

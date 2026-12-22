@@ -37,6 +37,7 @@ export const MOVED_TABLES = [
   "claims",
   "fitness_sets",
   "fitness_hurts",
+  "fitness_plans",
 ] as const;
 
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */

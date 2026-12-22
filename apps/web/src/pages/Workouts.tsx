@@ -85,7 +85,7 @@ export function Workouts() {
                     </span>
                     {h.note && <span>“{h.note}”</span>}
                     <button className="btn btn-secondary" style={{ justifySelf: "start" }} type="button" disabled={busy} onClick={() => void run(async () => (await fitness.hurtSeen(business.id, h.id), "Marked as handled."))}>
-                      Mark handled<span className="visually-hidden">: {h.name}, {h.exercise}</span>
+                      Mark handled<span className="visually-hidden"> {h.name}, {h.exercise}</span>
                     </button>
                   </li>
                 ))}
@@ -105,7 +105,7 @@ export function Workouts() {
                         <span key={r.id}>{day(r.at)}{r.note ? `: “${r.note}”` : ""}</span>
                       ))}
                       <button className="btn btn-secondary" style={{ justifySelf: "start" }} type="button" disabled={busy} onClick={() => void run(async () => (await fitness.fixed(business.id, b.id), `${b.name} is marked fixed.`))}>
-                        Mark fixed<span className="visually-hidden">: {b.name}</span>
+                        Mark fixed<span className="visually-hidden"> {b.name}</span>
                       </button>
                     </li>
                   );
@@ -131,6 +131,13 @@ export function Workouts() {
                   ))}
                 </ul>
               )}
+            </section>
+          )}
+          {home.canEdit && (
+            <section className="stack" aria-labelledby="programs-title">
+              <h2 id="programs-title" style={{ margin: 0 }}>Programs</h2>
+              <p style={{ margin: 0 }}>Weekly plans you make once and give to clients, or offer to members.</p>
+              <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to="/workouts/programs">Open programs</Link>
             </section>
           )}
           <section className="stack" aria-labelledby="list-title">

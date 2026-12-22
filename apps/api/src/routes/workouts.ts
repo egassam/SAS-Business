@@ -1,13 +1,13 @@
 import { randomInt } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { brandPalette, cleanSet, isBodyRegion, setProblem, swapsFor, utcToZoned, type Measure } from "@sas/core";
+import { brandPalette, isBodyRegion, swapsFor, utcToZoned, type Measure, type Program } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { setsOf, workoutAccess, type WorkoutAccess } from "../fitness.js";
+import { endPlans, planOf, saveSets, setsBody, setsOf, startPlan, workoutAccess, type WorkoutAccess } from "../fitness.js";
 import type { PortalMailer } from "./portal.js";
 
 /**
@@ -23,8 +23,6 @@ const CODE_MAX_TRIES = 5;
 const CODE_RESEND_SECONDS = 30;
 export const PHONE_DAYS = 365;
 const COOKIE = "sas_workout";
-/** How long a set may wait on a phone with no signal before it's sent. */
-const LATE_DAYS = 14;
 
 interface Gym { id: string; name: string; timezone: string; brand_color: string | null; workout_code: string }
 interface Person { id: string; name: string; access: WorkoutAccess }
@@ -235,45 +233,12 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     return { sets };
   });
 
-  /**
-   * Sets from the phone, one or many (after no signal). Each keeps the id the phone gave it, so sending again never
-   * doubles it. A set that can never be saved is answered in `refused`, so the phone stops sending it.
-   */
+  /** Sets from the phone, one or many (after no signal). */
   app.post<PP>("/api/workouts/:gym/people/:personId/sets", async (req) => {
     const g = await gymOf(req.params.gym);
     const p = await person(req, g, req.params.personId, true);
-    const { sets } = z
-      .object({
-        sets: z
-          .array(
-            z.object({
-              id: z.uuid(), exerciseId: z.uuid(), at: z.iso.datetime(),
-              set: z.object({ weight: z.number().optional(), reps: z.number().optional(), seconds: z.number().optional(), minutes: z.number().optional(), distance: z.number().optional() }),
-            }),
-          )
-          .min(1)
-          .max(100),
-      })
-      .parse(req.body);
-    const known = new Map((await db.query<{ id: string; measure: Measure }>("SELECT id, measure FROM fitness_exercises WHERE business_id = $1", [g.id])).rows.map((e) => [e.id, e.measure]));
-    const refused: Array<{ id: string; message: string }> = [];
-    const now = Date.now();
-    let saved = 0;
-    for (const s of sets) {
-      const measure = known.get(s.exerciseId);
-      const problem = !measure ? "That exercise isn't in the list any more." : setProblem(measure, s.set);
-      const at = Date.parse(s.at);
-      if (!measure || problem || at < now - LATE_DAYS * 86_400_000) {
-        refused.push({ id: s.id, message: problem ?? `It was logged more than ${LATE_DAYS} days ago.` });
-        continue;
-      }
-      // A phone's clock can run ahead: never later than now.
-      const when = Math.min(at, now);
-      const r = await db.query("INSERT INTO fitness_sets (id, business_id, client_id, exercise_id, done_at, day, set_enc) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING", [
-        s.id, g.id, p.id, s.exerciseId, new Date(when), utcToZoned(when, g.timezone).date, crypto.encrypt(JSON.stringify(cleanSet(measure, s.set))),
-      ]);
-      saved += r.rowCount ?? 0;
-    }
+    const { sets } = setsBody.parse(req.body);
+    const { saved, refused } = await saveSets(db, crypto, { businessId: g.id, timezone: g.timezone, clientId: p.id, loggedBy: null }, sets);
     if (saved) await recordAudit(db, { action: "fitness.sets_add", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true, count: saved } });
     return { saved, refused };
   });
@@ -285,6 +250,33 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     const r = await db.query("DELETE FROM fitness_sets WHERE id = $1 AND client_id = $2 AND day = $3", [uuid(req.params.setId), p.id, todayOf(g)]);
     if (!r.rowCount) throw new HttpError(404, "not_found", "That set isn't there any more.");
     await recordAudit(db, { action: "fitness.set_remove", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true, set: req.params.setId } });
+    return { ok: true };
+  });
+
+  // ---- Their program -------------------------------------------------------------------------
+  const offered = async (g: Gym) =>
+    (await db.query("SELECT id, program_enc FROM fitness_programs WHERE business_id = $1 AND for_members AND archived_at IS NULL ORDER BY created_at", [g.id])).rows.map((r) => ({ id: r.id as string, program: JSON.parse(crypto.decrypt(r.program_enc)) as Program }));
+
+  /** The program they're on, and the ones they may choose themselves. */
+  app.get<PP>("/api/workouts/:gym/people/:personId/plan", async (req) => {
+    const g = await gymOf(req.params.gym);
+    const p = await person(req, g, req.params.personId);
+    const plan = await planOf(db, crypto, p.id);
+    await recordAudit(db, { action: "fitness.plan_view", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true } });
+    return { plan, choices: p.access === "full" && (!plan || plan.self) ? await offered(g) : [] };
+  });
+
+  app.put<PP>("/api/workouts/:gym/people/:personId/plan", async (req) => {
+    const g = await gymOf(req.params.gym);
+    const p = await person(req, g, req.params.personId, true);
+    const { programId } = z.object({ programId: z.uuid().nullable() }).parse(req.body);
+    const now = await planOf(db, crypto, p.id);
+    if (now && !now.self) throw new HttpError(409, "conflict", "Your trainer gave you this program. Ask them to change it.");
+    const choice = programId ? (await offered(g)).find((x) => x.id === programId) : null;
+    if (programId && !choice) throw new HttpError(404, "not_found", "That program isn't offered any more.");
+    if (choice) await startPlan(db, crypto, g.id, p.id, choice.program, null);
+    else await endPlans(db, p.id);
+    await recordAudit(db, { action: choice ? "fitness.plan_start" : "fitness.plan_end", outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true } });
     return { ok: true };
   });
 

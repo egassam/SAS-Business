@@ -1,4 +1,4 @@
-import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest, PostIdeasReply, PostIdeasRequest } from "./provider.js";
+import type { AiProvider, CoachReply, CoachRequest, GiftIdeasReply, GiftIdeasRequest, PostIdeasReply, PostIdeasRequest, ProgramDraftReply, ProgramDraftRequest } from "./provider.js";
 
 /**
  * Uses the real AI, and the built-in guide when it can't answer (an AWS outage, a model not turned on), so Help
@@ -35,6 +35,14 @@ export class FallbackProvider implements AiProvider {
     } catch (e) {
       this.log(`AI post ideas fell back to built-in ideas: ${errorName(e)}`);
       return this.backup.postIdeas(req);
+    }
+  }
+  async programDraft(req: ProgramDraftRequest): Promise<ProgramDraftReply> {
+    try {
+      return await this.main.programDraft(req);
+    } catch (e) {
+      this.log(`AI program draft fell back to a built-in one: ${errorName(e)}`);
+      return this.backup.programDraft(req);
     }
   }
 }

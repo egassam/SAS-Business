@@ -1,4 +1,4 @@
-import type { LoadArea, Measure, SetEntry } from "@sas/core";
+import type { LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
 import { api, ApiError, type BrandPalette } from "./api";
 
 export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; swaps: string[] }
@@ -7,6 +7,10 @@ export interface WorkoutPerson { id: string; name: string; access: "full" | "loo
 export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[] }
 export interface LoggedSet { id: string; exerciseId: string; name: string; measure: Measure; day: string; at: string; set: SetEntry; byTrainer: boolean }
 export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null }
+
+export interface Plan { id: string; program: Program; self: boolean; startedAt: string }
+export interface PlanInfo { plan: Plan | null; choices: Array<{ id: string; program: Program }> }
+export interface SavedProgram extends Program { id: string; forMembers: boolean }
 
 // ---- The member's phone ---------------------------------------------------------------
 const w = (gym: string) => `/api/workouts/${encodeURIComponent(gym)}`;
@@ -18,6 +22,8 @@ export const workouts = {
   broken: (gym: string, code: string, note: string) => api(`${w(gym)}/exercises/${code}/broken`, { body: { note } }),
   exercise: (gym: string, person: string, exercise: string) => api<ExerciseLog>(`${w(gym)}/people/${person}/exercises/${exercise}`),
   history: (gym: string, person: string) => api<{ sets: LoggedSet[] }>(`${w(gym)}/people/${person}/history`),
+  plan: (gym: string, person: string) => api<PlanInfo>(`${w(gym)}/people/${person}/plan`),
+  choosePlan: (gym: string, person: string, programId: string | null) => api(`${w(gym)}/people/${person}/plan`, { method: "PUT", body: { programId } }),
   removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
 };
 
@@ -78,10 +84,17 @@ export const dropWaiting = (gym: string, ids: string[]) => save(gym, waiting(gym
 /** The gym's page as last seen, so a machine still opens with no signal. */
 export const rememberPage = (gym: string, page: GymPage) => store.set(pageKey(gym), JSON.stringify(page));
 export const rememberedPage = (gym: string): GymPage | null => read<GymPage>(pageKey(gym));
+/** Each person's program, so it's there with no signal. */
+const planKey = (gym: string) => `sas-workout-plans:${gym}`;
+export const rememberPlan = (gym: string, person: string, plan: Plan | null) => store.set(planKey(gym), JSON.stringify({ ...read<Record<string, Plan | null>>(planKey(gym)), [person]: plan }));
+export const rememberedPlan = (gym: string, person: string): Plan | null => read<Record<string, Plan | null>>(planKey(gym))?.[person] ?? null;
+/** When the phone turns out to be signed out (their email changed, say), their programs go too. */
+export const forgetPlans = (gym: string) => store.remove(planKey(gym));
 /** Signing out leaves nothing about the person on the phone. */
 export const forgetPhone = (gym: string) => {
   store.remove(queueKey(gym));
   store.remove(pageKey(gym));
+  store.remove(planKey(gym));
 };
 
 export interface SendResult {
@@ -158,7 +171,16 @@ export const fitness = {
   hurts: (id: string) => api<{ hurts: Hurt[] }>(`${f(id)}/hurts`),
   hurtSeen: (id: string, hurt: string) => api(`${f(id)}/hurts/${hurt}/seen`, { body: {} }),
   people: (id: string) => api<{ people: Array<{ id: string; name: string; lastDay: string | null; yours: boolean }> }>(`${f(id)}/people`),
-  person: (id: string, client: string) => api<{ name: string; today: string; sets: LoggedSet[] }>(`${f(id)}/people/${client}`),
+  person: (id: string, client: string) => api<{ name: string; today: string; sets: LoggedSet[]; plan: Plan | null }>(`${f(id)}/people/${client}`),
+  logSet: (id: string, client: string, set: { id: string; exerciseId: string; at: string; set: SetEntry }) => api(`${f(id)}/people/${client}/sets`, { body: { sets: [set] } }),
+  removeSet: (id: string, client: string, set: string) => api(`${f(id)}/people/${client}/sets/${set}`, { method: "DELETE" }),
+  setPlan: (id: string, client: string, body: { programId?: string; program?: Program }) => api<{ plan: Plan | null }>(`${f(id)}/people/${client}/plan`, { method: "PUT", body }),
+  programs: (id: string) => api<{ programs: SavedProgram[] }>(`${f(id)}/programs`),
+  addProgram: (id: string, body: Program & { forMembers: boolean }) => api<{ id: string }>(`${f(id)}/programs`, { body }),
+  changeProgram: (id: string, program: string, body: Program & { forMembers: boolean }) => api(`${f(id)}/programs/${program}`, { method: "PUT", body }),
+  removeProgram: (id: string, program: string) => api(`${f(id)}/programs/${program}`, { method: "DELETE" }),
+  addStarterPrograms: (id: string) => api<{ added: number }>(`${f(id)}/programs/starter`, { body: {} }),
+  draftProgram: (id: string, ask: ProgramAsk) => api<{ program: Program; provider: string }>(`${f(id)}/programs/draft`, { body: ask }),
   trainers: (id: string, client: string) => api<Trainers>(`${f(id)}/clients/${client}/trainers`),
   setTrainers: (id: string, client: string, trainers: string[]) => api(`${f(id)}/clients/${client}/trainers`, { method: "PUT", body: { trainers } }),
 };

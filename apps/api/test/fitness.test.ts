@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
-import { H, lastPortalCode, portalCodes, setupApp, signUp, uniqueEmail } from "./helpers.js";
+import { type RecordingAi, H, lastPortalCode, portalCodes, setupApp, signUp, uniqueEmail } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
+let ai: RecordingAi;
 beforeAll(async () => {
-  ({ app, db } = await setupApp({ PUBLIC_URL: "https://app.example.com" }));
+  ({ app, db, ai } = await setupApp({ PUBLIC_URL: "https://app.example.com" }));
 });
 afterAll(async () => {
   await app.close();
@@ -54,7 +55,6 @@ describe("workouts: the sign on a machine", () => {
     expect(page.json()).toMatchObject({ business: "Iron Oak Gym", people: [] });
     const press = t.ex("Leg press");
     expect((await t.pub("POST", `/exercises/${press.code}/broken`, { note: "The seat is stuck" })).statusCode).toBe(201);
-    for (let i = 0; i < 5; i++) await db.query("SELECT 1");
     expect((await db.query("SELECT note_enc FROM fitness_broken WHERE business_id = $1", [t.id])).rows[0].note_enc).not.toContain("seat");
     expect((await t.pub("GET", "")).json().exercises.find((e: { name: string }) => e.name === "Leg press").broken).toBe(true);
     // Everyone on the team sees it, the front desk too, and marks it fixed.
@@ -197,5 +197,89 @@ describe("workouts: who on the team sees what", () => {
     expect(await hurts(t.cookie)).toEqual([]);
     expect((await t.req("GET", "/fitness/people", undefined, trainer.cookie)).json().people).toMatchObject([{ id: c.id, name: "Jamie Rivera", yours: true }]);
     expect((await t.req("GET", "/fitness/people", undefined, other.cookie)).json().people).toEqual([]);
+  });
+});
+
+describe("workouts: programs", () => {
+  const prog = (exerciseId: string, name = "Legs") => ({ name, about: "", days: [{ name: "", items: [{ exerciseId, sets: 3, target: "8 to 12 reps", note: "" }] }] });
+
+  it("makes, changes and removes programs, encrypted; ready-made ones are offered to members", async () => {
+    const t = await gym();
+    const other = await gym();
+    expect((await t.req("POST", "/fitness/programs", prog(other.ex("Leg press").id))).statusCode).toBe(400);
+    expect((await t.req("POST", "/fitness/programs", { name: "Empty", days: [{ items: [] }] })).statusCode).toBe(400);
+    const id = (await t.req("POST", "/fitness/programs", prog(t.ex("Leg press").id, "Legs for Jamie"))).json().id;
+    expect((await db.query("SELECT program_enc FROM fitness_programs WHERE id = $1", [id])).rows[0].program_enc).not.toContain("Jamie");
+    expect((await other.req("PUT", `/fitness/programs/${id}`, prog(other.ex("Leg press").id))).statusCode).toBe(404);
+    expect((await t.req("POST", "/fitness/programs/starter", {})).json().added).toBe(4);
+    expect((await t.req("POST", "/fitness/programs/starter", {})).json().added).toBe(0);
+    expect((await t.req("DELETE", `/fitness/programs/${id}`)).statusCode).toBe(200);
+    const list = (await t.req("GET", "/fitness/programs")).json().programs;
+    expect(list).toHaveLength(4);
+    expect(list.every((p: { forMembers: boolean }) => p.forMembers)).toBe(true);
+    const desk = await t.staff("front_desk");
+    expect((await t.req("GET", "/fitness/programs", undefined, desk.cookie)).statusCode).toBe(403);
+  });
+
+  it("the AI gets only the choices and exercise names, and the draft isn't saved", async () => {
+    const t = await gym();
+    await t.client("Jamie Rivera");
+    const ask = { goal: "strength", level: "new", days: 2, minutes: 45 };
+    const r = await t.req("POST", "/fitness/programs/draft", ask);
+    expect(r.json().program.name).toBe("Draft");
+    expect(ai.lastProgram!.ask).toEqual(ask);
+    expect(Object.keys(ai.lastProgram!.exercises[0]!).sort()).toEqual(["areas", "equipment", "id", "measure", "name"]);
+    // Nothing typed can ride along.
+    expect((await t.req("POST", "/fitness/programs/draft", { ...ask, note: "Jamie has a bad knee" })).statusCode).toBe(400);
+    expect((await t.req("GET", "/fitness/programs")).json().programs).toEqual([]);
+  });
+
+  it("giving a program makes the giver the trainer and opens workouts without a membership; the copy is the person's own", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    const [trainer, other] = [await t.staff("staff"), await t.staff("staff")];
+    const programId = (await t.req("POST", "/fitness/programs", prog(t.ex("Leg press").id))).json().id;
+    const give = (body: object, cookie = t.cookie) => t.req("PUT", `/fitness/people/${c.id}/plan`, body, cookie);
+    // A provider who can't see the client can't give them one.
+    expect((await give({ programId }, other.cookie)).statusCode).toBe(404);
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    expect((await give({ programId }, trainer.cookie)).statusCode).toBe(200);
+    const p = await t.phone(c.email);
+    expect(p.people[0]!.access).toBe("full");
+    const plan = async () => (await t.pub("GET", `/people/${c.id}/plan`, undefined, p.cookie)).json();
+    expect(await plan()).toMatchObject({ plan: { self: false, program: { name: "Legs", days: [{ name: "Day 1" }] } }, choices: [] });
+    await t.req("PUT", `/fitness/programs/${programId}`, prog(t.ex("Leg press").id, "Changed"));
+    expect((await plan()).plan.program.name).toBe("Legs");
+    expect((await t.pub("PUT", `/people/${c.id}/plan`, { programId: null }, p.cookie)).statusCode).toBe(409);
+    // Their own version, then ended.
+    expect((await give({ program: prog(t.ex("Leg curl").id, "Just for them") }, trainer.cookie)).json().plan.program.name).toBe("Just for them");
+    await give({}, trainer.cookie);
+    expect((await plan()).plan).toBeNull();
+    // Logged by the trainer during a session.
+    const s = aSet(t.ex("Leg press").id);
+    expect((await t.req("POST", `/fitness/people/${c.id}/sets`, { sets: [s] }, other.cookie)).statusCode).toBe(404);
+    expect((await t.req("POST", `/fitness/people/${c.id}/sets`, { sets: [s] }, trainer.cookie)).json()).toEqual({ saved: 1 });
+    expect((await t.pub("GET", `/people/${c.id}/history`, undefined, p.cookie)).json().sets).toMatchObject([{ id: s.id, byTrainer: true }]);
+    expect((await t.req("DELETE", `/fitness/people/${c.id}/sets/${s.id}`, undefined, trainer.cookie)).statusCode).toBe(200);
+  });
+
+  it("a member picks one of the offered programs; a trainer who left the team no longer counts", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    await t.join(c.id);
+    const p = await t.phone(c.email);
+    const hidden = (await t.req("POST", "/fitness/programs", prog(t.ex("Leg press").id))).json().id;
+    await t.req("POST", "/fitness/programs/starter", {});
+    const get = async () => (await t.pub("GET", `/people/${c.id}/plan`, undefined, p.cookie)).json();
+    const { choices } = await get();
+    expect(choices).toHaveLength(4);
+    expect((await t.pub("PUT", `/people/${c.id}/plan`, { programId: hidden }, p.cookie)).statusCode).toBe(404);
+    expect((await t.pub("PUT", `/people/${c.id}/plan`, { programId: choices[0].id }, p.cookie)).statusCode).toBe(200);
+    expect((await get()).plan).toMatchObject({ self: true, program: { name: choices[0].program.name } });
+    const [trainer, manager] = [await t.staff("staff"), await t.staff("manager")];
+    await t.req("PUT", `/fitness/clients/${c.id}/trainers`, { trainers: [trainer.userId] });
+    await db.query("DELETE FROM memberships WHERE business_id = $1 AND user_id = $2", [t.id, trainer.userId]);
+    await t.pub("POST", `/people/${c.id}/hurts`, { id: randomUUID(), exerciseId: t.ex("Leg press").id, region: "knee_l" }, p.cookie);
+    expect((await t.req("GET", "/fitness/hurts", undefined, manager.cookie)).json().hurts).toHaveLength(1);
   });
 });
