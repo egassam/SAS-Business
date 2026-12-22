@@ -4,10 +4,12 @@ import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, fo
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
+import { PaymentPhotos } from "../components/PaymentPhotos";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { dayIn, longDate, shortDate } from "../lib/dates";
+import { addPaymentPhoto, invoicePhotosUrl } from "../lib/payment-photos";
 import { invoices, type Invoice } from "../lib/invoices";
 import { StatusBadge, invoiceTitle } from "./Invoices";
 
@@ -43,6 +45,7 @@ function InvoicePage() {
   const [payDate, setPayDate] = useState("");
   const [payMethod, setPayMethod] = useState<InvoicePaymentMethod>("check");
   const [payRef, setPayRef] = useState("");
+  const [payPhoto, setPayPhoto] = useState<File | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [refunding, setRefunding] = useState<string | null>(null);
   const [payLink, setPayLink] = useState<string | null | undefined>(undefined);
@@ -115,6 +118,7 @@ function InvoicePage() {
     setPayAmount((inv.balanceCents / 100).toFixed(2));
     setPayDate(inv.today);
     setPayRef("");
+    setPayPhoto(null);
     setPanel(panel === "pay" ? null : "pay");
   };
   const savePayment = (e: FormEvent) => {
@@ -123,9 +127,17 @@ function InvoicePage() {
     if (!cents) return show("error", "Enter the amount paid.");
     if (!payDate) return show("error", "Enter the date it was paid.");
     void run(async () => {
-      await invoices.pay(business.id, inv.id, { paidDate: payDate, amountCents: cents, method: payMethod, reference: payRef });
+      const { id: paymentId } = await invoices.pay(business.id, inv.id, { paidDate: payDate, amountCents: cents, method: payMethod, reference: payRef });
       const left = inv.balanceCents - cents;
-      return left > 0 ? `Payment of ${formatCents(cents)} recorded. ${formatCents(left)} is still owed.` : `Payment of ${formatCents(cents)} recorded. ${title} is paid in full.`;
+      const saved = left > 0 ? `Payment of ${formatCents(cents)} recorded. ${formatCents(left)} is still owed.` : `Payment of ${formatCents(cents)} recorded. ${title} is paid in full.`;
+      if (!payPhoto) return saved;
+      // The payment is saved either way: a picture that doesn't go through never makes someone record it twice.
+      try {
+        await addPaymentPhoto(invoicePhotosUrl(business.id, inv.id, paymentId), payPhoto);
+        return `${saved} The picture was added.`;
+      } catch (err) {
+        return `${saved} But the picture wasn't added${err instanceof ApiError ? ` (${err.message})` : ""}. Use Add a picture under Payments to try again.`;
+      }
     }, "The payment was not saved.");
   };
   const removePayment = (paymentId: string, cents: number) =>
@@ -284,6 +296,32 @@ function InvoicePage() {
               </select>
             </div>
             <Field label={payMethod === "check" ? "Check number (optional)" : "Reference (optional)"} value={payRef} onChange={(e) => setPayRef(e.target.value)} autoComplete="off" maxLength={60} />
+            <div className="stack" style={{ gap: "0.4rem" }}>
+              <div className="row">
+                <label className="btn btn-secondary file-button">
+                  {payPhoto ? "Choose a different picture" : "Add a picture (optional)"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    aria-describedby="pay-photo-hint"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) setPayPhoto(file);
+                    }}
+                  />
+                </label>
+                {payPhoto && (
+                  <button type="button" className="btn btn-secondary" onClick={() => setPayPhoto(null)}>
+                    Take the picture off
+                  </button>
+                )}
+              </div>
+              <span id="pay-photo-hint" className="hint">
+                A check or a payment screen, for example. Only for your records: the client never sees it.
+              </span>
+              <span role="status">{payPhoto ? "Picture ready. It's saved with the payment." : ""}</span>
+            </div>
             <div>
               <button className="btn" type="submit" disabled={busy}>
                 Save payment
@@ -530,6 +568,9 @@ function InvoicePage() {
                         </button>
                       )}
                     </span>
+                  )}
+                  {(p.photos.length > 0 || (canWrite && !p.removed)) && (
+                    <PaymentPhotos url={invoicePhotosUrl(business.id, inv.id, p.id)} photos={p.photos} what={what} canAdd={canWrite && !p.removed} canRemove={canWrite} onChange={load} />
                   )}
                 </li>
               );

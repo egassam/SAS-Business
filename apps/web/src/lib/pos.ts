@@ -1,3 +1,4 @@
+import type { PaymentPhoto } from "./payment-photos";
 import type { LaterPaidMethod, LaterReason } from "@sas/core";
 import { api, apiInBackground } from "./api";
 
@@ -77,6 +78,8 @@ export interface SaleRow {
 
 export interface Receipt {
   id: string;
+  /** Pictures of the payment; null when you may not see them. */
+  photos: PaymentPhoto[] | null;
   receiptNumber: number;
   saleDate: string;
   createdAt: string;

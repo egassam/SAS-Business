@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectAccessible, massagePractice } from "./helpers";
 
+/** A made-up picture of a check (one pixel). */
+const CHECK = { name: "check.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") };
+
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => {
     const main = document.querySelector("main")!;
@@ -94,8 +97,24 @@ test("invoices: a weekly invoice to an organization, sent, paid in two parts, an
   await page.getByRole("button", { name: "Record a payment" }).click();
   await page.getByLabel("Amount in dollars").fill("200");
   await page.getByLabel("Check number (optional)").fill("5521");
+  // With a picture of the check.
+  await page.getByLabel("Add a picture (optional)").setInputFiles(CHECK);
+  await expect(page.getByText("Picture ready. It's saved with the payment.")).toBeVisible();
+  await expectAccessible(page, "recording a payment with a picture");
+  await noHorizontalScroll(page);
   await page.getByRole("button", { name: "Save payment" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Payment of $200.00 recorded. $120.00 is still owed." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Payment of $200.00 recorded. $120.00 is still owed. The picture was added." })).toBeVisible();
+  const payments = page.getByRole("region", { name: "Payments" });
+  await payments.getByRole("button", { name: /^See picture/ }).click();
+  const seen = payments.getByRole("img", { name: /Picture 1 of the payment of \$200\.00/ });
+  await expect.poll(() => seen.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  // Another one later, then taken off again.
+  await payments.getByLabel(/^Add another picture/).setInputFiles(CHECK);
+  await expect(payments.getByText("Picture added.")).toBeVisible();
+  await payments.getByRole("button", { name: /^Remove picture 2/ }).click();
+  await payments.getByRole("button", { name: "Yes, remove the picture" }).click();
+  await expect(payments.getByText("Picture removed.")).toBeVisible();
+  await expect(payments.getByRole("button", { name: /^Remove picture/ })).toHaveCount(1);
   await expect(page.getByRole("article", { name: "INV-1042" })).toContainText("(5521)");
   await expectAccessible(page, "invoice with a part payment");
   await noHorizontalScroll(page);

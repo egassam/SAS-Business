@@ -1,5 +1,6 @@
 import type { AgingBucket, InvoicePaymentMethod, InvoiceRepeat, InvoiceRepeatMode, InvoiceStatus } from "@sas/core";
 import { api } from "./api";
+import type { PaymentPhoto } from "./payment-photos";
 
 export interface InvoiceRow {
   id: string;
@@ -65,7 +66,7 @@ export interface Invoice {
   sentAt: string | null;
   voidedDate: string | null;
   lines: Array<Required<InvoiceLine>>;
-  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; /** Credit card surcharge paid on top (not part of the invoice). */ feeCents?: number; reference: string; removed: boolean; /** For a payment made online: card, us_bank_account or cashapp. */ onlineType?: string | null }>;
+  payments: Array<{ id: string; date: string; method: InvoicePaymentMethod; amountCents: number; /** Credit card surcharge paid on top (not part of the invoice). */ feeCents?: number; reference: string; removed: boolean; /** Pictures of the payment, for the business only. */ photos: PaymentPhoto[]; /** For a payment made online: card, us_bank_account or cashapp. */ onlineType?: string | null }>;
   emails: Array<{ kind: "invoice" | "reminder"; status: "sending" | "sent" | "failed"; at: string }>;
   /** Where it was emailed; reminders go here. */
   emailTo: string;

@@ -51,6 +51,7 @@ import { sendGiftEmail } from "../gifts.js";
 import { outstandingGiftsCents } from "./gifts.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
+import { salePhotos } from "./payment-photos.js";
 import { storedName } from "../encrypt-names.js";
 import type { Db } from "../db.js";
 import { HIDDEN_CLIENT, canSeeClient, requireClient, visibleClientIds } from "../client-access.js";
@@ -642,8 +643,11 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     await recordAudit(db, { action: "sale.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: s.id, ip: req.ip });
     const refundedCents = refunds.reduce((t, r) => t + r.amount_cents, 0);
     const seesClient = s.client_id ? await canSeeClient(db, m.businessId, m.userId, s.client_id) : false;
+    const seesPhotos = showNames && (!s.client_id || seesClient);
     return {
       id: s.id,
+      /** Pictures of the payment, for the business only; null for someone who may not see this client. */
+      photos: seesPhotos ? await salePhotos(db, s.id) : null,
       receiptNumber: s.receipt_number,
       saleDate: s.sale_date,
       createdAt: s.created_at,

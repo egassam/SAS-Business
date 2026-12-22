@@ -65,6 +65,11 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   const receipt = page.getByRole("article", { name: "Receipt number 1" });
   await expect(receipt).toContainText("For Jamie Rivera");
   await expect(receipt).toContainText("Paid by Venmo");
+  // A picture of the payment, for the business's records.
+  await page.getByLabel(/^Add a picture/).setInputFiles({ name: "venmo.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await expect(page.getByText("Picture added.")).toBeVisible();
+  await page.getByRole("button", { name: /^See picture/ }).click();
+  await expect(page.getByRole("img", { name: /Picture 1 of the payment/ })).toBeVisible();
   await expectAccessible(page, "receipt");
   await snap(page, info, "11-receipt");
 

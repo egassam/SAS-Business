@@ -36,6 +36,7 @@ import { invoiceEmail, type InvoiceEmailData } from "../invoice-email.js";
 import { invoicePdf } from "../invoice-pdf.js";
 import { sendReminder } from "../invoice-jobs.js";
 import { invoicePayLink } from "./invoice-pay.js";
+import { invoicePaymentPhotos } from "./payment-photos.js";
 
 /**
  * Keeps no-show and late-cancel fees in step with invoices: a fee on an invoice that
@@ -416,7 +417,9 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const m = await member(req, req.params.id, "read");
     const v = await view(m, uuidParam(req.params.invoiceId));
     await recordAudit(db, { action: "invoice.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: v.id, ip: req.ip });
-    return v;
+    // Pictures of payments are for the business only, so they are added here and not in view(), which the client's copy is made from.
+    const photos = await invoicePaymentPhotos(db, v.id);
+    return { ...v, payments: v.payments.map((p) => ({ ...p, photos: photos.get(p.id) ?? [] })) };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/invoices", async (req, reply) => {

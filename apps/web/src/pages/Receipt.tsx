@@ -5,11 +5,13 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { NextVisit } from "../components/NextVisit";
+import { PaymentPhotos } from "../components/PaymentPhotos";
 import { PortalRefund } from "../components/PortalRefund";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
+import { salePhotosUrl } from "../lib/payment-photos";
 import { laterCharges, pos, type Receipt as ReceiptData } from "../lib/pos";
 
 const label = (m: string) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m;
@@ -318,6 +320,16 @@ export function Receipt() {
           </button>
         )}
       </div>
+
+      {r.photos && (r.photos.length > 0 || canSell) && (
+        <section className="card stack no-print" aria-labelledby="photos-title">
+          <h2 id="photos-title">Pictures of the payment</h2>
+          <p className="hint" style={{ margin: 0 }}>
+            A check or a payment screen, for example. Only for your records: the client never sees it.
+          </p>
+          <PaymentPhotos url={salePhotosUrl(business.id, r.id)} photos={r.photos} what={`${formatCents(r.totalCents)} on receipt #${r.receiptNumber}`} canAdd={canSell} canRemove={canSell} onChange={load} />
+        </section>
+      )}
 
       {r.portalPayment && (
         <PortalRefund businessId={business.id} saleId={r.id} payment={r.portalPayment} canRefund={business.role === "owner" || business.role === "admin"} onDone={load} />

@@ -268,6 +268,8 @@ Receipt photos and PDFs are stored as encrypted files (AES-256-GCM, key derived 
 by their content, shown only to roles with finance access, and every view is audited. Mileage trip purposes
 ("home visit") can point to a client, so they are encrypted like expense vendors and notes.
 
+**Pictures of payments (2026-12-22).** A picture of a check shows a client's name and bank account number, so `payment_photos.file_enc` is an encrypted file. Only people who can open the invoice (or the sale) and see its client can open, add or remove one; someone for whom the client's name is hidden (a bookkeeper on a sale, for example) isn't told there is one. Audited `payment.photo_add`, `payment.photo_view` and `payment.photo_remove` with ids and size only, opened with `no-store`, never in the client's PDF, emails, pay page or portal. The app makes pictures smaller before sending, which also drops where they were taken. They're in the owner's data download.
+
 ## Practice business (testers, 2026-12-17)
 - A separate business with fake data only (fake names, example.com emails, 555-01xx phones, test SSNs), made by the No SAS Business admin; testers join it as owners and never see any other business. It never becomes the admin's never-billed business (plan status `practice`), so testers get no admin rights.
 - Nothing leaves it: `mailSettings` returns nothing for it and reminders skip it (no email or texts to anyone), and `practiceGuard` refuses email settings, card payments, the live bank connection, social posting, door, calendar links and plan checkout there (`apps/api/src/practice.ts`).
