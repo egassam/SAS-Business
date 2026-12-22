@@ -154,7 +154,7 @@ export const hrLink = {
   openDocument: (token: string, id: string) => openPosted("/api/hr/document", { token, id }),
   addFile: (token: string, body: { kind: "license" | "insurance"; label: string; expiresOn: string | null; dataBase64: string }) => api<{ id: string }>("/api/hr/files", { body: { token, ...body } }),
   removeFile: (token: string, fileId: string) => api("/api/hr/files/remove", { body: { token, fileId } }),
-  saveDraft: (token: string, draft: object, signal?: AbortSignal) => api("/api/hr/draft", { body: { token, draft }, signal }),
+  saveDraft: (token: string, draft: object, signal?: AbortSignal) => api("/api/hr/draft", { body: { token, draft }, signal, keepalive: document.visibilityState === "hidden" }),
   submit: (body: object) => api<{ ok: true }>("/api/hr/submit", { body }),
 };
 

@@ -164,7 +164,8 @@ export function HrPacketPage() {
     try {
       await hrLink.saveDraft(token, JSON.parse(sent), ctl.signal);
       lastSaved.current = sent;
-      setSave("saved");
+      // Something typed while it was saving isn't saved yet: don't say it is.
+      setSave(latest.current === sent ? "saved" : "idle");
     } catch {
       setSave("offline");
     } finally {
@@ -179,6 +180,7 @@ export function HrPacketPage() {
       lastSaved.current = draft;
       return;
     }
+    if (lastSaved.current !== draft) setSave((s) => (s === "saved" ? "idle" : s));
     const t = setTimeout(() => void flush(), 1500);
     return () => clearTimeout(t);
   }, [draft, ready, flush]);
@@ -188,10 +190,12 @@ export function HrPacketPage() {
     const every = setInterval(now, 5000);
     window.addEventListener("online", now);
     document.addEventListener("visibilitychange", now);
+    window.addEventListener("pagehide", now);
     return () => {
       clearInterval(every);
       window.removeEventListener("online", now);
       document.removeEventListener("visibilitychange", now);
+      window.removeEventListener("pagehide", now);
     };
   }, [ready, flush]);
 

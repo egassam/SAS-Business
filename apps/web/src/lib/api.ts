@@ -33,7 +33,7 @@ export function onApiActivity(listener: () => void): () => void {
 export const apiInBackground = <T>(path: string) => api<T>(path, { background: true });
 
 /** Calls the No SAS Business API. Cookies carry the session; the header blocks cross-site forgery. */
-export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal; background?: boolean } = {}): Promise<T> {
+export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal; background?: boolean; keepalive?: boolean } = {}): Promise<T> {
   if (!options.background) activityListeners.forEach((l) => l());
   const res = await fetch(path, {
     method: options.method ?? (options.body === undefined ? "GET" : "POST"),
@@ -45,6 +45,8 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
+    // Finishes even when the page is closed meanwhile.
+    ...(options.keepalive ? { keepalive: true } : {}),
   });
   const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : {};
   if (!res.ok) {
