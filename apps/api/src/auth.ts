@@ -151,6 +151,8 @@ export async function resolveSession(
   db: Db,
   config: Config,
   token: string | undefined,
+  /** A screen checking by itself: answered, but it isn't someone using the app, so the idle time keeps running. */
+  background = false,
 ): Promise<{ auth: AuthContext | null; locked: { sessionId: string; userId: string } | null }> {
   const none = { auth: null, locked: null };
   if (!token) return none;
@@ -165,7 +167,7 @@ export async function resolveSession(
   ).rows[0];
   if (!row) return none;
   if (!row.locked && row.fresh) {
-    await db.query("UPDATE sessions SET last_seen_at = now() WHERE id = $1", [row.id]);
+    if (!background) await db.query("UPDATE sessions SET last_seen_at = now() WHERE id = $1", [row.id]);
     return { auth: { userId: row.user_id, sessionId: row.id, mfaEnabled: row.mfa_enabled }, locked: null };
   }
   if (row.has_pin) {

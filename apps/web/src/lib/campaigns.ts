@@ -1,5 +1,5 @@
 import type { CampaignAudience } from "@sas/core";
-import { api } from "./api";
+import { api, apiInBackground } from "./api";
 
 export interface Campaign {
   id: string;
@@ -49,6 +49,8 @@ export const campaigns = {
   audience: (id: string, audience: string, days: number) => api<{ count: number; noEmail: number; saidNo: number; limited: number }>(`${b(id)}/campaigns/audience?audience=${audience}&days=${days}`),
   list: (id: string) => api<{ campaigns: Campaign[] }>(`${b(id)}/campaigns`),
   get: (id: string, campaignId: string) => api<Campaign>(`${b(id)}/campaigns/${campaignId}`),
+  /** Checked by a timer. */
+  watch: (id: string, campaignId: string) => apiInBackground<Campaign>(`${b(id)}/campaigns/${campaignId}`),
   create: (id: string, body: CampaignInput) => api<{ id: string }>(`${b(id)}/campaigns`, { body }),
   update: (id: string, campaignId: string, body: CampaignInput) => api(`${b(id)}/campaigns/${campaignId}`, { method: "PUT", body }),
   remove: (id: string, campaignId: string) => api(`${b(id)}/campaigns/${campaignId}`, { method: "DELETE" }),

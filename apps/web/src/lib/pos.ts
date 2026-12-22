@@ -1,5 +1,5 @@
 import type { LaterPaidMethod, LaterReason } from "@sas/core";
-import { api } from "./api";
+import { api, apiInBackground } from "./api";
 
 export interface PosSettings {
   taxRateBps: number;
@@ -110,7 +110,8 @@ export const pos = {
   settings: (b: string) => api<PosSettings>(`/api/businesses/${b}/pos/settings`),
   products: (b: string) => api<{ products: Product[] }>(`/api/businesses/${b}/products`),
   cardRequest: (b: string, amountCents: number) => api<CardRequest>(`/api/businesses/${b}/card-requests`, { body: { amountCents } }),
-  cardRequestStatus: (b: string, id: string) => api<CardRequest>(`/api/businesses/${b}/card-requests/${id}`),
+  /** Checked by a timer. */
+  cardRequestStatus: (b: string, id: string) => apiInBackground<CardRequest>(`/api/businesses/${b}/card-requests/${id}`),
   cardRequestsUnused: (b: string) => api<{ requests: CardRequest[] }>(`/api/businesses/${b}/card-requests`),
   cancelCardRequest: (b: string, id: string) => api<{ status: CardRequest["status"] }>(`/api/businesses/${b}/card-requests/${id}/cancel`, { method: "POST", body: {} }),
   payQr: (b: string, method: "venmo" | "cashapp", cents: number) => api<{ url: string; svg: string }>(`/api/businesses/${b}/pos/pay-qr?method=${method}&cents=${cents}`),

@@ -230,7 +230,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers["x-sas-request"] !== "1" && !req.url.startsWith("/api/webhooks/")) {
       throw new HttpError(403, "missing_request_header");
     }
-    const session = await resolveSession(db, config, req.cookies[SESSION_COOKIE]);
+    const session = await resolveSession(db, config, req.cookies[SESSION_COOKIE], req.headers["x-sas-background"] === "1");
     req.auth = session.auth;
     // A locked session counts as not signed in (signed-in pages answer "session_locked");
     // public pages, such as a client's form on the front-desk device, keep working.

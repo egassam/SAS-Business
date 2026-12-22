@@ -88,6 +88,18 @@ describe("accounts", () => {
     expect(me.statusCode).toBe(401);
   });
 
+  it("a screen checking by itself doesn't keep an unattended session signed in", async () => {
+    const { cookie } = await signUp(app);
+    const hash = "token_hash = encode(sha256(convert_to($1, 'UTF8')), 'hex')";
+    const token = cookie.split("=")[1];
+    const idle = async () => Number((await db.query(`SELECT extract(epoch FROM now() - last_seen_at) AS s FROM sessions WHERE ${hash}`, [token])).rows[0].s);
+    await db.query(`UPDATE sessions SET last_seen_at = now() - interval '14 minutes' WHERE ${hash}`, [token]);
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie, "x-sas-background": "1" } })).statusCode).toBe(200);
+    expect(await idle()).toBeGreaterThan(800);
+    expect((await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).statusCode).toBe(200);
+    expect(await idle()).toBeLessThan(60);
+  });
+
   it("ends the session on sign-out", async () => {
     const { cookie } = await signUp(app);
     await app.inject({ method: "POST", url: "/api/auth/logout", headers: { ...H, cookie } });

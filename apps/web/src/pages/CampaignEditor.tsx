@@ -82,7 +82,7 @@ function CampaignPage() {
   // While it's going out, check progress every few seconds.
   useEffect(() => {
     if ((c?.state !== "sending" && c?.state !== "scheduled") || !businessId) return;
-    const t = setInterval(() => api.get(businessId, c.id).then(setC).catch(() => {}), 4000);
+    const t = setInterval(() => api.watch(businessId, c.id).then(setC).catch(() => {}), 4000);
     return () => clearInterval(t);
   }, [c?.state, c?.id, businessId]);
 

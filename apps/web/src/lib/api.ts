@@ -26,14 +26,21 @@ export function onApiActivity(listener: () => void): () => void {
   return () => activityListeners.delete(listener);
 }
 
+/**
+ * For a screen that checks by itself (a timer): the answer comes back, but it doesn't count as someone using the app, so an
+ * unattended screen still locks or signs out on time (HIPAA automatic logoff). Every timer must use this.
+ */
+export const apiInBackground = <T>(path: string) => api<T>(path, { background: true });
+
 /** Calls the No SAS Business API. Cookies carry the session; the header blocks cross-site forgery. */
-export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  activityListeners.forEach((l) => l());
+export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal; background?: boolean } = {}): Promise<T> {
+  if (!options.background) activityListeners.forEach((l) => l());
   const res = await fetch(path, {
     method: options.method ?? (options.body === undefined ? "GET" : "POST"),
     credentials: "same-origin",
     headers: {
       "x-sas-request": "1",
+      ...(options.background ? { "x-sas-background": "1" } : {}),
       ...(options.body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
