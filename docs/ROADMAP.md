@@ -285,6 +285,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 5. **Accounting next steps**: ~~quarterly estimated tax helper; accountant access~~ built 2026-12-16; ~~QuickBooks export~~ (see item f); ~~software payments in Money in and out and the Sales tax report~~ built 2026-12-22.
 6. ~~**Insurance billing**~~ paper claims built 2026-12-22 (see the session log); electronic claims later (owner 2026-12-01; the owner doesn't bill insurance, so for customers who do): payers, policies, ICD-10, practice-entered procedure codes (CPT needs an AMA license), CMS-1500, claim status; later 837P/ERA through a clearinghouse with a BAA.
 7. **When asked:** marketing extras (~~posting straight to social~~ built 2026-12-17 for Facebook and Instagram; promo tracking, ~~AI writer~~ built 2026-12-18, AI pictures), ads part 2 (needs Meta and Google developer approval), points-style loyalty card, payroll (on hold).
+8. **Fitness: workouts for gym members and trainers** (owner, 2026-12-22: "I do not want to copy it. I want to make the idea better"; to start once the Wednesday list was finished, which it is): plan in [`docs/FITNESS_PLAN.md`](FITNESS_PLAN.md). Not built; waiting on the owner's answers to the build questions.
 
 ## Session log
 ### 2026-12-22: Insurance billing on paper CMS-1500 claims (to-do list item 6, review idea 12)
