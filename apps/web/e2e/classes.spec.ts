@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { expectAccessible, massagePractice, uid } from "./helpers";
+import { expectAccessible, mailTo, massagePractice, uid } from "./helpers";
 
 // Fake data only. A gym with one weekly class, a member who books it from their page, and a drop-in who joins the waitlist online.
 
@@ -127,4 +127,39 @@ test("group classes: the owner sets up a class and rules, a member books it, a d
   await booked.getByRole("button", { name: "Check in Jamie Rivera" }).click();
   await expect(booked).toContainText("Checked in");
   await expectAccessible(page, "class roster after check-in");
+});
+
+test("moving someone to another class: pick a class with room, the client is emailed and staff are told it went", async ({ page }) => {
+  await massagePractice(page);
+  const email = `morgan${uid()}@example.com`;
+  const day = tomorrow();
+  const spin = await page.evaluate(
+    async ({ email, day }) => {
+      const me = await (await fetch("/api/auth/me")).json();
+      const call = (method: string, url: string, body: object) =>
+        fetch(`/api/businesses/${me.businesses[0].id}${url}`, { method, headers: { "content-type": "application/json", "x-sas-request": "1" }, body: JSON.stringify(body) }).then((r) => r.json());
+      await call("PUT", "/email/settings", { host: "127.0.0.1", port: 2526, secure: false, user: "", password: "", fromName: "Healing Hands", fromAddress: "hands@example.com", contactPhone: "", remindersEnabled: false, reminderHours: 24 });
+      const base = { description: "", instructorUserId: me.user.id, roomId: null, weekdays: [0, 1, 2, 3, 4, 5, 6], durationMinutes: 45, capacity: 5, dropinCents: 0, startsOn: day, endsOn: null };
+      const spin = await call("POST", "/classes", { ...base, name: "Spin", startMinute: 1200 });
+      await call("POST", "/classes", { ...base, name: "Yoga", startMinute: 1300 });
+      const client = await call("POST", "/clients", { name: "Morgan Hill", email });
+      await call("POST", `/class-sessions/${spin.id}/${day}/bookings`, { clientId: client.id });
+      return spin.id as string;
+    },
+    { email, day },
+  );
+  await page.goto(`/classes/${spin}/${day}`);
+  await expect(page.getByRole("checkbox", { name: /Email the client/ })).toBeChecked();
+  await page.getByRole("button", { name: "Move Morgan Hill" }).click();
+  const panel = page.getByRole("region", { name: "Move Morgan Hill" });
+  const yoga = panel.getByRole("option", { name: /Yoga/ }).first();
+  await expect(yoga).toBeAttached();
+  await panel.getByLabel("Move to").selectOption((await yoga.getAttribute("value"))!);
+  await expectAccessible(page, "move to another class");
+  await fitsNarrow(page);
+  await panel.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Morgan Hill is moved to Yoga" })).toContainText("The client was emailed.");
+  await expect(page.getByText("Nobody yet.")).toBeVisible();
+  await expect.poll(() => mailTo(email).some((m) => m.includes("Your class was moved"))).toBe(true);
+  await expectAccessible(page, "after moving someone");
 });

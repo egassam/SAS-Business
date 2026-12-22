@@ -486,11 +486,18 @@ export function membershipEmail(
 
 /**
  * Group class emails (owner, 2026-12-11): booked, a waitlist spot came through, and cancelled by the gym.
+ * 2026-12-22: also when staff move one person to another class ("moved") or cancel one person's booking ("unbooked").
  * `className` is left out (null) where HIPAA applies, so the email never says what kind of class it is.
  */
 export function classEmail(
-  kind: "booked" | "spot" | "cancelled",
-  v: { name: string; business: string; className: string | null; date: string; minute: number; link?: string | null; refundCents?: number; paidAtDesk?: boolean },
+  kind: "booked" | "spot" | "cancelled" | "unbooked" | "moved",
+  v: {
+    name: string; business: string; className: string | null; date: string; minute: number; link?: string | null; refundCents?: number; paidAtDesk?: boolean;
+    /** Unbooked: they were only on the waitlist. */
+    waiting?: boolean;
+    /** Moved: the class they were in before. */
+    from?: { className: string | null; date: string; minute: number } | null;
+  },
 ) {
   const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
   const what = v.className ? `${v.className} class` : "class";
@@ -515,8 +522,20 @@ export function classEmail(
       if (v.refundCents) lines.push(`Your payment of ${formatCents(v.refundCents)} is being refunded to your card. It can take 5 to 10 days to show up.`);
       else lines.push("Nothing was used up or charged for it.");
       break;
+    case "unbooked":
+      subject = v.waiting ? `You're off the waitlist: ${longDate(v.date)}` : `Your booking is cancelled: ${longDate(v.date)}`;
+      if (v.waiting) lines.push(`You're no longer on the waitlist for the ${what} at ${v.business} on ${when}.`);
+      else lines.push(`Your booking for the ${what} at ${v.business} on ${when} is cancelled.`);
+      if (v.refundCents) lines.push(`Your payment of ${formatCents(v.refundCents)} is being refunded to your card. It can take 5 to 10 days to show up.`);
+      break;
+    case "moved":
+      subject = `Your class was moved: ${longDate(v.date)}`;
+      lines.push(`You're now booked for the ${what} at ${v.business} on ${when}.`);
+      if (v.from) lines.push(`This replaces the ${v.from.className ? `${v.from.className} class` : "class"} on ${longDate(v.from.date)} at ${formatMinute(v.from.minute)}.`);
+      if (v.paidAtDesk) lines.push("Please pay the drop-in price at the front desk when you arrive.");
+      break;
   }
-  const button = kind === "cancelled" ? "See other classes" : "See or cancel my booking";
+  const button = kind === "cancelled" || kind === "unbooked" ? "See other classes" : "See or cancel my booking";
   const text = `Hi ${first},\n\n${lines.join("\n\n")}${v.link ? `\n\n${button}:\n${v.link}` : ""}\n\n${v.business}`;
   const html = `<p>Hi ${esc(first)},</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${v.link ? `<p><a href="${esc(v.link)}">${esc(button)}</a></p>` : ""}<p>${esc(v.business)}</p>`;
   return { subject, text, html };

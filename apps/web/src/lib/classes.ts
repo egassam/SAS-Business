@@ -1,4 +1,4 @@
-import type { BrandPalette, LateAction } from "@sas/core";
+import type { BrandPalette, LateAction, VisitEmailResult } from "@sas/core";
 import { api } from "./api";
 
 export interface ClassSettings {
@@ -117,10 +117,13 @@ export const classes = {
     api(`${b(id)}/class-sessions/${classId}/${date}`, { method: "PUT", body }),
   cancelDate: (id: string, classId: string, date: string) => api<{ ok: true; told: number; refundFailed: number }>(`${b(id)}/class-sessions/${classId}/${date}/cancel`, { body: {} }),
   restoreDate: (id: string, classId: string, date: string) => api(`${b(id)}/class-sessions/${classId}/${date}/restore`, { body: {} }),
-  book: (id: string, classId: string, date: string, body: { clientId: string; waitlist?: boolean; override?: boolean; asDropin?: boolean }) =>
-    api<{ id: string; status: "booked" | "waitlist"; kind: "member" | "dropin" | "pack" }>(`${b(id)}/class-sessions/${classId}/${date}/bookings`, { body }),
-  act: (id: string, bookingId: string, action: "cancel" | "late-cancel" | "attended" | "no-show" | "undo" | "refund", waive = false) =>
-    api<{ ok: true; rule?: "fee" | "visit" | null; gaveSpot?: number }>(`${b(id)}/class-bookings/${bookingId}/${action}`, { body: { waive } }),
+  book: (id: string, classId: string, date: string, body: { clientId: string; waitlist?: boolean; override?: boolean; asDropin?: boolean; emailClient?: boolean }) =>
+    api<{ id: string; status: "booked" | "waitlist"; kind: "member" | "dropin" | "pack"; email: VisitEmailResult | null }>(`${b(id)}/class-sessions/${classId}/${date}/bookings`, { body }),
+  act: (id: string, bookingId: string, action: "cancel" | "late-cancel" | "attended" | "no-show" | "undo" | "refund", waive = false, emailClient = true) =>
+    api<{ ok: true; rule?: "fee" | "visit" | null; gaveSpot?: number; email?: VisitEmailResult }>(`${b(id)}/class-bookings/${bookingId}/${action}`, { body: { waive, emailClient } }),
+  /** Moves someone to another class with room; their payment or pack class goes with them. */
+  move: (id: string, bookingId: string, body: { classId: string; date: string; override: boolean; emailClient: boolean }) =>
+    api<{ ok: true; gaveSpot: number; email: VisitEmailResult; keptPrice: boolean }>(`${b(id)}/class-bookings/${bookingId}/move`, { body }),
   noShows: (id: string, classId: string, date: string) => api<{ ok: true; count: number }>(`${b(id)}/class-sessions/${classId}/${date}/no-shows`, { body: {} }),
 };
 

@@ -348,6 +348,64 @@ describe("group classes: drop-ins and the gym cancelling", () => {
     expect((await t.pub(`/classes/${t.slug}`)).json().sessions.some((s: { date: string }) => s.date === t.day)).toBe(true);
   });
 
+  it("staff move people to another class: the client is emailed, the spot goes to the waitlist, payments stay, and plan rules and full classes are respected", async () => {
+    const t = await setup({ stripe: true });
+    await t.req("PUT", "/classes/settings", { cancelHours: 2, lateAction: "none", lateFeeCents: 0, daysAhead: 10, maxBooked: 0, online: true });
+    const spin = await t.makeClass({ capacity: 1 });
+    const yoga = await t.makeClass({ name: "Yoga", startMinute: 700, capacity: 2, dropinCents: 2000 });
+    const free = await t.plan();
+    const a = await t.member(free, "Avery Stone");
+    const b = await t.member(free, "Blair Kim");
+    const book = async (who: typeof a, classId: string, waitlist = false) => (await t.pub("/member/classes/book", { token: who.token, memberId: who.memberId, classId, date: t.day, waitlist })).json().id as string;
+    const mine = await book(a, spin);
+    await book(b, spin, true);
+    const move = (id: string, body: object, c?: string) => t.req("POST", `/class-bookings/${id}/move`, body, c);
+
+    // Beyond how far ahead members can book: refused unless staff say so.
+    const far = await move(mine, { classId: yoga, date: plusDays(today(), 12) });
+    expect(far.json()).toMatchObject({ error: "not_allowed" });
+    expect((await move(mine, { classId: spin, date: t.day })).json().error).toBe("same_class");
+
+    const moved = await move(mine, { classId: yoga, date: t.day });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(moved.json()).toMatchObject({ ok: true, gaveSpot: 1, keptPrice: false, email: { emailed: true } });
+    const mail = mailsTo(a.email).map((m) => text(m.raw)).find((m) => m.includes("You're now booked for the Yoga class"))!;
+    expect(mail).toContain("This replaces the Spin class");
+    expect(mailsTo(b.email).some((m) => text(m.raw).includes("a spot opened up in the Spin class"))).toBe(true);
+    const names = async (id: string) => (await t.req("GET", `/class-sessions/${id}/${t.day}`)).json().people.map((p: { name: string; status: string }) => [p.name, p.status]);
+    expect(await names(spin)).toEqual([["Blair Kim", "booked"]]);
+    expect(await names(yoga)).toEqual([["Avery Stone", "booked"]]);
+    // Spin is full again: nobody can be moved into it.
+    expect((await move(mine, { classId: spin, date: t.day })).json().error).toBe("full");
+
+    // A drop-in who paid by card keeps the payment; unchecked, no email goes and the answer says so.
+    const next = plusDays(t.day, 1);
+    const cardEmail = `cy${uniq()}@example.com`;
+    expect((await t.pub(`/classes/${t.slug}/book`, { classId: spin, date: next, name: "Cy Dale", email: cardEmail, confirmationTokenId: "ctoken_m1" })).json().status).toBe("booked");
+    const card = (await db.query<{ id: string }>("SELECT id FROM class_bookings WHERE business_id = $1 AND pay = 'card'", [t.businessId])).rows[0]!.id;
+    const before = refunds.length;
+    const sent = mailsTo(cardEmail).length;
+    expect((await move(card, { classId: yoga, date: next, emailClient: false })).json()).toMatchObject({ keptPrice: true, email: { emailed: false, reason: "unchecked" } });
+    expect(refunds.length).toBe(before);
+    expect(mailsTo(cardEmail).length).toBe(sent);
+    expect((await db.query("SELECT price_cents, pay, sale_id IS NOT NULL AS paid FROM class_bookings WHERE id = $1", [card])).rows[0]).toEqual({ price_cents: 1500, pay: "card", paid: true });
+
+    // One who pays at the desk pays the new class's price. No email address: the answer says so.
+    const walk = await t.client("Wren Paz");
+    const added = (await t.req("POST", `/class-sessions/${spin}/${next}/bookings`, { clientId: walk })).json();
+    expect(added.email).toEqual({ emailed: false, reason: "no_email" });
+    expect((await move(added.id, { classId: yoga, date: next })).json().email).toEqual({ emailed: false, reason: "no_email" });
+    expect((await db.query("SELECT price_cents, pay FROM class_bookings WHERE id = $1", [added.id])).rows[0]).toEqual({ price_cents: 2000, pay: "desk" });
+
+    // Staff cancelling one person's booking emails them too.
+    expect((await t.req("POST", `/class-bookings/${mine}/cancel`, {})).json().email).toEqual({ emailed: true, to: "client" });
+    expect(mailsTo(a.email).some((m) => text(m.raw).includes("Your booking for the Yoga class") && text(m.raw).includes("is cancelled"))).toBe(true);
+    expect((await move(mine, { classId: spin, date: next })).json().error).toBe("not_booked");
+    // People who can't sell can't move anyone; another business's booking isn't found.
+    expect((await move(card, { classId: spin, date: t.day }, (await t.staffUser("bookkeeper")).cookie)).statusCode).toBe(403);
+    expect((await (await setup()).req("POST", `/class-bookings/${card}/move`, { classId: spin, date: t.day })).statusCode).toBe(404);
+  });
+
   it("a class can't drop a date people are booked on; audit events hold ids only", async () => {
     const t = await setup();
     const id = await t.makeClass({ weekdays: [new Date(`${plusDays(today(), 3)}T00:00:00Z`).getUTCDay()] });

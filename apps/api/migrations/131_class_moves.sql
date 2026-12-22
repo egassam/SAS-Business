@@ -1,0 +1,3 @@
+-- Moving a person from one class to another emails them (owner's to-do list, 2026-12-22).
+ALTER TABLE email_log DROP CONSTRAINT email_log_kind_check;
+ALTER TABLE email_log ADD CONSTRAINT email_log_kind_check CHECK (kind IN ('reminder','confirmation','test','gift','intake','invite','client_change','business_notice','invoice','invoice_reminder','booking_refused','waitlist_offer','waitlist_joined','membership_welcome','membership_receipt','membership_failed','membership_renewal','membership_freeze','class_booked','class_spot','class_cancelled','portal_invite','class_reminder','class_pack','class_pack_low','class_pack_expiring','class_moved'));

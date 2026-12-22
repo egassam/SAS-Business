@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { formatCents, formatMinute } from "@sas/core";
+import { formatCents, formatMinute, visitEmailNote } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
-import { STATUS_LABEL, classes, type ClassSettings, type Roster, type RosterPerson } from "../lib/classes";
+import { STATUS_LABEL, classes, type ClassSettings, type ClassSession, type Roster, type RosterPerson } from "../lib/classes";
 import { longDate, minuteToTime, timeToMinute } from "../lib/dates";
 import { scheduling, type Client } from "../lib/scheduling";
 
@@ -29,6 +29,8 @@ export function ClassRoster() {
   const [askWaitlist, setAskWaitlist] = useState(false);
   const [askOverride, setAskOverride] = useState<string | null>(null);
   const [change, setChange] = useState<{ instructorUserId: string; roomId: string; time: string } | null>(null);
+  const [emailClient, setEmailClient] = useState(true);
+  const [moving, setMoving] = useState<RosterPerson | null>(null);
   const messageRef = useRef<HTMLDivElement>(null);
   const owner = business?.permissions.includes("business:manage") ?? false;
 
@@ -68,8 +70,8 @@ export function ClassRoster() {
 
   const act = (p: RosterPerson, action: Parameters<typeof classes.act>[2], waive = false) =>
     run(async () => {
-      const res = await classes.act(business!.id, p.id, action, waive);
-      const spot = res.gaveSpot ? ` The spot went to the next person on the waitlist, who was emailed.` : "";
+      const res = await classes.act(business!.id, p.id, action, waive, emailClient);
+      const spot = `${res.gaveSpot ? " The spot went to the next person on the waitlist, who was emailed." : ""}${res.email ? ` ${visitEmailNote(res.email)}` : ""}`;
       if (action === "attended") return `${p.name} is checked in.`;
       if (action === "no-show") return `${p.name} is marked as a no-show.${res.rule === "fee" ? " The fee was added." : p.fromPack ? (waive ? " The class went back to their pack." : " It used a class from their pack.") : ""}`;
       if (action === "late-cancel" && p.fromPack) return `${p.name}'s booking is a late cancel.${waive ? " The class went back to their pack." : " It used a class from their pack."}${spot}`;
@@ -84,14 +86,14 @@ export function ClassRoster() {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await classes.book(business!.id, classId, date, { clientId: addId, waitlist, override });
+      const res = await classes.book(business!.id, classId, date, { clientId: addId, waitlist, override, emailClient });
       const name = clients.find((c) => c.id === addId)?.name ?? "They";
       setMessage({
         kind: "success",
         text:
           res.status === "waitlist"
             ? `${name} is on the waitlist${res.kind === "pack" ? " (from their class pack)" : ""}.`
-            : `${name} is booked${res.kind === "pack" ? " from their class pack" : res.kind === "dropin" && r!.dropinCents > 0 ? `, as a drop-in who pays ${formatCents(r!.dropinCents)} at the desk` : ""}.`,
+            : `${name} is booked${res.kind === "pack" ? " from their class pack" : res.kind === "dropin" && r!.dropinCents > 0 ? `, as a drop-in who pays ${formatCents(r!.dropinCents)} at the desk` : ""}.${res.email ? ` ${visitEmailNote(res.email)}` : ""}`,
       });
       setAddId("");
       setAskWaitlist(false);
@@ -133,6 +135,32 @@ export function ClassRoster() {
         {r.description && <span className="hint">{r.description}</span>}
       </section>
 
+      {!r.cancelled && !r.started && (
+        <label className="choice">
+          <input type="checkbox" checked={emailClient} onChange={(e) => setEmailClient(e.target.checked)} />
+          <span>
+            Email the client
+            <span className="hint">When you book, move or cancel someone here. We say each time whether the email went.</span>
+          </span>
+        </label>
+      )}
+
+      {moving && (
+        <MovePanel
+          key={moving.id}
+          p={moving}
+          r={r}
+          businessId={business.id}
+          emailClient={emailClient}
+          onClose={() => setMoving(null)}
+          onMoved={(text) => {
+            setMoving(null);
+            setMessage({ kind: "success", text });
+            load();
+          }}
+        />
+      )}
+
       <section className="stack" aria-labelledby="cr-booked">
         <h2 id="cr-booked">Booked ({active.length})</h2>
         {active.length === 0 ? (
@@ -140,7 +168,7 @@ export function ClassRoster() {
         ) : (
           <ul className="visit-list" aria-label="Booked">
             {active.map((p) => (
-              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} />
+              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} move={setMoving} />
             ))}
           </ul>
         )}
@@ -164,7 +192,7 @@ export function ClassRoster() {
           <p className="hint">When a spot opens, the first person gets it and is emailed.</p>
           <ol className="visit-list" aria-label="Waitlist">
             {waiting.map((p) => (
-              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} />
+              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} move={setMoving} />
             ))}
           </ol>
         </section>
@@ -218,7 +246,7 @@ export function ClassRoster() {
           <summary>Cancelled ({other.length})</summary>
           <ul className="visit-list" aria-label="Cancelled">
             {other.map((p) => (
-              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} />
+              <Person key={p.id} p={p} r={r} busy={busy} lateWord={lateWord} act={act} move={setMoving} />
             ))}
           </ul>
         </details>
@@ -307,7 +335,93 @@ export function ClassRoster() {
   );
 }
 
-function Person({ p, r, busy, lateWord, act }: { p: RosterPerson; r: Roster; busy: boolean; lateWord: string; act: (p: RosterPerson, a: Parameters<typeof classes.act>[2], waive?: boolean) => void }) {
+/** Pick another class with room for someone booked or waiting (2026-12-22). Their payment or pack class goes with them. */
+function MovePanel({ p, r, businessId, emailClient, onClose, onMoved }: { p: RosterPerson; r: Roster; businessId: string; emailClient: boolean; onClose: () => void; onMoved: (text: string) => void }) {
+  const [list, setList] = useState<ClassSession[] | null>(null);
+  const [pick, setPick] = useState("");
+  const [ask, setAsk] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+    // The next four weeks, from today.
+    classes
+      .schedule(businessId, "", 28)
+      .then((x) => setList(x.sessions.filter((c) => !c.cancelled && !c.started && !(c.classId === r.classId && c.date === r.date))))
+      .catch(() => setError("Could not load the classes. Close this and try again."));
+  }, [businessId, r.classId, r.date]);
+  const key = (c: ClassSession) => `${c.classId}|${c.date}`;
+  const open = list?.filter((c) => c.booked < c.capacity) ?? [];
+  const chosen = open.find((c) => key(c) === pick);
+
+  async function go(override: boolean) {
+    if (!chosen) return setError("Choose the class to move to.");
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await classes.move(businessId, p.id, { classId: chosen.classId, date: chosen.date, override, emailClient });
+      onMoved(
+        `${p.name} is moved to ${chosen.name}, ${longDate(chosen.date)} at ${formatMinute(chosen.startMinute)}.` +
+          (res.keptPrice ? " Their card payment stays as it was: that class has a different price, and nothing more was charged or refunded." : "") +
+          (res.gaveSpot ? " The spot went to the next person on the waitlist, who was emailed." : "") +
+          ` ${visitEmailNote(res.email)}`,
+      );
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "not_allowed") setAsk(e.message);
+      else setError(e instanceof ApiError ? e.message : "Could not move them. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="cr-move">
+      <h2 id="cr-move" ref={heading} tabIndex={-1}>
+        Move {p.name}
+      </h2>
+      {error && <Alert kind="error">{error}</Alert>}
+      {!list ? (
+        !error && <p role="status">Loading…</p>
+      ) : open.length === 0 ? (
+        <p>No other class in the next 4 weeks has room.</p>
+      ) : (
+        <div className="field">
+          <label htmlFor="cr-move-to">Move to</label>
+          <select
+            id="cr-move-to"
+            value={pick}
+            onChange={(e) => {
+              setPick(e.target.value);
+              setAsk(null);
+              setError(null);
+            }}
+          >
+            <option value="">Choose a class</option>
+            {open.map((c) => (
+              <option key={key(c)} value={key(c)}>
+                {longDate(c.date)}, {formatMinute(c.startMinute)}: {c.name} ({c.capacity - c.booked} left)
+              </option>
+            ))}
+          </select>
+          <span className="hint">Classes with room in the next 4 weeks. What they paid, or their pack class, goes with them. Their spot here goes to the waitlist.</span>
+        </div>
+      )}
+      {ask && <Alert kind="info">{ask} Move them anyway?</Alert>}
+      <div className="row">
+        {open.length > 0 && (
+          <button type="button" className="btn" disabled={busy || !pick} onClick={() => go(!!ask)}>
+            {ask ? "Move anyway" : "Move"}
+          </button>
+        )}
+        <button type="button" className="btn btn-secondary" onClick={onClose}>
+          Keep them here
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Person({ p, r, busy, lateWord, act, move }: { p: RosterPerson; r: Roster; busy: boolean; lateWord: string; act: (p: RosterPerson, a: Parameters<typeof classes.act>[2], waive?: boolean) => void; move: (p: RosterPerson) => void }) {
   const who = <span className="visually-hidden"> {p.name}</span>;
   const extra = [
     p.fromPack ? `Class pack${p.packWaived ? ", class given back" : ""}` : p.kind === "dropin" ? (p.priceCents > 0 ? (p.pay === "card" ? `Drop-in, paid by card${p.refunded ? ", refunded" : ""}` : `Drop-in, pays ${formatCents(p.priceCents)} at the desk`) : "Drop-in") : "Member",
@@ -336,6 +450,11 @@ function Person({ p, r, busy, lateWord, act }: { p: RosterPerson; r: Roster; bus
           {p.status === "booked" && r.started && p.fromPack && (
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act(p, "no-show", true)}>
               No-show, give the class back{who}
+            </button>
+          )}
+          {(p.status === "booked" || p.status === "waitlist") && !r.started && (
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => move(p)}>
+              Move{who}
             </button>
           )}
           {(p.status === "booked" || p.status === "waitlist") && !r.started && (

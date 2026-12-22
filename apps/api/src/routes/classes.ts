@@ -24,6 +24,7 @@ import {
   type LateAction,
   type PlanClasses,
   type Schedule,
+  type VisitEmailResult,
   type Weekday,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
@@ -339,8 +340,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   /** The private link to a drop-in's booking (made the first time). */
   const dropinLink = (q: Q, businessId: string, bookingId: string) => dropinBookingLink(q, crypto, businessId, bookingId, publicUrl);
 
-  /** Emails the person booked (best effort, logged). */
-  async function emailBooking(bookingId: string, kind: "booked" | "spot" | "cancelled", refundCents = 0): Promise<void> {
+  type MailKind = "booked" | "spot" | "cancelled" | "unbooked" | "moved";
+  /** Emails the person booked (logged). Says whether it went and why not, so staff can call them instead. */
+  async function emailBooking(bookingId: string, kind: MailKind, o: { refundCents?: number; waiting?: boolean; from?: { className: string; date: string; minute: number } } = {}): Promise<VisitEmailResult> {
     const r = (
       await db.query<{ business_id: string; client_id: string; account_id: string | null; kind: string; pay: string; price_cents: number; pack_id: string | null; email_enc: string | null; name_enc: string; class_id: string; class_date: string }>(
         `SELECT cb.business_id, cb.client_id, cb.account_id, cb.kind, cb.pay, cb.price_cents, cb.pack_id, c.email_enc, c.name_enc, s.class_id, s.class_date
@@ -348,34 +350,41 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
         [bookingId],
       )
     ).rows[0];
-    if (!r) return;
-    const to = r.email_enc ? crypto.decrypt(r.email_enc).trim() : "";
+    const to = r?.email_enc ? crypto.decrypt(r.email_enc).trim() : "";
+    if (!r || !to) return { emailed: false, reason: "no_email" };
     const mail = await mailSettings(db, crypto, r.business_id);
-    if (!to || !mail) return;
+    if (!mail) return { emailed: false, reason: "email_not_set_up" };
     const s = await settingsOf(db, r.business_id);
     const cls = await classOf(db, r.business_id, r.class_id);
     const session = (await db.query<SessionRow>("SELECT * FROM class_sessions WHERE class_id = $1 AND class_date = $2", [r.class_id, r.class_date])).rows[0];
+    const gone = kind === "cancelled" || kind === "unbooked";
     const link =
-      kind === "cancelled"
+      gone
         ? r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : s.classes_online && s.booking_slug ? `${await publicBase(db, r.business_id, publicUrl)}/book-class/${s.booking_slug}` : null
         : r.pack_id ? await packLink(db, crypto, r.business_id, r.pack_id, publicUrl)
         : r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : await dropinLink(db, r.business_id, bookingId);
     const msg = classEmail(kind, {
       name: crypto.decrypt(r.name_enc), business: s.display_name || s.name, className: s.hipaa ? null : cls.name, date: r.class_date, minute: effective(cls, session).startMinute,
-      link, refundCents, paidAtDesk: r.kind === "dropin" && r.pay === "desk" && r.price_cents > 0,
+      link, refundCents: o.refundCents ?? 0, waiting: o.waiting, paidAtDesk: r.kind === "dropin" && r.pay === "desk" && r.price_cents > 0,
+      from: o.from ? { ...o.from, className: s.hipaa ? null : o.from.className } : null,
     });
     const log = (
       await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, status, attempts) VALUES ($1,$2,$3,'sending',1) RETURNING id", [
-        r.business_id, kind === "booked" ? "class_booked" : kind === "spot" ? "class_spot" : "class_cancelled", r.client_id,
+        r.business_id, kind === "booked" ? "class_booked" : kind === "spot" ? "class_spot" : gone ? "class_cancelled" : "class_moved", r.client_id,
       ])
     ).rows[0]!.id;
     try {
       await sendClientMail(mail, to, msg.subject, msg.text, msg.html);
       await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+      return { emailed: true, to: "client" };
     } catch {
       await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
+      return { emailed: false, reason: "failed" };
     }
   }
+  /** What staff did to someone's booking, told to them by email unless "Email the client" was unchecked. */
+  const tell = async (send: boolean, bookingId: string, kind: MailKind, o: Parameters<typeof emailBooking>[2] = {}): Promise<VisitEmailResult> =>
+    send ? emailBooking(bookingId, kind, o).catch(() => ({ emailed: false as const, reason: "failed" as const })) : { emailed: false, reason: "unchecked" };
   const emailAll = async (ids: string[], kind: "booked" | "spot" | "cancelled") => {
     for (const id of ids) await emailBooking(id, kind).catch(() => {});
   };
@@ -701,7 +710,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       const refund = b.pay === "card" && b.sale_id ? b.price_cents + b.fee_cents : 0;
       const ok = await refundCard(id, m.userId);
       if (!ok) refundFailed++;
-      await emailBooking(id, "cancelled", ok ? refund : 0).catch(() => {});
+      await emailBooking(id, "cancelled", { refundCents: ok ? refund : 0 }).catch(() => {});
     }
     await recordAudit(db, { action: "class.session_cancel", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "gym_class", resourceId: cls.id, ip: req.ip, metadata: { date: day, count: ids.length } });
     return { ok: true, told: ids.length, refundFailed };
@@ -809,7 +818,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const m = await staff(req, req.params.id, "sell");
     const cls = await classOf(db, m.businessId, req.params.classId);
     const day = date.parse(req.params.date);
-    const b = z.object({ clientId: z.uuid(), waitlist: z.boolean().default(false), override: z.boolean().default(false), asDropin: z.boolean().default(false) }).parse(req.body);
+    const b = z.object({ clientId: z.uuid(), waitlist: z.boolean().default(false), override: z.boolean().default(false), asDropin: z.boolean().default(false), emailClient: z.boolean().default(true) }).parse(req.body);
     const seen = await db.query(`SELECT 1 FROM clients c JOIN businesses b ON b.id = c.business_id WHERE c.id = $1 AND c.business_id = $2 AND c.archived_at IS NULL AND (NOT b.hipaa OR ${visibleSql("c", 3)})`, [b.clientId, m.businessId, m.userId]);
     if (!seen.rowCount) throw new HttpError(400, "invalid_input", "Choose a client from this business.");
     const s = await settingsOf(db, m.businessId);
@@ -837,8 +846,8 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       return { id, status: full ? ("waitlist" as const) : ("booked" as const), kind: "dropin" as const };
     });
     await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_booking", resourceId: out.id, ip: req.ip, metadata: { kind: out.kind, status: out.status, override: b.override } });
-    if (out.status === "booked") await emailBooking(out.id, "booked").catch(() => {});
-    return reply.status(201).send({ id: out.id, status: out.status, kind: out.kind });
+    const email = out.status === "booked" ? await tell(b.emailClient, out.id, "booked") : null;
+    return reply.status(201).send({ id: out.id, status: out.status, kind: out.kind, email });
   });
 
   /**
@@ -875,17 +884,75 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     return b;
   }
 
+  /**
+   * Moves someone to another class (or another date of the same one) without cancelling: their payment, pack
+   * class and link stay with the booking. The new class must have room; the spot they leave goes to the
+   * waitlist. Members follow their plan's rules unless staff choose `override`. A drop-in who paid by card
+   * keeps what they paid (nothing more is charged or refunded); one who pays at the desk pays the new price.
+   */
+  app.post<{ Params: { id: string; bookingId: string } }>("/api/businesses/:id/class-bookings/:bookingId/move", async (req) => {
+    const m = await staff(req, req.params.id, "sell");
+    const body = z.object({ classId: z.uuid({ message: "Choose the class to move to." }), date, override: z.boolean().default(false), emailClient: z.boolean().default(true) }).parse(req.body);
+    const b = await staffBooking(m, req.params.bookingId);
+    const cls = await classOf(db, m.businessId, body.classId);
+    const s = await settingsOf(db, m.businessId);
+    const now = nowIn(s.timezone);
+    const out = await inTx(db, async (c) => {
+      // Both classes are locked in the same order every time, so two moves never wait on each other.
+      await c.query("SELECT 1 FROM class_sessions WHERE id = $1 OR (class_id = $2 AND class_date = $3) ORDER BY id FOR UPDATE", [b.session_id, cls.id, body.date]);
+      const to = await ensureSession(c, m.businessId, cls, body.date);
+      if (to.id === b.session_id) throw new HttpError(409, "same_class", "They're already in that class.");
+      const from = (await c.query<SessionRow>("SELECT * FROM class_sessions WHERE id = $1 FOR UPDATE", [b.session_id])).rows[0]!;
+      const fresh = (await c.query<BookingRow>("SELECT * FROM class_bookings WHERE id = $1 FOR UPDATE", [b.id])).rows[0]!;
+      if (fresh.session_id !== from.id || !["booked", "waitlist"].includes(fresh.status)) throw new HttpError(409, "not_booked", "Only someone booked or waiting can be moved.");
+      const oldCls = await classOf(c, m.businessId, from.class_id);
+      const oldStart = effective(oldCls, from).startMinute;
+      const start = effective(cls, to).startMinute;
+      if (from.cancelled_at || minutesUntil(from.class_date, oldStart, now) <= 0) throw new HttpError(409, "started", "Their class has already started or was cancelled, so they can't be moved.");
+      if (to.cancelled_at) throw new HttpError(409, "cancelled", "That class is cancelled that day.");
+      if (minutesUntil(body.date, start, now) <= 0) throw new HttpError(409, "started", "That class has already started.");
+      const mine = await c.query("SELECT 1 FROM class_bookings WHERE session_id = $1 AND client_id = $2 AND status = ANY($3)", [to.id, fresh.client_id, ACTIVE]);
+      if (mine.rowCount) throw new HttpError(409, "already_booked", "They're already booked (or waiting) for that class.");
+      if ((await takenSpots(c, to.id)) >= cls.capacity) throw new HttpError(409, "full", "That class is full. Choose another one.");
+      let uses = fresh.uses_visit;
+      if (fresh.kind === "member" && fresh.member_id) {
+        const ctx = await memberContext(c, m.businessId, fresh.member_id, now.date, s.member_grace_days);
+        const problem = await memberProblem(c, s, ctx, body.date, start, fresh.id);
+        if (problem && !body.override) throw new HttpError(409, "not_allowed", problem);
+        uses = usesVisit(ctx.plan);
+      }
+      if (fresh.pack_id) {
+        const p = (await c.query<PackRow>("SELECT * FROM class_packs WHERE id = $1 FOR UPDATE", [fresh.pack_id])).rows[0]!;
+        if (p.expires_on && body.date > p.expires_on) throw new HttpError(409, "pack_expired", `Their class pack can be used for classes up to ${p.expires_on}.`);
+      }
+      const byPrice = fresh.kind === "dropin" && (fresh.pay === "desk" || fresh.pay === "none");
+      await c.query(
+        "UPDATE class_bookings SET session_id = $2, status = 'booked', uses_visit = $3, price_cents = $4, pay = $5, reminded_at = NULL, changed_at = now(), changed_by = $6 WHERE id = $1",
+        [fresh.id, to.id, uses, byPrice ? cls.dropin_cents : fresh.price_cents, byPrice ? (cls.dropin_cents > 0 ? "desk" : "none") : fresh.pay, m.userId],
+      );
+      if (fresh.pack_id) await syncPackUse(c, crypto, fresh.id, m.userId);
+      const got = await fillSpots(c, s, oldCls, from);
+      return { got, from: { className: oldCls.name, date: from.class_date, minute: oldStart }, paidByCard: fresh.pay === "card", samePrice: fresh.price_cents === cls.dropin_cents };
+    });
+    await recordAudit(db, { action: "class.move", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "class_booking", resourceId: b.id, ip: req.ip, metadata: { toClassId: cls.id, date: body.date, override: body.override } });
+    const email = await tell(body.emailClient, b.id, "moved", { from: out.from });
+    await emailAll(out.got, "spot");
+    return { ok: true, gaveSpot: out.got.length, email, keptPrice: out.paidByCard && !out.samePrice };
+  });
+
   /** What staff do with a booking: cancel (or late cancel), check in, mark a no-show, undo, or retry a refund. */
   app.post<{ Params: { id: string; bookingId: string; action: string } }>("/api/businesses/:id/class-bookings/:bookingId/:action", async (req) => {
     const m = await staff(req, req.params.id, "sell");
     const action = z.enum(["cancel", "late-cancel", "attended", "no-show", "undo", "refund"]).parse(req.params.action);
-    const body = z.object({ waive: z.boolean().default(false) }).parse(req.body ?? {});
+    const body = z.object({ waive: z.boolean().default(false), emailClient: z.boolean().default(true) }).parse(req.body ?? {});
     const b = await staffBooking(m, req.params.bookingId);
     const s = await settingsOf(db, m.businessId);
     let out: Record<string, unknown> = { ok: true };
     if (action === "cancel" || action === "late-cancel") {
       const r = await cancelBooking(b, { late: action === "late-cancel", waive: body.waive, actorUserId: m.userId });
-      out = { ok: true, rule: r.rule, gaveSpot: r.got.length };
+      const paid = (await db.query<BookingRow>("SELECT * FROM class_bookings WHERE id = $1", [b.id])).rows[0]!;
+      const email = await tell(body.emailClient, b.id, "unbooked", { refundCents: paid.refunded_at ? paid.price_cents + paid.fee_cents : 0, waiting: b.status === "waitlist" });
+      out = { ok: true, rule: r.rule, gaveSpot: r.got.length, email };
     } else if (action === "refund") {
       if (!(await refundCard(b.id, m.userId))) throw new HttpError(502, "stripe_refused", "Stripe didn't refund it. Check the payment in your Stripe account, then try again.");
     } else {

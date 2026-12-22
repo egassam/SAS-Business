@@ -27,7 +27,7 @@ Each idea was checked against the app's code on 2026-12-20, so things No SAS Bus
 12. Catch mistakes (codes, modifiers, missing details) before a claim is sent, send secondary insurance automatically after the primary pays, and keep a list of denied claims to follow up. Those are the praise and complaints that come up most in chiropractic billing reviews.
 
 ## Memberships and group classes
-13. **Move a person from one class to another** without cancelling and rebooking. A fitness studio on Vagaro said it couldn't. Not found in the app.
+13. **Move a person from one class to another** without cancelling and rebooking. (Built 2026-12-22: Move on the class's page.) A fitness studio on Vagaro said it couldn't. Not found in the app.
 
 ## Marketing
 14. **Ask for a review automatically after a visit** (email now, text later). (Built by email 2026-12-20; texting waits for its own opt-in and the toll-free number.) The app has a "Leave us a review" button on the business page, but doesn't ask. MassageBook reviewers credit automatic review requests with building their Google listing.
