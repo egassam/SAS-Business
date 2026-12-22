@@ -25,8 +25,8 @@ async function make(templateId: string) {
 describe("menu parts on and off", () => {
   it("starts by business type, saves with the tools, and leaves them alone when not sent", async () => {
     const massage = await make("massage");
-    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in"]);
-    expect((await (await make("wellness")).req("GET", "")).json().menuOff).toEqual([]);
+    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in", "insurance"]);
+    expect((await (await make("wellness")).req("GET", "")).json().menuOff).toEqual(["insurance"]);
     expect((await (await make("salon")).req("GET", "")).json().menuOff).toContain("intake");
 
     expect((await massage.req("PUT", "/modules", { modules: ["scheduling"], menuOff: ["email"] })).statusCode).toBe(200);

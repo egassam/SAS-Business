@@ -18,7 +18,8 @@ describe("app guide for the coach", () => {
     expect(searchGuide("How do I sell a gift certificate?", "/")[0]?.id).toBe("gifts");
     expect(searchGuide("How do I refund a sale?", "/")[0]?.id).toBe("checkout");
     expect(searchGuide("Can I send text message reminders?", "/")[0]?.id).toBe("email");
-    expect(searchGuide("Can I submit insurance claims?", "/")[0]?.id).toBe("not-yet");
+    expect(searchGuide("Can I submit insurance claims?", "/")[0]?.id).toBe("insurance");
+    expect(searchGuide("Can I send electronic claims through a clearinghouse?", "/", 2).map((s) => s.id)).toContain("not-yet");
     expect(searchGuide("How do I freeze a gym membership?", "/")[0]?.id).toBe("memberships");
     expect(searchGuide("How do I bill a client once a month instead of at each visit?", "/")[0]?.id).toBe("invoices");
     expect(searchGuide("How do members open the door with their phone?", "/")[0]?.id).toBe("check-in");

@@ -274,8 +274,8 @@ export const APP_GUIDE: GuideSection[] = [
     id: "not-yet",
     title: "What the app doesn't do yet",
     paths: [],
-    keywords: ["text confirmation", "two-way", "insurance", "claims", "billing insurance", "payroll", "paychecks", "deposit", "deposits", "post to instagram", "post to facebook", "quickbooks export", "signature"],
-    text: `Not available yet: texts other than appointment reminders (booking confirmations, changes, two-way texting; copy a link to text it yourself); insurance billing and claims; payroll (on hold); taking deposits when clients book; posting straight to Instagram or Facebook (download the design and post it); exporting to QuickBooks; drawn signatures and custom questions on intake forms. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
+    keywords: ["text confirmation", "two-way", "electronic claims", "clearinghouse", "payroll", "paychecks", "post to instagram", "post to facebook", "quickbooks export"],
+    text: `Not available yet: texts other than appointment reminders (booking confirmations, changes, two-way texting; copy a link to text it yourself); sending insurance claims electronically (paper CMS-1500 claims work; see Insurance billing); payroll (on hold); posting straight to Instagram or Facebook (download the design and post it); exporting to QuickBooks. Don't suggest add-ons or settings for these; say they aren't in the app yet and suggest emailing info@bcswellnessmhk.com to ask for them.`,
   },
   {
     id: "troubleshooting",
