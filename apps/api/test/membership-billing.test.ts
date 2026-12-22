@@ -401,7 +401,9 @@ describe("automatic payments", () => {
     // A month later: the saved bank account is charged with no surcharge, and it clears days later.
     const monthBack = async () => {
       await db.query("UPDATE member_accounts SET billing_anchor = billing_anchor - interval '1 month', start_date = start_date - interval '1 month' WHERE id = $1", [id]);
-      await db.query("UPDATE membership_charges SET period_start = period_start - interval '1 month', period_end = period_end - interval '1 month', due_date = due_date - interval '1 month' WHERE account_id = $1", [id]);
+      // Oldest first, one at a time: two charges are never in the same month on the way.
+      for (const c of (await db.query("SELECT id FROM membership_charges WHERE account_id = $1 ORDER BY period_start", [id])).rows)
+        await db.query("UPDATE membership_charges SET period_start = period_start - interval '1 month', period_end = period_end - interval '1 month', due_date = due_date - interval '1 month' WHERE id = $1", [c.id]);
     };
     await monthBack();
     await runMembershipAutopay(db, crypto, stripe(), PUBLIC);
