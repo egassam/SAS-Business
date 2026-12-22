@@ -95,6 +95,8 @@ createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
     const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+    // A bank account (ACH) by the token's name: it clears days later (owner, 2026-12-22).
+    if (req.method === "GET" && token && token.includes("bank")) return send(200, { id: token, payment_method_preview: { type: "us_bank_account" } });
     if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
     // Memberships: a customer to keep a saved card on, the saved card itself, and saving a card without a charge.
     if (req.method === "POST" && url.pathname === "/v1/customers") {
@@ -124,7 +126,7 @@ createServer((req, res) => {
       if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
       const id = `pi_e2e_${intents.size + 1}`;
       const pi = {
-        id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]") },
+        id, status: t.includes("3ds") ? "requires_action" : t.includes("bank") ? "processing" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x`, metadata: { order: form.get("metadata[order]") },
         payment_method: form.get("payment_method") ?? `pm_${t.replace(/^ctoken_/, "")}`,
       };
       intents.set(id, pi);

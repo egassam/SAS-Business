@@ -14,7 +14,8 @@ import { publicBase } from "../intake-links.js";
 import { portalHtml, portalText, portalUrl } from "../portal-link.js";
 import { receiptDate, receiptFileName, receiptPdf, type ClientReceipt } from "../receipt-pdf.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
-import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
+import { loadSurcharge, quoteView, surchargeRefused } from "../surcharge.js";
+import { BANK_CHECK_DAYS, BANK_PENDING_MESSAGE, businessOnlineTypes, emailBankFailed, paymentChoice, paymentWord } from "../online-pay.js";
 import { invoicePayable, invoicePayToken } from "./invoice-pay.js";
 import type { PortalBusiness, PortalClient, PortalMailer } from "./portal.js";
 import { syncSale } from "../ledger.js";
@@ -72,6 +73,9 @@ export async function portalOwed(db: Db, businessId: string, clients: PortalClie
     await db.query("SELECT id, client_id, kind, visit_date, fee_cents FROM visit_outcomes WHERE business_id = $1 AND client_id = ANY($2) AND fee_status = 'owed' ORDER BY visit_date", [businessId, ids])
   ).rows;
   const surcharge = await loadSurcharge(db, businessId);
+  const pending = (
+    await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents), 0)::int AS cents FROM portal_fee_payments WHERE business_id = $1 AND client_id = ANY($2) AND status = 'pending' AND processing_at IS NOT NULL", [businessId, ids])
+  ).rows[0]!.cents;
   return {
     invoices: invoices.map((r) => ({
       id: r.id as string, clientId: r.client_id as string, clientName: names.get(r.client_id) ?? "", number: formatInvoiceNumber(r.number), date: r.invoice_date as string,
@@ -83,24 +87,45 @@ export async function portalOwed(db: Db, businessId: string, clients: PortalClie
     feesByCard: stripeOn,
     publishableKey: stripeOn ? (b.stripe_publishable_key as string) : null,
     surchargeNotice: surcharge.notice,
+    /** The ways to pay here: card, plus a bank account and Cash App Pay where the business turned them on. */
+    methodTypes: stripeOn ? await businessOnlineTypes(db, businessId) : [],
+    /** Charges paid from a bank account and still clearing (3-5 business days). */
+    feesPendingCents: pending,
   };
 }
 
-type Settled = { status: "paid"; receiptId: string } | { status: "action"; attemptId: string; clientSecret: string } | { status: "failed"; message: string };
+type Settled =
+  | { status: "paid"; receiptId: string }
+  | { status: "action"; attemptId: string; clientSecret: string }
+  | { status: "failed"; message: string }
+  | { status: "pending"; message: string };
 
 /** Records a succeeded portal fee payment as a sale, exactly once; refunds it if the charges changed meanwhile. */
 export function portalFeeBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, publicUrl?: string) {
   async function settle(attemptId: string, intent: StripeIntent): Promise<Settled> {
     if (intent.status === "requires_action" && intent.client_secret) return { status: "action", attemptId, clientSecret: intent.client_secret };
+    if (intent.status === "processing") {
+      await db.query("UPDATE portal_fee_payments SET processing_at = COALESCE(processing_at, now()) WHERE id = $1 AND status = 'pending'", [attemptId]);
+      return { status: "pending", message: BANK_PENDING_MESSAGE };
+    }
     if (intent.status !== "succeeded") {
       if (["canceled", "requires_payment_method"].includes(intent.status)) {
-        await db.query("UPDATE portal_fee_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'pending'", [attemptId]);
+        const gone = (
+          await db.query("UPDATE portal_fee_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'pending' RETURNING business_id, client_id, amount_cents, processing_at", [attemptId])
+        ).rows[0];
+        // A bank payment that was clearing and came back: the client and the business are told.
+        if (gone?.processing_at) {
+          const c = (await db.query("SELECT email_enc FROM clients WHERE id = $1", [gone.client_id])).rows[0];
+          const link = await portalUrl(db, gone.business_id, publicUrl).catch(() => null);
+          await emailBankFailed(db, crypto, { businessId: gone.business_id, clientEmail: c?.email_enc ? crypto.decrypt(c.email_enc) : null, amountCents: gone.amount_cents, what: "a missed or late-cancelled visit charge", payLink: link });
+          await recordAudit(db, { action: "portal.fee_payment", outcome: "failure", businessId: gone.business_id, resourceType: "client", resourceId: gone.client_id, metadata: { attemptId, reason: "bank_returned" } });
+        }
       }
-      return { status: "failed", message: intent.last_payment_error?.message ?? "The card wasn't charged. Please try again or use another card." };
+      return { status: "failed", message: intent.last_payment_error?.message ?? "The payment didn't go through, so nothing was charged. Please try again or use another way to pay." };
     }
     const c = await db.connect();
     let outcome: { kind: "new"; saleId: string } | { kind: "done"; saleId: string } | { kind: "refund" } = { kind: "refund" };
-    let a!: { business_id: string; client_id: string; amount_cents: number; fee_cents: number; fee_bps: number; sale_id: string | null; status: string; outcome_ids: string[]; payment_intent_id: string };
+    let a!: { business_id: string; client_id: string; amount_cents: number; fee_cents: number; fee_bps: number; sale_id: string | null; status: string; outcome_ids: string[]; payment_intent_id: string; method_type: string };
     try {
       await c.query("BEGIN");
       a = (await c.query("SELECT * FROM portal_fee_payments WHERE id = $1 FOR UPDATE", [attemptId])).rows[0];
@@ -145,7 +170,7 @@ export function portalFeeBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, pu
               saleId, fees.length, crypto.encrypt(surchargeLabel(a.fee_bps)), a.fee_cents,
             ]);
           }
-          await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc) VALUES ($1,'card_online',$2,$3)", [saleId, total, crypto.encrypt(intent.id)]);
+          await c.query("INSERT INTO sale_payments (sale_id, method, amount_cents, reference_enc, online_type) VALUES ($1,'card_online',$2,$3,$4)", [saleId, total, crypto.encrypt(intent.id), a.method_type]);
           await c.query("UPDATE portal_fee_payments SET status = 'paid', sale_id = $2, finished_at = now() WHERE id = $1", [attemptId, saleId]);
           await syncSale(c, crypto, a.business_id, saleId, null);
           outcome = { kind: "new", saleId };
@@ -164,7 +189,7 @@ export function portalFeeBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, pu
       const secret = (await db.query("SELECT stripe_secret_enc FROM businesses WHERE id = $1", [a.business_id])).rows[0]?.stripe_secret_enc;
       if (secret) await stripe.refund(crypto.decrypt(secret), { paymentIntentId: intent.id, orderId: attemptId, idempotencyKey: `portal-fees-refund-${attemptId}` }).catch(() => null);
       await recordAudit(db, { action: "portal.fee_payment", outcome: "failure", businessId: a.business_id, resourceType: "client", resourceId: a.client_id, metadata: { attemptId, reason: "changed_refunded" } });
-      return { status: "failed", message: "What you owe changed while you were paying, so your card was refunded in full. Please reload this page." };
+      return { status: "failed", message: `What you owe changed while you were paying, so your ${paymentWord(a.method_type)} was refunded in full. Please reload this page.` };
     }
     await recordAudit(db, {
       action: "portal.fee_payment", outcome: "success", businessId: a.business_id, resourceType: "sale", resourceId: outcome.saleId,
@@ -186,13 +211,13 @@ async function loadReceipt(db: Q, crypto: FieldCrypto, businessId: string, clien
   ).rows[0];
   if (!s) throw new HttpError(404, "not_found", "That receipt wasn't found.");
   const lines = (await db.query("SELECT kind, name_enc, unit_cents, quantity, discount_cents FROM sale_lines WHERE sale_id = $1 ORDER BY position", [saleId])).rows;
-  const payments = (await db.query("SELECT method, amount_cents FROM sale_payments WHERE sale_id = $1 ORDER BY seq", [saleId])).rows;
+  const payments = (await db.query("SELECT method, amount_cents, online_type FROM sale_payments WHERE sale_id = $1 ORDER BY seq", [saleId])).rows;
   const refunds = (await db.query("SELECT refund_date, amount_cents FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [saleId])).rows;
   return {
     id: s.id, number: s.receipt_number, date: s.sale_date, business: s.business, clientName: names.get(s.client_id) ?? "",
     lines: lines.map((l) => ({ name: storedName(crypto, l), quantity: l.quantity, amountCents: l.unit_cents * l.quantity - (l.discount_cents ?? 0), surcharge: l.kind === "surcharge" })),
     subtotalCents: s.subtotal_cents, discountCents: s.discount_cents, taxCents: s.tax_cents, taxRateBps: s.tax_rate_bps, tipCents: s.tip_cents, totalCents: s.total_cents,
-    payments: payments.map((p) => ({ method: p.method, amountCents: p.amount_cents })),
+    payments: payments.map((p) => ({ method: p.method, amountCents: p.amount_cents, onlineType: p.online_type as string | null })),
     refunds: refunds.map((r) => ({ date: r.refund_date, amountCents: r.amount_cents })),
   };
 }
@@ -265,7 +290,8 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
     const owed = (await owedFees(db, b.id, body.clientId)).reduce((t, f) => t + f.fee_cents, 0);
     if (owed <= 0) throw new HttpError(409, "paid", "Nothing is owed. Thank you!");
     const bps = (await loadSurcharge(db, b.id)).bpsToday;
-    return quoteView(owed, await surchargeForCard(stripe, secret, body.confirmationTokenId, owed, bps), bps);
+    const choice = await paymentChoice(stripe, secret, body.confirmationTokenId, owed, bps, await businessOnlineTypes(db, b.id));
+    return quoteView(owed, choice.feeCents, bps);
   });
 
   app.post<{ Params: { slug: string } }>("/api/portal/:slug/fees/pay", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -276,14 +302,14 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
     mine(s, body.clientId);
     const secret = await stripeOf(b.id);
     const feeBps = (await loadSurcharge(db, b.id)).bpsToday;
-    const feeCents = await surchargeForCard(stripe, secret, body.confirmationTokenId, body.expectedCents, feeBps);
+    const { type, feeCents } = await paymentChoice(stripe, secret, body.confirmationTokenId, body.expectedCents, feeBps, await businessOnlineTypes(db, b.id));
     if (feeCents > 0 && body.expectedTotalCents !== body.expectedCents + feeCents) {
       throw new HttpError(409, "total_changed", `The total with this card is ${formatCents(body.expectedCents + feeCents)}. Check it and pay again.`);
     }
     // A payment left waiting for the bank's check for over 15 minutes: finish it if it went through, otherwise let it go.
-    for (const old of (await db.query("SELECT id, payment_intent_id FROM portal_fee_payments WHERE client_id = $1 AND status = 'pending' AND created_at < now() - interval '15 minutes'", [body.clientId])).rows) {
+    for (const old of (await db.query("SELECT id, payment_intent_id FROM portal_fee_payments WHERE client_id = $1 AND status = 'pending' AND processing_at IS NULL AND created_at < now() - interval '15 minutes'", [body.clientId])).rows) {
       const intent = old.payment_intent_id ? await stripe.intent(secret, old.payment_intent_id).catch(() => null) : null;
-      if (intent?.status === "succeeded") await book.settle(old.id, intent);
+      if (intent?.status === "succeeded" || intent?.status === "processing") await book.settle(old.id, intent);
       else await db.query("UPDATE portal_fee_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'pending'", [old.id]);
     }
     const c = await db.connect();
@@ -296,12 +322,12 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
       owed = fees.reduce((t, f) => t + f.fee_cents, 0);
       if (owed <= 0) throw new HttpError(409, "paid", "Nothing is owed. Thank you!");
       if (owed !== body.expectedCents) throw new HttpError(409, "amount_changed", `The amount owed is now ${formatCents(owed)}. Check it and pay again.`);
-      if ((await c.query("SELECT 1 FROM portal_fee_payments WHERE client_id = $1 AND status = 'pending'", [body.clientId])).rowCount) {
-        throw new HttpError(409, "in_progress", "A card payment is being finished. Wait a few minutes and reload this page.");
-      }
+      const busy = (await c.query<{ processing_at: Date | null }>("SELECT processing_at FROM portal_fee_payments WHERE client_id = $1 AND status = 'pending'", [body.clientId])).rows[0];
+      if (busy?.processing_at) throw new HttpError(409, "bank_pending", "A bank payment for these charges is clearing (3 to 5 business days). It counts as paid once it clears.");
+      if (busy) throw new HttpError(409, "in_progress", "A payment is being finished. Wait a few minutes and reload this page.");
       attemptId = (
-        await c.query<{ id: string }>("INSERT INTO portal_fee_payments (business_id, client_id, outcome_ids, amount_cents, fee_cents, fee_bps) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [
-          b.id, body.clientId, fees.map((f) => f.id), owed, feeCents, feeCents ? feeBps : 0,
+        await c.query<{ id: string }>("INSERT INTO portal_fee_payments (business_id, client_id, outcome_ids, amount_cents, fee_cents, fee_bps, method_type) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id", [
+          b.id, body.clientId, fees.map((f) => f.id), owed, feeCents, feeCents ? feeBps : 0, type,
         ])
       ).rows[0]!.id;
       await c.query("COMMIT");
@@ -320,6 +346,7 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
         confirmationTokenId: body.confirmationTokenId,
         returnUrl: `${base}/portal/${encodeURIComponent(b.booking_slug)}?feePayment=${attemptId}`,
         orderId: attemptId,
+        methodTypes: [type],
         // A card token pays once: a double click never charges twice.
         idempotencyKey: `portal-fees-${createHash("sha256").update(body.confirmationTokenId).digest("hex").slice(0, 40)}`,
       });
@@ -345,7 +372,7 @@ export function registerPortalExtras(app: FastifyInstance, ctx: PortalCtx): void
       attemptId = first.id;
     }
     const result = await book.settle(attemptId, intent);
-    reply.code(result.status === "paid" ? 201 : 200);
+    reply.code(result.status === "paid" || result.status === "pending" ? 201 : 200);
     return result;
   });
 
@@ -494,8 +521,9 @@ export async function checkWaitingPortalFeePayments(db: Db, crypto: FieldCrypto,
     await db.query(
       `SELECT a.id, a.payment_intent_id, a.created_at < now() - interval '1 day' AS old, b.stripe_secret_enc
          FROM portal_fee_payments a JOIN businesses b ON b.id = a.business_id
-        WHERE a.status = 'pending' AND a.payment_intent_id IS NOT NULL AND a.created_at > now() - interval '7 days' AND a.created_at < now() - interval '2 minutes'
-          AND b.stripe_secret_enc IS NOT NULL ORDER BY a.created_at LIMIT 50`,
+        WHERE a.status = 'pending' AND a.payment_intent_id IS NOT NULL AND a.created_at > now() - make_interval(days => $1) AND a.created_at < now() - interval '2 minutes'
+          AND b.stripe_secret_enc IS NOT NULL ORDER BY a.processing_at NULLS FIRST, a.created_at LIMIT 50`,
+      [BANK_CHECK_DAYS],
     )
   ).rows;
   let paid = 0;
@@ -505,7 +533,12 @@ export async function checkWaitingPortalFeePayments(db: Db, crypto: FieldCrypto,
       const intent = await stripe.intent(crypto.decrypt(a.stripe_secret_enc), a.payment_intent_id);
       if (intent.status === "succeeded") {
         if ((await book.settle(a.id, intent)).status === "paid") paid++;
-      } else if (["canceled", "requires_payment_method"].includes(intent.status) || a.old) {
+      } else if (intent.status === "processing") {
+        await book.settle(a.id, intent);
+      } else if (["canceled", "requires_payment_method"].includes(intent.status)) {
+        await book.settle(a.id, intent);
+        failed++;
+      } else if (a.old) {
         await db.query("UPDATE portal_fee_payments SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'pending'", [a.id]);
         failed++;
       }

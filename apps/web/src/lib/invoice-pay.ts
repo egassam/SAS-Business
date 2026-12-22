@@ -17,8 +17,12 @@ export interface PayInvoice {
   /** The credit card surcharge charged today (0 before its start date), and the notice to show. */
   feeBps: number;
   surchargeNotice: string | null;
+  /** The ways to pay here: card, plus a bank account (us_bank_account) and Cash App Pay (cashapp) where turned on. */
+  methodTypes?: string[];
+  /** A bank payment sent and still clearing. */
+  bankPendingCents?: number;
 }
-export type PayResult = { status: "paid"; balanceCents: number } | { status: "action"; attemptId: string; clientSecret: string } | { status: "failed"; message: string };
+export type PayResult = { status: "paid"; balanceCents: number } | { status: "action"; attemptId: string; clientSecret: string } | { status: "failed"; message: string } | { status: "pending"; message: string };
 
 export const invoicePay = {
   load: (token: string) => api<PayInvoice>(`/api/pay/${token}`),

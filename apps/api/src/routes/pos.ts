@@ -79,7 +79,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "report");
     const b = (
       await db.query(
-        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, late_cancel_full_price, no_show_full_price, cancel_policy_note, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
+        "SELECT tax_rate_bps, venmo_username, cashtag, no_show_fee_cents, late_cancel_fee_cents, late_cancel_hours, late_cancel_full_price, no_show_full_price, cancel_policy_note, ach_payments, cashapp_payments, stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AS stripe FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
@@ -98,6 +98,9 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       cancelPolicyNote: b.cancel_policy_note ?? "",
       /** Card payments by QR code at checkout need Stripe connected. */
       stripeConnected: b.stripe as boolean,
+      /** Clients may pay online from a bank account (ACH) or with Cash App Pay, besides cards (owner, 2026-12-22). */
+      achPayments: b.ach_payments as boolean,
+      cashAppPayments: b.cashapp_payments as boolean,
     };
   });
 
@@ -123,8 +126,12 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         noShowFullPrice: z.boolean().optional(),
         /** The owner's own words for the cancellation policy ("" removes them); left out keeps them. */
         cancelPolicyNote: z.string().trim().max(CANCEL_POLICY_NOTE_MAX, `Keep the policy note under ${CANCEL_POLICY_NOTE_MAX} characters.`).optional(),
+        achPayments: z.boolean().optional(),
+        cashAppPayments: z.boolean().optional(),
       })
       .parse(req.body);
+    if (b.achPayments !== undefined) await db.query("UPDATE businesses SET ach_payments = $2 WHERE id = $1", [m.businessId, b.achPayments]);
+    if (b.cashAppPayments !== undefined) await db.query("UPDATE businesses SET cashapp_payments = $2 WHERE id = $1", [m.businessId, b.cashAppPayments]);
     if (b.lateCancelFullPrice !== undefined) await db.query("UPDATE businesses SET late_cancel_full_price = $2 WHERE id = $1", [m.businessId, b.lateCancelFullPrice]);
     if (b.noShowFullPrice !== undefined) await db.query("UPDATE businesses SET no_show_full_price = $2 WHERE id = $1", [m.businessId, b.noShowFullPrice]);
     if (b.cancelPolicyNote !== undefined) await db.query("UPDATE businesses SET cancel_policy_note = $2 WHERE id = $1", [m.businessId, b.cancelPolicyNote || null]);
@@ -134,7 +141,10 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
        WHERE id = $1`,
       [m.businessId, b.taxRateBps, b.venmoUsername || null, b.cashtag || null, b.noShowFeeCents ?? null, b.lateCancelFeeCents ?? null, b.lateCancelHours ?? null],
     );
-    await recordAudit(db, { action: "pos.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip });
+    await recordAudit(db, {
+      action: "pos.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip,
+      ...(b.achPayments !== undefined || b.cashAppPayments !== undefined ? { metadata: { achPayments: b.achPayments ?? null, cashAppPayments: b.cashAppPayments ?? null } } : {}),
+    });
     return b;
   });
 

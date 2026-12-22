@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { PAYMENT_METHOD_LABELS, formatCents, type PaymentMethod } from "@sas/core";
+import { PAYMENT_METHOD_LABELS, formatCents, onlineTypeLabel, type PaymentMethod } from "@sas/core";
 import { pdfSafe } from "./invoice-pdf.js";
 
 /** A receipt as the client sees it in their portal (owner, 2026-12-13): what they bought and paid, nothing else. */
@@ -16,11 +16,11 @@ export interface ClientReceipt {
   taxRateBps: number;
   tipCents: number;
   totalCents: number;
-  payments: Array<{ method: string; amountCents: number }>;
+  payments: Array<{ method: string; amountCents: number; /** For a payment made online: card, us_bank_account or cashapp. */ onlineType?: string | null }>;
   refunds: Array<{ date: string; amountCents: number }>;
 }
 
-export const paymentLabel = (m: string) => (m === "card_online" ? "Card" : (PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? "Other"));
+export const paymentLabel = (m: string, onlineType?: string | null) => (m === "card_online" ? onlineTypeLabel(onlineType) : (PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? "Other"));
 export const receiptDate = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
 export const receiptFileName = (r: Pick<ClientReceipt, "number">) => `receipt-${r.number}.pdf`;
 
@@ -66,7 +66,7 @@ export function receiptPdf(r: ClientReceipt, logo?: { bytes: Buffer; mime: strin
     for (const l of r.lines.filter((x) => x.surcharge)) row(l.name, formatCents(l.amountCents));
     row("Total", formatCents(r.totalCents), true);
     doc.moveDown(0.5);
-    for (const p of r.payments) row(`Paid: ${paymentLabel(p.method)}`, formatCents(p.amountCents));
+    for (const p of r.payments) row(`Paid: ${paymentLabel(p.method, p.onlineType)}`, formatCents(p.amountCents));
     for (const f of r.refunds) row(`Refunded ${receiptDate(f.date)}`, `-${formatCents(f.amountCents)}`);
     doc.moveDown(1).font("Helvetica").fontSize(10).fillColor("#4b5563").text(t(`Thank you. ${r.business}`), left, doc.y, { width });
     doc.end();

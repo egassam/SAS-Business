@@ -28,13 +28,20 @@ export interface StripeCard {
   brand: string;
   last4: string;
   funding: string;
+  /** card, us_bank_account or cashapp (owner, 2026-12-22). For a bank account, brand is the bank's name. */
+  type: string;
 }
+
+/** Stripe's payment method types the app sends (cards, a bank account, Cash App Pay). */
+const typesForm = (types: readonly string[] | undefined) => Object.fromEntries((types?.length ? types : ["card"]).map((t, i) => [`payment_method_types[${i}]`, t]));
 
 export interface StripeApi {
   /** Checks a secret key works (a harmless read). */
   checkKey(secret: string): Promise<void>;
-  /** The card's type, from the token Stripe's form made: credit, debit, prepaid or unknown. */
+  /** The card's type, from the token Stripe's form made: credit, debit, prepaid or unknown (or "unknown" for a bank account or Cash App). */
   cardFunding(secret: string, confirmationTokenId: string): Promise<string>;
+  /** What the client chose in Stripe's form: card, us_bank_account or cashapp, and a card's kind. */
+  tokenPreview(secret: string, confirmationTokenId: string): Promise<{ type: string; funding: string }>;
   /** Charges the card now. Same idempotency key, same answer (a double click never charges twice). */
   /**
    * surchargeCents: the card fee inside amountCents, flagged to Stripe as a surcharge (credit cards only,
@@ -42,12 +49,12 @@ export interface StripeApi {
    */
   charge(
     secret: string,
-    p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string; surchargeCents?: number; customerId?: string; saveCard?: boolean },
+    p: { amountCents: number; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string; surchargeCents?: number; customerId?: string; saveCard?: boolean; methodTypes?: readonly string[] },
   ): Promise<StripeIntent>;
   /** Charges a saved card with nobody present (memberships). Declines come back as StripeError card_error. */
-  chargeSaved(secret: string, p: { amountCents: number; customerId: string; paymentMethodId: string; orderId: string; idempotencyKey: string; surchargeCents?: number }): Promise<StripeIntent>;
+  chargeSaved(secret: string, p: { amountCents: number; customerId: string; paymentMethodId: string; orderId: string; idempotencyKey: string; surchargeCents?: number; methodType?: string }): Promise<StripeIntent>;
   /** Saves a card for later without charging it (the card form's confirmation token). */
-  saveCard(secret: string, p: { customerId: string; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string }): Promise<StripeSetupIntent>;
+  saveCard(secret: string, p: { customerId: string; confirmationTokenId: string; returnUrl: string; orderId: string; idempotencyKey: string; methodTypes?: readonly string[] }): Promise<StripeSetupIntent>;
   setupIntent(secret: string, id: string): Promise<StripeSetupIntent>;
   /** A Stripe customer to keep a saved card on. Only our id goes to Stripe (no name, email or phone). */
   createCustomer(secret: string, p: { ref: string; idempotencyKey: string }): Promise<{ id: string }>;
@@ -101,6 +108,10 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
       const t = await call<{ payment_method_preview?: { type?: string; card?: { funding?: string } } }>(secret, "GET", `/v1/confirmation_tokens/${encodeURIComponent(id)}`);
       return t.payment_method_preview?.card?.funding ?? "unknown";
     },
+    async tokenPreview(secret, id) {
+      const t = await call<{ payment_method_preview?: { type?: string; card?: { funding?: string } } }>(secret, "GET", `/v1/confirmation_tokens/${encodeURIComponent(id)}`);
+      return { type: t.payment_method_preview?.type ?? "card", funding: t.payment_method_preview?.card?.funding ?? "unknown" };
+    },
     async charge(secret, p) {
       return call<StripeIntent>(
         secret,
@@ -111,7 +122,7 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
           currency: "usd",
           confirm: "true",
           confirmation_token: p.confirmationTokenId,
-          "payment_method_types[0]": "card",
+          ...typesForm(p.methodTypes),
           return_url: p.returnUrl,
           "metadata[order]": p.orderId,
           ...(p.customerId ? { customer: p.customerId } : {}),
@@ -135,7 +146,7 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
           off_session: "true",
           customer: p.customerId,
           payment_method: p.paymentMethodId,
-          "payment_method_types[0]": "card",
+          ...typesForm([p.methodType ?? "card"]),
           "metadata[order]": p.orderId,
           ...(p.surchargeCents ? { "amount_details[surcharge][amount]": String(p.surchargeCents), "amount_details[surcharge][enforce_validation]": "enabled" } : {}),
         },
@@ -148,7 +159,7 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
         secret,
         "POST",
         "/v1/setup_intents",
-        { confirm: "true", customer: p.customerId, confirmation_token: p.confirmationTokenId, usage: "off_session", "payment_method_types[0]": "card", return_url: p.returnUrl, "metadata[order]": p.orderId },
+        { confirm: "true", customer: p.customerId, confirmation_token: p.confirmationTokenId, usage: "off_session", ...typesForm(p.methodTypes), return_url: p.returnUrl, "metadata[order]": p.orderId },
         p.idempotencyKey,
       );
     },
@@ -159,8 +170,14 @@ export function stripeApi(base = "https://api.stripe.com", fetchFn: typeof fetch
       return call<{ id: string }>(secret, "POST", "/v1/customers", { "metadata[ref]": p.ref }, p.idempotencyKey);
     },
     async card(secret, id) {
-      const pm = await call<{ card?: { brand?: string; last4?: string; funding?: string } }>(secret, "GET", `/v1/payment_methods/${encodeURIComponent(id)}`);
-      return { brand: pm.card?.brand ?? "card", last4: pm.card?.last4 ?? "", funding: pm.card?.funding ?? "unknown" };
+      const pm = await call<{ type?: string; card?: { brand?: string; last4?: string; funding?: string }; us_bank_account?: { bank_name?: string; last4?: string }; cashapp?: { cashtag?: string } }>(
+        secret,
+        "GET",
+        `/v1/payment_methods/${encodeURIComponent(id)}`,
+      );
+      if (pm.type === "us_bank_account") return { type: "us_bank_account", brand: pm.us_bank_account?.bank_name ?? "Bank account", last4: pm.us_bank_account?.last4 ?? "", funding: "bank" };
+      if (pm.type === "cashapp") return { type: "cashapp", brand: "Cash App", last4: "", funding: "cashapp" };
+      return { type: "card", brand: pm.card?.brand ?? "card", last4: pm.card?.last4 ?? "", funding: pm.card?.funding ?? "unknown" };
     },
     async intent(secret, id) {
       return call<StripeIntent>(secret, "GET", `/v1/payment_intents/${encodeURIComponent(id)}`);

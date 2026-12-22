@@ -3,7 +3,10 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
+import { checkWaitingPortalFeePayments } from "../src/routes/portal-pay.js";
+import { stripeApi } from "../src/stripe.js";
 import { appointmentEmail } from "../src/email.js";
 import { H, lastPortalCode, portalCodes, setupApp, signUp } from "./helpers.js";
 
@@ -16,6 +19,7 @@ const refundAmounts: Array<{ pi: string; amount: number | null }> = [];
 let stripeServer: Server;
 let app: FastifyInstance;
 let db: Db;
+let crypto: FieldCrypto;
 let smtp: SMTPServer;
 let smtpPort = 0;
 const inbox: Array<{ to: string; raw: string }> = [];
@@ -30,6 +34,7 @@ beforeAll(async () => {
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET" && url.pathname === "/v1/payment_intents") return send(200, { data: [] });
       const token = url.pathname.match(/^\/v1\/confirmation_tokens\/(ctoken_\w+)$/)?.[1];
+      if (req.method === "GET" && token && token.includes("bank")) return send(200, { id: token, payment_method_preview: { type: "us_bank_account" } });
       if (req.method === "GET" && token) return send(200, { id: token, payment_method_preview: { type: "card", card: { funding: token.includes("debit") ? "debit" : "credit" } } });
       if (req.method === "POST" && url.pathname === "/v1/payment_intents") {
         const form = new URLSearchParams(body);
@@ -38,7 +43,7 @@ beforeAll(async () => {
         const t = form.get("confirmation_token")!;
         if (t.includes("declined")) return send(402, { error: { type: "card_error", message: "Your card was declined." } });
         const id = `pi_portal_${intents.size + 1}`;
-        const pi: FakeIntent = { id, status: t.includes("3ds") ? "requires_action" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x` };
+        const pi: FakeIntent = { id, status: t.includes("3ds") ? "requires_action" : t.includes("bank") ? "processing" : "succeeded", amount: Number(form.get("amount")), client_secret: `${id}_secret_x` };
         intents.set(id, pi);
         if (key) byKey.set(key, pi);
         return send(200, pi);
@@ -56,7 +61,7 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((r) => stripeServer.listen(0, "127.0.0.1", r));
-  ({ app, db } = await setupApp({ STRIPE_API_BASE: `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`, PUBLIC_URL: PUBLIC }));
+  ({ app, db, crypto } = await setupApp({ STRIPE_API_BASE: `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`, PUBLIC_URL: PUBLIC }));
   smtp = new SMTPServer({
     authOptional: true,
     disabledCommands: ["STARTTLS"],
@@ -163,6 +168,34 @@ describe("client portal, part 2", () => {
     expect((await t.pub("POST", "/invoice-pay", { invoiceId: inv })).statusCode).toBe(401);
     const audit = (await db.query("SELECT metadata::text FROM audit_events WHERE business_id = $1 AND action LIKE 'portal.%'", [t.businessId])).rows.map((r) => r.metadata).join(" ");
     expect(audit).not.toContain(t.email);
+  });
+
+  it("pays no-show fees from a bank account (ACH) when the business turns it on: no surcharge, pending until it clears", async () => {
+    const t = await setup();
+    expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2026-01-01" })).statusCode).toBe(200);
+    await t.noShow(t.jamie, 2);
+    const c = await t.signIn();
+    expect((await t.pub("GET", "/me", undefined, c)).json().owed.methodTypes).toEqual(["card"]);
+    expect((await t.pub("POST", "/fees/pay", { clientId: t.jamie, confirmationTokenId: "ctoken_bank_off", expectedCents: 4000 }, c)).json().error).toBe("method_off");
+    await db.query("UPDATE businesses SET ach_payments = true WHERE id = $1", [t.businessId]);
+    expect((await t.pub("GET", "/me", undefined, c)).json().owed.methodTypes).toEqual(["card", "us_bank_account"]);
+    expect((await t.pub("POST", "/fees/quote", { clientId: t.jamie, confirmationTokenId: "ctoken_bank_q" }, c)).json()).toMatchObject({ feeCents: 0, totalCents: 4000 });
+    const sent = await t.pub("POST", "/fees/pay", { clientId: t.jamie, confirmationTokenId: "ctoken_bank_1", expectedCents: 4000 }, c);
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json().status).toBe("pending");
+    const me = (await t.pub("GET", "/me", undefined, c)).json();
+    expect(me.owed).toMatchObject({ feesPendingCents: 4000 });
+    expect(me.owed.fees).toHaveLength(1);
+    expect((await t.pub("POST", "/fees/pay", { clientId: t.jamie, confirmationTokenId: "ctoken_debit_2", expectedCents: 4000 }, c)).json().error).toBe("bank_pending");
+    // It clears: a sale, labeled as a bank payment on the receipt.
+    [...intents.values()].find((x) => x.status === "processing" && x.amount === 4000)!.status = "succeeded";
+    await db.query("UPDATE portal_fee_payments SET created_at = now() - interval '3 days' WHERE client_id = $1", [t.jamie]);
+    const stripeBase = `http://127.0.0.1:${(stripeServer.address() as AddressInfo).port}`;
+    expect((await checkWaitingPortalFeePayments(db, crypto, stripeApi(stripeBase), PUBLIC)).paid).toBe(1);
+    const after = (await t.pub("GET", "/me", undefined, c)).json();
+    expect(after.owed).toMatchObject({ fees: [], feesPendingCents: 0 });
+    const receipt = (await t.pub("GET", `/receipts/${after.receipts[0].id}`, undefined, c)).json();
+    expect(receipt.payments).toEqual([{ method: "card_online", amountCents: 4000, onlineType: "us_bank_account" }]);
   });
 
   it("pays no-show fees by card with the surcharge: a sale with each fee, a receipt emailed, paid once", async () => {

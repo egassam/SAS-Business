@@ -12,6 +12,9 @@ export interface PosSettings {
   noShowFullPrice?: boolean;
   cancelPolicyNote?: string;
   stripeConnected?: boolean;
+  /** Clients may pay online from a bank account (ACH) or with Cash App Pay (owner, 2026-12-22). */
+  achPayments?: boolean;
+  cashAppPayments?: boolean;
 }
 
 /** A QR code the client scans to pay by card on their own phone (checkout). */

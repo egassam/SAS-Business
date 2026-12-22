@@ -212,6 +212,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     const payments = (await db.query("SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY paid_date, created_at", [i.id])).rows;
     const emails = (await db.query("SELECT kind, status, created_at, sent_at FROM email_log WHERE invoice_id = $1 ORDER BY created_at DESC LIMIT 10", [i.id])).rows;
     const sched = (await db.query("SELECT * FROM invoice_schedules WHERE invoice_id = $1", [i.id])).rows[0];
+    const bankPending = (await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents), 0)::int AS cents FROM invoice_card_attempts WHERE invoice_id = $1 AND status = 'pending' AND processing_at IS NOT NULL", [i.id])).rows[0]!.cents;
     const status = invoiceStatus({ state: i.state, totalCents: i.total_cents, paidCents: i.paid_cents, dueDate: i.due_date }, t);
     return {
       id: i.id,
@@ -233,6 +234,8 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       totalCents: i.total_cents,
       paidCents: i.paid_cents,
       balanceCents: i.state === "sent" ? Math.max(0, i.total_cents - i.paid_cents) : 0,
+      /** A bank payment (ACH) sent online and still clearing: not counted as paid until it clears. */
+      bankPendingCents: bankPending,
       opening: i.opening as boolean,
       sentAt: i.sent_at,
       voidedDate: i.voided_date,
@@ -241,7 +244,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
         appointmentId: l.appointment_id as string | null, visitDate: l.visit_date as string | null, visitOutcomeId: l.visit_outcome_id as string | null,
       })),
       billingMonth: i.billing_month as string | null,
-      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, feeCents: p.fee_cents as number, reference: dec(p.reference_enc), removed: Boolean(p.removed_at) })),
+      payments: payments.map((p) => ({ id: p.id, date: p.paid_date, method: p.method as InvoicePaymentMethod, amountCents: p.amount_cents, feeCents: p.fee_cents as number, reference: dec(p.reference_enc), removed: Boolean(p.removed_at), onlineType: (p.online_type ?? null) as string | null })),
       emails: emails.map((e) => ({ kind: (e.kind === "invoice_reminder" ? "reminder" : "invoice") as "invoice" | "reminder", status: e.status as "sending" | "sent" | "failed", at: e.sent_at ?? e.created_at })),
       emailTo: dec(i.email_to_enc),
       sentByEmail: i.sent_by_email as boolean,
