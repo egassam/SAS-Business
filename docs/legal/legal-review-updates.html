@@ -1,0 +1,82 @@
+<!doctype html>
+<!-- Source of pages 1 to 3 (questions, subscription terms) and the last page (section E) of No-SAS-Business-legal-review.pdf.
+     The other pages (B, C, D) are kept from the PDF of 2026-12-18. Wording: apps/web/src/pages/Terms.tsx, packages/core/src/insurance-intake.ts -->
+<html lang="en"><head><meta charset="utf-8"><title>No SAS Business: documents for legal review</title>
+<style>
+@page { size: Letter; margin: 0.8in 0.95in 0.85in; }
+body { font: 10.8pt/1.5 "Liberation Serif", serif; color: #111; margin: 0; }
+h1 { font: bold 19pt "Liberation Sans", sans-serif; margin: 0 0 6pt; }
+h2 { font: bold 14pt "Liberation Sans", sans-serif; border-bottom: 1px solid #777; padding-bottom: 4pt; margin: 16pt 0 8pt; }
+h3 { font: bold 11.5pt "Liberation Sans", sans-serif; margin: 14pt 0 4pt; } h2.t { border: 0; font-size: 16pt; margin: 8pt 0 2pt; }
+p { margin: 5pt 0; } li { margin: 3pt 0; } ol, ul { padding-left: 22pt; margin: 4pt 0; }
+.sub { color: #555; }
+.q { font-size: 10pt; line-height: 1.34; } .q li { margin: 2pt 0; } .new { break-before: page; } blockquote { margin: 6pt 0; padding: 2pt 12pt; border-left: 3px solid #999; }
+</style></head><body>
+<section>
+<h1>No SAS Business: documents for legal review</h1>
+<div class="sub">Updated December 22, 2026. Prepared for the owner's attorney. Wording is copied from the app as it stands today. Words in [brackets] or {{double braces}} are filled in for each business or person.</div>
+<h2>What needs review</h2>
+<div class="q"><ol>
+<li><b>Subscription terms</b> (public page /terms): what a business agrees to when it pays for No SAS Business. Section A.</li>
+<li><b>Privacy policy</b> (public page /privacy). Section B.</li>
+<li><b>Text message terms</b> (public page /sms-terms), for appointment text reminders. Section C.</li>
+<li><b>HR documents and new-hire forms:</b> four ready-made documents a business can have new staff sign in the app, and the sworn statements on the new-hire forms (W-4, I-9, W-9). Section D.</li>
+<li><b>Client intake form:</b> the permission to bill insurance, and a line about birthday emails. Section E.</li>
+</ol>
+<h3>Questions for the attorney</h3>
+<ol>
+<li><b>Terms:</b> There is no commitment: month to month, or the year up front (12 months for the price of 10), cancel any time, ending at the end of the paid period. Is "no refunds for partial months or partial years" enough? Is "plus any sales tax that applies" enough? Are section 3 (people added during a paid year charged right away; switching between the two ways to pay) and section 2 (texts included, with a cap, before texting is available) clear and safe?</li>
+<li><b>Privacy policy:</b> Section 5 ("Who else sees it") doesn't yet name the bank-connection companies (Plaid or Stripe Financial Connections), which get bank data once a business connects its bank. That will be added before the bank connection is turned on. Please suggest wording.</li>
+<li><b>HR, offer letter:</b> Is the at-will paragraph right for each state, given that it says "where the law of {{state}} allows it"? Montana, for example, limits at-will employment after a probation period.</li>
+<li><b>HR, contractor agreement:</b> Does it support 1099 status under the IRS test and state tests (Kansas, and stricter states such as California's ABC test)? Is the confidentiality and HIPAA paragraph enough for a contractor who sees client health information?</li>
+<li><b>HR, confidentiality agreement:</b> It's signed by both employees and contractors. Does any part need changing for contractors?</li>
+<li><b>HR, signing:</b> New staff sign on their phone with a drawn signature or a typed name, once for all forms and documents. Is that valid for the I-9 (USCIS rules for electronic I-9s), the W-4 and the W-9? Does anything need adding, such as consent to sign electronically?</li>
+<li><b>HR, sworn statements:</b> The app joins the W-4 and I-9 statements into one checkbox for employees (wording in D.5). Should they be separate checkboxes, worded exactly as on the IRS and USCIS forms?</li>
+<li><b>HIPAA agreement with customers:</b> Businesses keep their clients' health information in the app. We don't have a Business Associate Agreement for them to sign yet. Can you provide one, and should they accept it before they can use the app?</li>
+<li><b>Insurance permission:</b> Is the wording in E.1 enough for a client to let a practice share records with an insurer and be paid directly by it?</li>
+<li><b>Birthday emails:</b> A business can choose to email clients a birthday greeting that invites them to book, using the date of birth from their health form. Is the line in E.2 plus an unsubscribe link enough under HIPAA? Clients who filled out the form earlier never saw that line.</li>
+</ol></div>
+</section>
+<section class="new">
+<h2>A. Subscription terms (/terms)</h2>
+<h2 class="t">No SAS Business subscription terms</h2>
+<p class="sub">Last updated December 20, 2026</p>
+<p>These terms cover paying for No SAS Business ("the app"). "You" means the business that subscribes, and the owner who signs up for it. Questions: info@bcswellnessmhk.com.</p>
+<h3>1. Free trial</h3>
+<p>A new business can use the app free for 30 days. Nothing is charged during the trial. If you subscribe during the trial, the days left stay free and your first payment is when the trial ends.</p>
+<p>If you don't subscribe by the end of the trial, the business becomes read-only: you can still see and download everything, but you can't add or change anything until you subscribe.</p>
+<h3>2. Prices</h3>
+<p>Everything in the app is included in one price, for 1 location:</p>
+<ul><li><b>Solo: $49.00 a month</b> for 1 person.</li><li><b>Team: $99.00 a month</b> for up to 5 people, plus $20.00 a month for each 5 more people (6 to 10, 11 to 15, and so on).</li></ul>
+<p>Everyone on your team counts toward these, except accountants, who join free. The plan follows your team: adding a second person moves Solo to Team, and going back to 1 person moves it back. Each extra location is $20.00 a month.</p>
+<p>Included at no extra cost: text messages (appointment reminders and confirmations with no limit; texts to many clients at once up to 500 a month on Solo and 2,000 on Team, once texting is available), and the live bank connection for up to 5 connected accounts ($2.00 a month for each one after that). We don't charge fees on your clients or on bookings. Card payments your clients make go through Stripe at Stripe's own fee, with nothing added by us.</p>
+<p>Prices are in US dollars, plus any sales tax that applies. Every price and fee, with what your business would pay [link to /fees].</p>
+<h3>3. Two ways to pay</h3>
+<ul><li><b>Month to month.</b> Billed each month in advance. When people or locations change, the next bill is adjusted for the part of the month left.</li>
+<li><b>The year up front.</b> 12 months for the price of 10, billed once a year in advance. When people or locations are added during the year, the added amount for the rest of the year is charged right away; when they're removed, the unused part is credited to your next bill.</li></ul>
+<p>You can switch in More, Your plan. To the year up front: right away, charged that day less the unused part of the month already paid. To month to month: when the year already paid ends.</p>
+<p>There is no commitment either way. Payments are by card, through Stripe. Your clients' information is never sent to Stripe.</p>
+<p>If a payment fails, everything keeps working for 7 days while you update your card (More, Your plan, Manage billing). After that the business is read-only until the payment goes through.</p>
+<h3>4. Cancelling and closing</h3>
+<p>You can cancel any time in More, Your plan, Manage billing. The plan ends at the end of the month, or the year, you've already paid for. Closing the business in the app also ends the plan then.</p>
+<p>A closed business can be reopened for 30 days; after that everything in it is deleted for good. Download your data first if you need to keep records.</p>
+<h3>5. Refunds</h3>
+<p>Payments aren't refunded, including for partial months or partial years. A cancel takes effect at the end of the period you've paid for.</p>
+<h3>6. Price changes</h3>
+<p>We may change our prices. A new price applies to you only after we've emailed the owner at least 30 days before. If you paid for the year, your price doesn't change until that year ends.</p>
+<h3>7. Contact</h3>
+<p>Email info@bcswellnessmhk.com with any questions about your plan or these terms.</p>
+</section>
+<section class="new">
+<h2>E. Client intake form</h2>
+<p>A business can send clients a private link to a health history, a consent form and, if it bills insurance, an insurance form. The client fills them in on their phone and signs once, with a drawn signature or a typed name. A business can change the wording in E.1.</p>
+<h3>E.1 Permission to bill insurance</h3>
+<p>The client checks a box to agree to this wording before signing.</p>
+<blockquote><p>I allow this business to share the parts of my health record needed to bill my insurance with the insurance companies I listed on this form, and with those who process claims for them.</p><p>I ask my insurance companies to pay this business directly for the services I receive here.</p><p>I understand that my insurance may not pay for everything, and that I am responsible for what it doesn't pay, as its rules allow.</p><p>I can take this permission back at any time by telling this business in writing. That doesn't undo what was already shared or billed.</p></blockquote>
+<h3>E.2 Birthday emails</h3>
+<p>Under Date of birth, only when the business has turned on its birthday email and this client would get it:</p>
+<blockquote><p>We may email you on your birthday. You can unsubscribe anytime.</p></blockquote>
+<p>The email is off until the business turns it on. It goes only to clients who haven't said no to specials and news, has no health details, and has the business's mailing address and a way to unsubscribe. The app's ready-made email, which a business can change:</p>
+<blockquote><p>Hi {first name},</p><p>Happy birthday from all of us at [business]! We hope your day is wonderful.</p><p>Treat yourself: we'd love to see you this month.</p><p>[Button: Book a birthday treat]</p></blockquote>
+</section>
+</body></html>
