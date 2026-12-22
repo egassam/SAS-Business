@@ -87,9 +87,37 @@ test("email campaign: write a we-miss-you email, test it, send it; someone who s
   expect(mail).toContain("List-Unsubscribe: <mailto:owner@example.com?subject=unsubscribe>");
   expect(mailTo(pat)).toHaveLength(0);
   await expect(page.getByRole("heading", { name: /Sent/ })).toBeVisible({ timeout: 15_000 });
+  // The report: who it went to and when.
+  const report = page.getByRole("region", { name: "Who it went to" });
+  await expect(report.getByRole("listitem")).toHaveCount(1);
+  await expect(report).toContainText(/Jamie Rivera\s*Sent .* at \d+:\d\d [AP]M/);
   await expectAccessible(page, "sent campaign");
+  await noHorizontalScroll(page);
 
   // Listed as sent.
   await page.getByRole("link", { name: "Email campaigns" }).first().click();
   await expect(page.getByRole("link", { name: /We miss you, \{first name\}!/ })).toContainText("1 sent");
+
+  // How often a client hears from the business: one a week, so Jamie would be left out of the next one.
+  await page.getByLabel("Most marketing emails per client").selectOption({ label: "1 in 7 days" });
+  await expect(page.getByRole("status").filter({ hasText: "Each client gets at most 1 marketing email in 7 days." })).toBeVisible();
+  await expectAccessible(page, "email campaigns with a limit");
+  await page.getByRole("link", { name: "New campaign" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Goes to" })).toContainText("1 already got as many marketing emails this week as you allow.");
+
+  // Scheduled for a day and time; then taken back.
+  await page.getByLabel("Button goes to").fill("https://nosasbusiness.com/book/healing-hands");
+  await page.getByRole("radio", { name: "On a day and time I choose" }).check();
+  await page.getByRole("button", { name: "Schedule it" }).click();
+  await expect(page.getByRole("alert")).toContainText("Choose the day and time it should go out.");
+  await page.getByLabel("Day", { exact: true }).fill(new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10));
+  await page.getByLabel("Time", { exact: true }).fill("10:30");
+  await expectAccessible(page, "campaign, choosing when");
+  await noHorizontalScroll(page);
+  await page.getByRole("button", { name: "Schedule it" }).click();
+  const waiting = page.getByRole("region", { name: "Scheduled" });
+  await expect(waiting).toContainText("at 10:30 AM, to whoever is in the group then.");
+  await expectAccessible(page, "scheduled campaign");
+  await waiting.getByRole("button", { name: "Change it or don't send it" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Campaign draft" })).toBeVisible();
 });

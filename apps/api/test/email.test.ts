@@ -133,6 +133,29 @@ describe("reminders", () => {
     expect(log.filter((e: { kind: string; status: string }) => e.kind === "reminder" && e.status === "sent")).toHaveLength(2);
   });
 
+  it("sends one reminder for a client with two visits the same day, naming both, with a calendar file for each (review idea 5)", async () => {
+    const t = await setup("UTC");
+    await t.req("PUT", "/email/settings", t.settings);
+    const client = (await t.req("POST", "/clients", { name: "Jamie Rivera", email: "jamie.two@example.com" })).json().id;
+    // The later one is booked first: the email still leads with the earlier.
+    for (const startMinute of [840, 600]) {
+      const r = await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: client, date: "2026-12-08", startMinute, durationMinutes: 60, allowOutsideHours: true });
+      expect(r.statusCode, r.body).toBe(201);
+    }
+    const now = Date.UTC(2026, 11, 7, 12, 0);
+    const mine = () => inbox.filter((m) => m.to === "jamie.two@example.com" && m.raw.includes("Reminder: your appointment"));
+    expect(await sendDueReminders(db, crypto, now, { businessId: t.businessId })).toEqual({ sent: 1, failed: 0 });
+    expect(mine()).toHaveLength(1);
+    const raw = mine()[0]!.raw;
+    expect(raw).toContain("10:00 AM");
+    expect(raw).toContain("2:00 PM");
+    expect(raw.indexOf("10:00 AM")).toBeLessThan(raw.indexOf("2:00 PM"));
+    expect(raw.match(/Content-Type: text\/calendar/gi)).toHaveLength(2);
+    // Both visits count as reminded: nothing more goes out later.
+    expect(await sendDueReminders(db, crypto, now + 5 * 3_600_000, { businessId: t.businessId })).toEqual({ sent: 0, failed: 0 });
+    expect((await db.query("SELECT 1 FROM email_log WHERE client_id = $1 AND kind = 'reminder' AND status = 'sent'", [client])).rowCount).toBe(2);
+  });
+
   it("ends every client email with the business's name and address (owner, 2026-12-21)", async () => {
     const t = await setup("UTC");
     await t.req("PUT", "/email/settings", t.settings);

@@ -148,12 +148,12 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null },
+  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null }> },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
   const subject = {
-    reminder: `Reminder: your appointment on ${longDate(v.date)}`,
+    reminder: `Reminder: your ${v.also?.length ? "appointments" : "appointment"} on ${longDate(v.date)}`,
     confirmation: `Your appointment is booked for ${longDate(v.date)}`,
     moved: `Your appointment is now on ${longDate(v.date)}`,
     cancelled: `Your appointment on ${longDate(v.date)} is cancelled`,
@@ -180,6 +180,10 @@ export function appointmentEmail(
     kind !== "cancelled" && v.changeLink
       ? `<p>Need to cancel or change the time? You can do it until 24 hours before your appointment: <a href="${esc(v.changeLink)}">Cancel or change my appointment</a></p><p>After that, please ${ways(esc)}.</p>`
       : `<p>${esc(contact)}</p>`;
+  // Another visit the same day (one email for the day, review idea 5), each with its own link.
+  const also = kind === "reminder" ? (v.also ?? []) : [];
+  const alsoText = also.map((x) => `You also have an appointment that day at ${formatMinute(x.minute)}.${x.changeLink ? ` To cancel or change that one:\n${x.changeLink}` : ""}\n\n`).join("");
+  const alsoHtml = also.map((x) => `<p>You also have an appointment that day at <strong>${esc(formatMinute(x.minute))}</strong>.${x.changeLink ? ` <a href="${esc(x.changeLink)}">Cancel or change the ${esc(formatMinute(x.minute))} appointment</a>` : ""}</p>`).join("");
   // When the client still needs forms: a private link (works once). Wording stays general.
   const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
   const formsHtml = v.formsLink ? `<p>Before your visit, please fill in your forms (about 5 minutes): <a href="${esc(v.formsLink)}">Fill in my forms</a></p>` : "";
@@ -194,8 +198,8 @@ export function appointmentEmail(
   // The business's client portal (owner, 2026-12-13), when it is on.
   const portal = v.portalLink ? `\n\n${portalText(v.portalLink)}` : "";
   const portalPart = v.portalLink ? portalHtml(v.portalLink, esc) : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${alsoText}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${alsoHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 
@@ -314,7 +318,8 @@ export async function sendDueReminders(
            FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN users u ON u.id = a.staff_user_id
           WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2
             AND ((c.email_enc IS NOT NULL AND c.email_reminders) OR (c.text_ok AND c.phone_enc IS NOT NULL))
-            AND ${mayOccurOnOrAfter("a", 3)}`,
+            AND ${mayOccurOnOrAfter("a", 3)}
+          ORDER BY a.start_minute`,
         [b.id, fromDay(today + 4), fromDay(today - 1)],
       )
     ).rows;
@@ -326,19 +331,21 @@ export async function sendDueReminders(
         const startsAt = zonedToUtc(y, m, d, Math.floor(a.start_minute / 60), a.start_minute % 60, 0, b.timezone);
         if (startsAt <= now || startsAt - now > b.reminder_hours * 3_600_000) continue;
         // Claim each reminder first, so two runs can never send it twice.
+        const claim = async (x: { id: string; client_id: string }) =>
+          (
+            await db.query<{ id: string }>(
+              `INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts)
+               VALUES ($1, 'reminder', $2, $3, $4, 'sending', 1)
+               ON CONFLICT (appointment_id, visit_date) WHERE kind = 'reminder'
+               DO UPDATE SET status = 'sending', attempts = email_log.attempts + 1
+                 WHERE email_log.status = 'failed' AND email_log.attempts < 3
+               RETURNING id`,
+              [b.id, x.client_id, x.id, date],
+            )
+          ).rows[0];
         const emailRow =
           settings && a.email_enc && a.email_reminders
-            ? (
-                await db.query<{ id: string }>(
-                  `INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts)
-                   VALUES ($1, 'reminder', $2, $3, $4, 'sending', 1)
-                   ON CONFLICT (appointment_id, visit_date) WHERE kind = 'reminder'
-                   DO UPDATE SET status = 'sending', attempts = email_log.attempts + 1
-                     WHERE email_log.status = 'failed' AND email_log.attempts < 3
-                   RETURNING id`,
-                  [b.id, a.client_id, a.id, date],
-                )
-              ).rows[0]
+            ? await claim(a)
             : undefined;
         const textRow =
           textOn && a.text_ok && a.phone_enc
@@ -366,8 +373,32 @@ export async function sendDueReminders(
         if (emailRow && settings) {
           // The forms link, if the client still needs forms (the reminder goes out either way).
           const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
+          // The client's other visits that day go in the same email, not one of their own (review idea 5).
+          const rowIds = [emailRow.id];
+          const also: Array<{ minute: number; changeLink: string | null }> = [];
+          const files: ReturnType<typeof emailCalendarFile>[] = [];
+          const address = await businessAddress(db, b.id);
+          const calendar = (x: typeof a) =>
+            // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
+            emailCalendarFile({
+              uid: visitUid(x.id, date), date, startMinute: x.start_minute, durationMinutes: x.duration_minutes, timezone: b.timezone,
+              business: b.display_name || b.name, staffName: x.staff_name_enc ? crypto.decrypt(x.staff_name_enc) : null, address, note: calendarNote(b.contact_phone),
+            });
+          for (const o of appts) {
+            if (o === a || o.client_id !== a.client_id || o.start_minute < a.start_minute) continue;
+            if (!occurrenceDays({ startDate: o.start_date, startMinute: o.start_minute, durationMinutes: o.duration_minutes, recurrence: o.recurrence, skipDates: o.skip_dates }, day, day + 1).includes(day)) continue;
+            const row = await claim(o);
+            if (!row) continue;
+            rowIds.push(row.id);
+            also.push({
+              minute: o.start_minute,
+              changeLink: await emailChangeLink(db, { businessId: b.id, appointmentId: o.id, visitDate: date, startMinute: o.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null),
+            });
+            files.push(calendar(o));
+          }
           try {
             const message = appointmentEmail("reminder", {
+              also,
               formsLink,
               changeLink,
               clientName: crypto.decrypt(a.name_enc),
@@ -380,16 +411,11 @@ export async function sendDueReminders(
               policy,
               portalLink,
             });
-            // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
-            const ics = emailCalendarFile({
-              uid: visitUid(a.id, date), date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, timezone: b.timezone,
-              business: b.display_name || b.name, staffName: a.staff_name_enc ? crypto.decrypt(a.staff_name_enc) : null, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
-            });
-            await sendClientMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [ics]);
-            await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [emailRow.id]);
+            await sendClientMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [calendar(a), ...files]);
+            await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = ANY($1)", [rowIds]);
             sent++;
           } catch (err) {
-            await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = $1", [emailRow.id, mailErrorText(err).slice(0, 300)]);
+            await db.query("UPDATE email_log SET status = 'failed', error = $2 WHERE id = ANY($1)", [rowIds, mailErrorText(err).slice(0, 300)]);
             failed++;
           }
         }

@@ -7,9 +7,9 @@ import { TextArea } from "../components/TextArea";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { campaigns as api, type Campaign } from "../lib/campaigns";
-import { dayIn, shortDate } from "../lib/dates";
+import { dayIn, shortDate, timeIn } from "../lib/dates";
 
-export const STATE_LABELS: Record<Campaign["state"], string> = { draft: "Draft", sending: "Sending", sent: "Sent", cancelled: "Stopped" };
+export const STATE_LABELS: Record<Campaign["state"], string> = { draft: "Draft", scheduled: "Scheduled", sending: "Sending", sent: "Sent", cancelled: "Stopped" };
 
 /** Email campaigns: the list, and the mailing address every campaign email shows. */
 export function Campaigns() {
@@ -63,6 +63,16 @@ export function Campaigns() {
     }
   }
 
+  async function saveLimit(weeklyCap: number | null) {
+    try {
+      await api.saveLimit(business!.id, weeklyCap);
+      setSettings((s) => s && { ...s, weeklyCap });
+      setMessage({ kind: "success", text: weeklyCap === null ? "Saved. No limit on marketing emails." : `Saved. Each client gets at most ${weeklyCap} marketing ${weeklyCap === 1 ? "email" : "emails"} in 7 days.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    }
+  }
+
   return (
     <div className="stack">
       <BackLink fallback="marketing" />
@@ -93,7 +103,7 @@ export function Campaigns() {
                     <span className="badge">{STATE_LABELS[c.state]}</span>
                   </span>
                   <span className="hint">
-                    {c.state === "draft" ? `Started ${shortDate(dayIn(c.createdAt, business?.timezone))}` : `${c.counts.sent} sent${c.counts.waiting ? `, ${c.counts.waiting} to go` : ""}${c.counts.failed ? `, ${c.counts.failed} didn't go through` : ""} · ${shortDate(dayIn(c.startedAt ?? c.createdAt, business?.timezone))}`}
+                    {c.state === "scheduled" ? `Goes out ${shortDate(dayIn(c.scheduledFor!, business?.timezone))} at ${timeIn(c.scheduledFor!, business?.timezone)}` : c.state === "draft" ? `Started ${shortDate(dayIn(c.createdAt, business?.timezone))}` : `${c.counts.sent} sent${c.counts.waiting ? `, ${c.counts.waiting} to go` : ""}${c.counts.failed ? `, ${c.counts.failed} didn't go through` : ""} · ${shortDate(dayIn(c.startedAt ?? c.createdAt, business?.timezone))}`}
                   </span>
                 </Link>
               </li>
@@ -101,6 +111,26 @@ export function Campaigns() {
           </ul>
         )}
       </section>
+
+      {settings && (
+        <section className="card stack" aria-labelledby="campaign-limit-title">
+          <h2 id="campaign-limit-title">How often a client hears from you</h2>
+          <div className="field">
+            <label htmlFor="campaign-limit">Most marketing emails per client</label>
+            <select id="campaign-limit" value={settings.weeklyCap ?? ""} onChange={(e) => saveLimit(e.target.value ? Number(e.target.value) : null)} aria-describedby="campaign-limit-hint">
+              {[1, 2, 3, 5, 7].map((n) => (
+                <option key={n} value={n}>
+                  {n} in 7 days
+                </option>
+              ))}
+              <option value="">No limit</option>
+            </select>
+            <p className="hint" id="campaign-limit-hint">
+              Counts campaigns and automatic emails together. A campaign skips anyone already at the limit and its report says so; automatic emails wait, except birthdays. Booking emails, reminders and receipts always go.
+            </p>
+          </div>
+        </section>
+      )}
 
       {settings && (
         <form className="card stack" onSubmit={saveAddress} noValidate aria-labelledby="campaign-address-title">

@@ -56,6 +56,10 @@ test("group classes: the owner sets up a class and rules, a member books it, a d
   const token = await seedMember(page);
 
   // The owner adds a class that runs every day, with room for one person.
+  await page.goto("/modules");
+  await page.getByRole("checkbox", { name: /^Group classes/ }).check();
+  await page.getByRole("button", { name: "Save tools" }).click();
+  await expect(page.getByText("Your tools were saved.")).toBeVisible();
   await page.goto("/more");
   await page.getByRole("link", { name: /Group classes/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Group classes" })).toBeVisible();

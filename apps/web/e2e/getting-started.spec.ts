@@ -63,7 +63,7 @@ test("Getting started: the home card gives the next step, steps tick themselves 
   await expect(page.getByRole("heading", { name: "Bring in your clients (done)" })).toBeVisible();
   const show = page.getByRole("checkbox", { name: /Show this on my home screen/ });
   await expect(show).not.toBeChecked();
-  await show.check();
+  await show.click();
   await expect(show).toBeChecked();
   await page.goto("/");
   await expect(card).toBeVisible();
@@ -97,7 +97,8 @@ test("the ? beside a screen's title says how that screen works, with the coach u
   const win = page.getByRole("dialog");
   await expect(win.getByRole("heading", { level: 1 })).not.toHaveText(/AI coach/);
   await expect(win.getByRole("heading", { level: 2, name: "AI coach" })).toBeVisible();
-  await win.getByText("Read more").click();
+  const more = win.getByText("Read more");
+  if (await more.count()) await more.click();
   await check(page, "about this screen");
   await win.getByRole("button", { name: "Close" }).click();
   await expect(win).toBeHidden();

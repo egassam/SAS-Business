@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { AUTO_EMAIL_KINDS, VISIT_WORD, autoEmailDefaults, autoEmailDue, reviewRequestDue, utcToZoned, type AutoEmailKind, type AutoEmailSetting } from "@sas/core";
-import { campaignEmail, unsubscribeHeaders } from "./campaigns.js";
+import { campaignEmail, marketingCap, marketingCounts, unsubscribeHeaders } from "./campaigns.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { mailErrorText, mailSettings, sendClientMail } from "./email.js";
@@ -80,6 +80,9 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
         const portalLink = on.some((s) => s.kind === "first_visit") ? await portalUrl(db, b.id, publicUrl).catch(() => null) : null;
         // A client thanked for their first visit in this run isn't asked for a review in the same run.
         const thanked = new Set<string>();
+        // At most so many marketing emails a week for each client (review idea 5). A birthday email can't wait, so it always goes.
+        const cap = await marketingCap(db, b.id);
+        const got = cap === null ? new Map<string, number>() : await marketingCounts(db, b.id);
         for (const c of clients) {
           for (const s of on) {
             if (sent + failed >= limit) break;
@@ -90,6 +93,7 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
             }
             const occasion = s.kind === "review" ? (s.buttonUrl ? reviewRequestDue(facts!.get(c.id)!, local.date) : null) : autoEmailDue(s.kind, s.days, { ...histories.get(c.id)!, birthday }, local.date);
             if (!occasion || (s.kind === "review" && thanked.has(c.id))) continue;
+            if (cap !== null && s.kind !== "birthday" && (got.get(c.id) ?? 0) >= cap) continue; // tried again tomorrow
             if (s.kind === "first_visit") thanked.add(c.id);
             const claim = (
               await db.query<{ id: string }>(
@@ -109,6 +113,7 @@ export async function sendAutoEmails(db: Db, crypto: FieldCrypto, now = Date.now
               );
               await sendClientMail(settings, crypto.decrypt(c.email_enc), msg.subject, msg.text, msg.html, [], unsubscribeHeaders(settings.fromAddress));
               await db.query("UPDATE auto_email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [claim.id]);
+              got.set(c.id, (got.get(c.id) ?? 0) + 1);
               sent++;
             } catch (err) {
               await db.query("UPDATE auto_email_log SET status = 'failed', error = $2 WHERE id = $1", [claim.id, mailErrorText(err).slice(0, 300)]);

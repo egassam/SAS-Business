@@ -1,4 +1,4 @@
-import { hiddenByMenuOff, type ModuleId } from "@sas/core";
+import { MENU_EXTRA_IDS, hiddenByMenuOff, type ModuleId } from "@sas/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Field } from "../components/Field";
@@ -180,7 +180,7 @@ export function More() {
     const needs = NEEDS_MODULE[i.to];
     if (needs && !modules.includes(needs)) return false;
     // Parts turned off in Modules (ideas list, 2026-12-18).
-    if (hiddenByMenuOff(i.to, business?.menuOff ?? [])) return false;
+    if (hiddenByMenuOff(i.to, business?.menuOff ?? MENU_EXTRA_IDS)) return false;
     // Health-only screens are left out where HIPAA doesn't apply (owner, 2026-12-18).
     return business?.hipaa !== false || !HEALTH_ONLY.has(i.to);
   });

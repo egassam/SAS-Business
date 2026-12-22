@@ -89,7 +89,7 @@ describe("email campaigns", () => {
     await t.client("No Email Person", null, daysAgo(5));
     const said = await t.client("Pat Morgan", "pat@example.com", null);
     await t.req("PUT", `/clients/${said}/marketing`, { enabled: false });
-    expect((await t.req("GET", "/campaigns/audience?audience=all&days=90")).json()).toEqual({ count: 2, noEmail: 1, saidNo: 1 });
+    expect((await t.req("GET", "/campaigns/audience?audience=all&days=90")).json()).toEqual({ count: 2, noEmail: 1, saidNo: 1, limited: 0 });
     expect((await t.req("GET", "/campaigns/audience?audience=lapsed&days=90")).json().count).toBe(1);
     expect((await t.req("GET", "/campaigns/audience?audience=recent&days=30")).json().count).toBe(1);
 
@@ -147,6 +147,70 @@ describe("email campaigns", () => {
     const c = (await t.req("GET", `/campaigns/${id}`)).json();
     expect(c).toMatchObject({ state: "cancelled", counts: { sent: 1, waiting: 0 } });
     expect(c.counts.skipped).toBe(2);
+  });
+
+  it("schedules a campaign for a day and time, goes out by itself, and reports who got it and when (review idea 15)", async () => {
+    const t = await setup();
+    await t.req("PUT", "/campaign-settings", { address: "12 Elm St" });
+    const jamie = await t.client("Jamie Rivera", "jamie.s@example.com", null);
+    const id = (await t.req("POST", "/campaigns", special)).json().id;
+    expect((await t.req("POST", `/campaigns/${id}/send`, { date: daysAgo(1), minute: 540 })).json().message).toMatch(/hasn't passed/);
+    const later = daysAgo(-3);
+    const res = await t.req("POST", `/campaigns/${id}/send`, { date: later, minute: 9 * 60 });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await t.req("GET", `/campaigns/${id}`)).json()).toMatchObject({ state: "scheduled", scheduledFor: res.json().scheduledFor });
+    const hour = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(new Date(res.json().scheduledFor));
+    expect(hour).toBe("9:00 AM");
+    // Not yet; and it can't be changed while it waits, until it's a draft again.
+    const before = inbox.length;
+    await sendCampaignBatch(db, crypto);
+    expect(inbox.length).toBe(before);
+    expect((await t.req("PUT", `/campaigns/${id}`, special)).statusCode).toBe(409);
+    expect((await t.req("POST", `/campaigns/${id}/cancel`)).statusCode).toBe(200);
+    expect((await t.req("GET", `/campaigns/${id}`)).json()).toMatchObject({ state: "draft", scheduledFor: null });
+    // Scheduled again; someone added after that still gets it, because the group is chosen when it goes out.
+    await t.req("POST", `/campaigns/${id}/send`, { date: later, minute: 540 });
+    const sam = await t.client("Sam Lee", "sam.s@example.com", null);
+    await db.query("UPDATE campaigns SET scheduled_for = now() - interval '1 minute' WHERE id = $1", [id]);
+    // Email off: it waits and says so.
+    await db.query("UPDATE businesses SET smtp_host = NULL WHERE id = $1", [t.businessId]);
+    await sendCampaignBatch(db, crypto);
+    expect((await t.req("GET", `/campaigns/${id}`)).json()).toMatchObject({ state: "scheduled", problem: "email_off" });
+    await db.query("UPDATE businesses SET smtp_host = '127.0.0.1' WHERE id = $1", [t.businessId]);
+    await sendCampaignBatch(db, crypto);
+    const done = await drain(id, t);
+    expect(done).toMatchObject({ state: "sent", problem: null, counts: { sent: 2 } });
+    const report = (await t.req("GET", `/campaigns/${id}/recipients`)).json().people;
+    expect(report).toMatchObject([{ clientId: jamie, name: "Jamie Rivera", status: "sent" }, { clientId: sam, name: "Sam Lee", status: "sent" }]);
+    expect(Math.abs(Date.parse(report[0].sentAt) - Date.now())).toBeLessThan(60_000);
+    const audit = JSON.stringify((await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'campaign.%'", [t.businessId])).rows);
+    expect(audit).toContain("campaign.report_view");
+    expect(audit).not.toContain("Jamie");
+    expect((await t.req("GET", `/campaigns/${id}/recipients`, undefined, await t.member("staff"))).statusCode).toBe(403);
+  });
+
+  it("skips anyone who already got this week's most marketing emails (review idea 5)", async () => {
+    const t = await setup();
+    await t.req("PUT", "/campaign-settings", { address: "12 Elm St" });
+    expect((await t.req("GET", "/campaign-settings")).json().weeklyCap).toBe(2);
+    expect((await t.req("PUT", "/campaign-settings/limit", { weeklyCap: 1 })).statusCode).toBe(200);
+    await t.client("Jamie Rivera", "jamie.l@example.com", null);
+    const send = async () => {
+      const id = (await t.req("POST", "/campaigns", special)).json().id as string;
+      const r = await t.req("POST", `/campaigns/${id}/send`);
+      if (r.statusCode === 200) await drain(id, t);
+      return { id, r };
+    };
+    expect((await send()).r.statusCode).toBe(200);
+    expect((await t.req("GET", "/campaigns/audience?audience=all")).json()).toMatchObject({ count: 0, limited: 1 });
+    expect((await send()).r.json().message).toMatch(/as many marketing emails this week/);
+    // Someone new gets it; Jamie is on the report as skipped, with why.
+    await t.client("Sam Lee", "sam.l@example.com", null);
+    const { id } = await send();
+    expect((await t.req("GET", `/campaigns/${id}/recipients`)).json().people).toMatchObject([{ name: "Jamie Rivera", status: "skipped", reason: "limit" }, { name: "Sam Lee", status: "sent" }]);
+    // No limit: everyone again.
+    await t.req("PUT", "/campaign-settings/limit", { weeklyCap: null });
+    expect((await t.req("GET", "/campaigns/audience?audience=all")).json()).toMatchObject({ count: 2, limited: 0 });
   });
 
   it("checks the wording and who may send", async () => {

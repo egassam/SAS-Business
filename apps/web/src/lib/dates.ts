@@ -21,6 +21,11 @@ export function dayIn(iso: string, timeZone?: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
 }
 
+/** A saved moment's time of day in a time zone, like 9:00 AM. */
+export function timeIn(iso: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+}
+
 export function longDate(date: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 }

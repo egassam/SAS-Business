@@ -112,7 +112,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
 test("plan: switch between month to month and the year up front (loose end (p))", async ({ page }) => {
   test.skip(!!process.env.E2E_BASE_URL, "changes the test database");
   await massagePractice(page);
-  await setPlan(page, "plan_status = 'active', plan_subscription_id = 'sub_e2e', plan_term = 'monthly', plan_period_end = now() + interval '20 days', trial_ends_at = now() - interval '9 days'");
+  await setPlan(page, "plan_status = 'active', plan_subscription_id = 'sub_e2e_' || id, plan_term = 'monthly', plan_period_end = now() + interval '20 days', trial_ends_at = now() - interval '9 days'");
   await page.goto("/plan");
   const price = page.getByRole("region", { name: "Your price" });
   await price.getByRole("button", { name: "Switch to paying for the year: 2 months free" }).click();
