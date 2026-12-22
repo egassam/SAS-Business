@@ -43,7 +43,7 @@ import { syncPackage, syncSale } from "../ledger.js";
 import { inTransaction } from "./scheduling.js";
 import { onlineOrderProblem } from "./online-gifts.js";
 import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
-import { addLaterCharge, hasOpenLaterCharge, laterChargeProblem } from "../later-charges.js";
+import { addLaterCharge, hasOpenLaterCharge, laterChargeProblem, laterWrittenOff } from "../later-charges.js";
 import type { StripeApi } from "../stripe.js";
 import { StripeError } from "../stripe.js";
 import { grantRewards, type GrantedReward } from "../rewards.js";
@@ -618,7 +618,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     ).rows;
     const refunds = (await db.query("SELECT id, method, amount_cents, reason_enc, refund_date, stripe_refund_id FROM sale_refunds WHERE sale_id = $1 ORDER BY created_at", [s.id])).rows;
     const cardLeft = await cardRefundable(db, s.id);
-    const later = (await db.query("SELECT status, reason, paid_method, paid_date, fee_cents FROM later_charges WHERE sale_id = $1", [s.id])).rows[0];
+    const later = (await db.query("SELECT id, status, reason, paid_method, paid_date, fee_cents, written_off_on FROM later_charges WHERE sale_id = $1", [s.id])).rows[0];
     const portalLeft = await portalRefundable(db, m.businessId, s.id);
     const order = (await db.query("SELECT status, payment_intent_id, sale_id, gift_id, refunded_at FROM online_gift_orders WHERE sale_id = $1", [s.id])).rows[0];
     const orderProblem = order ? await onlineOrderProblem(db, order) : null;
@@ -671,7 +671,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         ? { leftFeeCents: portalLeft.leftFees, leftTotalCents: portalLeft.leftTotal, feeCents: portalLeft.payment.amount_cents, surchargeCents: portalLeft.payment.fee_cents }
         : null,
       /** Card, charge later: still to charge, or how and when it was paid. */
-      laterCharge: later ? { status: later.status, reason: later.reason, paidMethod: later.paid_method, paidDate: later.paid_date, feeCents: later.fee_cents } : null,
+      laterCharge: later ? { id: later.id, writtenOffOn: later.written_off_on, status: later.status, reason: later.reason, paidMethod: later.paid_method, paidDate: later.paid_date, feeCents: later.fee_cents } : null,
       onlineOrder: order ? { refunded: !!order.refunded_at, canRefund: !orderProblem, problem: order.refunded_at ? null : orderProblem } : null,
     };
   });
@@ -681,6 +681,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "sell");
     const b = z.object({ method: method.refine((x) => x !== "later", "Choose how the money was given back."), amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
     const saleId = z.uuid().parse(req.params.saleId);
+    if (await laterWrittenOff(db, saleId)) throw new HttpError(409, "later_written_off", "This sale's card was never paid and is written off, so there's nothing to refund. If it was paid after all, put it back first.");
     if (await hasOpenLaterCharge(db, saleId)) throw new HttpError(409, "later_open", "This sale's card is still to charge. Mark it paid first, then refund.");
     // A card paid by QR code goes back to the card through Stripe (owners and admins).
     if (b.method === "card_online" && (await cardRefundable(db, saleId)).length) return refundCard(req, m, saleId, b, reply);

@@ -194,6 +194,8 @@ export interface ClientVisitEvent {
   timezone: string;
   business: string;
   staffName?: string | null;
+  /** A class instead of an appointment (what it's called when its name is left out). */
+  kind?: "class";
   /** Only in the file downloaded on the booking screen (owner, 2026-12-20): never in an email or a link to Google. */
   serviceName?: string | null;
   address?: string | null;
@@ -202,8 +204,8 @@ export interface ClientVisitEvent {
 }
 
 /** "60-minute massage with Casey at BCS Wellness", or "Appointment with Casey at BCS Wellness" without a service. */
-export function clientVisitTitle(e: Pick<ClientVisitEvent, "business" | "staffName" | "serviceName">): string {
-  return `${e.serviceName || "Appointment"}${e.staffName ? ` with ${e.staffName}` : ""} at ${e.business}`;
+export function clientVisitTitle(e: Pick<ClientVisitEvent, "business" | "staffName" | "serviceName" | "kind">): string {
+  return `${e.serviceName || (e.kind === "class" ? "Class" : "Appointment")}${e.staffName ? ` with ${e.staffName}` : ""} at ${e.business}`;
 }
 
 function visitStart(e: ClientVisitEvent): number {

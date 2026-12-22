@@ -1,4 +1,4 @@
-import type { ModuleId } from "@sas/core";
+import { hiddenByMenuOff, type ModuleId } from "@sas/core";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Field } from "../components/Field";
@@ -73,11 +73,17 @@ const PLAN = { to: "/plan", label: "Your plan", hint: "Your No SAS Business subs
 /** For the No SAS Business admin only. */
 const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Business's own Stripe account, prices, and every business's plan." };
 
+/** For the No SAS Business admin only: steps outside the app still to take. */
+const TODOS = { to: "/your-to-do", label: "Your to-do", hint: "Steps outside the app still waiting on you, each with a link and where it stands." };
+
 /** For the owner: whether HIPAA applies (starts from the business type). */
 const HIPAA = { to: "/hipaa", label: "HIPAA", hint: "Whether HIPAA applies to your business. It decides who sees the waitlist." };
 
 /** For the owner: download all the business's data. */
 const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
+
+/** For the owner: the setup checklist. */
+const GETTING_STARTED = { to: "/getting-started", label: "Getting started", hint: "The setup checklist: services, hours, email, online booking, cards, clients and team." };
 
 /** For providers: open another provider's client when care can't wait (break-glass). */
 const EMERGENCY = { to: "/emergency-access", label: "Emergency access", hint: "Open a client who isn't yours when their care can't wait, like covering for a colleague." };
@@ -167,12 +173,14 @@ export function More() {
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
     // Only in No SAS Business's own business (owner, 2026-12-18).
     ...(early && owner && platformHome ? [EARLY_LIST] : []),
-    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA] : []),
+    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA, ...(plan === "practice" || business?.platform ? [] : [GETTING_STARTED])] : []),
     ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
-    ...(me?.platformAdmin && platformHome ? [ADMIN] : []),
+    ...(me?.platformAdmin && platformHome ? [ADMIN, TODOS] : []),
   ].filter((i) => {
     const needs = NEEDS_MODULE[i.to];
     if (needs && !modules.includes(needs)) return false;
+    // Parts turned off in Modules (ideas list, 2026-12-18).
+    if (hiddenByMenuOff(i.to, business?.menuOff ?? [])) return false;
     // Health-only screens are left out where HIPAA doesn't apply (owner, 2026-12-18).
     return business?.hipaa !== false || !HEALTH_ONLY.has(i.to);
   });

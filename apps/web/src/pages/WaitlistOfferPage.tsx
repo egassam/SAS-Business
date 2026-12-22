@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { formatMinute, reachBy } from "@sas/core";
+import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
@@ -21,7 +22,13 @@ interface OfferInfo {
   cancelPolicy?: string[];
 }
 
-type Done = { kind: "booked"; emailed: boolean; changeByLink: boolean } | { kind: "left" };
+interface OfferCalendar {
+  uid: string;
+  timezone: string;
+  address: string | null;
+}
+
+type Done = { kind: "booked"; emailed: boolean; changeByLink: boolean; calendar: OfferCalendar } | { kind: "left" };
 
 /**
  * The page someone on the waitlist opens from the "a time opened up" email: book the opening (the first
@@ -70,8 +77,8 @@ export function WaitlistOfferPage() {
     setError(null);
     setBusy(true);
     try {
-      const r = await api<{ emailed: boolean; changeByLink: boolean }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed } });
-      finished({ kind: "booked", emailed: r.emailed, changeByLink: r.changeByLink });
+      const r = await api<{ emailed: boolean; changeByLink: boolean; calendar: OfferCalendar }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed } });
+      finished({ kind: "booked", emailed: r.emailed, changeByLink: r.changeByLink, calendar: r.calendar });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken" && info) setInfo({ ...info, available: false });
       setError(err instanceof ApiError ? err.message : "That did not go through. Please try again.");
@@ -129,6 +136,12 @@ export function WaitlistOfferPage() {
                 Your appointment with {info.staffName} is on <strong>{when}</strong>.
               </p>
               {done.emailed && <p>We sent you a confirmation email.</p>}
+              <AddToCalendar
+                event={{
+                  uid: done.calendar.uid, timezone: done.calendar.timezone, address: done.calendar.address, date: info.date, startMinute: info.startMinute, durationMinutes: info.durationMinutes,
+                  business: info.business, staffName: info.staffName || null, note: `To change or cancel, use the link in your email${info.phone ? ` or call ${info.phone}` : ""}.`,
+                }}
+              />
               {done.changeByLink ? (
                 <p>To change or cancel, use the link in that email, up to 24 hours before your appointment{info.phone ? `. After that, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
               ) : (

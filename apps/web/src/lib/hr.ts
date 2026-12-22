@@ -107,6 +107,8 @@ export interface HrLinkInfo {
   askInsurance: boolean;
   documents: Array<{ id: string; title: string; text: string | null; isFile: boolean }>;
   answers: HrAnswers | null;
+  /** Filled in so far on this page, not sent yet. */
+  draft: Record<string, unknown> | null;
   hasTaxId: boolean;
   hasAccount: boolean;
   files: Array<{ id: string; kind: HrFileKind; label: string; expiresOn: string | null }>;
@@ -152,6 +154,7 @@ export const hrLink = {
   openDocument: (token: string, id: string) => openPosted("/api/hr/document", { token, id }),
   addFile: (token: string, body: { kind: "license" | "insurance"; label: string; expiresOn: string | null; dataBase64: string }) => api<{ id: string }>("/api/hr/files", { body: { token, ...body } }),
   removeFile: (token: string, fileId: string) => api("/api/hr/files/remove", { body: { token, fileId } }),
+  saveDraft: (token: string, draft: object, signal?: AbortSignal) => api("/api/hr/draft", { body: { token, draft }, signal }),
   submit: (body: object) => api<{ ok: true }>("/api/hr/submit", { body }),
 };
 

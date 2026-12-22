@@ -19,7 +19,7 @@ import {
   postCreditEntry,
   postGiftRefundCash,
   ledgerMethod,
-  postLaterPaid,
+  postLaterPaid, postLaterWrittenOff,
   postExpense,
   postRefundParts,
   postSaleParts,
@@ -227,9 +227,15 @@ export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, s
     }
   }
   await syncSource(db, crypto, businessId, "sale", saleId, saleEntry, userId);
-  // The card to charge later, once paid.
-  for (const l of (await db.query("SELECT id, status, amount_cents, fee_cents, paid_method, paid_date FROM later_charges WHERE sale_id = $1", [saleId])).rows) {
-    const want = s && l.status === "paid" ? postLaterPaid(l.paid_date, Number(l.amount_cents), Number(l.fee_cents), ledgerMethod(l.paid_method)) : null;
+  // The card to charge later, once paid (or written off).
+  for (const l of (await db.query("SELECT id, status, amount_cents, fee_cents, paid_method, paid_date, written_off_on FROM later_charges WHERE sale_id = $1", [saleId])).rows) {
+    const want = !s
+      ? null
+      : l.status === "paid"
+        ? postLaterPaid(l.paid_date, Number(l.amount_cents), Number(l.fee_cents), ledgerMethod(l.paid_method))
+        : l.status === "written_off"
+          ? postLaterWrittenOff(l.written_off_on, Number(l.amount_cents))
+          : null;
     await syncSource(db, crypto, businessId, "later_charge", l.id, want, userId);
   }
   const posted = (

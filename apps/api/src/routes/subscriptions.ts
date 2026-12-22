@@ -1,13 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SUBSCRIPTION_PRICES, getTemplate, planPrice } from "@sas/core";
+import { OWNER_TODOS, defaultMenuOff, SUBSCRIPTION_PRICES, getTemplate, planPrice } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { systemMailSettings } from "../code-mail.js";
-import { BillingError, currentPrice, ensurePrices, finishCheckout, firstPayment, isPlatformAdmin, planCounts, planOf, platformBusinessId, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
+import { BillingError, currentPrice, ensurePrices, finishCheckout, firstPayment, isPlatformAdmin, planCounts, planOf, switchTerm, platformBusinessId, portalUrl, salesTaxOn, salesTaxShown, sendSubscribedEmail, startCheckout, syncPlan } from "../platform-billing.js";
 import { PLATFORM_CONTACT } from "./data.js";
 import { StripeError, type StripeApi } from "../stripe.js";
 
@@ -40,6 +40,7 @@ export async function readOnlyGuard(db: Db, req: FastifyRequest): Promise<void> 
 }
 
 export async function registerSubscriptions(app: FastifyInstance, { db, crypto, config, stripe }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi }): Promise<void> {
+  const textingLive = config.SMS_PROVIDER === "aws";
   const base = (req: FastifyRequest) => config.PUBLIC_URL ?? `${req.protocol}://${req.host}`;
   const fail = (err: unknown): never => {
     if (err instanceof BillingError) throw new HttpError(400, err.code, err.message);
@@ -100,6 +101,18 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     return { ok: true };
   });
 
+  /** Switches a running plan between month to month and the year up front. */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/subscription/term", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { term } = z.object({ term: z.enum(["monthly", "yearly"], { error: "Choose how to pay." }) }).parse(req.body ?? {});
+    const before = await planOf(db, m.businessId);
+    const when = await switchTerm(db, crypto, stripe, m.businessId, term).catch(fail);
+    await recordAudit(db, { action: "subscription.switch_term", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { term, when } });
+    // Paid a new way now: what they agreed to, by email.
+    const emailed = when === "now" && before.term !== term ? await sendSubscribedEmail(db, crypto, systemMailSettings(config), m.businessId, base(req), PLATFORM_CONTACT).catch(() => 0) : 0;
+    return { when, emailed: emailed > 0 };
+  });
+
   app.post<{ Params: { id: string } }>("/api/businesses/:id/subscription/portal", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const url = await portalUrl(db, crypto, stripe, m.businessId, `${base(req)}/plan?back=1`).catch(fail);
@@ -152,6 +165,42 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     };
   });
 
+  // Your to-do: the owner's steps outside the app. What the app can check ticks itself; the rest by hand.
+  const todos = async () => {
+    const s = (await db.query("SELECT stripe_secret_enc, stripe_tax_on, bank_provider, plaid_env, plaid_secret_enc FROM platform_settings")).rows[0];
+    let live = false;
+    try {
+      live = !!s?.stripe_secret_enc && crypto.decrypt(s.stripe_secret_enc).includes("_live_");
+    } catch {
+      live = false;
+    }
+    const auto: Record<string, boolean> = {
+      stripe_live: live,
+      stripe_tax: live && !!s?.stripe_tax_on,
+      texting: textingLive,
+      bank_partner: s?.bank_provider === "stripe" ? live : s?.bank_provider === "plaid" && s.plaid_env === "production" && !!s.plaid_secret_enc,
+    };
+    const marked = new Set((await db.query<{ id: string }>("SELECT id FROM platform_todos")).rows.map((r) => r.id));
+    return { todos: OWNER_TODOS.map((t) => ({ id: t.id, done: t.auto ? !!auto[t.id] : marked.has(t.id) })) };
+  };
+
+  app.get("/api/platform/todos", async (req) => {
+    await admin(req);
+    return todos();
+  });
+
+  app.put<{ Params: { todoId: string } }>("/api/platform/todos/:todoId", async (req) => {
+    const auth = await admin(req);
+    const t = OWNER_TODOS.find((x) => x.id === req.params.todoId);
+    if (!t) throw new HttpError(404, "not_found");
+    if (t.auto) throw new HttpError(400, "invalid_input", "This one ticks itself off when it's done.");
+    const { done } = z.object({ done: z.boolean() }).parse(req.body);
+    if (done) await db.query("INSERT INTO platform_todos (id, done_by) VALUES ($1,$2) ON CONFLICT (id) DO NOTHING", [t.id, auth.userId]);
+    else await db.query("DELETE FROM platform_todos WHERE id = $1", [t.id]);
+    await recordAudit(db, { action: "platform.todo_update", outcome: "success", actorUserId: auth.userId, resourceType: "platform_todo", resourceId: t.id, ip: req.ip, metadata: { done } });
+    return todos();
+  });
+
   /**
    * Makes No SAS Business's own business (owner, 2026-12-18: "I need to get my two different businesses separated"):
    * a Software company, never billed, with the admin as its only owner. The early list's website key moves there,
@@ -174,9 +223,9 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at, is_platform, early_list_key_enc)
-           VALUES ('No SAS Business', $1, false, false, $2, $3, $4, 'comped', now(), true, $5) RETURNING id`,
-          [template.id, template.defaultModules, own?.timezone ?? "America/Chicago", own?.state ?? null, own?.early_list_key_enc ?? null],
+          `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at, is_platform, early_list_key_enc, menu_off)
+           VALUES ('No SAS Business', $1, false, false, $2, $3, $4, 'comped', now(), true, $5, $6) RETURNING id`,
+          [template.id, template.defaultModules, own?.timezone ?? "America/Chicago", own?.state ?? null, own?.early_list_key_enc ?? null, defaultMenuOff(template)],
         )
       ).rows[0]!.id;
       await client.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'owner')", [id, auth.userId]);

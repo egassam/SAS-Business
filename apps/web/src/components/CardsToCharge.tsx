@@ -13,11 +13,12 @@ import { Alert } from "./Alert";
  * On Sales it lists them all; at checkout, the chosen client's (so they can pay at their next visit).
  * Shows nothing when there are none.
  */
-export function CardsToCharge({ businessId, clientId, stripeConnected, onChange }: { businessId: string; clientId?: string; stripeConnected: boolean; onChange?: () => void }) {
+export function CardsToCharge({ businessId, clientId, stripeConnected, canWriteOff = false, onChange }: { businessId: string; clientId?: string; stripeConnected: boolean; /** Owners: a card that will never be paid can be written off. */ canWriteOff?: boolean; onChange?: () => void }) {
   const [charges, setCharges] = useState<LaterCharge[] | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [link, setLink] = useState<{ id: string; url: string; svg: string } | null>(null);
   const [paying, setPaying] = useState<string | null>(null);
+  const [writingOff, setWritingOff] = useState<string | null>(null);
   const [method, setMethod] = useState<LaterPaidMethod>("card_external");
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,6 +33,7 @@ export function CardsToCharge({ businessId, clientId, stripeConnected, onChange 
     setMessage(null);
     setLink(null);
     setPaying(null);
+    setWritingOff(null);
     load();
   }, [load]);
 
@@ -87,6 +89,16 @@ export function CardsToCharge({ businessId, clientId, stripeConnected, onChange 
       return `Marked paid: ${formatCents(c.amountCents)} by ${PAYMENT_METHOD_LABELS[method]}.`;
     });
 
+  const writeOff = (c: LaterCharge) =>
+    run(async () => {
+      await laterCharges.writeOff(businessId, c.id);
+      setWritingOff(null);
+      if (link?.id === c.id) setLink(null);
+      load();
+      onChange?.();
+      return `Written off: ${formatCents(c.amountCents)}. If it's paid after all, open receipt #${c.receiptNumber} to put it back.`;
+    });
+
   const title = atCheckout ? "Card to charge from an earlier visit" : "Cards to charge";
   return (
     <section className={atCheckout ? "alert alert-caution stack" : "card stack"} aria-labelledby="cards-to-charge-title" id="cards-to-charge">
@@ -133,7 +145,27 @@ export function CardsToCharge({ businessId, clientId, stripeConnected, onChange 
                     Paid another way
                   </button>
                 )}
+                {canWriteOff && !atCheckout && writingOff !== c.id && (
+                  <button type="button" className="btn btn-secondary" disabled={busy} aria-label={`Write off: ${name(c)}`} onClick={() => setWritingOff(c.id)}>
+                    Write off
+                  </button>
+                )}
                 {!atCheckout && <Link to={`/sales/${c.saleId}`}>See receipt #{c.receiptNumber}</Link>}
+              </div>
+            )}
+            {writingOff === c.id && !c.paying && (
+              <div className="stack" role="group" aria-label={`Write off: ${name(c)}`}>
+                <p style={{ margin: 0 }}>
+                  Give up on collecting {formatCents(c.amountCents)}? The client no longer owes it, the pay link stops working, and it goes in your books as a bad debt today. You can put it back from the receipt.
+                </p>
+                <div className="row">
+                  <button type="button" className="btn btn-danger" disabled={busy} onClick={() => writeOff(c)}>
+                    Yes, write it off
+                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setWritingOff(null)}>
+                    Keep it
+                  </button>
+                </div>
               </div>
             )}
             {link?.id === c.id && (

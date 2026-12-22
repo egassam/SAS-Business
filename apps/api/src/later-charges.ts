@@ -62,6 +62,11 @@ export async function hasOpenLaterCharge(c: Q, saleId: string): Promise<boolean>
   return ((await c.query("SELECT 1 FROM later_charges WHERE sale_id = $1 AND status = 'open'", [saleId])).rowCount ?? 0) > 0;
 }
 
+/** Its card was never paid and is written off. */
+export async function laterWrittenOff(c: Q, saleId: string): Promise<boolean> {
+  return ((await c.query("SELECT 1 FROM later_charges WHERE sale_id = $1 AND status = 'written_off'", [saleId])).rowCount ?? 0) > 0;
+}
+
 async function inTx<T>(db: Db, run: (c: import("pg").PoolClient) => Promise<T>): Promise<T> {
   const c = await db.connect();
   try {
@@ -276,6 +281,35 @@ export async function registerLaterCharges(app: FastifyInstance, { db, crypto, c
       await syncSale(c, crypto, m.businessId, locked.sale_id, m.userId);
     });
     await recordAudit(db, { action: "later_charge.paid", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "later_charge", resourceId: l.id, ip: req.ip, metadata: { method: b.method } });
+    return { ok: true };
+  });
+
+  /**
+   * Never paid: written off (a bad debt that day), or put back on the list. Owners only (finance:write). It's about the
+   * money, so it doesn't matter whose client it is; nothing about the client is returned.
+   */
+  app.post<{ Params: { id: string; laterId: string } }>("/api/businesses/:id/later-charges/:laterId/write-off", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "finance:write");
+    const { undo } = z.object({ undo: z.boolean().default(false) }).parse(req.body ?? {});
+    const id = z.uuid().safeParse(req.params.laterId);
+    if (!id.success) throw new HttpError(404, "not_found");
+    await inTx(db, async (c) => {
+      const l = (await c.query("SELECT status, sale_id FROM later_charges WHERE id = $1 AND business_id = $2 FOR UPDATE", [id.data, m.businessId])).rows[0];
+      if (!l) throw new HttpError(404, "not_found");
+      if (l.status !== (undo ? "written_off" : "open")) throw new HttpError(409, "changed", undo ? "This card isn't written off." : l.status === "paid" ? "This card was already charged." : "This card is already written off.");
+      if (undo) {
+        await c.query("UPDATE later_charges SET status = 'open', written_off_on = NULL, written_off_by = NULL WHERE id = $1", [id.data]);
+      } else {
+        if ((await c.query("SELECT 1 FROM card_requests WHERE later_charge_id = $1 AND status = 'paying'", [id.data])).rowCount) {
+          throw new HttpError(409, "paying", "The client is paying the link right now. Wait a moment, then reload.");
+        }
+        await c.query("UPDATE later_charges SET status = 'written_off', written_off_on = $2, written_off_by = $3 WHERE id = $1", [id.data, await businessToday(c, m.businessId), m.userId]);
+        // The pay link stops working.
+        await c.query("UPDATE card_requests SET status = 'canceled' WHERE later_charge_id = $1 AND status = 'open'", [id.data]);
+      }
+      await syncSale(c, crypto, m.businessId, l.sale_id, m.userId);
+    });
+    await recordAudit(db, { action: undo ? "later_charge.write_off_undo" : "later_charge.write_off", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "later_charge", resourceId: id.data, ip: req.ip });
     return { ok: true };
   });
 }

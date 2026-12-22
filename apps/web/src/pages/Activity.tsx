@@ -24,6 +24,7 @@ const LABELS: Record<string, string> = {
   "audit.check": "Activity log checked",
   "business.create": "Business created",
   "business.modules_update": "Tools changed",
+  "business.setup_update": "Getting started checklist changed",
   "audit.view": "Activity log viewed",
   "ai.coach": "AI coach used",
   "emergency_access.find": "Emergency access: client search",

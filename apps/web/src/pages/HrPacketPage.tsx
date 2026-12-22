@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   EMPTY_HR_CONTACT,
   EMPTY_I9_SECTION1,
@@ -56,6 +56,19 @@ const stText = (w: StateW4): StateW4Text => ({
   percentBps: w.percentBps ? String(w.percentBps) : "", extra: dollars(w.extraCents), exempt: w.exempt, locality: w.locality ?? "", localExtra: dollars(w.localExtraCents ?? 0), rateTable: w.rateTable ?? "",
 });
 
+/** What's kept while they fill it in (see saveDraft). */
+interface HireDraft {
+  contact: HrContact;
+  w4: W4Text;
+  stateW4: StateW4Text;
+  i9: HrI9Section1;
+  w9: HrW9;
+  pay: HrPayMethod;
+  licenseNumber: string;
+  licenseState: string;
+  agreed: string[];
+}
+
 /**
  * The new hire's own page: their contact details, tax forms (W-4 and the state's form, or W-9),
  * Form I-9 Section 1, how they're paid, license and insurance copies, and the documents to sign.
@@ -84,6 +97,8 @@ export function HrPacketPage() {
   const [sendError, setSendError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [save, setSave] = useState<"idle" | "saved" | "offline">("idle");
+  const [restored, setRestored] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
 
@@ -110,7 +125,20 @@ export function HrPacketPage() {
           setLicenseNumber(a.licenseNumber);
           setLicenseState(a.licenseState);
           setAgreed(a.agreed);
-        } else {
+        }
+        const d = r.draft as HireDraft | null;
+        if (d) {
+          setContact({ ...EMPTY_HR_CONTACT, ...d.contact });
+          setW4((x) => ({ ...x, ...d.w4 }));
+          setSt((x) => ({ ...x, ...d.stateW4 }));
+          setI9({ ...EMPTY_I9_SECTION1, ...d.i9 });
+          setW9({ ...EMPTY_W9, ...d.w9 });
+          setPay(d.pay);
+          setLicenseNumber(d.licenseNumber);
+          setLicenseState(d.licenseState);
+          setAgreed(d.agreed.filter((id) => r.documents.some((x) => x.id === id)));
+          setRestored(true);
+        } else if (!a) {
           setContact({ ...EMPTY_HR_CONTACT, legalName: r.name, email: r.email, state: r.workState });
           setW9({ ...EMPTY_W9, name: r.name });
           setPay((p) => ({ ...p, holder: r.name }));
@@ -119,6 +147,53 @@ export function HrPacketPage() {
       })
       .catch((e) => setLoadError(e instanceof ApiError ? e.message : "This link is not available."));
   }, [token]);
+
+  // Saved as they go, so closing the page loses nothing. Not the Social Security, tax ID or bank numbers, or the signature.
+  const draft = JSON.stringify({ contact, w4, stateW4: st, i9, w9, pay, licenseNumber, licenseState, agreed } satisfies HireDraft);
+  const lastSaved = useRef<string | null>(null);
+  const saving = useRef(false);
+  const latest = useRef(draft);
+  latest.current = draft;
+  const ready = !!info && !done;
+  const flush = useCallback(async () => {
+    if (saving.current || lastSaved.current === latest.current) return;
+    saving.current = true;
+    const sent = latest.current;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try {
+      await hrLink.saveDraft(token, JSON.parse(sent), ctl.signal);
+      lastSaved.current = sent;
+      setSave("saved");
+    } catch {
+      setSave("offline");
+    } finally {
+      clearTimeout(timer);
+      saving.current = false;
+    }
+  }, [token]);
+  useEffect(() => {
+    if (!ready) return;
+    // What the page opened with isn't a change.
+    if (lastSaved.current === null) {
+      lastSaved.current = draft;
+      return;
+    }
+    const t = setTimeout(() => void flush(), 1500);
+    return () => clearTimeout(t);
+  }, [draft, ready, flush]);
+  useEffect(() => {
+    if (!ready) return;
+    const now = () => void flush();
+    const every = setInterval(now, 5000);
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
+    return () => {
+      clearInterval(every);
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
+    };
+  }, [ready, flush]);
 
   useEffect(() => {
     if (done) doneRef.current?.focus();
@@ -274,11 +349,12 @@ export function HrPacketPage() {
         <form className="stack" onSubmit={send} noValidate>
           <p>
             Welcome, {info.name.split(" ")[0]}! {info.business} needs a few things before you start{info.jobTitle ? ` as ${info.jobTitle}` : ""} on {longDate(info.startDate)}. It takes about 15
-            minutes. Have ready: your Social Security number{employee ? "" : " (or your business's EIN)"}, your bank's routing and account numbers
+            minutes, and it saves as you go. Have ready: your Social Security number{employee ? "" : " (or your business's EIN)"}, your bank's routing and account numbers
             {info.askLicense ? ", a photo of your license" : ""}
             {info.askInsurance ? ", a photo of your liability insurance" : ""}. Everything is private and goes only to {info.business}.
           </p>
-          {info.answers && <Alert kind="info">{info.business} sent this link again so you can fix something. What you filled in before is below.</Alert>}
+          {restored && <Alert kind="info">Welcome back. What you filled in before is below. Your {employee ? "Social Security" : "tax"} number, bank numbers and signature weren't kept, to protect you; type those before you send.</Alert>}
+          {info.answers && !restored && <Alert kind="info">{info.business} sent this link again so you can fix something. What you filled in before is below.</Alert>}
 
           {problemList.length > 0 && (
             <div className="alert alert-error error-summary" role="alert" tabIndex={-1} ref={summaryRef} aria-labelledby="problems-title">
@@ -608,6 +684,9 @@ export function HrPacketPage() {
             />
             <p style={{ margin: 0 }}>Date: {longDate(info.today)}</p>
             {sendError && <Alert kind="error">{sendError}</Alert>}
+            <p role="status" className="hint" style={{ margin: 0 }}>
+              {save === "saved" ? "Saved. You can close this page and finish later with the same link." : save === "offline" ? "Not saved yet: check your connection. We'll keep trying while this page is open." : ""}
+            </p>
             <button className="btn btn-block" type="submit" disabled={busy}>
               {busy ? "Sending…" : "Sign and send"}
             </button>

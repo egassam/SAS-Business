@@ -114,6 +114,7 @@ export function defaultChart(entity: EntityType, owners: string[] = []): Account
     { code: "6930", name: "Wages", type: "expense", key: "wages" },
     { code: "6940", name: "Payroll taxes", type: "expense", key: "payroll_taxes" },
     { code: "6950", name: "Interest", type: "expense", key: "interest" },
+    { code: "6960", name: "Bad debts", type: "expense", key: "bad_debts" },
     { code: "7000", name: "Interest earned", type: "other_income", key: "interest_earned" },
     { code: "7100", name: "Gain on selling assets", type: "other_income", key: "gain_on_sale" },
     { code: "8000", name: "Other expenses", type: "other_expense", key: "other_expense" },
@@ -332,6 +333,11 @@ export function postSaleParts(date: string, p: SaleParts, totalCents: number, pa
  */
 export function postLaterPaid(date: string, cents: number, feeCents: number, method: PayMethod): JournalEntry {
   return entry(date, "both", [dr(receivedInto(method), cents + feeCents), cr("receivable", cents), cr("surcharges", feeCents)]);
+}
+
+/** A card to charge later that will never be paid: no longer owed, and an expense that day (the sale stays as income). */
+export function postLaterWrittenOff(date: string, cents: number): JournalEntry {
+  return entry(date, "both", [dr("bad_debts", cents), cr("receivable", cents)]);
 }
 
 /**

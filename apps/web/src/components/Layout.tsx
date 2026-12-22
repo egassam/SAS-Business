@@ -4,7 +4,7 @@ import { currentBusinessSummary, useCurrentBusiness } from "../lib/business";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
-import { HelpButton } from "./HelpButton";
+import { HelpButton, HelpProvider } from "./HelpButton";
 import { IdleWarning } from "./IdleWarning";
 import { PlanBanner } from "./PlanBanner";
 import { PracticeBanner } from "./PracticeBanner";
@@ -44,7 +44,10 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
     main.current?.focus();
   }, [location.pathname]);
 
+  const helpFor = me && showNav && business && business.permissions.includes("ai:use") && !business.mfaRequired ? business.id : null;
+
   return (
+    <HelpProvider businessId={helpFor}>
     <div className="shell">
       <BrandTheme palette={brand?.brandColor ? brand.palette : null} />
       <a className="skip-link" href="#main">Skip to main content</a>
@@ -61,7 +64,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
         )}
         {me && (
           <span className="row" style={{ gap: "0.5rem" }}>
-            {showNav && business && business.permissions.includes("ai:use") && !business.mfaRequired && <HelpButton key={business.id} businessId={business.id} />}
+            <HelpButton />
             {me.user.hasPin && (
               <button className="btn btn-secondary" onClick={() => void lock()}>
                 Lock
@@ -97,5 +100,6 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       </main>
       <IdleWarning />
     </div>
+    </HelpProvider>
   );
 }

@@ -213,6 +213,33 @@ describe("HR onboarding packets", () => {
     expect((await other.req("GET", `/hr/packets/${id}`)).statusCode).toBe(404);
   });
 
+  it("saves the new hire's page as they go, encrypted, without secret numbers, until it's sent", async () => {
+    const t = await setup();
+    const created = (await t.req("POST", "/hr/packets", { kind: "employee", name: "Jordan Lee", email: "jordan@example.com", jobTitle: "", startDate: inDays(5), workState: "KS", hourlyCents: 2500, salaryCents: 0, perServiceCents: 0, commissionBps: 0, askLicense: false, askInsurance: false, documentIds: [] })).json();
+    const { token, id } = created;
+    expect(token).toBeTruthy();
+    const draft = { contact: { ...contact, city: "Halfway" }, w4: { filingStatus: "single", dependents: "2000" }, stateW4: { onFile: false }, i9, w9: {}, pay: { method: "direct_deposit", holder: "Jordan Lee", accountType: "checking" }, licenseNumber: "", licenseState: "KS", agreed: [] };
+    expect((await pub("open", { token })).json().draft).toBeNull();
+    expect((await pub("draft", { token, draft })).statusCode).toBe(200);
+    const raw = (await db.query("SELECT draft_enc FROM hr_packets WHERE id = $1", [id])).rows[0].draft_enc as string;
+    expect(raw).not.toContain("Halfway");
+    expect(crypto.decrypt(raw)).toContain("Halfway");
+    expect((await pub("open", { token })).json().draft).toMatchObject({ contact: { city: "Halfway" }, w4: { dependents: "2000" } });
+    // Secret numbers and the signature are refused, and a wrong link saves nothing.
+    expect((await pub("draft", { token, draft: { ...draft, taxId: "123-45-6789" } })).statusCode).toBe(400);
+    expect((await pub("draft", { token, draft: { ...draft, pay: { ...draft.pay, account: "000123" } } })).statusCode).toBe(400);
+    expect((await pub("draft", { token: "x".repeat(40), draft })).statusCode).toBe(404);
+    // The owner doesn't see it until it's sent, and sending clears it.
+    expect((await t.req("GET", `/hr/packets/${id}`)).body).not.toContain("Halfway");
+    const sent = await pub("submit", employeeSubmit(token, []));
+    expect(sent.statusCode, sent.body).toBe(200);
+    expect((await db.query("SELECT draft_enc FROM hr_packets WHERE id = $1", [id])).rows[0].draft_enc).toBeNull();
+    expect((await pub("draft", { token, draft })).statusCode).toBe(404);
+    const log = await db.query("SELECT metadata FROM audit_events WHERE action = 'hr.link_draft_save' AND resource_id = $1", [id]);
+    expect(log.rowCount).toBe(1);
+    expect(JSON.stringify(log.rows)).not.toContain("Halfway");
+  });
+
   it("lists expiring licenses and emails counts only", async () => {
     const t = await setup();
     const { id } = (await t.req("POST", "/hr/packets", { kind: "contractor", name: "Lic Fake", email: "lic@example.com", startDate: inDays(1), workState: "KS" })).json();

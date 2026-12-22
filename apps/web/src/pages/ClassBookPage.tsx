@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { formatCents, formatMinute } from "@sas/core";
+import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { SurchargeReview } from "../components/SurchargeReview";
 import { ApiError } from "../lib/api";
-import { publicClasses, publicPacks, type DropinDone, type PackDone, type PackOffer, type PublicClasses } from "../lib/classes";
+import { classEvent, publicClasses, publicPacks, type DropinDone, type PackDone, type PackOffer, type PublicClasses } from "../lib/classes";
 import { longDate } from "../lib/dates";
 import { useStripeCard } from "../lib/use-stripe-card";
 
@@ -274,6 +275,7 @@ export function ClassBookPage() {
               ? "If a spot opens up, it's yours: we'll email you."
               : `See you there.${done.payAtDesk ? " Please pay the drop-in price at the front desk when you arrive." : ""} A confirmation is on its way to your email.`}
           </p>
+          {done.status === "booked" && pick && page && <AddToCalendar event={classEvent({ ...pick, className: pick.name }, { business: page.name, timezone: page.timezone, address: page.address, phone: page.phone })} />}
           {done.link && (
             <p>
               <a href={done.link}>See or cancel your booking</a>

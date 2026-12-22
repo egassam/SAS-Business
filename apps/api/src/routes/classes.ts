@@ -39,6 +39,7 @@ import { publicBase } from "../intake-links.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
+import { businessAddress } from "../visit-calendar.js";
 import { memberLink } from "./membership-billing.js";
 import { addSale, dropinBookingLink, emailPackBought, packLeft, packLink, packOwedCents, settlePack, syncPackUse, type PackRow } from "../class-packs.js";
 import { ACCOUNT_COLS, catchUp, statusOf, type AccountRow, type PlanRow } from "./memberships.js";
@@ -1130,6 +1131,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       logoUrl: s.logo_mime ? `/api/book/${req.params.slug}/logo?v=${s.logo_version}` : null,
       phone: s.contact_phone ?? "",
       today: now.date,
+      // For Add to calendar after booking.
+      timezone: s.timezone,
+      address: await businessAddress(db, id),
       cancelHours: s.class_cancel_hours,
       cardPayments: !!(s.stripe_secret_enc && s.stripe_publishable_key),
       publishableKey: s.stripe_publishable_key ?? null,
@@ -1306,7 +1310,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     await recordAudit(db, { action: "class.dropin_view", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip });
     return {
       business: s.display_name || s.name, palette: s.brand_color ? brandPalette(s.brand_color) : null, phone: s.contact_phone ?? "",
-      className: cls.name, date: row.class_date, startMinute: eff.startMinute, durationMinutes: cls.duration_minutes, status: session.cancelled_at ? "gym_cancelled" : row.status,
+      classId: cls.id, timezone: s.timezone, address: await businessAddress(db, row.business_id), className: cls.name, date: row.class_date, startMinute: eff.startMinute, durationMinutes: cls.duration_minutes, status: session.cancelled_at ? "gym_cancelled" : row.status,
       pay: row.pay, priceCents: row.price_cents, paidCents: row.sale_id ? row.price_cents + row.fee_cents : 0, refunded: !!row.refunded_at,
       canCancel: ["booked", "waitlist"].includes(row.status) && !session.cancelled_at && (row.status === "waitlist" || !pastCancelCutoff(row.class_date, eff.startMinute, now, s.class_cancel_hours)),
       cancelHours: s.class_cancel_hours, classesPath: s.classes_online && s.booking_slug ? `/book-class/${s.booking_slug}` : null,

@@ -166,6 +166,7 @@ interface PacketRow {
   expires_at: Date;
   status: HrStatus;
   answers_enc: string | null;
+  draft_enc: string | null;
   tax_id_enc: string | null;
   tax_id_last4_enc: string | null;
   routing_enc: string | null;
@@ -520,7 +521,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     const m = await member(req, req.params.id);
     const p = await packetOf(m.businessId, uuidParam(req.params.packetId));
     if (p.status === "approved" || p.status === "cancelled") throw new HttpError(409, "not_open", "This packet can't be cancelled.");
-    await db.query("UPDATE hr_packets SET status = 'cancelled', cancelled_at = now(), token_hash = NULL WHERE id = $1", [p.id]);
+    await db.query("UPDATE hr_packets SET status = 'cancelled', cancelled_at = now(), token_hash = NULL, draft_enc = NULL WHERE id = $1", [p.id]);
     await recordAudit(db, { action: "hr.packet_cancel", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_packet", resourceId: p.id, ip: req.ip });
     return { ok: true };
   });
@@ -693,6 +694,8 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
       documents: json<DocSnapshot[]>(p.docs_enc, []).map((d) => ({ id: d.id, title: d.title, text: d.text, isFile: d.text === null })),
       // Filled in before (the link was sent again to fix something). Secret numbers are never sent back.
       answers,
+      // Filled in so far but not sent yet (saved as they type).
+      draft: json<Record<string, unknown> | null>(p.draft_enc, null),
       hasTaxId: !!p.tax_id_enc,
       hasAccount: !!p.account_enc,
       files: (await filesOf(p.id)).filter((f) => f.from_hire).map((f) => ({ id: f.id, kind: f.kind, label: dec(f.label_enc), expiresOn: f.expires_on })),
@@ -725,6 +728,26 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     const r = await db.query("UPDATE hr_files SET deleted_at = now() WHERE id = $1 AND packet_id = $2 AND from_hire AND deleted_at IS NULL", [fileId, p.id]);
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "hr.link_file_remove", outcome: "success", businessId: p.business_id, resourceType: "hr_file", resourceId: fileId, ip: req.ip });
+    return { ok: true };
+  });
+
+  /**
+   * Saves what's filled in so far, so closing the page loses nothing. Only these parts are taken: Social Security, tax
+   * ID and bank numbers and the signature are refused, so they're never kept before the new hire sends them.
+   */
+  app.post("/api/hr/draft", { bodyLimit: 100 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    const part = z.record(z.string().max(60), z.union([z.string().max(400), z.boolean()]));
+    const b = tokenOnly
+      .extend({
+        draft: z.strictObject({
+          contact: part, w4: part, stateW4: part, i9: part, w9: part, pay: z.strictObject({ method: z.string().max(20), holder: str(120), accountType: z.string().max(20) }),
+          licenseNumber: str(60), licenseState: str(2), agreed: z.array(z.string().max(40)).max(30),
+        }),
+      })
+      .parse(req.body);
+    const p = await openPacket(b.token);
+    await db.query("UPDATE hr_packets SET draft_enc = $2 WHERE id = $1 AND status = 'sent'", [p.id, crypto.encrypt(JSON.stringify(b.draft))]);
+    await recordAudit(db, { action: "hr.link_draft_save", outcome: "success", businessId: p.business_id, resourceType: "hr_packet", resourceId: p.id, ip: req.ip });
     return { ok: true };
   });
 
@@ -762,7 +785,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     const bank = a.pay.method === "direct_deposit" && s.routing ? { routing: s.routing.replace(/\D/g, ""), account: s.account.replace(/[\s-]/g, "") } : null;
     // Claim the link first, so the same packet is never sent twice.
     const r = await db.query(
-      `UPDATE hr_packets SET status = 'submitted', submitted_at = now(), token_hash = NULL, answers_enc = $2, signature_enc = $3,
+      `UPDATE hr_packets SET status = 'submitted', submitted_at = now(), token_hash = NULL, draft_enc = NULL, answers_enc = $2, signature_enc = $3,
               tax_id_enc = COALESCE($4, tax_id_enc), tax_id_last4_enc = COALESCE($5, tax_id_last4_enc),
               routing_enc = CASE WHEN $8 THEN NULL ELSE COALESCE($6, routing_enc) END, account_enc = CASE WHEN $8 THEN NULL ELSE COALESCE($7, account_enc) END
         WHERE id = $1 AND status = 'sent' RETURNING id`,

@@ -24,6 +24,8 @@ export interface PlanInfo {
   freeAccountants: number;
   /** How the business pays now (null until it subscribes). */
   term: PlanTerm | null;
+  /** Month to month once the year already paid ends. */
+  nextTerm: PlanTerm | null;
   /** When the plan ends after a cancel. */
   cancelAt: string | null;
   /** When the first payment would be, for a plan chosen now. */
@@ -54,6 +56,7 @@ export const plan = {
   checkout: (b: string, term: PlanTerm) => api<{ url: string }>(`/api/businesses/${b}/subscription/checkout`, { body: { term } }),
   finish: (b: string, sessionId: string) => api(`/api/businesses/${b}/subscription/finish`, { body: { sessionId } }),
   refresh: (b: string) => api(`/api/businesses/${b}/subscription/refresh`, { body: {} }),
+  switchTerm: (b: string, term: PlanTerm) => api<{ when: "now" | "later"; emailed: boolean }>(`/api/businesses/${b}/subscription/term`, { body: { term } }),
   portal: (b: string) => api<{ url: string }>(`/api/businesses/${b}/subscription/portal`, { body: {} }),
   admin: () => api<AdminView>("/api/platform/admin"),
   connect: (publishableKey: string, secretKey: string) => api("/api/platform/stripe", { method: "PUT", body: { publishableKey, secretKey } }),

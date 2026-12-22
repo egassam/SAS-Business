@@ -111,6 +111,20 @@ export async function registerNotesToFinish(app: FastifyInstance, { db, crypto }
     };
   });
 
+  /** The day notes start counting (owner or admin): visits before it never show as a note to finish. */
+  app.get<{ Params: { id: string } }>("/api/businesses/:id/notes/start-date", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    return { date: (await db.query<{ d: string }>("SELECT notes_due_from::text AS d FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.d };
+  });
+
+  app.put<{ Params: { id: string } }>("/api/businesses/:id/notes/start-date", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    const { date } = z.object({ date: z.iso.date("Choose a date.").refine((d) => d >= "2000-01-01" && d <= "2100-01-01", "Choose a date.") }).parse(req.body);
+    await db.query("UPDATE businesses SET notes_due_from = $2 WHERE id = $1", [m.businessId, date]);
+    await recordAudit(db, { action: "business.notes_start_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { date } });
+    return { date };
+  });
+
   app.get<{ Params: { id: string } }>("/api/businesses/:id/notes/phrases", async (req) => {
     const m = await writer(req, req.params.id);
     const row = (await db.query<{ phrases_enc: string }>("SELECT phrases_enc FROM note_phrases WHERE business_id = $1 AND user_id = $2", [m.businessId, m.userId])).rows[0];

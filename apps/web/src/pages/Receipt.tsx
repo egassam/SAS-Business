@@ -10,7 +10,7 @@ import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
-import { pos, type Receipt as ReceiptData } from "../lib/pos";
+import { laterCharges, pos, type Receipt as ReceiptData } from "../lib/pos";
 
 const label = (m: string) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m;
 
@@ -50,6 +50,21 @@ export function Receipt() {
   const handMethods: PaymentMethod[] = [...(cardBack > 0 ? (["card_online"] as PaymentMethod[]) : []), ...PAYMENT_METHODS.filter((m) => m !== "card_online" && m !== "later")];
   // Card, charge later: nothing to give back until it's paid.
   const laterOpen = r.laterCharge?.status === "open";
+  const writtenOff = r.laterCharge?.status === "written_off";
+
+  async function putBack() {
+    setMessage(null);
+    setBusy(true);
+    try {
+      await laterCharges.writeOff(business!.id, r!.laterCharge!.id, true);
+      setMessage({ kind: "success", text: "It's back on Cards to charge (Sales)." });
+      load();
+    } catch (err) {
+      setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Couldn't put it back. Try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function refundOrder() {
     setMessage(null);
@@ -227,7 +242,9 @@ export function Receipt() {
                     : p.method === "later"
                       ? r.laterCharge?.status === "paid"
                         ? `Card, charge later: paid ${shortDate(r.laterCharge.paidDate!)} by ${label(r.laterCharge.paidMethod!)}`
-                        : "Card, charge later: still to charge"
+                        : r.laterCharge?.status === "written_off"
+                          ? `Card, charge later: never paid, written off ${shortDate(r.laterCharge.writtenOffOn!)}`
+                          : "Card, charge later: still to charge"
                       : `Paid by ${label(p.method)}`}
                 {p.method === "check" && p.reference && ` #${p.reference}`}
               </dt>
@@ -290,7 +307,12 @@ export function Receipt() {
             The card for this sale is still to charge. <Link to="/sales#cards-to-charge">See cards to charge</Link>. Refunds can be made once it's paid.
           </p>
         )}
-        {canSell && left > 0 && !laterOpen && !refunding && !online?.canRefund && !online?.refunded && (
+        {writtenOff && business.permissions.includes("finance:write") && (
+          <button className="btn btn-secondary" disabled={busy} onClick={putBack}>
+            They paid after all: put it back
+          </button>
+        )}
+        {canSell && left > 0 && !laterOpen && !writtenOff && !refunding && !online?.canRefund && !online?.refunded && (
           <button className="btn btn-secondary" onClick={() => setRefunding(true)}>
             Refund
           </button>

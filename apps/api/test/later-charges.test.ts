@@ -147,6 +147,34 @@ describe("card, charge later", () => {
     expect((await booksCheck(db, crypto, t.businessId, today(), today())).ok).toBe(true);
   });
 
+  it("is written off when it's never paid, and put back if it's paid after all", async () => {
+    const t = await practice();
+    const ana = await t.client("Ana Lopez", { email: "ana@example.com" });
+    const saleId = (await t.sale(ana, [{ method: "later", amountCents: 9000, laterReason: "card_service" }])).json().id as string;
+    const id = (await t.req("GET", "/later-charges")).json().charges[0].id as string;
+    expect((await t.req("POST", `/later-charges/${id}/write-off`, { undo: true })).statusCode).toBe(409);
+    const off = await t.req("POST", `/later-charges/${id}/write-off`, {});
+    expect(off.statusCode, off.body).toBe(200);
+    expect((await t.req("POST", `/later-charges/${id}/write-off`, {})).statusCode).toBe(409);
+    expect((await t.req("POST", `/later-charges/${id}/paid`, { method: "cash" })).statusCode).toBe(409);
+    // No longer owed; a bad debt in the books, and Profit and loss agrees.
+    expect(await t.account("receivable")).toBe(0);
+    expect(await t.account("bad_debts")).toBe(9000);
+    expect((await t.req("GET", "/later-charges/summary")).json()).toEqual({ count: 0, cents: 0 });
+    expect((await booksCheck(db, crypto, t.businessId, today(), today())).ok).toBe(true);
+    expect((await t.req("GET", `/sales/${saleId}`)).json().laterCharge).toMatchObject({ id, status: "written_off", writtenOffOn: today() });
+    expect((await t.req("POST", `/sales/${saleId}/refund`, { method: "cash", amountCents: 1000 })).json().message).toMatch(/written off/);
+    // Paid after all: back on the list, then paid.
+    expect((await t.req("POST", `/later-charges/${id}/write-off`, { undo: true })).statusCode).toBe(200);
+    expect(await t.account("receivable")).toBe(9000);
+    expect(await t.account("bad_debts")).toBe(0);
+    expect((await t.req("POST", `/later-charges/${id}/paid`, { method: "cash" })).statusCode).toBe(200);
+    expect((await booksCheck(db, crypto, t.businessId, today(), today())).ok).toBe(true);
+    // Another business can't touch it.
+    const other = await practice();
+    expect((await other.req("POST", `/later-charges/${id}/write-off`, {})).statusCode).toBe(404);
+  });
+
   it("is paid by the pay link, surcharge and all, and goes on the sale to refund", async () => {
     const t = await practice();
     expect((await t.req("PUT", "/surcharge", { bps: 300, startsOn: "2026-01-01" })).statusCode).toBe(200);

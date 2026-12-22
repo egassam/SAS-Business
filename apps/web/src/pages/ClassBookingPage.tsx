@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { formatCents, formatMinute } from "@sas/core";
+import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
 import { ApiError } from "../lib/api";
-import { STATUS_LABEL, dropinBooking, type DropinBooking } from "../lib/classes";
+import { STATUS_LABEL, classEvent, dropinBooking, type DropinBooking } from "../lib/classes";
 import { longDate } from "../lib/dates";
 
 /** A drop-in's own class booking, from the link in their email (the private key is after "#"). See it or cancel it. */
@@ -70,6 +71,7 @@ export function ClassBookingPage() {
           </p>
           {v.paidCents > 0 && <p>{v.refunded ? `${formatCents(v.paidCents)} refunded to your card.` : `Paid ${formatCents(v.paidCents)} by card.`}</p>}
           {v.pay === "desk" && v.status === "booked" && <p>Please pay {formatCents(v.priceCents)} at the front desk when you arrive.</p>}
+          {v.status === "booked" && <AddToCalendar event={classEvent(v, v)} />}
           {v.canCancel ? (
             <div className="row">
               <button type="button" className="btn btn-secondary" disabled={busy} onClick={cancel}>

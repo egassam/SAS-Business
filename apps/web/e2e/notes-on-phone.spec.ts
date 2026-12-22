@@ -113,6 +113,12 @@ test("notes to finish, one part at a time, quick phrases, saved as typed (even a
   await expect(page.getByRole("heading", { level: 1, name: "Notes to finish" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Write note for Pat Doe/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Jamie Rivera/ })).toHaveCount(0);
+  // The owner's start date for notes: visits before it leave the list.
+  const start = page.getByRole("form", { name: "When notes start" });
+  await start.getByLabel("Count visits from").fill(daysAgo(1));
+  await start.getByRole("button", { name: "Save start date" }).click();
+  await expect(start.getByText(/^Saved\. Visits before .* aren't counted\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Write note for Pat Doe/ })).toHaveCount(0);
   await expectAccessible(page, "notes to finish");
   await narrowAndLarge(page);
 

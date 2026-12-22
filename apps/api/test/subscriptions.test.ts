@@ -22,6 +22,8 @@ let taxStatus: string | null = null;
 const productTaxCodes = new Map<string, string>();
 /** Customers Stripe has no address for: turning on tax for them fails. */
 const noAddress = new Set<string>();
+/** Customers whose card is declined. */
+const declines = new Set<string>();
 let server: Server;
 let app: FastifyInstance;
 let db: Db;
@@ -81,6 +83,8 @@ beforeAll(async () => {
           if (form.has("cancel_at_period_end") && form.has("cancel_at")) return send(400, { error: { type: "invalid_request_error", message: "Pass one of cancel_at and cancel_at_period_end" } });
           if (form.has("cancel_at_period_end")) s.cancel_at_period_end = form.get("cancel_at_period_end") === "true";
           if (form.has("cancel_at")) Object.assign(s, { cancel_at: Number(form.get("cancel_at")), cancel_at_period_end: false });
+          if (form.get("payment_behavior") === "error_if_incomplete" && declines.has(s.customer)) return send(402, { error: { type: "card_error", code: "card_declined", message: "Your card was declined." } });
+          if (form.has("trial_end")) Object.assign(s, { trial_end: Number(form.get("trial_end")), status: "trialing" });
           if (form.get("automatic_tax[enabled]") === "true") {
             if (noAddress.has(s.customer)) return send(400, { error: { type: "invalid_request_error", code: "customer_tax_location_invalid", message: "The customer's location isn't recognized." } });
             s.automatic_tax = { enabled: true };
@@ -336,6 +340,54 @@ describe("No SAS Business subscriptions", () => {
     plan = (await old.req("GET", "/subscription")).json();
     expect(plan).toMatchObject({ term: "monthly", price: { totalCents: SUBSCRIPTION_PRICES.soloCents } });
   });
+  it("switches a running plan: to the year right away, to month to month when the paid year ends (loose end (p))", async () => {
+    const t = await business();
+    expect((await t.req("POST", "/subscription/term", { term: "yearly" })).json().message).toMatch(/Subscribe first/);
+    await db.query("UPDATE businesses SET trial_ends_at = now() - interval '1 day' WHERE id = $1", [t.id]);
+    await t.req("POST", "/subscription/checkout", { term: "monthly" });
+    const session = [...sessions.values()].at(-1)!;
+    const sub = subs.get(completeCheckout(session.id))!;
+    await t.req("POST", "/subscription/finish", { sessionId: session.id });
+    const far = Math.floor(Date.now() / 1000) + 200 * 86400;
+    sub.items.data.forEach((x) => (x.current_period_end = far));
+
+    // A declined card changes nothing.
+    declines.add(sub.customer);
+    const no = await t.req("POST", "/subscription/term", { term: "yearly" });
+    expect(no.json().message).toMatch(/card didn't go through, so nothing changed/);
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ term: "monthly", nextTerm: null });
+    declines.delete(sub.customer);
+
+    const yes = await t.req("POST", "/subscription/term", { term: "yearly" });
+    expect(yes.statusCode, yes.body).toBe(200);
+    expect(yes.json().when).toBe("now");
+    const sent = calls.filter((c) => c.path === `/v1/subscriptions/${sub.id}` && c.method === "POST").at(-1)!.form;
+    expect([sent.get("proration_behavior"), sent.get("payment_behavior"), sent.has("trial_end")]).toEqual(["always_invoice", "error_if_incomplete", false]);
+    expect(sub.items.data.map((x) => x.price.lookup_key)).toEqual(["sas_solo_yearly"]);
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ term: "yearly", nextTerm: null, price: { totalCents: SUBSCRIPTION_PRICES.soloCents * 10 } });
+
+    // Back to monthly waits for the end of the paid year; choosing yearly again undoes it.
+    sub.items.data.forEach((x) => (x.current_period_end = far));
+    expect((await t.req("POST", "/subscription/term", { term: "monthly" })).json().when).toBe("later");
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ term: "yearly", nextTerm: "monthly" });
+    await t.req("POST", "/subscription/term", { term: "yearly" });
+    expect((await t.req("GET", "/subscription")).json().nextTerm).toBeNull();
+    await t.req("POST", "/subscription/term", { term: "monthly" });
+    await t.req("POST", "/subscription/refresh", {});
+    expect(sub.items.data.map((x) => x.price.lookup_key)).toEqual(["sas_solo_yearly"]);
+    // The last week of the year: changed, with nothing charged until the year ends.
+    const soon = Math.floor(Date.now() / 1000) + 3 * 86400;
+    sub.items.data.forEach((x) => (x.current_period_end = soon));
+    await t.req("POST", "/subscription/refresh", {});
+    expect(sub.items.data.map((x) => x.price.lookup_key)).toEqual(["sas_solo_monthly"]);
+    expect(sub.trial_end).toBe(soon);
+    expect((await t.req("GET", "/subscription")).json()).toMatchObject({ status: "active", term: "monthly", nextTerm: null });
+
+    // Set to end: not switched until that's undone.
+    sub.cancel_at_period_end = true;
+    expect((await t.req("POST", "/subscription/term", { term: "yearly" })).json().message).toMatch(/set to end/);
+  });
+
   it("month to month: closing the business ends the plan at the end of the paid month; reopening undoes that", async () => {
     const t = await business();
     expect((await t.req("POST", "/subscription/checkout", { term: "monthly" })).statusCode).toBe(200);

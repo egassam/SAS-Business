@@ -65,6 +65,8 @@ export const notes = {
       throw err;
     }
   },
+  startDate: (b: string) => api<{ date: string }>(`/api/businesses/${b}/notes/start-date`),
+  saveStartDate: (b: string, date: string) => api<{ date: string }>(`/api/businesses/${b}/notes/start-date`, { method: "PUT", body: { date } }),
   phrases: (b: string) => api<{ phrases: string[] }>(`/api/businesses/${b}/notes/phrases`),
   savePhrases: (b: string, phrases: string[]) => api<{ phrases: string[] }>(`/api/businesses/${b}/notes/phrases`, { method: "PUT", body: { phrases } }),
   client: (b: string, id: string) => api<ClientDetail>(`/api/businesses/${b}/clients/${id}`),

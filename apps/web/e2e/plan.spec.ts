@@ -109,6 +109,35 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await noHorizontalScroll(page);
 });
 
+test("plan: switch between month to month and the year up front (loose end (p))", async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, "changes the test database");
+  await massagePractice(page);
+  await setPlan(page, "plan_status = 'active', plan_subscription_id = 'sub_e2e', plan_term = 'monthly', plan_period_end = now() + interval '20 days', trial_ends_at = now() - interval '9 days'");
+  await page.goto("/plan");
+  const price = page.getByRole("region", { name: "Your price" });
+  await price.getByRole("button", { name: "Switch to paying for the year: 2 months free" }).click();
+  const ask = price.getByRole("group", { name: "Pay for the year?" });
+  await expect(ask).toContainText("Your card is charged $490.00 today, less what's left of the month you've already paid.");
+  await expectAccessible(page, "plan, switch to yearly");
+  await noHorizontalScroll(page);
+  // Stripe isn't connected in tests: it says so and nothing changes.
+  await ask.getByRole("button", { name: "Yes, pay for the year" }).click();
+  await expect(page.getByRole("alert")).toContainText("There's no running plan to change.");
+  await ask.getByRole("button", { name: "Keep it as it is" }).click();
+  await expect(ask).toHaveCount(0);
+
+  // A yearly plan that's changing when its year ends.
+  await setPlan(page, "plan_term = 'yearly', plan_period_end = now() + interval '200 days'");
+  await page.reload();
+  await price.getByRole("button", { name: "Switch to month to month" }).click();
+  await expect(price.getByRole("group", { name: "Switch to month to month?" })).toContainText("then it's $49.00 a month");
+  await setPlan(page, "plan_next_term = 'monthly'");
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Where it stands" })).toContainText("It changes to month to month on");
+  await expect(price.getByRole("button", { name: "Stay on the yearly plan" })).toBeVisible();
+  await expectAccessible(page, "plan, changing to monthly");
+});
+
 test("plan: someone who isn't the No SAS Business admin can't open the admin page", async ({ page }) => {
   test.skip(!!process.env.E2E_BASE_URL, "changes the test database");
   await massagePractice(page);

@@ -21,6 +21,7 @@ import { acceptsReplies, mailSettings, waitlistJoinedEmail, waitlistOfferEmail, 
 import { publicBase } from "../intake-links.js";
 import { owesFee } from "../owed-fees.js";
 import { roomCalendars } from "../rooms.js";
+import { businessAddress, visitUid } from "../visit-calendar.js";
 import { visitStartsAt } from "../visit-links.js";
 
 /**
@@ -452,7 +453,9 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     const sent = email
       ? await sendBookedEmails(b, { kind: "waitlist", clientId, appointmentId, date: row.visit_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, name, email, staffName, formsOk })
       : { emailed: false, changeByLink: false };
-    return reply.status(201).send({ ok: true, date: row.visit_date, startMinute: row.start_minute, emailed: sent.emailed, changeByLink: sent.changeByLink });
+    return reply.status(201).send({ ok: true, date: row.visit_date, startMinute: row.start_minute, emailed: sent.emailed, changeByLink: sent.changeByLink,
+      // Add to calendar, as on the online booking screen.
+      calendar: { uid: visitUid(appointmentId, row.visit_date), timezone: row.timezone, address: await businessAddress(db, b.id) } });
   });
 
   app.post("/api/waitlist-offer/leave", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {

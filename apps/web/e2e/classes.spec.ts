@@ -112,6 +112,20 @@ test("group classes: the owner sets up a class and rules, a member books it, a d
   await fitsNarrow(dropin);
   await dropin.getByRole("button", { name: "Leave the waitlist" }).click();
   await expect(dropin.getByRole("status").filter({ hasText: "Cancelled." })).toBeVisible();
+
+  // Another day has room: booked, with Add to calendar there and on their own link.
+  await dropin.goto(`/book-class/${slug}`);
+  await dropin.getByRole("button", { name: /^Book Spin/ }).first().click();
+  await dropin.getByLabel("Your name").fill("Riley Park");
+  await dropin.getByLabel("Email").fill(`riley${uid()}@example.com`);
+  await dropin.getByRole("button", { name: "Book", exact: true }).click();
+  await expect(dropin.getByRole("link", { name: "Apple or Outlook calendar" })).toHaveAttribute("download", "class.ics");
+  await expect(dropin.getByRole("link", { name: "Google Calendar (opens Google)" })).toHaveAttribute("href", /^https:\/\/calendar\.google\.com\/(?!.*Spin)/);
+  await expectAccessible(dropin, "drop-in booked");
+  await fitsNarrow(dropin);
+  await dropin.getByRole("link", { name: "See or cancel your booking" }).click();
+  await expect(dropin.getByRole("link", { name: "Apple or Outlook calendar" })).toBeVisible();
+  await expectAccessible(dropin, "drop-in's booked class");
   await phone.close();
 
   // Staff: the week's schedule, then the class's roster, and check the member in.

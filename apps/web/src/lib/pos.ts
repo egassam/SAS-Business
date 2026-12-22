@@ -99,7 +99,7 @@ export interface Receipt {
   portalPayment: { leftFeeCents: number; leftTotalCents: number; feeCents: number; surchargeCents: number } | null;
   onlineOrder: { refunded: boolean; canRefund: boolean; problem: string | null } | null;
   /** Card, charge later: still to charge, or how and when it was paid (with any surcharge paid on the link). */
-  laterCharge: { status: "open" | "paid"; reason: LaterReason; paidMethod: string | null; paidDate: string | null; feeCents: number } | null;
+  laterCharge: { id: string; status: "open" | "paid" | "written_off"; writtenOffOn: string | null; reason: LaterReason; paidMethod: string | null; paidDate: string | null; feeCents: number } | null;
   /** canUndo: written down by hand only, so an owner can undo it if it was a mistake. */
   refunds: Array<{ id: string; method: string; amountCents: number; reason: string; date: string; canUndo: boolean }>;
   /** Rewards this visit earned: loyalty for this client, or referral credit for whoever referred them. */
@@ -139,6 +139,7 @@ export const laterCharges = {
   list: (b: string, clientId?: string) => api<{ charges: LaterCharge[] }>(`/api/businesses/${b}/later-charges${clientId ? `?clientId=${clientId}` : ""}`),
   link: (b: string, id: string) => api<{ url: string }>(`/api/businesses/${b}/later-charges/${id}/link`, { method: "POST", body: {} }),
   email: (b: string, id: string) => api<{ ok: true }>(`/api/businesses/${b}/later-charges/${id}/email`, { method: "POST", body: {} }),
+  writeOff: (b: string, id: string, undo = false) => api<{ ok: true }>(`/api/businesses/${b}/later-charges/${id}/write-off`, { method: "POST", body: { undo } }),
   paid: (b: string, id: string, method: LaterPaidMethod, reference?: string) =>
     api<{ ok: true }>(`/api/businesses/${b}/later-charges/${id}/paid`, { method: "POST", body: { method, ...(reference ? { reference } : {}) } }),
 };

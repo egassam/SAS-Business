@@ -74,6 +74,16 @@ test("HR: a new employee fills in their packet from a link, and the owner finish
   await h.getByLabel("ZIP code").fill("66502");
   await h.getByLabel("Phone", { exact: true }).first().fill("785-555-0100");
   await h.getByLabel("Date of birth").fill("1990-04-01");
+  // It saves as they go: closing the page and opening the link again picks up where they were.
+  await h.getByLabel("Social Security number").fill("123-45-6789");
+  await expect(h.getByText("Saved. You can close this page and finish later with the same link.")).toBeVisible();
+  await h.goto("about:blank");
+  await h.goto(link);
+  await expect(h.getByText(/Welcome back\. What you filled in before is below/)).toBeVisible();
+  await expect(h.getByLabel("City")).toHaveValue("Faketown");
+  await expect(h.getByLabel("Date of birth")).toHaveValue("1990-04-01");
+  await expect(h.getByLabel("Social Security number")).toHaveValue("");
+  await check(h, "hr hire page picked up again");
   const emergency = h.getByRole("group", { name: "Emergency contact" });
   await emergency.getByLabel("Name").fill("Sam Lee");
   await emergency.getByLabel("Phone").fill("785-555-0101");

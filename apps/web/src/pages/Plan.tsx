@@ -16,6 +16,7 @@ export function Plan() {
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [term, setTerm] = useState<PlanTerm | null>(null);
+  const [switching, setSwitching] = useState(false);
   const finished = useRef(false);
 
   const load = useCallback(() => {
@@ -67,12 +68,37 @@ export function Plan() {
     }
   }
 
+  async function switchTo(to: PlanTerm) {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const r = await plan.switchTerm(business!.id, to);
+      setP(await plan.get(business!.id));
+      setSwitching(false);
+      setMessage({
+        kind: "success",
+        text:
+          to === p?.term
+            ? "Your plan stays yearly."
+            : r.when === "later"
+              ? "Your plan changes to month to month when the year you've paid for ends."
+              : `Your plan is now paid ${to === "yearly" ? "for the year" : "month to month"}.${r.emailed ? " We emailed you the details." : ""}`,
+      });
+    } catch (e) {
+      setMessage({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't reach Stripe. Reload to see your plan before trying again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!business) return <p role="status">Loading…</p>;
   const a = p?.access;
   // Plain dates show as they are; saved moments show as the day they fall on here.
   const day = (v: string) => longDate(v.length === 10 ? v : dayIn(v, business?.timezone));
   const chosen: PlanTerm = term ?? "monthly";
   const yearly = p?.term === "yearly";
+  // Subscribed during the free trial, which is still running: nothing has been paid yet.
+  const onTrial = !!p && Date.parse(p.trialEndsAt) > Date.now();
   const status = !p
     ? ""
     : p.status === "comped" || p.status === "practice"
@@ -80,6 +106,7 @@ export function Plan() {
       : p.status === "active"
         ? [
             p.periodEnd ? `Subscribed${yearly ? ", paid for the year" : ""}. Paid through ${day(p.periodEnd)}.` : "Subscribed.",
+            p.nextTerm === "monthly" && p.periodEnd && !p.cancelAt ? `It changes to month to month on ${day(p.periodEnd)}.` : "",
             p.cancelAt ? `Your plan is set to end on ${day(p.cancelAt)}.` : "",
           ].filter(Boolean).join(" ")
         : p.status === "past_due"
@@ -173,6 +200,39 @@ export function Plan() {
                 ) : (
                   <p className="hint" style={{ margin: 0 }}>Subscribing opens soon.</p>
                 ))}
+              {p.subscribed && p.status === "active" && !p.cancelAt && (
+                p.nextTerm === "monthly" ? (
+                  <button className="btn btn-secondary" onClick={() => switchTo("yearly")} disabled={busy}>
+                    Stay on the yearly plan
+                  </button>
+                ) : !switching ? (
+                  <button className="btn btn-secondary" onClick={() => setSwitching(true)} disabled={busy}>
+                    {yearly ? "Switch to month to month" : "Switch to paying for the year: 2 months free"}
+                  </button>
+                ) : (
+                  <div className="stack" role="group" aria-labelledby="switch-title">
+                    <h3 id="switch-title" style={{ margin: 0 }}>
+                      {yearly ? "Switch to month to month?" : "Pay for the year?"}
+                    </h3>
+                    <p style={{ margin: 0 }}>
+                      {onTrial
+                        ? `Nothing is charged today. ${formatCents(p.choices[yearly ? "monthly" : "yearly"].totalCents)} ${yearly ? "a month" : "for the year"} starts when your free trial ends.`
+                        : yearly
+                          ? `Your plan stays as it is until ${p.periodEnd ? day(p.periodEnd) : "the end of the year you've paid for"}, then it's ${formatCents(p.choices.monthly.totalCents)} a month. You can change your mind until then.`
+                          : `Your card is charged ${formatCents(p.choices.yearly.totalCents)} today, less what's left of the month you've already paid. It renews once a year, and there are no refunds for partial years.`}
+                      {p.salesTax ? " Plus sales tax where it applies." : ""}
+                    </p>
+                    <div className="row">
+                      <button className="btn" onClick={() => switchTo(yearly ? "monthly" : "yearly")} disabled={busy}>
+                        {busy ? "Switching…" : yearly ? "Yes, switch to month to month" : "Yes, pay for the year"}
+                      </button>
+                      <button className="btn btn-secondary" onClick={() => setSwitching(false)} disabled={busy}>
+                        Keep it as it is
+                      </button>
+                    </div>
+                  </div>
+                )
+              )}
               {p.subscribed && p.status !== "canceled" && (
                 <button className="btn btn-secondary" onClick={() => go("portal")} disabled={busy}>
                   Manage billing: card, invoices, cancel

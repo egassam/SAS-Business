@@ -1,14 +1,16 @@
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
+import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
 import { csvCell, exportPlan, isSecretColumn } from "../src/export.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
+let crypto: FieldCrypto;
 beforeAll(async () => {
-  ({ app, db } = await setupApp());
+  ({ app, db, crypto } = await setupApp());
 });
 afterAll(async () => {
   await app.close();
@@ -56,6 +58,10 @@ describe("download all data", () => {
     const pdf = Buffer.from("%PDF-1.7\nZZPDF receipt\n%%EOF");
     expect((await t.req("POST", `/expenses/${expenseId}/receipts`, { dataBase64: pdf.toString("base64") })).statusCode).toBeLessThan(300);
 
+    // Quick phrases for notes come along too (loose end (d) under item 16).
+    const owner = (await db.query("SELECT user_id FROM memberships WHERE business_id = $1", [t.businessId])).rows[0].user_id;
+    await db.query("INSERT INTO note_phrases (business_id, user_id, phrases_enc) VALUES ($1,$2,$3)", [t.businessId, owner, crypto.encrypt(JSON.stringify(["Tolerated treatment well."]))]);
+
     const res = await t.req("POST", "/export", { password: PASSWORD });
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toBe("application/zip");
@@ -75,6 +81,7 @@ describe("download all data", () => {
     expect(all).not.toContain("Someone Elsewhere");
     expect(all).not.toContain(other.businessId);
 
+    expect(strFromU8(files["note_phrases.csv"]!)).toContain("Tolerated treatment well.");
     // The receipt is a file, and the CSV says which.
     const receipts = parseCsv(strFromU8(files["expense_receipts.csv"]!));
     const file = receipts[1]![receipts[0]!.indexOf("file")]!;

@@ -48,7 +48,7 @@ export function Sales() {
     <div className="stack">
       <PageTitle sub={title}>Sales</PageTitle>
       {canSell && <SalesInProgress businessId={business.id} />}
-      {canSell && <CardsToCharge businessId={business.id} stripeConnected={stripeConnected} />}
+      {canSell && <CardsToCharge businessId={business.id} stripeConnected={stripeConnected} canWriteOff={business.permissions.includes("finance:write")} />}
       {canSell && (
         <div className="row">
           <Link className="btn" to="/quick-sale">

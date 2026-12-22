@@ -28,6 +28,8 @@ export function isSecretColumn(table: string, column: string): boolean {
   if (/_(lookup|hash)$/.test(column)) return true;
   if (/(^|_)(token|secret|password|pass|pin)(_|$)/.test(column)) return true;
   if (table === "businesses" && column === "early_list_key_enc") return true;
+  // A new hire's page, not sent yet: theirs until they send it.
+  if (table === "hr_packets" && column === "draft_enc") return true;
   return false;
 }
 

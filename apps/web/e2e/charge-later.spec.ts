@@ -104,4 +104,25 @@ test("a card that can't be charged now: finished with a reason, listed, sent a p
   await page.goto(receiptUrl);
   await expect(page.getByText(/Card, charge later: paid .* by Card \(other device\)/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Refund" })).toBeVisible();
+
+  // Another one is never paid: written off (off the list, a line on the receipt), then put back.
+  await send("post", "/sales", {
+    clientId: (await (await page.request.get(`${base}/clients`)).json()).clients.find((c: { name: string }) => c.name === "Jamie Rivera").id,
+    lines: [{ kind: "custom", name: "60-minute massage", unitCents: 9000, quantity: 1, taxable: false }], payments: [{ method: "later", amountCents: 9000, laterReason: "card_service" }],
+  });
+  await page.goto("/sales");
+  await list.getByRole("button", { name: /^Write off: Jamie Rivera/ }).click();
+  const giveUp = list.getByRole("group", { name: /^Write off: Jamie Rivera/ });
+  await expect(giveUp).toContainText("Give up on collecting $90.00?");
+  await expectAccessible(page, "sales, write off a card");
+  await narrowAndLarge(page);
+  const receiptLink = await list.getByRole("link", { name: /receipt/i }).first().getAttribute("href");
+  await giveUp.getByRole("button", { name: "Yes, write it off" }).click();
+  await expect(page.getByText(/^Written off: \$90\.00\./)).toBeVisible();
+  await page.goto(receiptLink!);
+  await expect(page.getByText(/Card, charge later: never paid, written off/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refund" })).toHaveCount(0);
+  await expectAccessible(page, "receipt, written off");
+  await page.getByRole("button", { name: "They paid after all: put it back" }).click();
+  await expect(page.getByText("Card, charge later: still to charge")).toBeVisible();
 });

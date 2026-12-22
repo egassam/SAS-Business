@@ -1,4 +1,4 @@
-import type { BrandPalette, LateAction, VisitEmailResult } from "@sas/core";
+import type { BrandPalette, ClientVisitEvent, LateAction, VisitEmailResult } from "@sas/core";
 import { api } from "./api";
 
 export interface ClassSettings {
@@ -172,6 +172,8 @@ export interface PublicClasses {
   logoUrl: string | null;
   phone: string;
   today: string;
+  timezone: string;
+  address: string | null;
   cancelHours: number;
   cardPayments: boolean;
   publishableKey: string | null;
@@ -200,6 +202,9 @@ export interface DropinBooking {
   business: string;
   palette: BrandPalette | null;
   phone: string;
+  classId: string;
+  timezone: string;
+  address: string | null;
   className: string;
   date: string;
   startMinute: number;
@@ -309,3 +314,9 @@ export const packPage = {
   book: (token: string, body: { classId: string; date: string; waitlist?: boolean }) => api<{ id: string; status: "booked" | "waitlist"; left: number }>("/api/class-pack/book", { body: { token, ...body } }),
   cancel: (token: string, bookingId: string) => api<{ ok: true; left: number }>("/api/class-pack/cancel", { body: { token, bookingId } }),
 };
+
+/** A booked class as a calendar entry: the same id on the booking screen and from the emailed link, so a calendar keeps one. */
+export const classEvent = (c: { classId: string; date: string; startMinute: number; durationMinutes: number; className: string }, b: { business: string; timezone: string; address: string | null; phone: string }): ClientVisitEvent => ({
+  kind: "class", uid: `class-${c.classId}-${c.date}@nosasbusiness`, date: c.date, startMinute: c.startMinute, durationMinutes: c.durationMinutes, serviceName: c.className,
+  timezone: b.timezone, business: b.business, address: b.address, note: `To cancel, use the link in your email${b.phone ? ` or call ${b.phone}` : ""}.`,
+});

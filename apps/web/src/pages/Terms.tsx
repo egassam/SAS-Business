@@ -61,6 +61,9 @@ export function Terms() {
             the year is charged right away; when they're removed, the unused part is credited to your next bill.
           </li>
         </ul>
+        <p>
+          You can switch in More, Your plan. To the year up front: right away, charged that day less the unused part of the month already paid. To month to month: when the year already paid ends.
+        </p>
         <p>There is no commitment either way. Payments are by card, through Stripe. Your clients' information is never sent to Stripe.</p>
         <p>
           If a payment fails, everything keeps working for {P.graceDays} days while you update your card (More, Your plan, Manage billing). After that the business is read-only until the payment goes through.

@@ -139,6 +139,7 @@ const KEY_LINES: Record<string, Record<TaxForm, string>> = {
   wages: { schedule_c: "26", "1065": "9", "1120s": "8", "1120": "13" },
   payroll_taxes: { schedule_c: "23", "1065": "14", "1120s": "12", "1120": "17" },
   interest: { schedule_c: "16b", "1065": "15", "1120s": "13", "1120": "18" },
+  bad_debts: { schedule_c: "27a", "1065": "12", "1120s": "10", "1120": "15" },
   other_expense: { schedule_c: "27a", "1065": "21", "1120s": "20", "1120": "26" },
 };
 for (const c of EXPENSE_CATEGORIES) if (!EXPENSE_LINES[c.id]) throw new Error(`No tax line for expense category ${c.id}`);

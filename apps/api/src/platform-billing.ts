@@ -115,6 +115,8 @@ export interface PlanView {
   subscribed: boolean;
   /** How the business pays now (null until it subscribes). */
   term: PlanTerm | null;
+  /** Month to month once the year already paid ends (the owner chose to switch). */
+  nextTerm: PlanTerm | null;
   /** When Stripe will end the plan, after a cancel. */
   cancelAt: string | null;
   /** Sales tax is on, but Stripe needs the business's billing address to work it out. */
@@ -126,7 +128,7 @@ const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOStrin
 export async function planOf(db: Q, businessId: string, now = Date.now()): Promise<PlanView> {
   const b = (
     await db.query(
-      "SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id, plan_term, plan_cancel_at, plan_tax_address_needed FROM businesses WHERE id = $1",
+      "SELECT plan_status, trial_ends_at, plan_past_due_since, plan_period_end, plan_subscription_id, plan_term, plan_next_term, plan_cancel_at, plan_tax_address_needed FROM businesses WHERE id = $1",
       [businessId],
     )
   ).rows[0];
@@ -143,6 +145,7 @@ export async function planOf(db: Q, businessId: string, now = Date.now()): Promi
     access: planAccess(state, now),
     subscribed: !!b.plan_subscription_id,
     term: b.plan_term ? planTerm(b.plan_term) : null,
+    nextTerm: b.plan_next_term ? planTerm(b.plan_next_term) : null,
     cancelAt: iso(b.plan_cancel_at),
     taxAddressNeeded: !!b.plan_tax_address_needed,
   };
@@ -383,6 +386,83 @@ function partOf(price: { lookup_key: string | null; metadata?: Record<string, st
   return (Object.keys(PRICE_KEYS) as PriceName[]).find((k) => PRICE_KEYS[k] === price.lookup_key) ?? null;
 }
 
+/** Month to month or yearly, from the subscription's own prices. */
+function termOf(sub: StripeSubscription): PlanTerm | null {
+  const parts = sub.items.data.map((i) => partOf(i.price));
+  if (!parts.length || parts.some((p) => !p)) return null;
+  if (parts.every((p) => p!.endsWith("_yearly"))) return "yearly";
+  return parts.every((p) => p!.endsWith("_monthly")) ? "monthly" : null;
+}
+
+/** When the time already paid for ends (seconds). */
+const periodEndOf = (sub: StripeSubscription) => Math.max(0, ...sub.items.data.map((x) => x.current_period_end ?? 0));
+
+/** How long before a paid year ends a yearly plan is changed to month to month (the daily check has a week to do it). */
+export const SWITCH_DAYS = 7;
+
+/**
+ * Changes every part of a subscription to the monthly or yearly prices of today (Stripe wants them all the same).
+ * To yearly: the year is charged now, less what's left of the month already paid. To monthly: nothing is charged
+ * until the paid year ends. On the free trial: nothing is charged until it ends, either way.
+ */
+async function changeTerm(db: Q, stripe: StripeApi, secret: string, businessId: string, sub: StripeSubscription, term: PlanTerm): Promise<StripeSubscription> {
+  const counts = await planCounts(db, businessId);
+  const prices = await ensurePrices(stripe, secret);
+  const form: Record<string, string> = {};
+  let i = 0;
+  for (const it of sub.items.data) {
+    form[`items[${i}][id]`] = it.id;
+    form[`items[${i++}][deleted]`] = "true";
+  }
+  for (const l of planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts).lines) {
+    form[`items[${i}][price]`] = prices[priceNameOf(l.kind, term)];
+    form[`items[${i++}][quantity]`] = String(l.quantity);
+  }
+  if (sub.status === "trialing" || term === "monthly") {
+    form.proration_behavior = "none";
+    // Free until the trial, or the year already paid, ends; the first bill is that day.
+    form.trial_end = String(sub.status === "trialing" && sub.trial_end ? sub.trial_end : periodEndOf(sub));
+  } else {
+    form.proration_behavior = "always_invoice";
+    // A card that doesn't go through changes nothing.
+    form.payment_behavior = "error_if_incomplete";
+  }
+  return stripe.request<StripeSubscription>(secret, "POST", `/v1/subscriptions/${encodeURIComponent(sub.id)}`, form);
+}
+
+/**
+ * The owner switches how a running plan is paid (loose end (p)). To the year up front: right away. To month to
+ * month: when the year already paid ends (no refunds for partial years), and until then it can be undone by choosing
+ * yearly again. Returns when it happens.
+ */
+export async function switchTerm(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string, term: PlanTerm): Promise<"now" | "later"> {
+  const secret = await platformSecret(db, crypto);
+  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_term FROM businesses WHERE id = $1", [businessId])).rows[0];
+  if (!secret || !b?.plan_subscription_id || !["active", "past_due"].includes(b.plan_status)) throw new BillingError("not_subscribed", "There's no running plan to change. Subscribe first.");
+  const sub = await stripe.request<StripeSubscription>(secret, "GET", `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`);
+  if (sub.cancel_at || sub.cancel_at_period_end) throw new BillingError("canceled", "Your plan is set to end. Undo that in Manage billing first, then switch.");
+  if (planStatusFromStripe(sub.status) !== "active") throw new BillingError("past_due", "The last payment didn't go through. Update your card in Manage billing first, then switch.");
+  const now = termOf(sub) ?? planTerm(b.plan_term);
+  if (now === term) {
+    // Already paid this way: keeps it (undoes a switch that was waiting).
+    await db.query("UPDATE businesses SET plan_next_term = NULL WHERE id = $1", [businessId]);
+    return "now";
+  }
+  if (term === "monthly" && sub.status !== "trialing" && periodEndOf(sub) - Date.now() / 1000 >= SWITCH_DAYS * 86_400) {
+    await db.query("UPDATE businesses SET plan_next_term = 'monthly' WHERE id = $1", [businessId]);
+    return "later";
+  }
+  try {
+    await changeTerm(db, stripe, secret, businessId, sub, term);
+  } catch (err) {
+    if (err instanceof StripeError && err.type === "card_error") throw new BillingError("card", "Your card didn't go through, so nothing changed. Update your card in Manage billing, then try again.");
+    throw err;
+  }
+  await db.query("UPDATE businesses SET plan_term = $2, plan_next_term = NULL WHERE id = $1", [businessId, term]);
+  await syncPlan(db, crypto, stripe, businessId);
+  return term === "monthly" && sub.status !== "trialing" ? "later" : "now";
+}
+
 /**
  * Reads the subscription from Stripe (status, paid-up date) and, while it's running, brings it up to date with
  * the team: Solo or Team, groups of more people, locations and connected bank accounts past the included ones,
@@ -391,12 +471,19 @@ function partOf(price: { lookup_key: string | null; metadata?: Record<string, st
  */
 export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, businessId: string): Promise<void> {
   const secret = await platformSecret(db, crypto);
-  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_past_due_since, plan_term FROM businesses WHERE id = $1", [businessId])).rows[0];
+  const b = (await db.query("SELECT plan_status, plan_subscription_id, plan_past_due_since, plan_term, plan_next_term FROM businesses WHERE id = $1", [businessId])).rows[0];
   if (!secret || !b?.plan_subscription_id || b.plan_status === "comped") return;
   const subPath = `/v1/subscriptions/${encodeURIComponent(b.plan_subscription_id)}`;
   let sub = await stripe.request<StripeSubscription>(secret, "GET", subPath);
   let status = planStatusFromStripe(sub.status);
-  const term = planTerm(b.plan_term);
+  // How it pays, as Stripe has it (the saved choice for prices from before Solo and Team).
+  let term = termOf(sub) ?? planTerm(b.plan_term);
+  // A yearly plan changing to month to month: done in the last week of the year already paid.
+  if (b.plan_next_term === "monthly" && term === "yearly" && status === "active" && !sub.cancel_at && !sub.cancel_at_period_end && periodEndOf(sub) - Date.now() / 1000 < SWITCH_DAYS * 86_400) {
+    sub = await changeTerm(db, stripe, secret, businessId, sub, "monthly");
+    status = planStatusFromStripe(sub.status);
+    term = "monthly";
+  }
   if (status === "active" || status === "past_due") {
     const counts = await planCounts(db, businessId);
     // By part of the plan: a part it already has keeps its price (only the count changes); a new part gets today's price.
@@ -442,13 +529,13 @@ export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, bu
   } else if (sub.automatic_tax?.enabled) {
     await db.query("UPDATE businesses SET plan_tax_address_needed = false WHERE id = $1 AND plan_tax_address_needed", [businessId]);
   }
-  const ends = sub.items.data.map((x) => x.current_period_end ?? 0).filter(Boolean);
-  const periodEnd = ends.length ? new Date(Math.max(...ends) * 1000) : null;
+  const endSec = periodEndOf(sub);
+  const periodEnd = endSec ? new Date(endSec * 1000) : null;
   const cancelSec = sub.cancel_at ?? (sub.cancel_at_period_end && periodEnd ? periodEnd.getTime() / 1000 : null);
   await db.query(
     `UPDATE businesses SET plan_status = $2, plan_period_end = $3, plan_synced_at = now(),
             plan_past_due_since = CASE WHEN $2 = 'past_due' THEN COALESCE(plan_past_due_since, now()) ELSE NULL END,
-            plan_term = $4, plan_cancel_at = $5
+            plan_term = $4, plan_cancel_at = $5, plan_next_term = CASE WHEN $4 = 'monthly' OR $2 = 'canceled' THEN NULL ELSE plan_next_term END
       WHERE id = $1 AND plan_status <> 'comped'`,
     [businessId, status === "none" ? "canceled" : status, periodEnd, term, cancelSec ? new Date(cancelSec * 1000) : null],
   );

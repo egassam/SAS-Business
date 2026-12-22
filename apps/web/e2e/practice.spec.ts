@@ -87,6 +87,14 @@ async function steps(page: Page, section: Locator) {
   await expect(page.getByRole("link", { name: /Payroll/ }).first()).toBeVisible();
   await expect(page.getByRole("link", { name: /Your plan/ })).toHaveCount(0);
 
+  // Screens where saving is refused say so up front.
+  await page.goto("/email");
+  await expect(banner).toContainText("On this screen: email settings can't be saved and test emails don't go.");
+  await check(page, "practice email settings notice");
+  await page.goto("/services");
+  await expect(banner).toBeVisible();
+  await expect(banner).not.toContainText("On this screen:");
+
   // Reset, with a confirm step.
   await banner.getByRole("button", { name: "Reset to fresh fake data" }).click();
   await expect(banner.getByText(/Start over\? Everything in the practice business is erased/)).toBeVisible();

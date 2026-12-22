@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { ACCOUNTING_BASES, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
+import { ACCOUNTING_BASES, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
 import { logSafeUrl } from "./log-url.js";
@@ -67,6 +67,7 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerNotesToFinish } from "./notes-to-finish.js";
+import { registerGettingStarted } from "./routes/getting-started.js";
 import { registerSaleDrafts } from "./routes/sale-drafts.js";
 import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
@@ -609,8 +610,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          "INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state) VALUES ($1,$2,$3,$3,$4,$5,$6) RETURNING id",
-          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null],
+          "INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, menu_off) VALUES ($1,$2,$3,$3,$4,$5,$6,$7) RETURNING id",
+          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null, defaultMenuOff(template)],
         )
       ).rows[0]!.id;
       // A massage practice's owner is a massage therapist; its built-in services are massage services.
@@ -641,12 +642,14 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis, is_platform FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis, is_platform, menu_off FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
     return {
       id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
+      /** Parts of the More menu that are turned off (More, Modules). */
+      menuOff: b.menu_off as string[],
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && b.require_mfa && !m.mfaEnabled,
       requireMfa: b.healthcare && b.require_mfa,
       timezone: b.timezone,
@@ -682,9 +685,9 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
 
   app.put<{ Params: { id: string } }>("/api/businesses/:id/modules", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const { modules } = z.object({ modules: moduleList }).parse(req.body);
-    await db.query("UPDATE businesses SET modules = $2 WHERE id = $1", [m.businessId, modules]);
-    await recordAudit(db, { action: "business.modules_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { modules: modules.join(",") } });
+    const { modules, menuOff } = z.object({ modules: moduleList, menuOff: z.array(z.enum(MENU_EXTRA_IDS)).max(MENU_EXTRA_IDS.length).optional() }).parse(req.body);
+    await db.query("UPDATE businesses SET modules = $2, menu_off = COALESCE($3::text[], menu_off) WHERE id = $1", [m.businessId, modules, menuOff ?? null]);
+    await recordAudit(db, { action: "business.modules_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { modules: modules.join(","), ...(menuOff ? { menuOff: menuOff.join(",") } : {}) } });
     return { modules };
   });
 
@@ -867,6 +870,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerPortalRefunds(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   registerStatementSettings(app, { db, crypto });
   registerLedger(app, { db, crypto });
+  registerGettingStarted(app, { db });
   registerBank(app, { db, crypto, stripe });
   registerBankLink(app, { db, crypto, stripe, plaidApiBase: config.PLAID_API_BASE, publicUrl: config.PUBLIC_URL });
   registerBills(app, { db, crypto });

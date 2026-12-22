@@ -97,6 +97,20 @@ describe("notes to finish", () => {
     expect(fresh >= new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10)).toBe(true);
   });
 
+  it("lets the owner change the start date (loose end (v)); nobody else", async () => {
+    const t = await setup();
+    const old = await t.visit("2027-03-01", 600);
+    expect((await t.req("GET", "/notes/start-date")).json()).toEqual({ date: "2020-01-01" });
+    expect((await notesToFinish(db, t.businessId, t.ownerId, NOW)).map((v) => v.appointmentId)).toEqual([old]);
+    expect((await t.req("PUT", "/notes/start-date", { date: "2027-03-02" })).json()).toEqual({ date: "2027-03-02" });
+    expect(await notesToFinish(db, t.businessId, t.ownerId, NOW)).toEqual([]);
+    expect((await t.req("PUT", "/notes/start-date", { date: "soon" })).statusCode).toBe(400);
+    const provider = await signUp(app);
+    const id = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: provider.cookie } })).json().user.id;
+    await db.query("INSERT INTO memberships (business_id, user_id, role) VALUES ($1,$2,'staff')", [t.businessId, id]);
+    expect((await app.inject({ method: "PUT", url: `/api/businesses/${t.businessId}/notes/start-date`, headers: { ...H, cookie: provider.cookie }, payload: { date: "2020-01-01" } })).statusCode).toBe(403);
+  });
+
   it("shows names on the list (logged with the count only); the front desk can't see it", async () => {
     const t = await setup();
     const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);

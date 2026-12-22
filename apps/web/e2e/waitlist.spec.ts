@@ -124,7 +124,11 @@ test("waitlist: the owner turns it on, a client joins from the booking page, the
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: "Book 10:15 AM" }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
+  // Add to calendar, as after booking online.
+  await expect(client.getByRole("link", { name: "Apple or Outlook calendar" })).toHaveAttribute("download", "appointment.ics");
+  await expect(client.getByRole("link", { name: "Google Calendar (opens Google)" })).toHaveAttribute("href", /^https:\/\/calendar\.google\.com\/.*T101500/);
   await expectAccessible(client, "waitlist booked");
+  await fitsNarrow(client);
   await ctx.close();
 
   // They're off the list, and on the schedule.

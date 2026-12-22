@@ -92,6 +92,8 @@ import { Retention } from "./pages/Retention";
 import { AutoEmails } from "./pages/AutoEmails";
 import { Rewards } from "./pages/Rewards";
 import { Modules } from "./pages/Modules";
+import { OwnerTodos } from "./pages/OwnerTodos";
+import { GettingStarted } from "./pages/GettingStarted";
 import { More } from "./pages/More";
 import { Plan } from "./pages/Plan";
 import { PlatformAdmin } from "./pages/PlatformAdmin";
@@ -439,6 +441,8 @@ export function App() {
         <Route path="/memberships/:accountId/cards" element={<MemberCards />} />
         <Route path="/check-in" element={<CheckIn />} />
         <Route path="/modules" element={<Modules />} />
+        <Route path="/your-to-do" element={<OwnerTodos />} />
+        <Route path="/getting-started" element={<GettingStarted />} />
         <Route path="/activity" element={<Activity />} />
         <Route path="/your-data" element={<YourData />} />
         <Route path="/emergency-access" element={<EmergencyAccess />} />

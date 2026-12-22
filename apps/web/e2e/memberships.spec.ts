@@ -14,6 +14,11 @@ test("memberships: the owner makes a plan, signs a member up with the waiver, ta
   const base = `/api/businesses/${me.businesses[0].id}`;
   for (const name of ["Jamie Rivera", "Sam Rivera"]) expect((await page.request.post(`${base}/clients`, { headers: H, data: { name } })).ok()).toBe(true);
 
+  // A massage practice starts with Memberships out of the menu; the owner turns it on in Modules.
+  await page.goto("/modules");
+  await page.getByRole("checkbox", { name: /^Memberships/ }).check();
+  await page.getByRole("button", { name: "Save tools" }).click();
+  await expect(page.getByText("Your tools were saved.")).toBeVisible();
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Memberships/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Memberships" })).toBeVisible();

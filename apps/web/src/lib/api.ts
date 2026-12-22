@@ -86,6 +86,8 @@ export interface BusinessDetail extends BusinessSummary {
   mfaRequired: boolean;
   requireMfa: boolean;
   timezone: string;
+  /** Parts of the More menu that are turned off (More, Modules). */
+  menuOff: string[];
   /** Two-letter state, or null until chosen. */
   state: string | null;
   accountingBasis: "cash" | "accrual";
