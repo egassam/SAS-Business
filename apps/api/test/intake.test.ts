@@ -256,4 +256,35 @@ describe("where it hurts, on a body map (owner, 2026-12-20)", () => {
     expect(cmp.intake.marks).toHaveLength(2);
     expect(cmp.lastVisit).toBeNull();
   });
+
+  it("a new form fills in the next note: exact spots and the client's words, once (owner, 2026-12-22)", async () => {
+    const t = await setup();
+    const sendForm = async (extra: object) => {
+      const { token } = (await t.req("POST", `/clients/${t.clientId}/intake/requests`, { kinds: ["health_history"], mode: "link" })).json();
+      expect((await publicPost("/api/intake/submit", { token, healthHistory: { ...history, ...extra }, signature })).statusCode).toBeLessThan(300);
+    };
+    const start = async (body: object = {}) => (await t.req("GET", `/notes/${(await t.req("POST", "/notes", { clientId: t.clientId, ...body })).json().id}`)).json();
+
+    await sendForm({ reason: "Sore after moving house", painAreas: "Low back", painMarks: [{ region: "lower_back", kind: "pain", x: 165.123, y: 83 }, { region: "calf_l", kind: "numbness" }] });
+    const first = await start();
+    expect(first.content.marks).toEqual([{ region: "lower_back", kind: "pain", x: 165.1, y: 83 }, { region: "calf_l", kind: "numbness" }]);
+    expect(first.content.subjective).toMatch(/^From the client's form, \w+ \d+, \d{4}:\nWhat brings them in: Sore after moving house\nAreas of pain or tension: Low back$/);
+
+    // The client's words alone can't be signed as a note, and the page can't change where they came from.
+    expect((await t.req("POST", `/notes/${first.id}/sign`, {})).json().message).toMatch(/only the client's own words/);
+    const changed = { ...first.content, objective: "Tight low back.", fromForm: { date: "2020-01-01", text: "x" } };
+    expect((await t.req("PUT", `/notes/${first.id}`, { content: changed })).statusCode).toBe(200);
+    expect((await t.req("GET", `/notes/${first.id}`)).json().content.fromForm).toEqual(first.content.fromForm);
+    expect((await t.req("POST", `/notes/${first.id}/sign`, {})).statusCode).toBe(200);
+
+    // The same form doesn't come back; a newer one does. Content sent along is never changed.
+    const second = await start();
+    expect(second.content.marks).toBeUndefined();
+    expect(second.content.subjective).toBe("");
+    await sendForm({ reason: "", painAreas: "", painMarks: [{ region: "upper_back", kind: "tension" }] });
+    expect((await start({ content: EMPTY_SOAP })).content.marks).toBeUndefined();
+    await sendForm({ reason: "", painAreas: "", painMarks: [{ region: "upper_back", kind: "tension" }] });
+    const next = await start();
+    expect(next.content).toMatchObject({ subjective: "", marks: [{ region: "upper_back", kind: "tension" }] });
+  });
 });

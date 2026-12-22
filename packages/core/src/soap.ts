@@ -129,6 +129,13 @@ export interface SoapContent {
    * "objective", "assessment", "plan" or "extra.<field id>". Signing warns while any are left; cleared on signing.
    */
   copied?: string[];
+  /** The client's health history this note was filled in from when it was started (2026-12-22). Set by the server. */
+  fromForm?: FromForm;
+}
+export interface FromForm {
+  date: string;
+  /** The client's own words, as put in Subjective; "" when they wrote none. */
+  text: string;
 }
 
 // ---- SOAP templates for other specialties (owner, 2026-12-14) ----------------------------
@@ -288,6 +295,44 @@ export function validateSoap(c: SoapContent): string | null {
   return null;
 }
 
+// ---- Filled in from the client's form (owner, 2026-12-22) --------------------------------------
+
+const sameSpot = (a: BodyMark, b: BodyMark) => a.region === b.region && a.kind === b.kind && a.x === b.x && a.y === b.y;
+/** Marks with more added, leaving out ones already there and any past the limit. */
+export function addMarks(marks: readonly BodyMark[], more: readonly BodyMark[]): BodyMark[] {
+  const out = marks.map((m) => ({ ...m }));
+  for (const m of more) if (out.length < MAX_MARKS && !out.some((x) => sameSpot(x, m))) out.push({ ...m });
+  return out;
+}
+export const hasMarks = (marks: readonly BodyMark[], wanted: readonly BodyMark[]): boolean => wanted.every((w) => marks.some((m) => sameSpot(m, w)));
+
+/** The client's words for the Subjective part, saying where they came from; "" when they wrote none. */
+export function clientWords(form: { reason?: string; painAreas?: string }, date: string): string {
+  const day = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  const lines = [
+    form.reason?.trim() && `What brings them in: ${form.reason.trim()}`,
+    form.painAreas?.trim() && `Areas of pain or tension: ${form.painAreas.trim()}`,
+  ].filter(Boolean);
+  return lines.length ? [`From the client's form, ${day}:`, ...lines].join("\n") : "";
+}
+
+/** A new note with the client's marks on the map and their words in Subjective. Null when the form has neither. */
+export function fillFromForm(note: SoapContent, form: { reason?: string; painAreas?: string; painMarks?: BodyMark[] }, date: string): SoapContent | null {
+  const text = clientWords(form, date);
+  const marks = form.painMarks ?? [];
+  if (!text && !marks.length) return null;
+  return { ...note, subjective: text, ...(marks.length ? { marks: addMarks([], marks) } : {}), fromForm: { date, text } };
+}
+
+/**
+ * Whether a form is new since an earlier note, so its marks belong on the next one. By day for a visit's
+ * note (it may be written days later); on the same day, or for a note without a visit, by the time.
+ */
+export function formIsNewSince(form: { signedDate: string; signedAt: Date }, note: { visitDate: string | null; createdAt: Date }): boolean {
+  if (note.visitDate && form.signedDate !== note.visitDate) return form.signedDate > note.visitDate;
+  return form.signedAt > note.createdAt;
+}
+
 // ---- Start from the last visit's note (owner, 2026-12-20) ------------------------------------
 const SOAP_SECTION_LABELS = { subjective: "Subjective", objective: "Objective", assessment: "Assessment", plan: "Plan" } as const;
 
@@ -312,7 +357,8 @@ export function writtenText(c: SoapContent, key: string): string {
 /**
  * Today's note filled in from the last visit's: written parts, areas, techniques, pressure, the
  * specialty's tick boxes and the body map. Pain numbers are today's own and stay as they are.
- * Written parts that carry text are listed in `copied` until changed.
+ * Written parts that carry text are listed in `copied` until changed. What was filled in from the
+ * client's new form stays: their words first, and their marks with last visit's (owner, 2026-12-22).
  */
 export function startFromLastNote(last: SoapContent, today: SoapContent): SoapContent {
   const out: SoapContent = {
@@ -327,11 +373,14 @@ export function startFromLastNote(last: SoapContent, today: SoapContent): SoapCo
   };
   if (last.extra && Object.keys(last.extra).length) out.extra = { ...last.extra };
   else delete out.extra;
-  if (last.marks?.length) out.marks = last.marks.map((m) => ({ ...m }));
+  const words = today.fromForm?.text;
+  if (words && today.subjective.includes(words)) out.subjective = [words, last.subjective].filter((t) => t.trim()).join("\n\n").slice(0, MAX_TEXT);
+  const marks = addMarks(last.marks ?? [], today.fromForm ? today.marks ?? [] : []);
+  if (marks.length) out.marks = marks;
   else delete out.marks;
   if (last.strokes?.length) out.strokes = last.strokes.map((l) => l.map(([x, y]) => [x, y] as [number, number]));
   else delete out.strokes;
-  const copied = writtenParts(today.template ?? "massage").filter((p) => writtenText(out, p.key).trim()).map((p) => p.key);
+  const copied = writtenParts(today.template ?? "massage").filter((p) => writtenText(last, p.key).trim()).map((p) => p.key);
   if (copied.length) out.copied = copied;
   else delete out.copied;
   return out;
@@ -346,5 +395,8 @@ export function stillCopied(c: SoapContent): string[] {
 /** A signed note needs at least something written in it. */
 export function readyToSign(c: SoapContent): string | null {
   const written = [c.subjective, c.objective, c.assessment, c.plan, ...Object.values(c.extra ?? {}).filter((v): v is string => typeof v === "string")].some((t) => t.trim().length > 0);
-  return written ? null : "Write at least one section before signing.";
+  if (!written) return "Write at least one section before signing.";
+  // The client's own words alone aren't the provider's note.
+  const own = [c.subjective.replace(c.fromForm?.text || "\0", ""), c.objective, c.assessment, c.plan, ...Object.values(c.extra ?? {}).filter((v): v is string => typeof v === "string")].some((t) => t.trim().length > 0);
+  return own ? null : "So far this note has only the client's own words from their form. Write at least one section before signing.";
 }

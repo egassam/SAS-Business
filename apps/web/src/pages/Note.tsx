@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, startFromLastNote, stillCopied, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
+import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, addMarks, hasMarks, startFromLastNote, stillCopied, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
 import { Field } from "../components/Field";
 import { Alert } from "../components/Alert";
 import { BodyMap, BodyMapView } from "../components/BodyMap";
@@ -45,6 +45,8 @@ function TemplateFieldInput({ f, value, copied, onChange }: { f: SoapTemplateFie
 
 /** Shown under a written part still word for word from the last visit (owner, 2026-12-20). */
 const COPIED_HINT = "From last visit: change it for today.";
+/** Shown while the client's words from their form are in Subjective (owner, 2026-12-22). */
+const FORM_HINT = "Filled in from the client's form: check it with them.";
 
 const fieldText = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : v?.trim()) || "—";
 
@@ -225,6 +227,7 @@ export function Note() {
     navigate(`/clients/${note!.clientId}`);
   }
 
+  const fromForm = content.fromForm;
   const when = note.visitDate ? longDate(note.visitDate) : new Date(note.createdAt).toLocaleDateString();
   const areaLabels = BODY_REGIONS.filter((r) => content.areas.includes(r.id)).map((r) => r.label);
   // The note's specialty (owner, 2026-12-14); massage for every note before then.
@@ -244,7 +247,7 @@ export function Note() {
         <>
           <TextArea
             label={sec.label}
-            hint={isCopied(sec.key) ? [COPIED_HINT, template.hints[sec.key]].filter(Boolean).join(" ") : template.hints[sec.key]}
+            hint={[sec.key === "subjective" && fromForm?.text && content.subjective.includes(fromForm.text) && FORM_HINT, isCopied(sec.key) && COPIED_HINT, template.hints[sec.key]].filter(Boolean).join(" ")}
             value={content[sec.key]}
             maxLength={10000}
             rows={oneAtATime ? 8 : 4}
@@ -288,9 +291,15 @@ export function Note() {
                       Client marked on their form, {longDate(compare.intake.date)}
                     </h3>
                     <BodyMapView marks={compare.intake.marks} small />
-                    <button type="button" className="btn btn-secondary" onClick={() => set({ marks: [...(content.marks ?? []), ...compare.intake!.marks] })}>
-                      Add the client's marks
-                    </button>
+                    {hasMarks(content.marks ?? [], compare.intake.marks) ? (
+                      <p className="hint" style={{ margin: 0 }}>
+                        These are on today's map below. Check them with the client.
+                      </p>
+                    ) : (
+                      <button type="button" className="btn btn-secondary" onClick={() => set({ marks: addMarks(content.marks ?? [], compare.intake!.marks) })}>
+                        Add the client's marks
+                      </button>
+                    )}
                   </section>
                 )}
               </div>
@@ -370,7 +379,7 @@ export function Note() {
             Last visit's note
           </h2>
           <p className="hint" style={{ margin: 0 }}>
-            Signed note of {longDate(compare.startFrom.date)}. Copies the written parts, areas, techniques, pressure and body map; not the pain numbers.
+            Signed note of {longDate(compare.startFrom.date)}. Copies the written parts, areas, techniques, pressure and body map; not the pain numbers.{fromForm && " What the client put on their new form stays."}
           </p>
           <div className="row">
             <button type="button" className="btn btn-secondary" onClick={startFromLast}>

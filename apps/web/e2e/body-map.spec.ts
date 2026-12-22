@@ -43,6 +43,7 @@ test("the client marks where it hurts; the therapist marks, notes and draws, com
   await client.getByLabel("Emergency contact's phone").fill("555-010-0199");
   await client.getByRole("radio", { name: "Medium" }).check();
   await client.getByRole("group", { name: "Have you had a professional massage before?" }).getByRole("radio", { name: "Yes" }).check();
+  await client.getByLabel("What brings you in? (optional)").fill("Sore after moving house");
   const where = client.getByRole("group", { name: "Show us where (optional)" });
   await expect(where.getByRole("radio", { name: "Pain" })).toBeChecked();
   await expect(where.getByRole("radio", { name: "Trigger point" })).toHaveCount(0); // a therapist's word, not on the client's form
@@ -61,6 +62,30 @@ test("the client marks where it hurts; the therapist marks, notes and draws, com
   await client.getByRole("button", { name: "Sign and send" }).click();
   await expect(client.getByRole("heading", { name: "Thank you, your forms are sent" })).toBeFocused();
   await client.close();
+
+  // A new note starts with the client's spots and words, already in place (owner, 2026-12-22).
+  const filled = (await post("/notes", { clientId })).id;
+  await page.goto(`/notes/${filled}`);
+  await wholeNote(page);
+  await expect(page.getByLabel("Subjective")).toHaveValue(/^From the client's form, .+:\nWhat brings them in: Sore after moving house$/);
+  await expect(page.getByLabel("Subjective")).toHaveAccessibleDescription(/Filled in from the client's form: check it with them\./);
+  const start = page.getByRole("group", { name: "Body map" });
+  await expect(start.getByRole("button", { name: "Remove Pain, lower back" })).toBeVisible();
+  await expect(start.getByRole("button", { name: "Remove Numbness or tingling, left calf" })).toBeVisible();
+  await expect(start.getByText("These are on today's map below.")).toBeVisible();
+  await expect(start.getByRole("button", { name: "Add the client's marks" })).toHaveCount(0);
+  const kept = await (await page.request.get(`${base}/notes/${filled}`)).json();
+  expect(Math.abs(kept.content.marks[0].x - 165)).toBeLessThan(2); // the very spot they tapped
+  expect(Math.abs(kept.content.marks[0].y - 83)).toBeLessThan(2);
+  await expectAccessible(page, "note filled in from the client's form");
+  if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${test.info().project.name}-filled-note.png`, fullPage: true });
+  await narrowAndLarge(page);
+  // Taken off, it can be put back.
+  await start.getByRole("button", { name: "Remove Pain, lower back" }).click();
+  await expect(start.getByRole("button", { name: "Add the client's marks" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign and lock" }).click();
+  await page.getByRole("button", { name: "Yes, sign it" }).click();
+  await expect(page.getByText(/only the client's own words from their form/)).toBeVisible();
 
   // Last visit's note, with a mark.
   const first = (await post("/notes", { clientId, content: { subjective: "First visit.", areas: ["upper_back"], marks: [{ region: "upper_back", kind: "tension", note: "rope-like" }] } })).id;

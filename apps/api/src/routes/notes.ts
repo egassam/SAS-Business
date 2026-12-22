@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { EMPTY_SOAP, can, occurrenceDays, readyToSign, soapTemplateFor, toDay, validateSoap, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
+import { EMPTY_SOAP, can, occurrenceDays, fillFromForm, formIsNewSince, readyToSign, soapTemplateFor, toDay, validateSoap, type HealthHistory, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -77,6 +77,26 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     return n;
   }
 
+  /**
+   * The client's latest health history, when it's new since their last note of this specialty and was
+   * signed by the visit's day: its marks and words start the note (owner, 2026-12-22). Null otherwise.
+   */
+  async function fromNewForm(businessId: string, clientId: string, visitDate: string | null, blank: SoapContent): Promise<{ formId: string; content: SoapContent } | null> {
+    const form = (
+      await db.query("SELECT id, signed_date, signed_at, content_enc FROM intake_forms WHERE business_id = $1 AND client_id = $2 AND kind = 'health_history' ORDER BY signed_at DESC LIMIT 1", [businessId, clientId])
+    ).rows[0];
+    if (!form || (visitDate && form.signed_date > visitDate)) return null;
+    const earlier = (await db.query("SELECT visit_date, created_at, content_enc FROM soap_notes WHERE business_id = $1 AND client_id = $2 ORDER BY created_at DESC", [businessId, clientId])).rows;
+    const used = earlier.some(
+      (n) =>
+        !formIsNewSince({ signedDate: form.signed_date, signedAt: form.signed_at }, { visitDate: n.visit_date, createdAt: n.created_at }) &&
+        ((JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent).template ?? "massage") === (blank.template ?? "massage"),
+    );
+    if (used) return null;
+    const content = fillFromForm(blank, JSON.parse(crypto.decrypt(form.content_enc)) as HealthHistory, form.signed_date);
+    return content && !validateSoap(content) ? { formId: form.id, content } : null;
+  }
+
   /** Starts a note, for a visit or on its own. One note per visit. */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/notes", async (req, reply) => {
     const m = await writer(req, req.params.id);
@@ -100,12 +120,15 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     }
     // Chiropractors, physical therapists and acupuncturists get their specialty's note (owner, 2026-12-14).
     const specialty = (await db.query<{ specialty: string | null }>("SELECT specialty FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, m.userId])).rows[0]?.specialty;
-    const content = parseContent(b.content ?? EMPTY_SOAP, soapTemplateFor(specialty));
+    let content = parseContent(b.content ?? EMPTY_SOAP, soapTemplateFor(specialty));
+    const filled = b.content === undefined ? await fromNewForm(m.businessId, b.clientId, b.appointmentId ? b.visitDate! : null, content) : null;
+    if (filled) content = filled.content;
     const { rows } = await db.query<{ id: string }>(
       "INSERT INTO soap_notes (business_id, client_id, appointment_id, visit_date, author_user_id, content_enc) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
       [m.businessId, b.clientId, b.appointmentId ?? null, b.appointmentId ? b.visitDate : null, m.userId, crypto.encrypt(JSON.stringify(content))],
     );
     await recordAudit(db, { action: "note.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: rows[0]!.id, ip: req.ip });
+    if (filled) await recordAudit(db, { action: "intake.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: filled.formId, ip: req.ip, metadata: { for: "fill_note" } });
     return reply.status(201).send({ id: rows[0]!.id });
   });
 
@@ -185,6 +208,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
         const c = JSON.parse(crypto.decrypt(r.content_enc)) as SoapContent;
         if ((c.template ?? "massage") !== template) continue;
         delete c.copied;
+        delete c.fromForm;
         startFrom = { date: r.visit_date ?? new Date(r.created_at).toISOString().slice(0, 10), content: c };
         await recordAudit(db, { action: "note.view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: r.id, ip: req.ip, metadata: { for: "start_from" } });
         break;
@@ -200,6 +224,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     if (n.signed_at) throw new HttpError(409, "note_signed", "This note is signed and cannot be changed. Add an addendum instead.");
     const stored = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
     const content = parseContent((req.body as { content?: unknown })?.content, stored.template ?? "massage");
+    // What came from the client's form is the server's to say, not the page's.
+    if (stored.fromForm) content.fromForm = stored.fromForm;
     await db.query("UPDATE soap_notes SET content_enc = $2, updated_at = now() WHERE id = $1", [n.id, crypto.encrypt(JSON.stringify(content))]);
     // Saved as it's typed (owner, 2026-12-20): every save is in the audit log; "auto" marks those.
     const auto = (req.body as { auto?: unknown })?.auto === true;

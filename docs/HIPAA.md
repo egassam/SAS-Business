@@ -201,6 +201,13 @@ the client's form marks beside a new note goes through `GET /notes/:id/compare`,
 access to the client as the note itself and records `note.view` / `intake.view` (ids only, `for: compare`)
 for each record it reads. No mark or note words go into the audit log.
 
+A new note filled in from the client's form (2026-12-22). When a provider starts a note and the client's
+latest health history is new since their last note of that specialty, the server copies the client's marks and
+two answers (what brings them in, areas of pain) into the encrypted draft, with the form's date and the copied
+words (`fromForm`, inside `content_enc`, set only by the server). It needs the same full access to the client
+as the note and records `intake.view` (ids only, `for: fill_note`). A note holding only the client's own words
+can't be signed.
+
 
 Start from last visit (2026-12-20). A draft note can be filled in from the client's latest signed note of the same specialty. It is offered only to people who see the client's whole record (the same check as the note), the copy stays inside the encrypted note, and reading the earlier note is in the activity log (`note.view`, for start_from, ids only).
 
