@@ -20,6 +20,7 @@ import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
+import { InsuranceCheck } from "../components/InsuranceCheck";
 import { IntakeSection } from "../components/IntakeSection";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
@@ -196,6 +197,7 @@ export function ClientDetail() {
       {business.permissions.includes("phi:read") && (
         <ClientReviewRequest key={`review-${version}`} businessId={business.id} clientId={client.id} clientName={client.name} canEdit={business.permissions.includes("phi:write")} />
       )}
+      {business.permissions.includes("schedule:write") && !business.menuOff.includes("insurance") && <InsuranceCheck businessId={business.id} clientId={client.id} />}
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
       )}

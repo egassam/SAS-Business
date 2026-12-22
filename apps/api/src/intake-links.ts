@@ -1,5 +1,6 @@
 import { healthHistoryDue, type IntakeKind } from "@sas/core";
 import { recordAudit } from "./audit.js";
+import { billsInsurance } from "./claim-start.js";
 import { randomToken, sha256 } from "./crypto.js";
 import type { Db } from "./db.js";
 
@@ -9,7 +10,7 @@ import type { Db } from "./db.js";
  * this way for the same client stop working, so only one is ever live.
  */
 
-/** Forms a client still needs for a visit on `visitDate` (consent once; health history every 12 months). */
+/** Forms a client still needs for a visit on `visitDate` (consent once; health history, and insurance where it's billed, every 12 months). */
 export async function formsNeeded(db: Pick<Db, "query">, businessId: string, clientId: string, visitDate: string): Promise<IntakeKind[]> {
   const rows = (
     await db.query<{ kind: IntakeKind; signed_date: string }>(
@@ -18,7 +19,7 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
     )
   ).rows;
   const latest = (k: IntakeKind) => rows.find((r) => r.kind === k)?.signed_date ?? null;
-  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...(latest("consent") ? [] : ["consent" as const])];
+  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...(latest("consent") ? [] : ["consent" as const]), ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;

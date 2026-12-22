@@ -208,6 +208,17 @@ words (`fromForm`, inside `content_enc`, set only by the server). It needs the s
 as the note and records `intake.view` (ids only, `for: fill_note`). A note holding only the client's own words
 can't be signed.
 
+Insurance on the intake form (2026-12-22). Only where Insurance billing is on. The client's details, insurance,
+accident and the permission they agreed to (with its wording) are encrypted like every signed form; photos of
+the cards are encrypted files (`intake_cards.file_enc`), JPEG only, at most 4 per form, opened only through a
+signed-in, checked address. Nothing reaches the client's coverage or claims until a person compares it with the
+card and taps OK. The front desk may do this (it has no diagnosis, note or claim in it); the bookkeeper may not.
+Clients already on file can have it filled in: the link alone shows only that something is on file; the date of
+birth must match, with 5 tries per link and a limit per minute. Diagnoses and services picked in a SOAP note are
+inside the encrypted note; signing copies them into an encrypted draft claim, never sent by itself. Activity log
+(ids only): `intake.prefill`, `intake.insurance_view`, `intake.insurance_use`, `intake.insurance_set_aside`,
+`intake.card_view`, and `insurance.claim_create` (`from: note`).
+
 
 Start from last visit (2026-12-20). A draft note can be filled in from the client's latest signed note of the same specialty. It is offered only to people who see the client's whole record (the same check as the note), the copy stays inside the encrypted note, and reading the earlier note is in the activity log (`note.view`, for start_from, ids only).
 

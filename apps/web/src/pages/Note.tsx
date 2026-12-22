@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { BODY_REGIONS, PRESSURES, SOAP_TEMPLATES, TECHNIQUES, addMarks, hasMarks, startFromLastNote, stillCopied, type BodyMark, type BodyStroke, type SoapContent, type SoapTemplateField } from "@sas/core";
 import { Field } from "../components/Field";
 import { Alert } from "../components/Alert";
+import { NoteBillingFields, serviceText, type BillingChoices } from "../components/NoteBillingFields";
 import { BodyMap, BodyMapView } from "../components/BodyMap";
 import { IntakeReminder } from "../components/IntakeSection";
 import { PageTitle } from "../components/PageTitle";
@@ -48,6 +49,14 @@ const COPIED_HINT = "From last visit: change it for today.";
 /** Shown while the client's words from their form are in Subjective (owner, 2026-12-22). */
 const FORM_HINT = "Filled in from the client's form: check it with them.";
 
+/** The draft claim made at signing, or why there is none (owner, 2026-12-22). */
+type NoteClaim = { id: string; number: number } | "off" | "nothing_picked" | "no_insurance" | "to_check" | "billed";
+const NO_CLAIM: Record<string, string> = {
+  no_insurance: " No claim was made: this client has no insurance on file.",
+  to_check: " No claim was made yet: the insurance on the client's form is waiting to be checked. Then start the claim from Insurance and claims.",
+  billed: " No new claim was made: a claim has this day already.",
+};
+
 const fieldText = (v: string | string[] | undefined) => (Array.isArray(v) ? v.join(", ") : v?.trim()) || "—";
 
 /** A SOAP note: edit while it is a draft; read-only with addenda once signed. */
@@ -90,6 +99,7 @@ export function Note() {
     }
   });
   const [confirmSign, setConfirmSign] = useState(false);
+  const [madeClaim, setMadeClaim] = useState<{ id: string; number: number } | null>(null);
   const [signError, setSignError] = useState<string | null>(null);
   const confirmBox = useRef<HTMLDivElement>(null);
   const yesButton = useRef<HTMLButtonElement>(null);
@@ -107,6 +117,8 @@ export function Note() {
     intake: { date: string; marks: BodyMark[] } | null;
     /** The client's latest signed note of this specialty, to start from (owner, 2026-12-20). */
     startFrom: { date: string; content: SoapContent } | null;
+    /** Where insurance is billed: what can be picked for the claim. */
+    billing: BillingChoices | null;
   } | null>(null);
   /** What the note held before Start from last visit, for Undo. */
   const [beforeCopy, setBeforeCopy] = useState<SoapContent | null>(null);
@@ -192,9 +204,10 @@ export function Note() {
     try {
       // Everything typed is saved first; signing waits for it.
       if (!(await saver.settle())) throw new Error("Not saved yet: no connection. Try again when you have signal.");
-      await api(`${base}/sign`, { body: {} });
+      const { claim } = await api<{ claim: NoteClaim }>(`${base}/sign`, { body: {} });
+      setMadeClaim(typeof claim === "object" ? claim : null);
       setConfirmSign(false);
-      setMessage({ kind: "success", text: "Note signed. It can no longer be changed; add an addendum if something needs correcting." });
+      setMessage({ kind: "success", text: `Note signed. It can no longer be changed; add an addendum if something needs correcting.${typeof claim === "string" ? NO_CLAIM[claim] ?? "" : ""}` });
       load();
       // Show the result where the page starts.
       requestAnimationFrame(() => {
@@ -359,6 +372,9 @@ export function Note() {
         </>
       ),
     },
+    ...(compare?.billing || content.billing
+      ? [{ key: "billing", title: "Insurance claim", body: <NoteBillingFields value={content.billing} choices={compare?.billing ?? { codes: [], insured: false }} onChange={(billing) => set({ billing })} /> }]
+      : []),
   ];
 
   return (
@@ -369,6 +385,11 @@ export function Note() {
         <Link to={`/clients/${note.clientId}`}>All notes for {note.clientName}</Link>
       </p>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
+      {madeClaim && (
+        <p className="no-print" style={{ margin: 0 }}>
+          A draft claim was made from this note: <Link to={`/insurance/claims/${madeClaim.id}`}>check claim {madeClaim.number}</Link>. Nothing is sent until you do it.
+        </p>
+      )}
       <p className="badge" style={{ justifySelf: "start" }}>
         {signed ? `Signed by ${note.signedBy} on ${new Date(note.signedAt!).toLocaleString()}` : "Draft: not signed yet"}
       </p>
@@ -568,6 +589,17 @@ export function Note() {
             </dl>
             {(content.areas.length > 0 || content.marks?.length || content.strokes?.length) && <BodyMapView areas={content.areas} marks={content.marks ?? []} strokes={content.strokes ?? []} hideAreaList />}
           </section>
+          {content.billing && (
+            <section aria-labelledby="h-billing">
+              <h2 id="h-billing">Insurance claim</h2>
+              <dl className="note-details">
+                <dt>Diagnosis codes</dt>
+                <dd>{content.billing.diagnoses.join(", ") || "—"}</dd>
+                <dt>Services</dt>
+                <dd>{content.billing.services.map(serviceText).join("; ") || "—"}</dd>
+              </dl>
+            </section>
+          )}
           {note.addenda.length > 0 && (
             <section aria-labelledby="h-addenda">
               <h2 id="h-addenda">Addenda</h2>

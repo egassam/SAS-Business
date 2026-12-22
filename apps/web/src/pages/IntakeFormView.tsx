@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, type Consent, type HealthHistory } from "@sas/core";
+import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, type Consent, type HealthHistory, type InsuranceIntake } from "@sas/core";
+import { InsuranceAnswers } from "../components/InsuranceCheck";
 import { Alert } from "../components/Alert";
 import { BodyMapView } from "../components/BodyMap";
 import { PageTitle } from "../components/PageTitle";
@@ -8,7 +9,7 @@ import { SignatureImage } from "../components/SignaturePad";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate } from "../lib/dates";
-import { intake, type IntakeFormDetail } from "../lib/intake";
+import { intake, type IntakeFormDetail, type InsuranceCard } from "../lib/intake";
 
 const shown = (v: string) => v.trim() || "None given";
 
@@ -38,7 +39,13 @@ export function IntakeFormView() {
           Print
         </button>
       </div>
-      {form.kind === "health_history" ? <HealthHistoryView h={form.content as HealthHistory} /> : <ConsentView c={form.content as Consent} />}
+      {form.kind === "health_history" ? (
+        <HealthHistoryView h={form.content as HealthHistory} />
+      ) : form.kind === "consent" ? (
+        <ConsentView c={form.content as Consent} />
+      ) : (
+        <InsuranceView v={form.content as InsuranceIntake} businessId={business!.id} cards={form.cards} />
+      )}
       <section className="card stack" aria-labelledby="sig-title">
         <h2 id="sig-title">Signature</h2>
         {form.signature.method === "drawn" && form.signature.drawing && <SignatureImage drawing={form.signature.drawing} name={form.signature.name} />}
@@ -129,6 +136,36 @@ function HealthHistoryView({ h }: { h: HealthHistory }) {
               </div>
             ))}
           </dl>
+        </section>
+      )}
+    </>
+  );
+}
+
+function InsuranceView({ v, businessId, cards }: { v: InsuranceIntake; businessId: string; cards: InsuranceCard[] }) {
+  return (
+    <>
+      <section className="card stack" aria-labelledby="ins-title">
+        <h2 id="ins-title">Answers</h2>
+        <InsuranceAnswers v={v} />
+        {cards.length > 0 && (
+          <ul className="card-photos">
+            {cards.map((c) => (
+              <li key={c.id}>
+                <img src={intake.cardUrl(businessId, c.id)} alt={`${c.side === "front" ? "Front" : "Back"} of the ${c.policy === 0 ? "" : "second "}insurance card`} className="card-photo" />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {v.using && (
+        <section className="card stack" aria-labelledby="ins-permission">
+          <h2 id="ins-permission">Permission agreed to</h2>
+          <div className="consent-text">
+            {v.permission.text.split(/\n{2,}/).map((p, i) => (
+              <p key={i}>{p}</p>
+            ))}
+          </div>
         </section>
       )}
     </>

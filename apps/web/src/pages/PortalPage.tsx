@@ -49,7 +49,7 @@ interface Me {
   owed: Owed;
 }
 
-const FORM_NAMES: Record<string, string> = { health_history: "Health history", consent: "Consent" };
+const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent" };
 
 /** Where the visit and forms pages offer a way back to. */
 export const PORTAL_RETURN_KEY = "sas-portal-return";
@@ -328,7 +328,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
             <div key={f.clientId} className="stack">
               <p>
                 {several && <strong>{f.clientName}: </strong>}
-                {f.kinds.map((k) => FORM_NAMES[k] ?? k).join(" and ")}
+                {new Intl.ListFormat("en-US").format(f.kinds.map((k) => FORM_NAMES[k] ?? k))}
               </p>
               <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={() => go("forms-link", { clientId: f.clientId }, "intake")}>
                 Fill in forms{several && <span className="visually-hidden">{` for ${f.clientName}`}</span>}

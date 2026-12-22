@@ -7,10 +7,10 @@ export interface Code { id: string; code: string; modifiers: string[]; label: st
 export interface ClaimItem { id: string; number: number; status: ClaimStatus; sentOn: string | null; totalCents: number; paidCents: number; second: boolean; clientId: string; clientName: string; payer: string; waitingDays: number | null }
 export interface InsuranceHome { today: string; payers: Payer[]; codes: Code[]; services: Array<{ id: string; name: string }>; print: { x: number; y: number }; claims: ClaimItem[] }
 export interface Policy { id: string; payerId: string; payer: string; rank: 1 | 2; details: PolicyDetails }
-export interface Visit { key: string; date: string; service: string; serviceId: string | null; providerId: string; billed: boolean }
+export interface Visit { key: string; date: string; service: string; serviceId: string | null; providerId: string; billed: boolean; note: { diagnoses: string[]; services: Array<{ code: string; modifiers: string[]; chargeCents: number; units: number }> } | null }
 export interface ClientInsuranceData {
   name: string; patient: ClaimPerson; patientSaved: boolean; policies: Policy[]; visits: Visit[]; providers: Array<{ id: string; name: string }>;
-  claims: Array<{ id: string; number: number; status: ClaimStatus; sentOn: string | null; totalCents: number }>; last: ClaimDetails | null;
+  claims: Array<{ id: string; number: number; status: ClaimStatus; sentOn: string | null; totalCents: number }>; hasLast: boolean; start: ClaimDetails;
 }
 export interface Answer extends ClaimAnswer { id: string; date: string; method: "check" | "bank"; note: string }
 export interface ClaimData {

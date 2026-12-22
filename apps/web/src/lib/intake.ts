@@ -1,9 +1,12 @@
-import type { Consent, CustomAnswer, CustomQuestion, HealthHistory, IntakeKind, Signature } from "@sas/core";
+import type { ClaimPerson, InsuranceIntake, IntakePolicy, Consent, CustomAnswer, CustomQuestion, HealthHistory, IntakeKind, Signature } from "@sas/core";
 import { api, type BrandPalette } from "./api";
 
 export interface IntakeSummary {
   healthHistory: { id: string; date: string; due: boolean } | null;
   consent: { id: string; date: string } | null;
+  /** Only where insurance is billed. */
+  insurance: { id: string | null; date: string | null; due: boolean } | null;
+  insuranceOn: boolean;
   needed: IntakeKind[];
   cautions: string[];
   forms: Array<{ id: string; kind: IntakeKind; date: string; mode: "link" | "in_person"; signedBy: string }>;
@@ -20,8 +23,25 @@ export interface IntakeFormDetail {
   date: string;
   signedAt: string;
   mode: "link" | "in_person";
-  content: HealthHistory | Consent;
+  content: HealthHistory | Consent | InsuranceIntake;
   signature: Signature;
+  cards: InsuranceCard[];
+}
+export interface InsuranceCard {
+  id: string;
+  policy: 0 | 1;
+  side: "front" | "back";
+}
+/** Insurance a client typed, waiting to be compared with the card. */
+export interface InsuranceToCheck {
+  formId: string;
+  date: string;
+  answers: InsuranceIntake;
+  cards: InsuranceCard[];
+  payers: Array<{ id: string; name: string }>;
+  matches: Array<string | null>;
+  ends: string[];
+  keeps: string | null;
 }
 
 export interface IntakePageInfo {
@@ -37,6 +57,8 @@ export interface IntakePageInfo {
   askSharing: boolean;
   /** The owner's own questions, at the end of the health history. */
   questions: CustomQuestion[];
+  insuranceText: string | null;
+  insuranceOnFile: boolean;
   today: string;
   inPerson: boolean;
 }
@@ -49,6 +71,9 @@ export interface IntakeSettings {
   linkDays: number;
   linkInEmails: boolean;
   linkAddress: string | null;
+  /** Null: this business doesn't bill insurance. */
+  insuranceText: string | null;
+  defaultInsuranceText: string;
   questions: CustomQuestion[];
 }
 
@@ -61,11 +86,15 @@ export const intake = {
     api<{ id: string; token: string; expiresAt: string; emailed: boolean }>(`${b(businessId)}/clients/${clientId}/intake/requests`, { body }),
   cancel: (businessId: string, requestId: string) => api(`${b(businessId)}/intake/requests/${requestId}/cancel`, { body: {} }),
   settings: (businessId: string) => api<IntakeSettings>(`${b(businessId)}/intake/settings`),
-  saveSettings: (businessId: string, body: { consentText: string; privacyNotice: boolean; linkDays: number; linkInEmails: boolean; questions?: CustomQuestion[] }) =>
+  saveSettings: (businessId: string, body: { consentText: string; privacyNotice: boolean; linkDays: number; linkInEmails: boolean; questions?: CustomQuestion[]; insuranceText?: string }) =>
     api(`${b(businessId)}/intake/settings`, { method: "PUT", body }),
   open: (token: string) => api<IntakePageInfo>("/api/intake/open", { body: { token } }),
-  submit: (body: { token: string; healthHistory?: HealthHistory; consent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; signature: Signature; customAnswers?: Record<string, CustomAnswer> }) =>
+  submit: (body: { token: string; healthHistory?: HealthHistory; consent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; insurance?: Omit<InsuranceIntake, "permission"> & { permissionAgreed: boolean; cards: Array<{ policy: 0 | 1; side: "front" | "back"; image: string }> }; signature: Signature; customAnswers?: Record<string, CustomAnswer> }) =>
     api<{ ok: true; inPerson: boolean }>("/api/intake/submit", { body }),
+  prefill: (token: string, dateOfBirth: string) => api<{ person: ClaimPerson; policies: IntakePolicy[] }>("/api/intake/prefill", { body: { token, dateOfBirth } }),
+  toCheck: (businessId: string, clientId: string) => api<{ waiting: InsuranceToCheck | null }>(`${b(businessId)}/clients/${clientId}/insurance-check`),
+  finishCheck: (businessId: string, clientId: string, formId: string, body: { use: boolean; payerIds: Array<string | null> }) => api(`${b(businessId)}/clients/${clientId}/insurance-check/${formId}`, { body }),
+  cardUrl: (businessId: string, cardId: string) => `${b(businessId)}/intake/cards/${cardId}`,
 };
 
 /** The address of the client's form page for a token (the token stays after "#", never sent to the server). */

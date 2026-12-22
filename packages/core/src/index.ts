@@ -60,6 +60,7 @@ export * from "./new-hire-registry.js";
 export * from "./visit-email.js";
 export * from "./time-clock.js";
 export * from "./insurance.js";
+export * from "./insurance-intake.js";
 export * from "./online-pay.js";
 export * from "./fitness.js";
 export * from "./fitness-programs.js";

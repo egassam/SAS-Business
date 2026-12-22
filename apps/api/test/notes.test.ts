@@ -134,7 +134,7 @@ describe("body map (owner, 2026-12-20)", () => {
   it("shows the client's last visit's map to compare, and logs reading it", async () => {
     const t = await setup();
     const first = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: TUE, content: { ...note, ...map } })).json().id;
-    expect((await t.req("GET", `/notes/${first}/compare`)).json()).toEqual({ lastVisit: null, intake: null, startFrom: null });
+    expect((await t.req("GET", `/notes/${first}/compare`)).json()).toEqual({ lastVisit: null, intake: null, startFrom: null, billing: null });
     const second = (await t.req("POST", "/notes", { clientId: t.clientId, appointmentId: t.appt, visitDate: "2026-12-08", content: note })).json().id;
     const cmp = (await t.req("GET", `/notes/${second}/compare`)).json();
     expect(cmp.lastVisit).toMatchObject({ date: TUE, areas: note.areas, marks: [{ region: "upper_back", kind: "tension" }, { region: "neck_back", kind: "trigger" }] });

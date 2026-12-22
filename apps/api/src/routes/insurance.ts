@@ -3,12 +3,13 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
   EMPTY_PERSON, MAX_DIAGNOSES, PAYER_KIND_IDS, claimOpenCents, claimProblems, claimStatusFrom, claimTotal, cleanCode, fromDay, isProcedureCode, occurrenceDays, toDay, utcToZoned,
-  type ClaimAnswer, type ClaimDetails, type ClaimPerson, type ClaimStatus, type FullClaim, type PayerKind, type PolicyDetails,
+  type ClaimAnswer, type ClaimDetails, type ClaimPerson, type ClaimStatus, type FullClaim, type PayerKind, type PolicyDetails, type SoapContent,
 } from "@sas/core";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { claimFormPdf, claimSummaryPdf } from "../claim-pdf.js";
+import { claimStart, insertClaim, noteServices } from "../claim-start.js";
 import { fullSql, requireFullClient } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
@@ -135,12 +136,7 @@ export function registerInsurance(app: FastifyInstance, { db, crypto }: { db: Db
   }
 
   async function newClaim(c: PoolClient, m: M, v: { clientId: string; policyId: string; details: ClaimDetails; priorPaid?: number; firstId?: string }): Promise<string> {
-    const n = (await c.query("UPDATE businesses SET claim_next_number = claim_next_number + 1 WHERE id = $1 RETURNING claim_next_number - 1 AS n", [m.businessId])).rows[0].n as number;
-    return (
-      await c.query("INSERT INTO claims (business_id, client_id, policy_id, number, details_enc, total_cents, prior_paid_cents, first_claim_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id", [
-        m.businessId, v.clientId, v.policyId, n, lock(v.details), claimTotal(v.details), v.priorPaid ?? 0, v.firstId ?? null, m.userId,
-      ])
-    ).rows[0].id as string;
+    return (await insertClaim(c, crypto, { businessId: m.businessId, userId: m.userId, ...v })).id;
   }
 
   async function checkProviders(m: M, d: ClaimDetails) {
@@ -266,15 +262,22 @@ export function registerInsurance(app: FastifyInstance, { db, crypto }: { db: Db
       .filter((v) => !missed.has(v.key))
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 60);
+    // What the provider picked for the claim in each visit's signed note.
+    const noted = new Map<string, { diagnoses: string[]; services: Awaited<ReturnType<typeof noteServices>> }>();
+    for (const n of (await db.query("SELECT appointment_id, visit_date, content_enc FROM soap_notes WHERE business_id = $1 AND client_id = $2 AND signed_at IS NOT NULL AND appointment_id IS NOT NULL AND visit_date >= $3", [m.businessId, clientId, from])).rows) {
+      const content = open<SoapContent>(n.content_enc);
+      if (content.billing) noted.set(`${n.appointment_id}:${n.visit_date}`, { diagnoses: content.billing.diagnoses, services: await noteServices(db, m.businessId, content) });
+    }
     const providers = (
       await db.query("SELECT u.id, u.name_enc FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.business_id = $1 AND m.role NOT IN ('bookkeeper','accountant','front_desk') ORDER BY m.created_at", [m.businessId])
     ).rows.map((p) => ({ id: p.id, name: crypto.decrypt(p.name_enc) }));
     await audit(req, m, "client_view", "client", clientId);
     return {
-      name, patient: patient.person, patientSaved: patient.saved, policies, visits, providers,
+      name, patient: patient.person, patientSaved: patient.saved, policies, visits: visits.map((v) => ({ ...v, note: noted.get(v.key) ?? null })), providers,
       claims: claims.map((k) => ({ id: k.id, number: k.number, status: k.status, sentOn: k.sent_on, totalCents: k.total_cents })),
-      // The next claim starts with the last one's diagnoses and answers.
-      last: claims[0] ? { ...open<ClaimDetails>(claims[0].details_enc), lines: [], resubmission: "", originalRef: "", clientPaidCents: 0 } : null,
+      // The next claim starts with the last one's diagnoses and answers, and what the client's form says.
+      hasLast: claims.length > 0,
+      start: await claimStart(db, crypto, clientId),
     };
   });
 

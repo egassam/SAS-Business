@@ -1,3 +1,6 @@
+import { MAX_DIAGNOSES, isDiagnosisCode, isProcedureCode } from "./insurance.js";
+import type { NoteBilling } from "./insurance-intake.js";
+
 /**
  * SOAP notes (Subjective, Objective, Assessment, Plan) with massage-therapy
  * details. A note is a draft until it is signed; signed notes never change,
@@ -129,6 +132,8 @@ export interface SoapContent {
    * "objective", "assessment", "plan" or "extra.<field id>". Signing warns while any are left; cleared on signing.
    */
   copied?: string[];
+  /** Picked for the insurance claim (2026-12-22); signing makes the draft claim. */
+  billing?: NoteBilling;
   /** The client's health history this note was filled in from when it was started (2026-12-22). Set by the server. */
   fromForm?: FromForm;
 }
@@ -288,6 +293,11 @@ export function validateSoap(c: SoapContent): string | null {
   for (const p of [c.painBefore, c.painAfter]) {
     if (p !== null && (!Number.isInteger(p) || p < 0 || p > 10)) return "Pain is rated from 0 to 10.";
   }
+  if (c.billing) {
+    const { diagnoses: d, services: s } = c.billing;
+    if (d.length > MAX_DIAGNOSES || new Set(d).size !== d.length || d.some((x) => !isDiagnosisCode(x))) return "Check the diagnosis codes, like M54.50.";
+    if (new Set(s.map((x) => x.id)).size !== s.length || s.some((x) => !isProcedureCode(x.code))) return "Check the services for the claim.";
+  }
   if (c.copied !== undefined) {
     const known = writtenParts(c.template ?? "massage").map((x) => x.key);
     if (!Array.isArray(c.copied) || c.copied.length > known.length || c.copied.some((k) => !known.includes(k))) return "Unknown copied part.";
@@ -380,6 +390,9 @@ export function startFromLastNote(last: SoapContent, today: SoapContent): SoapCo
   else delete out.marks;
   if (last.strokes?.length) out.strokes = last.strokes.map((l) => l.map(([x, y]) => [x, y] as [number, number]));
   else delete out.strokes;
+  // The diagnoses usually stay; what was done is picked each time.
+  const diagnoses = today.billing?.diagnoses.length ? today.billing.diagnoses : last.billing?.diagnoses ?? [];
+  if (diagnoses.length) out.billing = { diagnoses: [...diagnoses], services: today.billing?.services ?? [] };
   const copied = writtenParts(today.template ?? "massage").filter((p) => writtenText(last, p.key).trim()).map((p) => p.key);
   if (copied.length) out.copied = copied;
   else delete out.copied;

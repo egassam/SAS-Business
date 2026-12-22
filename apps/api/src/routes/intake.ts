@@ -20,6 +20,8 @@ import {
   healthHistoryProblems,
   signatureProblems,
   utcToZoned,
+  DEFAULT_INSURANCE_PERMISSION, EMPTY_PERSON, MAX_CARDS_PER_FORM, cleanInsuranceIntake, companyKey, insuranceIntakeProblems, policyDetailsOf, sameInsurance,
+  type ClaimPerson, type InsuranceIntake, type PolicyDetails,
   type Consent,
   type HealthHistory,
   type IntakeKind,
@@ -31,8 +33,11 @@ import type { Db } from "../db.js";
 import { mailSettings, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
 import { requireFullClient, seesFullClient, requireClient } from "../client-access.js";
+import { billsInsurance } from "../claim-start.js";
+import { jpegSize } from "../social.js";
+import { inTransaction } from "./scheduling.js";
 
-const kindSchema = z.enum(["health_history", "consent"]);
+const kindSchema = z.enum(["health_history", "consent", "insurance"]);
 const healthHistorySchema = z.object({
   dateOfBirth: z.string().max(10),
   emergencyName: z.string().max(200),
@@ -65,10 +70,24 @@ const questionSchema = z.object({
   options: z.array(z.string().max(200)).max(20).default([]),
   required: z.boolean().default(false),
 });
+const short = (n: number) => z.string().max(n);
+const insuredPerson = z.object({ lastName: short(40), firstName: short(40), middle: short(20), dob: short(10), sex: z.enum(["M", "F", ""]), address: short(80), city: short(40), state: short(2), zip: short(10), phone: short(30) });
+const insuranceSchema = z.object({
+  using: z.boolean().nullable(),
+  person: insuredPerson,
+  policies: z.array(z.object({ company: short(80), memberId: short(40), group: short(40), planName: short(60), claimNumber: short(40), relationship: z.enum(["self", "spouse", "child", "other"]), insured: insuredPerson })).max(2),
+  accident: z.object({ kind: z.enum(["", "none", "auto", "work", "other"]), date: short(10), state: short(2) }),
+  permissionAgreed: z.boolean(),
+  /** Photos of the cards (JPEG, made smaller on the phone). */
+  cards: z.array(z.object({ policy: z.union([z.literal(0), z.literal(1)]), side: z.enum(["front", "back"]), image: z.string().max(3_000_000) })).max(MAX_CARDS_PER_FORM).default([]),
+});
+/** Wrong dates of birth allowed per link before "Fill in what you have" stops. */
+const PREFILL_TRIES = 5;
 const submitSchema = z.object({
   token: z.string().min(20).max(100),
   healthHistory: healthHistorySchema.optional(),
   consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
+  insurance: insuranceSchema.optional(),
   signature: signatureSchema,
   /** Answers to the owner's own questions, by question id. */
   customAnswers: z.record(z.string().max(20), z.union([z.boolean(), z.string().max(4000), z.array(z.string().max(200)).max(20), z.null()])).optional(),
@@ -105,10 +124,111 @@ export async function registerIntake(
     return m;
   };
 
+  // ---- Insurance (owner, 2026-12-22) ---------------------------------------------------
+  const insuranceText = (b: { intake_insurance_text: string | null }) => b.intake_insurance_text ?? DEFAULT_INSURANCE_PERMISSION;
+  const cardsOf = async (formId: string) =>
+    (await db.query<{ id: string; policy: 0 | 1; side: "front" | "back" }>("SELECT id, policy, side FROM intake_cards WHERE form_id = $1 ORDER BY policy, side DESC", [formId])).rows;
+
+  /** The client's details and coverage as they are now, and the dates of birth on record for them. */
+  async function insuranceOnFile(clientId: string, q: Pick<Db, "query"> = db) {
+    const billing = (await q.query("SELECT details_enc FROM client_billing WHERE client_id = $1", [clientId])).rows[0];
+    const policies = (
+      await q.query("SELECT p.id, p.payer_id, p.rank, p.details_enc, y.name FROM client_policies p JOIN insurance_payers y ON y.id = p.payer_id WHERE p.client_id = $1 AND p.ended_at IS NULL ORDER BY p.rank, p.created_at", [clientId])
+    ).rows.map((p) => ({ id: p.id as string, payerId: p.payer_id as string, rank: p.rank as 1 | 2, company: p.name as string, details: JSON.parse(crypto.decrypt(p.details_enc)) as PolicyDetails }));
+    const person = billing ? (JSON.parse(crypto.decrypt(billing.details_enc)) as ClaimPerson) : null;
+    let dobs: string[] = [];
+    if (person || policies.length) {
+      const hh = (await q.query("SELECT content_enc FROM intake_forms WHERE client_id = $1 AND kind = 'health_history' ORDER BY signed_at DESC LIMIT 1", [clientId])).rows[0];
+      dobs = [person?.dob, hh && (JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).dateOfBirth].filter((d): d is string => !!d);
+    }
+    return { person, policies, dobs };
+  }
+
+  const waitingForm = async (q: Pick<Db, "query">, clientId: string, lock = false) => {
+    const f = (
+      await q.query(`SELECT f.id, f.signed_date, f.content_enc FROM intake_forms f JOIN intake_insurance_checks k ON k.form_id = f.id WHERE f.client_id = $1 AND k.status = 'waiting' ORDER BY f.signed_at DESC LIMIT 1${lock ? " FOR UPDATE OF k" : ""}`, [clientId])
+    ).rows[0];
+    return f ? { id: f.id as string, date: f.signed_date as string, answers: JSON.parse(crypto.decrypt(f.content_enc)) as InsuranceIntake } : null;
+  };
+
+  /** Insurance a client typed that's waiting to be compared with the card. The front desk may do this: it holds no diagnosis or note. */
+  app.get<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/insurance-check", async (req) => {
+    const m = await canTakeForms(req, req.params.id);
+    const clientId = clientIdParam(req.params.clientId);
+    await assertClient(m, clientId);
+    const f = (await billsInsurance(db, m.businessId)) ? await waitingForm(db, clientId) : null;
+    if (!f) return { waiting: null };
+    const payers = (await db.query<{ id: string; name: string }>("SELECT id, name FROM insurance_payers WHERE business_id = $1 AND archived_at IS NULL ORDER BY lower(name)", [m.businessId])).rows;
+    const file = await insuranceOnFile(clientId);
+    await recordAudit(db, { action: "intake.insurance_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: f.id, ip: req.ip });
+    return {
+      waiting: {
+        formId: f.id, date: f.date, answers: f.answers, cards: await cardsOf(f.id), payers,
+        matches: f.answers.policies.map((p) => payers.find((y) => companyKey(y.name) === companyKey(p.company))?.id ?? null),
+        /** Coverage that ends when the client says they pay themselves, and a second one the form doesn't mention (kept). */
+        ends: f.answers.using ? [] : file.policies.map((p) => p.company),
+        keeps: f.answers.policies.length === 1 ? (file.policies.find((p) => p.rank === 2)?.company ?? null) : null,
+      },
+    };
+  });
+
+  app.post<{ Params: { id: string; clientId: string; formId: string } }>("/api/businesses/:id/clients/:clientId/insurance-check/:formId", async (req) => {
+    const m = await canTakeForms(req, req.params.id);
+    const clientId = clientIdParam(req.params.clientId);
+    const formId = clientIdParam(req.params.formId);
+    await assertClient(m, clientId);
+    const b = z.object({ use: z.boolean(), payerIds: z.array(z.uuid().nullable()).max(2) }).parse(req.body);
+    if (!(await billsInsurance(db, m.businessId))) throw new HttpError(404, "not_found");
+    await inTransaction(db, async (c) => {
+      const f = await waitingForm(c, clientId, true);
+      if (!f || f.id !== formId) throw new HttpError(409, "already_done", "This was checked already, or the client sent a newer form. Reload the page.");
+      await c.query("UPDATE intake_insurance_checks SET status = $2, done_by = $3, done_at = now() WHERE form_id = $1", [f.id, b.use ? "used" : "set_aside", m.userId]);
+      // Older ones (two records merged into one client) are out of date now.
+      await c.query("UPDATE intake_insurance_checks k SET status = 'set_aside', done_by = $2, done_at = now() FROM intake_forms f WHERE f.id = k.form_id AND f.client_id = $1 AND k.status = 'waiting'", [clientId, m.userId]);
+      if (!b.use) return;
+      const v = f.answers;
+      if (!v.using) {
+        await c.query("UPDATE client_policies SET ended_at = now() WHERE client_id = $1 AND ended_at IS NULL", [clientId]);
+        return;
+      }
+      await c.query("INSERT INTO client_billing (client_id, business_id, details_enc) VALUES ($1,$2,$3) ON CONFLICT (client_id) DO UPDATE SET details_enc = $3, updated_at = now()", [clientId, m.businessId, crypto.encrypt(JSON.stringify(v.person))]);
+      const file = await insuranceOnFile(clientId, c);
+      for (const [i, p] of v.policies.entries()) {
+        let payerId = b.payerIds[i] ?? null;
+        if (payerId) {
+          if (!(await c.query("SELECT 1 FROM insurance_payers WHERE id = $1 AND business_id = $2 AND archived_at IS NULL", [payerId, m.businessId])).rowCount) throw new HttpError(400, "invalid_input", "Choose the insurance company.");
+        } else {
+          // Its claims address is asked for on the first claim ("Checked for you").
+          payerId = (await c.query("INSERT INTO insurance_payers (business_id, name, kind) VALUES ($1,$2,$3) RETURNING id", [m.businessId, p.company, p.claimNumber ? "other" : "group"])).rows[0].id as string;
+        }
+        const now = file.policies.find((x) => x.rank === i + 1);
+        const details = crypto.encrypt(JSON.stringify(policyDetailsOf(p)));
+        if (now?.payerId === payerId) await c.query("UPDATE client_policies SET details_enc = $2 WHERE id = $1", [now.id, details]);
+        else {
+          if (now) await c.query("UPDATE client_policies SET ended_at = now() WHERE id = $1", [now.id]);
+          await c.query("INSERT INTO client_policies (business_id, client_id, payer_id, rank, details_enc) VALUES ($1,$2,$3,$4,$5)", [m.businessId, clientId, payerId, i + 1, details]);
+        }
+      }
+      // What the client's record is missing, filled in too.
+      await c.query("UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), birthday_enc = COALESCE(birthday_enc, $3) WHERE id = $1", [clientId, v.person.phone ? crypto.encrypt(v.person.phone) : null, crypto.encrypt(v.person.dob.slice(5))]);
+    });
+    await recordAudit(db, { action: b.use ? "intake.insurance_use" : "intake.insurance_set_aside", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: formId, ip: req.ip });
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string; cardId: string } }>("/api/businesses/:id/intake/cards/:cardId", async (req, reply) => {
+    const m = await canTakeForms(req, req.params.id);
+    const c = (await db.query<{ form_id: string; client_id: string; file_enc: Buffer }>("SELECT c.form_id, f.client_id, c.file_enc FROM intake_cards c JOIN intake_forms f ON f.id = c.form_id WHERE c.id = $1 AND c.business_id = $2", [clientIdParam(req.params.cardId), m.businessId])).rows[0];
+    if (!c) throw new HttpError(404, "not_found");
+    await requireClient(db, m, c.client_id);
+    await recordAudit(db, { action: "intake.card_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "intake_form", resourceId: c.form_id, ip: req.ip });
+    return reply.type("image/jpeg").send(crypto.openFile(c.file_enc));
+  });
+
   // ---- Settings (owner) ---------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/intake/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails, intake_questions FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails, intake_questions, intake_insurance_text FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     return {
       consentText: consentText(b),
       usingDefault: b.intake_consent_text === null,
@@ -117,6 +237,9 @@ export async function registerIntake(
       linkDays: b.intake_link_days,
       linkInEmails: b.intake_link_in_emails,
       questions: b.intake_questions as CustomQuestion[],
+      /** The permission clients sign to have their insurance billed (null: this business doesn't bill insurance). */
+      insuranceText: (await billsInsurance(db, m.businessId)) ? (b.intake_insurance_text ?? DEFAULT_INSURANCE_PERMISSION) : null,
+      defaultInsuranceText: DEFAULT_INSURANCE_PERMISSION,
       /** Where emailed links point (null: not known yet, so emails go without the link). */
       linkAddress: await publicBase(db, m.businessId, publicUrl),
     };
@@ -132,6 +255,7 @@ export async function registerIntake(
         linkInEmails: z.boolean().optional(),
         /** The owner's own questions; left out: unchanged. */
         questions: z.array(questionSchema).max(40).optional(),
+        insuranceText: z.string().trim().min(20, "Write the insurance permission (at least a sentence).").max(10_000).optional(),
       })
       .parse(req.body);
     const questions = b.questions ? cleanCustomQuestions(b.questions as CustomQuestion[]) : null;
@@ -139,8 +263,8 @@ export async function registerIntake(
     if (qProblem) throw new HttpError(400, "invalid_input", qProblem);
     const custom = b.consentText === DEFAULT_CONSENT_TEXT ? null : b.consentText;
     await db.query(
-      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails), intake_questions = COALESCE($6::jsonb, intake_questions) WHERE id = $1",
-      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null, questions ? JSON.stringify(questions) : null],
+      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails), intake_questions = COALESCE($6::jsonb, intake_questions), intake_insurance_text = CASE WHEN $7::text IS NULL THEN intake_insurance_text ELSE NULLIF($7, $8) END WHERE id = $1",
+      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null, questions ? JSON.stringify(questions) : null, b.insuranceText ?? null, DEFAULT_INSURANCE_PERMISSION],
     );
     await recordAudit(db, {
       action: "intake.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip,
@@ -161,6 +285,9 @@ export async function registerIntake(
     const latest = (k: IntakeKind) => forms.find((f) => f.kind === k) ?? null;
     const hh = latest("health_history");
     const consent = latest("consent");
+    const insurance = latest("insurance");
+    const insuranceOn = await billsInsurance(db, businessId);
+    const insuranceDue = insuranceOn && healthHistoryDue(insurance?.signed_date ?? null, today);
     const cautions = hh ? cautionConditions(JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).map((c) => c.label) : [];
     const open = (
       await db.query<{ id: string; kinds: string[]; mode: string; expires_at: Date }>(
@@ -171,7 +298,10 @@ export async function registerIntake(
     return {
       healthHistory: hh ? { id: hh.id, date: hh.signed_date, due: healthHistoryDue(hh.signed_date, today) } : null,
       consent: consent ? { id: consent.id, date: consent.signed_date } : null,
-      needed: [...(!hh || healthHistoryDue(hh.signed_date, today) ? ["health_history"] : []), ...(!consent ? ["consent"] : [])] as IntakeKind[],
+      /** Only where insurance is billed (or a form was signed while it was). */
+      insurance: insuranceOn || insurance ? { id: insurance?.id ?? null, date: insurance?.signed_date ?? null, due: insuranceDue } : null,
+      insuranceOn,
+      needed: [...(!hh || healthHistoryDue(hh.signed_date, today) ? ["health_history"] : []), ...(!consent ? ["consent"] : []), ...(insuranceDue ? ["insurance"] : [])] as IntakeKind[],
       cautions,
       forms: forms.map((f) => ({
         id: f.id,
@@ -233,6 +363,7 @@ export async function registerIntake(
       mode: f.mode,
       content: JSON.parse(crypto.decrypt(f.content_enc)),
       signature: JSON.parse(crypto.decrypt(f.signature_enc)),
+      cards: f.kind === "insurance" ? await cardsOf(f.id) : [],
     };
   });
 
@@ -246,13 +377,14 @@ export async function registerIntake(
     const client = await assertClient(m, clientId);
     const b = z
       .object({
-        kinds: z.array(kindSchema).min(1).max(2),
+        kinds: z.array(kindSchema).min(1).max(3),
         mode: z.enum(["link", "in_person"]),
         /** Email the link to the client, to this page address (the one staff are using). */
         emailTo: z.object({ base: z.url().max(300) }).optional(),
       })
       .parse(req.body);
     const kinds = INTAKE_KINDS.filter((k) => b.kinds.includes(k));
+    if (kinds.includes("insurance") && !(await billsInsurance(db, m.businessId))) throw new HttpError(400, "invalid_input", "Turn on Insurance billing under Modules first.");
     const biz = (await db.query("SELECT name, display_name, intake_link_days, contact_phone, phone_contact FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     const token = randomToken(32);
     // A front-desk session is short; a link lasts the business's chosen number of days.
@@ -308,7 +440,7 @@ export async function registerIntake(
     const r = (
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
-                b.intake_consent_text, b.intake_privacy_notice, b.intake_questions, b.contact_phone, b.phone_contact,
+                b.intake_consent_text, b.intake_privacy_notice, b.intake_questions, b.intake_insurance_text, b.contact_phone, b.phone_contact,
                 (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','accountant','front_desk')) > 1 AS several_providers
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now() AND b.closed_at IS NULL`,
@@ -336,12 +468,32 @@ export async function registerIntake(
       questions: (r.kinds as IntakeKind[]).includes("health_history") ? (r.intake_questions as CustomQuestion[]) : [],
       /** With more than one provider here, the consent form asks whether they may all see the client's information. */
       askSharing: r.several_providers && (r.kinds as IntakeKind[]).includes("consent"),
+      insuranceText: (r.kinds as IntakeKind[]).includes("insurance") ? insuranceText(r) : null,
+      /** Some of the insurance part is on file: the client can fill it in after typing their date of birth. */
+      insuranceOnFile: (r.kinds as IntakeKind[]).includes("insurance") && (await insuranceOnFile(r.client_id)).dobs.length > 0,
       today: utcToZoned(Date.now(), r.timezone).date,
       inPerson: r.mode === "in_person",
     };
   });
 
-  app.post("/api/intake/submit", { config: { rateLimit: { max: submitLimit, timeWindow: "1 minute" } } }, async (req) => {
+  /**
+   * What's on file for the insurance part, for the client to check instead of typing it again. The link alone
+   * isn't enough: the date of birth has to match, with a few tries per link.
+   */
+  app.post("/api/intake/prefill", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const b = z.object({ token: z.string().min(20).max(100), dateOfBirth: z.string().max(10) }).parse(req.body);
+    const r = await openRequest(b.token);
+    if (!(r.kinds as IntakeKind[]).includes("insurance")) throw new HttpError(404, "not_found");
+    // Counted before it's compared, so tries sent at the same moment all count.
+    const counted = (await db.query("UPDATE intake_requests SET prefill_tries = prefill_tries + 1 WHERE id = $1 AND prefill_tries < $2 RETURNING id", [r.id, PREFILL_TRIES])).rowCount;
+    const file = counted ? await insuranceOnFile(r.client_id) : null;
+    const ok = !!file && file.dobs.includes(b.dateOfBirth);
+    await recordAudit(db, { action: "intake.prefill", outcome: ok ? "success" : "denied", businessId: r.business_id, resourceType: "intake_request", resourceId: r.id, ip: req.ip });
+    if (!ok) throw new HttpError(403, "no_match", counted ? "That date doesn't match what we have. Check it, or fill in the form yourself." : "Too many tries. Please fill in the form yourself.");
+    return { person: file.person ?? { ...EMPTY_PERSON, dob: b.dateOfBirth }, policies: file.policies.map((p) => ({ company: p.company, ...p.details })) };
+  });
+
+  app.post("/api/intake/submit", { bodyLimit: 12 * 1024 * 1024, config: { rateLimit: { max: submitLimit, timeWindow: "1 minute" } } }, async (req) => {
     const body = submitSchema.parse(req.body);
     const r = await openRequest(body.token);
     const today = utcToZoned(Date.now(), r.timezone).date;
@@ -359,6 +511,23 @@ export async function registerIntake(
       consent = { text: consentText(r), agreed: body.consent.agreed, privacyNoticeReceived: r.intake_privacy_notice ? body.consent.privacyNoticeReceived : false };
       Object.assign(problems, prefix("consent", consentProblems(consent)));
       if (r.intake_privacy_notice && !body.consent.privacyNoticeReceived) problems["consent.privacyNoticeReceived"] = "Check the box to confirm you received the Notice of Privacy Practices.";
+    }
+    let insurance: InsuranceIntake | null = null;
+    let cards: Array<{ policy: number; side: string; bytes: Buffer }> = [];
+    if (kinds.includes("insurance")) {
+      if (!body.insurance) throw new HttpError(400, "invalid_input", "The insurance part is missing.");
+      const { permissionAgreed, cards: sent, ...rest } = body.insurance;
+      const answers: InsuranceIntake = { ...rest, permission: { text: insuranceText(r), agreed: permissionAgreed } };
+      Object.assign(problems, prefix("insurance", insuranceIntakeProblems(answers, today)));
+      insurance = cleanInsuranceIntake(answers);
+      cards = sent
+        .filter((c) => c.policy < insurance!.policies.length)
+        .map((c) => {
+          const jpeg = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(c.image);
+          const bytes = jpeg ? Buffer.from(jpeg[1]!, "base64") : null;
+          if (!bytes || !jpegSize(bytes)) throw new HttpError(400, "invalid_input", "A photo of the card couldn't be read. Try another photo, or leave it out.");
+          return { policy: c.policy, side: c.side, bytes };
+        });
     }
     const drawn = body.signature.method === "drawn";
     const signature: Signature = {
@@ -382,12 +551,22 @@ export async function registerIntake(
         const content =
           kind === "health_history"
             ? { ...cleanHealthHistory(hh!), ...(qs.length ? { custom: customAnswerRecords(qs, (body.customAnswers ?? {}) as Record<string, CustomAnswer>) } : {}) }
-            : consent!;
+            : kind === "consent"
+              ? consent!
+              : insurance!;
         const row = await client.query<{ id: string }>(
           "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode, share_with_practice) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
           [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === "consent" && r.several_providers ? share : null],
         );
         ids.push(row.rows[0]!.id);
+        if (kind === "insurance") {
+          const formId = row.rows[0]!.id;
+          // An older form still waiting is replaced by this one. The same as on file: nothing for staff to compare.
+          await client.query("UPDATE intake_insurance_checks k SET status = 'set_aside', done_at = now() FROM intake_forms f WHERE f.id = k.form_id AND f.client_id = $1 AND k.status = 'waiting'", [r.client_id]);
+          const same = sameInsurance(insurance!, await insuranceOnFile(r.client_id, client));
+          await client.query("INSERT INTO intake_insurance_checks (form_id, business_id, status) VALUES ($1,$2,$3)", [formId, r.business_id, same ? "nothing" : "waiting"]);
+          for (const c of cards) await client.query("INSERT INTO intake_cards (business_id, form_id, policy, side, file_enc) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", [r.business_id, formId, c.policy, c.side, crypto.sealFile(c.bytes)]);
+        }
       }
       // The client's own signed answer decides whether every provider here may see their information.
       if (kinds.includes("consent") && r.several_providers) {

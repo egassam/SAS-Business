@@ -14,6 +14,7 @@ export function IntakeSettingsPage() {
   const [loaded, setLoaded] = useState<IntakeSettings | null>(null);
   const [text, setText] = useState("");
   const [privacy, setPrivacy] = useState(false);
+  const [insurance, setInsurance] = useState("");
   const [days, setDays] = useState("7");
   const [inEmails, setInEmails] = useState(true);
   const [questions, setQuestions] = useState<Array<CustomQuestion & { optionsText: string }>>([]);
@@ -31,6 +32,7 @@ export function IntakeSettingsPage() {
         if (!current) return;
         setLoaded(s);
         setText(s.consentText);
+        setInsurance(s.insuranceText ?? "");
         setPrivacy(s.privacyNotice);
         setDays(String(s.linkDays));
         setInEmails(s.linkInEmails);
@@ -51,7 +53,7 @@ export function IntakeSettingsPage() {
     const problem = customQuestionsProblem(qs);
     if (problem) return setError(problem);
     try {
-      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days), linkInEmails: inEmails, questions: qs });
+      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days), linkInEmails: inEmails, questions: qs, ...(loaded?.insuranceText != null ? { insuranceText: insurance } : {}) });
       setNotice("Saved. Forms signed from now on use this wording; forms already signed keep theirs.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
@@ -99,6 +101,21 @@ export function IntakeSettingsPage() {
           ))}
         <Field label="Links work for (days)" type="number" min={1} max={60} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} style={{ maxWidth: "8rem" }} />
       </section>
+      {loaded.insuranceText !== null && (
+        <section className="card stack" aria-labelledby="insurance-title">
+          <h2 id="insurance-title" style={{ margin: 0 }}>Insurance</h2>
+          <TextArea
+            label="Permission to bill insurance"
+            hint="Clients agree to this on the Insurance part of the form, and claims then show their signature on file. Leave a blank line between paragraphs. Have a lawyer check it."
+            rows={10}
+            value={insurance}
+            onChange={(e) => setInsurance(e.target.value)}
+          />
+          <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setInsurance(loaded.defaultInsuranceText)}>
+            Use the built-in insurance wording
+          </button>
+        </section>
+      )}
       <section className="card stack" aria-labelledby="questions-title">
         <h2 id="questions-title" style={{ margin: 0 }}>Your own questions</h2>
         <p className="hint" style={{ margin: 0 }}>

@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { CLAIM_STATUS_LABELS, EMPTY_CLAIM, EMPTY_POLICY, RELATIONSHIPS, formatCents, type ClaimLine, type ClaimPerson, type PolicyDetails, type Relationship } from "@sas/core";
+import { CLAIM_STATUS_LABELS, EMPTY_POLICY, RELATIONSHIPS, claimFromVisits, formatCents, type ClaimPerson, type PolicyDetails, type Relationship } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { Check, PersonFields, Select } from "../components/InsuranceFields";
+import { InsuranceCheck } from "../components/InsuranceCheck";
 import { PageTitle } from "../components/PageTitle";
 import { useCurrentBusiness } from "../lib/business";
 import { shortDate } from "../lib/dates";
@@ -30,8 +31,9 @@ export function ClientInsurance() {
       <PageTitle>{`Insurance for ${client.name}`}</PageTitle>
       <Link to={`/clients/${clientId}`}>Back to {client.name}</Link>
       {msg && <Alert kind="success">{msg}</Alert>}
+      <InsuranceCheck businessId={business.id} clientId={clientId} onUsed={reload} />
       <Policies businessId={business.id} clientId={clientId} policies={client.policies} home={home} onSaved={saved} />
-      <Billing key={String(client.patientSaved)} businessId={business.id} clientId={clientId} client={client} onSaved={saved} />
+      <Billing key={JSON.stringify(client.patient)} businessId={business.id} clientId={clientId} client={client} onSaved={saved} />
       {client.policies.length > 0 && <NewClaim businessId={business.id} home={home} client={client} />}
       {client.claims.length > 0 && (
         <section className="stack" aria-labelledby="ci-claims">
@@ -197,18 +199,18 @@ function NewClaim({ businessId, home, client }: { businessId: string; home: Insu
   const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const last = client.last;
-  const pointers = last?.diagnoses.length ? "A" : "";
-  const lines = (v: Visit): ClaimLine[] => {
-    const codes = home.codes.filter((c) => v.serviceId && c.serviceId === v.serviceId);
-    const line = { date: v.date, place: "11", pointers, providerId: client.providers.some((p) => p.id === v.providerId) ? v.providerId : "" };
-    return codes.length ? codes.map((c) => ({ ...line, code: c.code, modifiers: c.modifiers, chargeCents: c.chargeCents, units: c.units })) : [{ ...line, code: "", modifiers: [], chargeCents: 0, units: 1 }];
-  };
+  // What was picked in the visit's note, else what's tied to the service.
+  const toBill = (v: Visit) => ({
+    date: v.date,
+    providerId: client.providers.some((p) => p.id === v.providerId) ? v.providerId : "",
+    diagnoses: v.note?.diagnoses ?? [],
+    services: v.note?.services.length ? v.note.services : home.codes.filter((c) => v.serviceId && c.serviceId === v.serviceId),
+  });
   async function start() {
     setBusy(true);
     try {
       const visits = client.visits.filter((v) => picked.includes(v.key)).reverse();
-      const { id } = await insurance.newClaim(businessId, policyId, { ...EMPTY_CLAIM, ...last, lines: visits.flatMap(lines) });
+      const { id } = await insurance.newClaim(businessId, policyId, claimFromVisits(client.start, visits.map(toBill)));
       navigate(`/insurance/claims/${id}`);
     } catch (e) {
       setError(errText(e, "Could not start the claim."));
@@ -234,7 +236,7 @@ function NewClaim({ businessId, home, client }: { businessId: string; home: Insu
       ) : (
         <p className="muted" style={{ margin: 0 }}>No visits in the last year. You can type the services on the claim.</p>
       )}
-      {last && <p className="hint" style={{ margin: 0 }}>It starts with the diagnoses from this client's last claim. Check that they still fit.</p>}
+      <p className="hint" style={{ margin: 0 }}>{client.hasLast ? "It starts with the diagnoses from the visits' notes, or else from this client's last claim. Check that they still fit." : "It starts with the diagnoses and services picked in the visits' signed notes."}</p>
       <button className="btn" type="button" disabled={busy} style={{ justifySelf: "start" }} onClick={start}>Start the claim</button>
     </section>
   );

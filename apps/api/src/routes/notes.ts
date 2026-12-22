@@ -1,11 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { EMPTY_SOAP, can, occurrenceDays, fillFromForm, formIsNewSince, readyToSign, soapTemplateFor, toDay, validateSoap, type HealthHistory, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
+import { EMPTY_SOAP, can, occurrenceDays, fillFromForm, formIsNewSince, formatDiagnosis, readyToSign, soapTemplateFor, toDay, validateSoap, type HealthHistory, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
+import { billsInsurance, claimFromNote, type NoteClaim } from "../claim-start.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { seesFullClient, requireFullClient, canSeeClient, requireClient, openEmergencyAccess } from "../client-access.js";
+import { inTransaction } from "./scheduling.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -26,6 +28,11 @@ const contentSchema = z.object({
   strokes: z.array(z.array(z.tuple([z.number(), z.number()])).max(400)).max(40).optional(),
   // Written parts still as copied from the last visit (2026-12-20): checked by validateSoap.
   copied: z.array(z.string().max(60)).max(30).optional(),
+  // For the insurance claim (2026-12-22): checked by validateSoap.
+  billing: z.object({
+    diagnoses: z.array(z.string().max(12)).max(12),
+    services: z.array(z.object({ id: z.uuid(), code: z.string().max(5), modifiers: z.array(z.string().max(2)).max(4), label: z.string().max(120) })).max(20),
+  }).optional(),
 });
 
 export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
@@ -42,6 +49,10 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     else c.template = template;
     if (!c.extra || !Object.keys(c.extra).length) delete c.extra;
     if (c.copied && !c.copied.length) delete c.copied;
+    if (c.billing) {
+      c.billing.diagnoses = c.billing.diagnoses.map(formatDiagnosis);
+      if (!c.billing.diagnoses.length && !c.billing.services.length) delete c.billing;
+    }
     if (c.marks) {
       c.marks = c.marks.map((m) => ({ region: m.region, kind: m.kind, ...(m.note?.trim() ? { note: m.note.trim() } : {}), ...(m.x !== undefined && m.y !== undefined ? { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 } : {}) }));
       if (!c.marks.length) delete c.marks;
@@ -214,7 +225,15 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
         break;
       }
     }
-    return { lastVisit, intake, startFrom };
+    // What can be picked for the insurance claim, where the business bills insurance.
+    const billing =
+      !n.signed_at && (await billsInsurance(db, m.businessId))
+        ? {
+            codes: (await db.query("SELECT id, code, modifiers, label FROM procedure_codes WHERE business_id = $1 ORDER BY code, created_at", [m.businessId])).rows,
+            insured: !!(await db.query("SELECT 1 FROM client_policies WHERE client_id = $1 AND ended_at IS NULL", [n.client_id])).rowCount,
+          }
+        : null;
+    return { lastVisit, intake, startFrom, billing };
   });
 
   /** Saves a draft. Signed notes cannot be changed (the database refuses too). */
@@ -245,9 +264,15 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       delete content.copied;
       await db.query("UPDATE soap_notes SET content_enc = $2 WHERE id = $1 AND signed_at IS NULL", [n.id, crypto.encrypt(JSON.stringify(content))]);
     }
-    await db.query("UPDATE soap_notes SET signed_at = now(), signed_by = $2 WHERE id = $1", [n.id, m.userId]);
+    const claim = await inTransaction(db, async (c): Promise<NoteClaim> => {
+      const r = await c.query("UPDATE soap_notes SET signed_at = now(), signed_by = $2 WHERE id = $1 AND signed_at IS NULL", [n.id, m.userId]);
+      if (!r.rowCount) throw new HttpError(409, "note_signed", "This note is already signed.");
+      // The draft claim from what was picked in the note (owner, 2026-12-22). A person checks and sends it.
+      return claimFromNote(c, crypto, { id: n.id, businessId: m.businessId, clientId: n.client_id, appointmentId: n.appointment_id, visitDate: n.visit_date, authorId: n.author_user_id, content });
+    });
     await recordAudit(db, { action: "note.sign", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "note", resourceId: n.id, ip: req.ip });
-    return { ok: true };
+    if (typeof claim === "object") await recordAudit(db, { action: "insurance.claim_create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "claim", resourceId: claim.id, ip: req.ip, metadata: { from: "note" } });
+    return { ok: true, claim };
   });
 
   app.post<{ Params: { id: string; noteId: string } }>("/api/businesses/:id/notes/:noteId/addenda", async (req, reply) => {

@@ -22,7 +22,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        setKinds(s.needed.length ? s.needed : [...INTAKE_KINDS]);
+        setKinds(s.needed.length ? s.needed : INTAKE_KINDS.filter((k) => k !== "insurance" || s.insuranceOn));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
@@ -85,6 +85,12 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           <strong>Consent: </strong>
           {summary.consent ? <>signed {longDate(summary.consent.date)}</> : <span className="badge badge-warn">Needed</span>}
         </li>
+        {summary.insurance && (
+          <li>
+            <strong>Insurance: </strong>
+            {!summary.insurance.date ? <span className="badge badge-warn">Needed</span> : summary.insurance.due ? <><span className="badge badge-warn">Out of date</span> signed {longDate(summary.insurance.date)}, ask if anything changed</> : <>signed {longDate(summary.insurance.date)}</>}
+          </li>
+        )}
       </ul>
       {summary.cautions.length > 0 && (
         <div className="alert alert-caution">
@@ -103,7 +109,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           <fieldset>
             <legend className="legend">Forms to fill in</legend>
             <div className="choice-list compact-list">
-              {INTAKE_KINDS.map((k) => (
+              {INTAKE_KINDS.filter((k) => k !== "insurance" || summary.insuranceOn).map((k) => (
                 <label key={k} className="choice compact">
                   <input type="checkbox" checked={kinds.includes(k)} onChange={(e) => setKinds(e.target.checked ? INTAKE_KINDS.filter((x) => x === k || kinds.includes(x)) : kinds.filter((x) => x !== k))} />
                   <span>{INTAKE_LABELS[k]}</span>
@@ -148,7 +154,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
             {summary.openLinks.map((l) => (
               <li key={l.id} className="row" style={{ justifyContent: "space-between" }}>
                 <span>
-                  {l.kinds.map((k) => INTAKE_LABELS[k]).join(" and ")}, works until {shortDate(dayIn(l.expiresAt, business?.timezone))}
+                  {new Intl.ListFormat("en-US").format(l.kinds.map((k) => INTAKE_LABELS[k]))}, works until {shortDate(dayIn(l.expiresAt, business?.timezone))}
                 </span>
                 {canTake && (
                   <button className="btn btn-secondary" onClick={() => stop(l.id)}>
@@ -207,7 +213,7 @@ export function IntakeReminder({ businessId, clientId }: { businessId: string; c
           <strong>Check before treatment:</strong> {summary.cautions.join(", ")}.{" "}
         </>
       )}
-      {summary.needed.length > 0 && <>Intake forms needed: {summary.needed.map((k) => INTAKE_LABELS[k].toLowerCase()).join(" and ")}. </>}
+      {summary.needed.length > 0 && <>Intake forms needed: {new Intl.ListFormat("en-US").format(summary.needed.map((k) => INTAKE_LABELS[k].toLowerCase()))}. </>}
       <Link to={`/clients/${clientId}#intake`}>Intake forms</Link>
     </div>
   );
