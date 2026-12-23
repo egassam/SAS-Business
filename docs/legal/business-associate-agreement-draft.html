@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- Source of No-SAS-Business-BAA-draft.pdf (own wording). Print to PDF (Letter) with Chromium to rebuild. Facts it relies on:
+     30 days then deletion (apps/api/src/closing.ts), monthly database backup kept 12 months and activity log kept 6 years (infra/aws/sas-business.yaml). -->
+<html lang="en"><head><meta charset="utf-8"><title>No SAS Business: Business Associate Agreement (draft for attorney review)</title>
+<style>
+@page { size: Letter; margin: 0.85in 0.95in 0.9in; }
+body { font: 11pt/1.48 "Liberation Serif", serif; color: #111; margin: 0; }
+h1 { font: bold 19pt "Liberation Sans", sans-serif; margin: 0 0 4pt; }
+h2 { font: bold 12pt "Liberation Sans", sans-serif; margin: 15pt 0 4pt; break-after: avoid; }
+p { margin: 5pt 0; } li { margin: 4pt 0; } ol, ul { padding-left: 22pt; margin: 4pt 0; } ol.a { list-style: lower-alpha; }
+.sub { color: #444; } .c { color: #555; font-size: 9pt; } .new { break-before: page; }
+.sig { break-inside: avoid; display: flex; gap: 32pt; margin-top: 14pt; } .sig div { flex: 1; } .l { border-bottom: 1px solid #111; height: 25pt; } .sig span { font-size: 9.5pt; }
+</style></head><body>
+<section>
+<h1>Business Associate Agreement</h1>
+<div class="sub">DRAFT for attorney review, December 23, 2026. Not for signing. Words in [brackets] need to be filled in or decided.</div>
+<p>This agreement is between <b>[legal name of the company that runs No SAS Business]</b> ("we", "us") and <b>[customer's legal name]</b> ("Customer"). It starts on [date], or on the day Customer first puts protected health information in the app, if that is earlier.</p>
+
+<h2>1. Why there is an agreement</h2>
+<p>Customer uses No SAS Business ("the app") under its subscription terms ("the Terms"). In the app, Customer keeps information about its clients that HIPAA protects. HIPAA requires this agreement before we hold that information for Customer. It applies when Customer is a covered entity, or is a business associate of one.</p>
+
+<h2>2. Words used here</h2>
+<p>"HIPAA" means the Health Insurance Portability and Accountability Act of 1996, the HITECH Act, and their rules at 45 CFR Parts 160 and 164, as they change over time. "PHI" means protected health information that we create, receive, maintain or transmit for Customer. Breach, unsecured protected health information, security incident, subcontractor, designated record set, individual and Secretary have the meanings HIPAA gives them.</p>
+
+<h2>3. How we may use and share PHI</h2>
+<ol class="a">
+<li>We may use and share PHI only to provide, support and secure the app for Customer, as this agreement allows, or as the law requires. <span class="c">164.504(e)(2)(i), (ii)(A)</span></li>
+<li>We may use PHI for our own proper management and administration, and to meet our legal responsibilities. We may share it for those purposes only if the law requires it, or if the person receiving it gives us reasonable assurances that they will keep it confidential, use or share it further only as the law requires or for the purpose we gave it, and tell us of any breach of its confidentiality they learn of. <span class="c">164.504(e)(4)</span></li>
+<li>We will not use or share PHI in a way that would break HIPAA's Privacy Rule if Customer did it, except as (b) allows. <span class="c">164.504(e)(2)(i)</span></li>
+<li>We will use, share and ask for only the minimum PHI needed. <span class="c">164.502(b)</span></li>
+<li>We will not sell PHI or use it for advertising.</li>
+</ol>
+
+<h2>4. How we protect PHI</h2>
+<p>We will use appropriate safeguards, and will comply with the parts of HIPAA's Security Rule (45 CFR Part 164, Subpart C) that apply to us, to prevent any use or sharing of PHI that this agreement does not allow. This includes encrypting PHI where the app stores it and when it travels between a person's device and the app. <span class="c">164.504(e)(2)(ii)(B); 164.314(a)(2)(i)(A)</span></p>
+
+<h2>5. What we report to Customer</h2>
+<ol class="a">
+<li><b>Breaches.</b> We will tell Customer about a breach of unsecured PHI without unreasonable delay, and no later than [30] calendar days after we discover it. As far as we can, we will say who is affected and give the other information Customer needs for its own notices, and send the rest as we learn it. <span class="c">164.410; 164.504(e)(2)(ii)(C)</span></li>
+<li><b>Other uses, sharing and security incidents.</b> We will report any use or sharing of PHI that this agreement does not allow, and any successful security incident involving PHI, within [30] calendar days after we become aware of it. <span class="c">164.314(a)(2)(i)(C)</span></li>
+<li><b>Unsuccessful attempts.</b> Pings, port scans, failed sign-ins and similar attempts that do not reach PHI happen all the time. This paragraph is our notice of them, and we will not report each one.</li>
+<li>We will take reasonable steps to limit any harm we know of from a use or sharing of PHI by us or our subcontractors that breaks this agreement.</li>
+</ol>
+
+<h2>6. Our subcontractors</h2>
+<ol class="a">
+<li>Any subcontractor that creates, receives, maintains or transmits PHI for us must first agree in writing to the same restrictions and conditions that apply to us, and to comply with the parts of the Security Rule that apply to it. <span class="c">164.504(e)(2)(ii)(D); 164.314(a)(2)(i)(B)</span></li>
+<li>On the date of this draft, our only subcontractor for PHI is Amazon Web Services. We will give Customer a current list when asked.</li>
+<li>Services that Customer chooses and connects to the app with its own account, such as its own email, calendar or payment account, are Customer's vendors, not our subcontractors. Customer is responsible for any agreement HIPAA requires with them.</li>
+</ol>
+
+<h2>7. Clients' rights to their information</h2>
+<ol class="a">
+<li><b>Access.</b> Customer can see and download the PHI it keeps in the app. If Customer needs our help to answer a client's request for access, we will give it within [10] business days after Customer asks. <span class="c">164.504(e)(2)(ii)(E); 164.524</span></li>
+<li><b>Changes.</b> Customer can correct or add to records in the app. A signed note stays as signed, and corrections are added to it. If Customer needs our help, we will make the amendment, or make it possible, within [10] business days after Customer asks. <span class="c">164.504(e)(2)(ii)(F); 164.526</span></li>
+<li><b>List of disclosures.</b> We will keep a record of the disclosures we make that HIPAA requires to be counted, and give it to Customer within [10] business days after Customer asks. <span class="c">164.504(e)(2)(ii)(G); 164.528</span></li>
+<li>If a client asks us directly, we will send the request to Customer within [10] business days. Customer answers it.</li>
+</ol>
+
+<h2>8. Customer's own duties, and government review</h2>
+<ol class="a">
+<li>If we agree to carry out one of Customer's duties under the Privacy Rule, we will follow the rules that apply to Customer for that duty. <span class="c">164.504(e)(2)(ii)(H)</span></li>
+<li>We will make our internal practices, books and records about the use and sharing of PHI available to the Secretary of Health and Human Services, to check compliance with HIPAA. <span class="c">164.504(e)(2)(ii)(I)</span></li>
+</ol>
+
+<h2>9. What Customer agrees to</h2>
+<ol class="a">
+<li>Customer will have any permission or authorization the law requires before it puts PHI in the app or uses the app to share it.</li>
+<li>Customer will tell us about limits in its notice of privacy practices, restrictions it has agreed to, and permissions a client changes or takes back, if they affect how we may use or share PHI.</li>
+<li>Customer will not ask us to use or share PHI in a way that would break HIPAA if Customer did it.</li>
+<li>Customer decides who on its team can use the app and what each person can see. It will keep sign-ins private, remove people who leave, and tell us promptly if it thinks an account was misused.</li>
+</ol>
+
+<h2>10. How long this lasts, and ending it</h2>
+<ol class="a">
+<li>This agreement lasts as long as we hold PHI for Customer, even after the Terms end.</li>
+<li>If Customer determines that we have broken an important term of this agreement, it may end this agreement and its subscription. It may first give us [30] days to fix the problem. <span class="c">164.504(e)(2)(iii)</span></li>
+<li>If Customer breaks an important term of this agreement and does not fix it within [30] days after we tell it in writing, we may end this agreement and its subscription.</li>
+</ol>
+
+<h2>11. Returning and deleting PHI</h2>
+<p class="c">164.504(e)(2)(ii)(J)</p>
+<ol class="a">
+<li>Customer can download its data before it closes its business in the app.</li>
+<li>After Customer closes its business in the app, it has 30 days to reopen it or have the data deleted sooner. After that, we delete its PHI from the live app.</li>
+<li>Deleted PHI stays in our encrypted backups until they expire, no later than [13 months] after it is deleted from the live app. Removing one customer's information from a backup is not feasible. Until those backups expire, we will keep protecting that PHI under this agreement and will not use or share it for anything except restoring the app after a failure. If we restore a backup, we will delete that PHI again.</li>
+<li>We keep the app's security activity log for at least 6 years. It records who did what and when, using ID numbers. It does not hold clients' names or health information.</li>
+</ol>
+
+<h2>12. General</h2>
+<ol class="a">
+<li>If this agreement and the Terms disagree about PHI, this agreement controls.</li>
+<li>If something here is unclear, it will be read in the way that lets both sides comply with HIPAA.</li>
+<li>If HIPAA changes, both sides will change this agreement as needed to comply. Other changes must be in writing and agreed by both sides.</li>
+<li>This agreement gives no rights to anyone except Customer and us.</li>
+<li>[Attorney to provide: who pays the costs of a breach, any limit on liability, and which state's law applies.]</li>
+<li>Notices to us go to info@bcswellnessmhk.com and [mailing address]. Notices to Customer go to the owner's email address in the app.</li>
+<li>This agreement may be signed on paper or electronically.</li>
+</ol>
+<div class="sig"><div><b>For us</b><div class="l"></div><span>Signature</span><div class="l"></div><span>Name and title</span><div class="l"></div><span>Date</span></div><div><b>For Customer</b><div class="l"></div><span>Signature</span><div class="l"></div><span>Name and title</span><div class="l"></div><span>Date</span></div></div>
+</section>
+<section class="new">
+<h1 style="font-size:16pt">Notes for the attorney</h1>
+<div class="sub">Not part of the agreement. The small section numbers in the draft show which HIPAA rule each part is meant to meet; please remove them from the final version.</div>
+<ol>
+<li><b>Missing terms:</b> Does the draft cover everything 45 CFR 164.504(e) and 164.314(a) require, and anything Kansas or other states add?</li>
+<li><b>Costs and liability (12e):</b> Nothing is written yet. The subscription terms also have no limit on liability and don't say which state's law applies. What should each one say?</li>
+<li><b>Time limits in brackets:</b> Are they right? HIPAA's outer limit for our breach notice to a customer is 60 days (164.410); the draft says 30.</li>
+<li><b>Backups (11c):</b> The database is backed up every month, and each monthly backup is kept for 12 months. Is it right to call removal from backups "not feasible" and protect the information until they expire?</li>
+<li><b>Activity log (11d):</b> After a customer leaves, the log keeps ID numbers with dates and actions, but no client names or health information. Is it all right to keep it for 6 years?</li>
+<li><b>Accepting it online:</b> Can a customer's owner accept this agreement by checking a box in the app, and what should the app record? Should it be required before any client information is entered?</li>
+<li><b>Substance use treatment records:</b> The draft doesn't cover the extra federal rules for them (42 CFR Part 2). Should it, or should the terms say the app isn't meant for them?</li>
+</ol>
+</section>
+</body></html>
