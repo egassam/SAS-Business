@@ -9,30 +9,36 @@ h2 { font: bold 13pt "Liberation Sans", sans-serif; border-bottom: 1px solid #77
 .sub, .small { color: #444; } .small { font-size: 10pt; }
 section + section { break-before: page; } section + section h2 { margin-top: 0; }
 ol { padding-left: 24pt; } li { break-inside: avoid; border-bottom: 1px solid #999; padding-bottom: 38pt; margin-bottom: 9pt; }
-section + section li { padding-bottom: 34pt; }
+section + section li { padding-bottom: 30pt; }
+ul li { border: 0; padding: 0; margin: 3pt 0; }
 </style></head><body>
 <section>
 <h1>No SAS Business: questions for the accountant</h1>
-<div class="sub">December 22, 2026. Each question says how the app works today, with space for your answer.</div>
+<div class="sub">Updated December 23, 2026. Each question says how the app works today, with space for your answer.</div>
 <h2>A. Sales tax on No SAS Business subscriptions</h2>
-<p>You told us sales tax must be collected on subscriptions. The app now uses Stripe Tax: tax is added on top of the price, worked out from each customer business's billing address, and only charged in states where No SAS Business has added a registration in Stripe. Every part of the subscription is coded as "software as a service, business use".</p>
+<p>The app is business software used in a web browser. Customers don't download or install anything, and the server is in Ohio. The app can add sales tax through Stripe Tax, on top of the price, based on each customer business's billing address. It charges tax only in states where No SAS Business has added a registration in Stripe.</p>
+<p class="small">Prices: Solo is $49 a month for 1 person. Team is $99 a month for up to 5 people; each 5 more people add $20 a month. Each more location is $20 a month. A business can pay for the year up front instead: 12 months for the price of 10.</p>
 <ol>
-<li><b>Which states should No SAS Business register in now?</b> Is a software subscription used online (nothing downloaded) taxable in Kansas?
-<div class="small">Prices: Solo is $49 a month for 1 person. Team is $99 a month for up to 5 people; each 5 more people add $20 a month. Each more location is $20 a month. A business can pay for the year up front instead: 12 months for the price of 10.</div></li>
-<li><b>When do we need to register in another state?</b> Stripe tracks sales in each state and warns when they get close to that state's threshold. Is waiting for that warning enough, or should we register ahead of time anywhere?</li>
-<li><b>Is the bank connection taxed the same way?</b> It's included in every plan for up to 5 connected bank accounts, with no separate charge. Each account after that adds $2 a month, billed on the same subscription with the same tax code.</li>
-<li><b>Tax-exempt customers:</b> a business that says it doesn't owe sales tax (for example a non-profit) is marked exempt by hand in Stripe. What proof should we get and keep?</li>
-<li><b>Filing:</b> who should file the sales tax returns, how often, and do you want reports from Stripe or from the app?</li>
+<li><b>Is the subscription taxable in Kansas?</b> You told us to collect sales tax on subscriptions, and our attorney also says Kansas taxes them. But the Kansas Department of Revenue's guide EDU-71R (July 23, 2010), section IV(e), says a taxable lease "does not include obtaining remote access to someone else's computer software", including charges from an application service provider. Section IV(i) says such a provider's charges for its services "are not subject to sales tax". Does that still apply to us? Should we ask the Department for a written answer before we register?</li>
+<li><b>Which other states should we register in, and when?</b> Our attorney says to find out in advance whether each state taxes the subscription. Which states should we check first? Stripe warns us when our sales get close to a state's threshold. Is waiting for that warning enough?</li>
+<li><b>Filing.</b> If we do collect Kansas tax, will you file the returns or should we, and which reports do you need? The Department's Publication KS-1510 goes by the tax due in a year: up to $1,000 is filed once a year, $1,000.01 to $5,000 every quarter, and more than that every month.</li>
 </ol>
+<p><b>Already answered by our attorney.</b> Please tell us if you disagree:</p>
+<ul>
+<li>The bank connection is part of the service, so it's taxed the same way as the subscription.</li>
+<li>For a non-profit that says it's exempt, we ask for its exemption certificate from the Department of Revenue.</li>
+</ul>
 </section>
 <section>
-<h2>B. Tax rules in the app marked "check with your accountant"</h2>
+<h2>B. Tax rules in the app</h2>
 <p>These apply to every business that keeps its books in the app. Please tell us if any of them is wrong or needs a warning.</p>
-<ol start="6">
+<ol start="4">
 <li><b>Depreciation.</b> Straight-line is the default. The other choices are MACRS (IRS Publication 946 half-year tables for 3- to 20-year property; 27.5- and 39-year property straight-line, mid-month), Section 179 (the whole cost in the month it's put to use) and bonus depreciation with the rest by MACRS. Default lives: equipment and furniture 7 years, computers and vehicles 5, buildings 39. Not handled: the mid-quarter convention, and Section 179's yearly limits and phase-out. Is this right, and is anything missing that small businesses need?</li>
 <li><b>Quarterly estimated taxes.</b> The helper works out federal income tax and self-employment tax on the profit, with half of the self-employment tax deducted. Partners pay both on their share; S-corp owners pay income tax only on their share; a C-corp pays 21%. The business picks either this year's profit projected to the full year, or the safe harbor (last year's total tax, 110% when last year's income was over $150,000). Other deductions, such as the qualified business income deduction, are typed in by hand, and a flat state rate can be added. It's labeled "an estimate, not tax advice." Is this method sound, and should anything be added?</li>
 <li><b>Tax lines.</b> Each account in the chart of accounts is matched automatically to a line on the business's own return (Schedule C, Form 1065, 1120-S or 1120), and the business can change the match. Would you review the default matches? We can send you the list.</li>
-<li><b>Expired gift certificates.</b> Gift certificates are held as money owed (a liability) until they're used. If a business turns on expiration (at least 5 years after purchase), any balance left on the last day counts as income that day. Is that the right treatment?</li>
+<li><b>Expired gift certificates.</b> Gift certificates are held as money owed (a liability) until they're used. If a business turns on expiration (at least 5 years after purchase), any balance left on the last day counts as income that day. Is that right, or could the balance have to be turned over to the state as unclaimed property, in Kansas or elsewhere?</li>
+<li><b>Card payments that are never paid.</b> When the card system is down, a business can finish a sale and charge the card later. The sale counts as income that day. If it's never paid, the owner can write it off, and the amount becomes a bad debt expense on the day it's written off, in both the cash and accrual books. Is that right for a business that files on the cash basis? Can the sales tax on that sale be claimed back?</li>
+<li><b>1099-NEC cutoff.</b> The app lists a contractor for a 1099-NEC when payments in a year reach $600 through 2025, and $2,000 for payments made from 2026 on. Is that right?</li>
 </ol>
 </section>
 </body></html>
