@@ -37,7 +37,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [x] AWS account created; **BAA accepted in AWS Artifact** (2026-12-07, account 003063005374 only; any other AWS account that will hold PHI needs its own)
 - [x] Only HIPAA-eligible AWS services used for PHI (2026-12-07: EC2/EBS, RDS, S3, KMS, Secrets Manager, CloudWatch, Systems Manager, CloudTrail, AWS Backup; stack `sas-business`)
 - [ ] Root data key from KMS/Secrets Manager (not an environment file); key change practiced and scheduled (`docs/KEY_CHANGE.md`) (2026-12-07: key in Secrets Manager `sas/data-key`, read into memory at start; practice the key change after moving day)
-- [ ] Database encrypted at rest, backups encrypted, restore tested (2026-12-07: encryption and backups checked; restore test still to do, AWS_SETUP.md step 11.3)
+- [x] Database encrypted at rest, backups encrypted, restore tested (2026-12-07: encryption and backups checked; 2026-12-23: restore test passed, repeat every 3 months, AWS_SETUP.md step 11.3)
 - [x] TLS 1.2+ everywhere; `NODE_ENV=production` (Secure cookies) (2026-12-07: SSL Labs A+, TLS 1.2/1.3 only, HSTS 2 years; database refuses unencrypted connections, app connects with TLS 1.3 and a verified certificate)
 - [x] Bedrock enabled for the AI coach under the BAA (2026-12-10, Claude Haiku 4.5) (or the coach stays on built-in guidance). 2026-12-10: policy `sas-bedrock` on the server role; owner to submit Anthropic's use-case form and switch the server (AWS_SETUP step 16b). The coach gets redacted text only (`redactPhi` on the question and on each earlier turn), the screen as a pattern with ids removed (`/clients/:id`) and the role; conversations are kept on screen only, never stored; audit `ai.coach` records provider and the redaction count.
 - [ ] Email/SMS provider covered by a BAA, and messages carry no PHI (2026-12-07: email by Amazon SES; 2026-12-10: texts by AWS End User Messaging; both under the AWS BAA. Texts start once the toll-free registration is approved. Still open: emails carry client and service names, allowed with the BAA'd provider; review what each message says)
@@ -47,8 +47,8 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [x] Log retention ≥ 6 years for audit and security records (2026-12-07: archive bucket Object Lock compliance 6 years; CloudTrail bucket kept 6 years; app logs 90 days, no PHI) (activity log: recent months in the database, older months archived encrypted to an S3 bucket with Object Lock, see ARCHITECTURE.md; CloudTrail and CloudWatch exports likewise)
 - [ ] Penetration test and vulnerability scanning
 - [x] Written risk analysis (164.308(a)(1)): version 1 signed by the owner (security and privacy officer) 2026-12-06, on paper and in the private doc; keep 6 years, review yearly (next 2027-12-07)
-- [ ] Security policies, incident response and breach notification plan
-- [ ] Workforce training; named security and privacy officers
+- [ ] Security policies, incident response and breach notification plan (2026-12-23: written, in a private document; the owner still has to sign the sign-off)
+- [ ] Workforce training; named security and privacy officers (2026-12-23: officers named and training record filled in by the owner; three sections added afterward still to read)
 - [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate) (2026-12-23: none yet. Draft in our own words for the attorney: `docs/legal/No-SAS-Business-BAA-draft.pdf`; not for signing until the attorney approves it and the open items here are done)
 - [ ] Legal review by a HIPAA attorney
 
