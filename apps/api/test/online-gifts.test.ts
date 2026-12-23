@@ -4,7 +4,7 @@ import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { H, lastPortalCode, setupApp, signUp } from "./helpers.js";
 import { checkWaitingGiftOrders } from "../src/routes/online-gifts.js";
 import { stripeApi } from "../src/stripe.js";
 import type { FieldCrypto } from "../src/crypto.js";
@@ -556,5 +556,64 @@ describe("selling gift certificates online", () => {
     expect(page.headers["content-security-policy"]).toContain("https://js.stripe.com");
     const other = await app.inject({ method: "GET", url: "/clients" });
     expect(other.headers["content-security-policy"]).not.toContain("stripe");
+  });
+});
+
+describe("gift certificates in the client portal", () => {
+  it("puts the sale on the buyer's own record, lists what they bought without the code or balance, and emails it again", async () => {
+    const t = await practice();
+    await db.query("UPDATE businesses SET portal_enabled = true WHERE id = $1", [t.businessId]);
+    const email = `buyer${n}@example.com`;
+    const add = async (name: string, e: string) => (await t.req("POST", "/clients", { name, email: e })).json().id as string;
+    const [jamie, sam] = [await add("Jamie Rivera", email), await add("Sam Lee", `sam${n}@example.com`)];
+    const call = (method: "GET" | "POST", url: string, payload?: object, cookie = "") => app.inject({ method, url: `/api/portal/${t.slug}${url}`, headers: { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const signIn = async (e: string) => {
+      await call("POST", "/code", { email: e });
+      return `sas_portal=${(await call("POST", "/login", { email: e, code: lastPortalCode(e) })).cookies.find((c) => c.name === "sas_portal")!.value}`;
+    };
+    const [mine, theirs] = [await signIn(email), await signIn(`sam${n}@example.com`)];
+    expect((await call("GET", "")).json().giftsPath).toBe(`/gift/${t.slug}`);
+
+    const to = `pat${n}@example.com`;
+    const buy = (over: object, cookie = mine) =>
+      call("POST", "/gift-buy", { confirmationTokenId: `ctoken_debitp${n}a`, choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({ recipientEmail: to, fromName: "Mom and Dad", buyerEmail: `other${n}@example.com` }), clientId: jamie, ...over }, cookie);
+    expect((await buy({}, "sas_portal=nope")).statusCode).toBe(401);
+    expect((await buy({ clientId: sam })).statusCode).toBe(404);
+    expect((await buy({})).statusCode).toBe(201);
+
+    // On Jamie's record and in their receipts; the From name and receipt email were for this gift only.
+    const sale = (await db.query("SELECT client_id FROM sales WHERE business_id = $1", [t.businessId])).rows;
+    expect(sale).toEqual([{ client_id: jamie }]);
+    expect((await call("GET", "/me", undefined, mine)).json().receipts).toMatchObject([{ totalCents: 5000, items: ["Gift certificate (online)"] }]);
+    expect((await t.req("GET", "/clients")).json().clients.find((c: { id: string }) => c.id === jamie)).toMatchObject({ name: "Jamie Rivera", email });
+    expect(inbox.filter((m) => m.to === `other${n}@example.com`)).toHaveLength(1);
+    // Buying a gift online isn't coming in.
+    expect((await t.req("GET", "/campaigns/audience?audience=recent&days=30")).json().count).toBe(0);
+    // Bought by someone not signed in, even with an id: on nobody's record.
+    expect((await t.pub("POST", "/buy", { confirmationTokenId: `ctoken_debitp${n}b`, choice: { amountCents: 5000 }, expectedTotalCents: 5000, ...buyer({ recipientEmail: to }), clientId: jamie })).statusCode).toBe(201);
+
+    const list = await call("GET", "/gifts", undefined, mine);
+    expect(list.json().gifts).toMatchObject([{ clientId: jamie, recipient: "Pat Morgan", amountCents: 5000, state: "sent", email: to, toBuyer: false, canSend: true }]);
+    const gift = (await db.query("SELECT id, code_enc FROM gift_certificates WHERE id = $1", [list.json().gifts[0].id])).rows[0];
+    expect(list.body).not.toContain(crypto.decrypt(gift.code_enc));
+    expect((await call("GET", "/gifts", undefined, theirs)).json().gifts).toEqual([]);
+
+    // Again to the same address, three times a day at most; never by anyone else.
+    const again = (cookie = mine) => call("POST", `/gifts/${gift.id}/send`, {}, cookie);
+    expect((await again(theirs)).statusCode).toBe(404);
+    const before = inbox.filter((m) => m.to === to).length;
+    expect((await again()).statusCode).toBe(200);
+    expect((await again()).statusCode).toBe(200);
+    expect(inbox.filter((m) => m.to === to)).toHaveLength(before + 2);
+    expect((await again()).statusCode).toBe(429);
+    // An address the team changed isn't shown to the buyer.
+    await db.query("UPDATE gift_certificates SET recipient_email_enc = $2 WHERE id = $1", [gift.id, crypto.encrypt("private@example.com")]);
+    expect((await call("GET", "/gifts", undefined, mine)).json().gifts[0].email).toBeNull();
+    await db.query("UPDATE online_gift_orders SET refunded_at = now() WHERE gift_id = $1", [gift.id]);
+    expect((await call("GET", "/gifts", undefined, mine)).json().gifts[0]).toMatchObject({ state: "refunded", canSend: false });
+    expect((await again()).statusCode).toBe(409);
+    const log = (await db.query("SELECT metadata::text AS m FROM audit_events WHERE business_id = $1 AND action IN ('portal.gifts_view','gift.send')", [t.businessId])).rows;
+    expect(log.length).toBeGreaterThan(3);
+    expect(JSON.stringify(log)).not.toMatch(/Pat|example\.com/);
   });
 });

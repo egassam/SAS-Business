@@ -201,11 +201,12 @@ export function MembershipJoinPage() {
           <fieldset className="card stack" disabled={!!quote}>
             <legend className="legend">2. Who's joining</legend>
             <OwnDetails
+              slug={slug}
               details={details}
               who="Who's joining and paying?"
               emailFor="Your membership link and receipts are sent to"
               phoneLabel="Your phone"
-              memberNote={(name) => `${name} already has a membership here. The link to it is in the welcome email.`}
+              memberNote={(name) => `${name} already has a membership here.`}
             >
               <Field label="Your full name" autoComplete="name" maxLength={80} value={details.name} onChange={(e) => details.setName(e.target.value)} />
               <Field label="Your email" type="email" autoComplete="email" maxLength={254} hint="Your membership link and receipts are sent here." value={details.email} onChange={(e) => details.setEmail(e.target.value)} />

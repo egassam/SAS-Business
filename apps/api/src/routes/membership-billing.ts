@@ -540,24 +540,26 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
   /** The membership behind a member's link, or 404 (the same for any wrong or old link). */
   async function byToken(token: string) {
     const t = LINK_TOKEN.parse(token);
-    const a = (
+    const viaPortal = await portal.memberKeyAccount(t);
+    const a = await accountWhere(viaPortal ? "a.id = $1" : "a.link_token_lookup = ANY($1)", viaPortal?.accountId ?? crypto.lookups(t));
+    if (!a) throw new HttpError(404, "not_found", "This link doesn't work anymore. Ask the front desk for a new one.");
+    return { ...a, portalPath: viaPortal ? `/portal/${viaPortal.slug}` : null };
+  }
+  async function accountWhere(where: string, value: unknown) {
+    return (
       await db.query<AccountRow & { business_id: string }>(
         `SELECT ${ACCOUNT_COLS}, a.business_id FROM member_accounts a JOIN membership_plans p ON p.id = a.plan_id JOIN businesses b ON b.id = a.business_id
-          WHERE a.link_token_lookup = ANY($1) AND b.closed_at IS NULL`,
-        [crypto.lookups(t)],
+          WHERE ${where} AND b.closed_at IS NULL`,
+        [value],
       )
     ).rows[0];
-    if (!a) throw new HttpError(404, "not_found", "This link doesn't work anymore. Ask the front desk for a new one.");
-    return a;
   }
   const tokenBody = z.object({ token: z.string().max(100) });
 
-  async function memberView(token: string) {
-    const a0 = await byToken(token);
-    const businessId = a0.business_id;
+  async function memberView(accountId: string, businessId: string) {
     const today = await businessToday(db, businessId);
-    await catchUp(db, businessId, today, a0.id);
-    const a = await byToken(token);
+    await catchUp(db, businessId, today, accountId);
+    const a = (await accountWhere("a.id = $1", accountId))!;
     const b = (
       await db.query(
         `SELECT name, display_name, brand_color, logo_mime, logo_version, booking_slug, contact_phone, phone_contact, members_cancel_online, member_grace_days,
@@ -581,63 +583,112 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const request = (await db.query<{ from_date: string; until_date: string }>("SELECT from_date::text, until_date::text FROM membership_freeze_requests WHERE account_id = $1 AND status = 'pending' LIMIT 1", [a.id])).rows[0];
     const surcharge = await loadSurcharge(db, businessId);
     return {
-      account: a,
-      view: {
-        business: b.display_name || b.name,
-        palette: b.brand_color ? brandPalette(b.brand_color) : null,
-        logoUrl: b.logo_mime && b.booking_slug ? `/api/book/${b.booking_slug}/logo?v=${b.logo_version}` : null,
-        phone: b.contact_phone ?? "",
-        today,
-        planName: plan.name,
-        planSummary: planOut(plan).summary,
-        status,
-        statusLabel: MEMBER_STATUS_LABEL[status],
-        people: await Promise.all(
-          people.map(async (p) => {
-            const code = crypto.decrypt(p.code_enc);
-            return { id: p.id, name: crypto.decrypt(p.name_enc), code, qrSvg: await QRCode.toString(code, { type: "svg", margin: 2 }) };
-          }),
-        ),
-        dueCents: priced.amountCents,
-        dueTaxCents: priced.taxCents,
-        due: due.map((d) => ({ name: CHARGE_NAME[d.kind] ?? "Membership payment", dueDate: d.due_date, cents: d.cents })),
-        nextBill,
-        nextBillCents: nextBill ? periodCents({ priceCents: a.price_cents, family: a.family, addonCents: a.addon_cents }, people.length) : null,
-        period: a.period,
-        paidThrough: paidThrough(a) >= a.start_date ? paidThrough(a) : null,
-        card: extra.card_label_enc ? crypto.decrypt(extra.card_label_enc) : null,
-        autopay: extra.payment === "card",
-        cancelOnline: b.members_cancel_online,
-        cancelled: !!a.cancelled_at,
-        endsOn: a.ends_on,
-        minTermEnd: a.min_term_end,
-        earlyCancelFeeCents: a.early_cancel_fee_cents,
-        frozenUntil: a.frozen_at ? a.frozen_until : null,
-        frozen: !!a.frozen_at,
-        freezeFrom: a.freeze_from,
-        freezeTo: a.freeze_to,
-        freezeRequest: request ? { from: request.from_date, until: request.until_date } : null,
-        /** "Open the door" (a Kisi lock), when the owner has it on for members. */
-        door: await door.memberDoor(businessId, today),
-        cardPayments: b.stripe && !!b.stripe_publishable_key,
-        publishableKey: b.stripe_publishable_key ?? null,
-        /** Card, plus a bank account and Cash App Pay where the business turned them on. */
-        methodTypes: await businessOnlineTypes(db, businessId),
-        /** A bank payment sent and still clearing. */
-        bankPendingCents: (
-          await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents + fee_cents), 0)::int AS cents FROM membership_payments WHERE account_id = $1 AND status = 'paying' AND processing_at IS NOT NULL", [a.id])
-        ).rows[0]!.cents,
-        feeBps: surcharge.bpsToday,
-        surchargeNotice: surcharge.notice,
-      },
+      business: b.display_name || b.name,
+      palette: b.brand_color ? brandPalette(b.brand_color) : null,
+      logoUrl: b.logo_mime && b.booking_slug ? `/api/book/${b.booking_slug}/logo?v=${b.logo_version}` : null,
+      phone: b.contact_phone ?? "",
+      today,
+      planName: plan.name,
+      planSummary: planOut(plan).summary,
+      status,
+      statusLabel: MEMBER_STATUS_LABEL[status],
+      people: await Promise.all(
+        people.map(async (p) => {
+          const code = crypto.decrypt(p.code_enc);
+          return { id: p.id, name: crypto.decrypt(p.name_enc), code, qrSvg: await QRCode.toString(code, { type: "svg", margin: 2 }) };
+        }),
+      ),
+      dueCents: priced.amountCents,
+      dueTaxCents: priced.taxCents,
+      due: due.map((d) => ({ name: CHARGE_NAME[d.kind] ?? "Membership payment", dueDate: d.due_date, cents: d.cents })),
+      nextBill,
+      nextBillCents: nextBill ? periodCents({ priceCents: a.price_cents, family: a.family, addonCents: a.addon_cents }, people.length) : null,
+      period: a.period,
+      paidThrough: paidThrough(a) >= a.start_date ? paidThrough(a) : null,
+      card: extra.card_label_enc ? crypto.decrypt(extra.card_label_enc) : null,
+      autopay: extra.payment === "card",
+      cancelOnline: b.members_cancel_online,
+      cancelled: !!a.cancelled_at,
+      endsOn: a.ends_on,
+      minTermEnd: a.min_term_end,
+      earlyCancelFeeCents: a.early_cancel_fee_cents,
+      frozenUntil: a.frozen_at ? a.frozen_until : null,
+      frozen: !!a.frozen_at,
+      freezeFrom: a.freeze_from,
+      freezeTo: a.freeze_to,
+      freezeRequest: request ? { from: request.from_date, until: request.until_date } : null,
+      /** "Open the door" (a Kisi lock), when the owner has it on for members. */
+      door: await door.memberDoor(businessId, today),
+      cardPayments: b.stripe && !!b.stripe_publishable_key,
+      publishableKey: b.stripe_publishable_key ?? null,
+      /** Card, plus a bank account and Cash App Pay where the business turned them on. */
+      methodTypes: await businessOnlineTypes(db, businessId),
+      /** A bank payment sent and still clearing. */
+      bankPendingCents: (
+        await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents + fee_cents), 0)::int AS cents FROM membership_payments WHERE account_id = $1 AND status = 'paying' AND processing_at IS NOT NULL", [a.id])
+      ).rows[0]!.cents,
+      feeBps: surcharge.bpsToday,
+      surchargeNotice: surcharge.notice,
     };
   }
 
   app.post("/api/member/view", limit(30), async (req) => {
     const { token } = tokenBody.parse(req.body);
-    const { account, view } = await memberView(token);
+    const account = await byToken(token);
+    const view = await memberView(account.id, account.business_id);
     await recordAudit(db, { action: "membership.member_view", outcome: "success", actorUserId: null, businessId: account.business_id, resourceType: "membership", resourceId: account.id, ip: req.ip });
-    return view;
+    /** Opened from the client portal: the way back. */
+    return { ...view, portalPath: account.portalPath };
+  });
+
+  // ---- In the client portal (owner, 2026-12-23) --------------------------------------------------
+  /**
+   * The memberships of the portal's signed-in clients: a summary for whoever pays. Others on the plan see the plan, its status
+   * and their own check-in code, and nothing about payments.
+   */
+  app.get<{ Params: { slug: string } }>("/api/portal/:slug/membership", async (req) => {
+    const b = await portal.business(req.params.slug);
+    const s = await portal.session(req, b);
+    const ids = s.clients.map((c) => c.id);
+    const today = await businessToday(db, b.id);
+    const accounts = (
+      await db.query<{ id: string; client_id: string }>(
+        `SELECT a.id, a.client_id FROM member_accounts a
+          WHERE a.business_id = $1
+            AND ((a.client_id = ANY($2) AND (a.ends_on IS NULL OR a.ends_on >= $3 OR EXISTS (SELECT 1 FROM membership_charges ch WHERE ch.account_id = a.id AND ch.status = 'due')))
+              OR ((a.ends_on IS NULL OR a.ends_on >= $3) AND EXISTS (SELECT 1 FROM membership_members mm WHERE mm.account_id = a.id AND mm.client_id = ANY($2) AND mm.removed_at IS NULL)))
+          ORDER BY a.created_at`,
+        [b.id, ids, today],
+      )
+    ).rows;
+    const memberships = [];
+    for (const a of accounts) {
+      const v = await memberView(a.id, b.id);
+      await recordAudit(db, { action: "portal.membership_view", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "membership", resourceId: a.id, ip: req.ip });
+      const basics = { id: a.id, planName: v.planName, status: v.status, statusLabel: v.statusLabel, endsOn: v.endsOn, frozenUntil: v.frozenUntil };
+      if (ids.includes(a.client_id)) {
+        memberships.push({
+          ...basics, pays: true as const, planSummary: v.planSummary, people: v.people.map((p) => p.name), nextBill: v.nextBill, nextBillCents: v.nextBillCents,
+          dueCents: v.dueCents, bankPendingCents: v.bankPendingCents, autopay: v.autopay, card: v.card,
+        });
+      } else {
+        const own = (await db.query<{ id: string }>("SELECT id FROM membership_members WHERE account_id = $1 AND client_id = ANY($2) AND removed_at IS NULL", [a.id, ids])).rows.map((r) => r.id);
+        memberships.push({ ...basics, pays: false as const, codes: v.people.filter((p) => own.includes(p.id)) });
+      }
+    }
+    return { memberships };
+  });
+
+  /** Opens the full membership page with no second code: only for whoever pays, and only as long as the portal is signed in. */
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/membership", limit(30), async (req) => {
+    const b = await portal.business(req.params.slug);
+    const s = await portal.session(req, b);
+    const { id } = z.object({ id: z.uuid() }).parse(req.body);
+    const a = (await db.query("SELECT 1 FROM member_accounts WHERE id = $1 AND business_id = $2 AND client_id = ANY($3)", [id, b.id, s.clients.map((c) => c.id)])).rowCount;
+    if (!a) throw new HttpError(404, "not_found", "That membership isn't yours to open. Ask the person who pays for it.");
+    const key = await portal.memberKey(s.id, id);
+    await recordAudit(db, { action: "membership.portal_open", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "membership", resourceId: id, ip: req.ip });
+    return { path: `/member#${key}` };
   });
 
   /** Opens the door from the member's own phone, at the gym (the location is checked here and never kept). */
@@ -840,7 +891,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const people = [];
     for (const id of ids) {
       const c = await portal.bookingClient(req, req.params.slug, businessId, id);
-      if (await onMembership(db, businessId, id, today)) throw new HttpError(409, "already_member", `${c.name} already has a membership here. The link to it is in the welcome email.`);
+      if (await onMembership(db, businessId, id, today)) throw new HttpError(409, "already_member", `${c.name} already has a membership here. Open it from the client portal.`);
       people.push(c);
     }
     const me = people[0]!;

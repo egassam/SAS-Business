@@ -1034,10 +1034,11 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   // ---- Members, from their own page -------------------------------------------------------------
   async function accountByToken(token: string) {
     const t = LINK_TOKEN.parse(token);
+    const viaPortal = await portal.memberKeyAccount(t);
     const a = (
       await db.query<{ id: string; business_id: string }>(
-        "SELECT a.id, a.business_id FROM member_accounts a JOIN businesses b ON b.id = a.business_id WHERE a.link_token_lookup = ANY($1) AND b.closed_at IS NULL",
-        [crypto.lookups(t)],
+        `SELECT a.id, a.business_id FROM member_accounts a JOIN businesses b ON b.id = a.business_id WHERE ${viaPortal ? "a.id = $1" : "a.link_token_lookup = ANY($1)"} AND b.closed_at IS NULL`,
+        [viaPortal?.accountId ?? crypto.lookups(t)],
       )
     ).rows[0];
     if (!a) throw new HttpError(404, "not_found", "This link doesn't work anymore. Ask the front desk for a new one.");

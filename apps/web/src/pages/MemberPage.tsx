@@ -5,6 +5,7 @@ import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
+import { PortalReturn } from "../components/PortalReturn";
 import { PoweredBy } from "../components/SasLogo";
 import { SurchargeReview, type SurchargeQuote } from "../components/SurchargeReview";
 import { TextArea } from "../components/TextArea";
@@ -86,7 +87,7 @@ export function MemberPage() {
     }
   }
 
-  if (loadError) return <main className="booking stack" id="main"><h1>Your membership</h1><Alert kind="error">{loadError}</Alert></main>;
+  if (loadError) return <main className="booking stack" id="main"><h1>Your membership</h1><Alert kind="error">{loadError}</Alert>{token.startsWith("portal-") && <PortalReturn />}</main>;
   if (!view) return <main className="booking stack" id="main"><p role="status">Loading…</p></main>;
   const v = view;
 
@@ -331,6 +332,11 @@ export function MemberPage() {
         </section>
       )}
       {v.phone && <p className="hint">Questions? Call {v.business} at {v.phone}.</p>}
+      {v.portalPath && (
+        <p className="hint">
+          <a href={v.portalPath}>Back to your client portal</a>
+        </p>
+      )}
       <PoweredBy />
     </main>
   );

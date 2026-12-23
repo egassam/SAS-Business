@@ -82,6 +82,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       bookingPath: b.booking_enabled ? `/book/${b.booking_slug}` : null,
       classesPath: b.classes_online ? `/book-class/${b.booking_slug}` : null,
       joinPath: b.join_online ? `/join/${b.booking_slug}` : null,
+      giftsPath: b.gifts_online ? `/gift/${b.booking_slug}` : null,
     };
   });
 
@@ -234,7 +235,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
   });
 
   /**
-   * The booking, class and Join pages fill in who it is from here (owner, 2026-12-23). Signed out, or no portal: nobody, not an
+   * The booking, class, Join and gift certificate pages fill in who it is from here (owner, 2026-12-23). Signed out, or no portal: nobody, not an
    * error, because everyone who opens those pages asks.
    */
   app.get<{ Params: { slug: string } }>("/api/portal/:slug/booking-details", async (req) => {
@@ -245,7 +246,15 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       await recordAudit(db, { action: "portal.booking_details", outcome: "success", businessId: b.id, resourceType: "client", resourceId: s.clients[0]!.id, ip: req.ip, metadata: { clients: s.clients.length } });
       const today = utcToZoned(Date.now(), b.timezone).date;
       const clients = [];
-      for (const c of s.clients) clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, member: await onMembership(db, b.id, c.id, today) });
+      for (const c of s.clients) {
+        // The membership page is for whoever pays; it opens from here only when that person is signed in.
+        const paidHere = await db.query<{ id: string }>(
+          `SELECT a.id FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id
+            WHERE mm.business_id = $1 AND mm.client_id = $2 AND mm.removed_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= $3) AND a.client_id = ANY($4) LIMIT 1`,
+          [b.id, c.id, today, s.clients.map((x) => x.id)],
+        );
+        clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, member: await onMembership(db, b.id, c.id, today), membershipId: paidHere.rows[0]?.id ?? null });
+      }
       return { clients };
     } catch (err) {
       if (err instanceof HttpError && (err.status === 401 || err.status === 404)) return { clients: [] };

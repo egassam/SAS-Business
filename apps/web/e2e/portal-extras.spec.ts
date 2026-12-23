@@ -202,3 +202,99 @@ test("classes and memberships from the client portal: details filled in, on thei
   await expect(m.getByLabel("Your full name", { exact: true })).toHaveValue("");
   await context.close();
 });
+
+test("gift certificates and the membership from the client portal", async ({ page, browser }, info) => {
+  test.skip(!!process.env.E2E_BASE_URL, "needs the stand-in Stripe and the test mail server");
+  test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
+  await massagePractice(page);
+  const me = await (await page.request.get("/api/auth/me")).json();
+  const businessId = me.businesses[0].id as string;
+  const base = `/api/businesses/${businessId}`;
+  const slug = `pg-${info.project.name}-${uid()}`;
+  await sql("UPDATE businesses SET public_base_url = $2, booking_slug = $3, portal_enabled = true, classes_online = true WHERE id = $1", [businessId, new URL(page.url()).origin, slug]);
+  await ok(page, "put", `${base}/email/settings`, mailOn);
+  await ok(page, "put", `${base}/stripe`, { publishableKey: "pk_test_e2e123", secretKey: "sk_test_e2e" });
+  await ok(page, "put", `${base}/online-gifts`, { enabled: true, amountsCents: [5000, 10000], minCents: null, maxCents: null, services: false });
+  const plan = (await ok(page, "post", `${base}/membership-plans`, PLAN)).id as string;
+  const day = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+  await ok(page, "post", `${base}/classes`, { name: "Spin", description: "", instructorUserId: me.user.id, roomId: null, weekdays: [0, 1, 2, 3, 4, 5, 6], startMinute: 600, durationMinutes: 45, capacity: 5, dropinCents: 0, startsOn: day, endsOn: null });
+  const u = uid();
+  const [email, rileys, pats] = [`jamie.pg.${u}@example.com`, `riley.pg.${u}@example.com`, `pat.pg.${u}@example.com`];
+  const add = async (name: string, address: string) => (await ok(page, "post", `${base}/clients`, { name, phone: "555-010-0101", email: address })).id as string;
+  const [jamie, riley] = [await add("Jamie Rivera", email), await add("Riley Rivera", rileys)];
+  await ok(page, "post", `${base}/memberships`, { planId: plan, clientId: jamie, otherClientIds: [riley], agreed: true, signedName: "Jamie Rivera" });
+
+  const { m, context } = await portal(browser, info, slug, email);
+  const gifts = m.getByRole("region", { name: "Gift certificates" });
+  await expect(gifts.getByRole("heading", { name: "Gifts you bought" })).toHaveCount(0);
+
+  // The details are filled in; the From name is changed for this gift only.
+  await gifts.getByRole("link", { name: "Buy a gift certificate" }).click();
+  await expect(m).toHaveURL(new RegExp(`/gift/${slug}$`));
+  await expect(m.getByLabel("Your name")).toHaveValue("Jamie Rivera");
+  await expect(m.getByLabel("Your email")).toHaveValue(email);
+  await m.getByRole("radio", { name: "$50.00" }).check();
+  await m.getByLabel("Their name").fill("Pat Morgan");
+  await m.getByLabel("Their email").fill(pats);
+  await m.getByLabel("Your name").fill("Mom and Dad");
+  await expect(m.getByText("Changed for this gift only. Your record stays the same.")).toBeVisible();
+  await m.getByLabel("Card number").fill("4242 4242 4242 4242");
+  await check(m, "gift certificate filled in from the portal");
+  await shot(m, info, "portal-gift-buy");
+  await m.getByRole("button", { name: "Review" }).click();
+  await m.getByRole("button", { name: "Pay $50.00" }).click();
+  await expect(m.getByRole("heading", { name: "Thank you! Your gift certificate is paid." })).toBeFocused();
+  await expect.poll(() => mailTo(pats).length).toBe(1);
+  await expect.poll(() => mailTo(email).filter((x) => /gift certificate receipt/i.test(x)).length).toBe(1);
+
+  // Back in the portal: on the list and in the receipts, and it can be emailed again.
+  await m.getByRole("link", { name: "Back to your client portal" }).click();
+  await expect(gifts).toContainText("$50.00 for Pat Morgan");
+  await expect(gifts).toContainText(`Emailed to ${pats} on`);
+  await expect(m.getByRole("region", { name: "Receipts" })).toContainText("Gift certificate (online)");
+  await gifts.getByRole("button", { name: /^Send it again/ }).click();
+  await expect(gifts.getByRole("status")).toContainText(`Emailed to ${pats}.`);
+  await expect.poll(() => mailTo(pats).length).toBe(2);
+
+  // The membership: a summary, and the whole page with no second code.
+  const box = m.getByRole("region", { name: "Membership" });
+  await expect(box).toContainText("Household: Active");
+  await expect(box).toContainText("Covers Jamie Rivera and Riley Rivera");
+  await expect(box).toContainText("Due now: $69.00");
+  await check(m, "portal with a membership and gifts");
+  await shot(m, info, "portal-membership");
+  await box.getByRole("button", { name: "Open my membership" }).click();
+  await expect(m.getByRole("heading", { level: 1, name: /^Your membership at / })).toBeVisible();
+  await expect(m.getByRole("list", { name: "Check-in codes" }).getByRole("listitem")).toHaveCount(2);
+  await expect(m.getByRole("link", { name: "Back to your client portal" })).toBeVisible();
+  await check(m, "membership opened from the portal");
+
+  // From the class page too.
+  await m.getByRole("link", { name: "Back to your client portal" }).click();
+  await m.getByRole("link", { name: "Book a class" }).click();
+  await expect(m.getByText("You have a membership here. To use it for classes, book from your membership page.")).toBeVisible();
+  await check(m, "class page for a member");
+  await m.getByRole("button", { name: "Open my membership" }).click();
+  await expect(m.getByRole("heading", { level: 1, name: /^Your membership at / })).toBeVisible();
+
+  // Signed out of the portal: the membership page closes too, and says how to get back.
+  await sql("UPDATE portal_sessions SET last_seen_at = now() - interval '31 minutes' WHERE business_id = $1", [businessId]);
+  await m.reload();
+  await expect(m.getByRole("alert")).toContainText("You were signed out of the client portal.");
+  await check(m, "membership after the portal signed out");
+  await m.getByRole("link", { name: "Back to your client portal" }).click();
+  await expect(m.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await context.close();
+
+  // Riley is on the plan but doesn't pay: the plan and their own code, and no payments.
+  const second = await portal(browser, info, slug, rileys);
+  const theirs = second.m.getByRole("region", { name: "Membership" });
+  await expect(theirs).toContainText("Household: Active");
+  await expect(theirs.getByRole("list", { name: "Check-in codes" }).getByRole("listitem")).toHaveCount(1);
+  await expect(theirs).not.toContainText("$");
+  await expect(theirs.getByRole("button")).toHaveCount(0);
+  await check(second.m, "portal of someone on the plan");
+  await shot(second.m, info, "portal-covered");
+  await second.context.close();
+});

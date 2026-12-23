@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
 import { Alert } from "./Alert";
 import { Field } from "./Field";
+import { OpenMembership } from "./PortalMembership";
 
 interface PortalClient {
   id: string;
@@ -10,6 +11,8 @@ interface PortalClient {
   phone: string;
   /** Already on a membership here. */
   member: boolean;
+  /** Their membership, when the person signed in is the one who pays for it: it opens from here. */
+  membershipId: string | null;
 }
 
 /** Where each request goes: from anyone, and from someone signed in to the client portal. */
@@ -19,12 +22,13 @@ const SEND = {
   class: (slug: string) => [`/api/classes/${slug}/book`, `/api/portal/${slug}/class-book`],
   pack: (slug: string) => [`/api/classes/${slug}/pack/buy`, `/api/portal/${slug}/class-pack`],
   join: (slug: string) => [`/api/join/${slug}`, `/api/portal/${slug}/join`],
+  gift: (slug: string) => [`/api/gift/${slug}/buy`, `/api/portal/${slug}/gift-buy`],
 } as const;
 
 const digits = (v: string) => v.replace(/\D/g, "").slice(-10);
 
 /**
- * Who is booking, joining the waitlist, or buying a class pack or membership. A client signed in to the portal gets their name, email and phone filled
+ * Who is booking, joining the waitlist, or buying a class pack, membership or gift certificate. A client signed in to the portal gets their name, email and phone filled
  * in, and it goes on their own record (owner, 2026-12-23). They come from the server, never through the address.
  */
 export function useClientDetails(slug: string) {
@@ -126,11 +130,39 @@ export function ClientDetailsFields({ details: d, who, emailHint }: { details: C
   );
 }
 
+/** Who a gift certificate is from. Signed in, it's filled in; a change is for that gift only (owner, 2026-12-23). */
+export function GiftFromFields({ details: d }: { details: ClientDetails }) {
+  const changed = !!d.client && (d.name.trim() !== d.client.name || d.email.trim().toLowerCase() !== d.client.email.toLowerCase());
+  return (
+    <>
+      {d.clients.length > 1 && <WhoPicker details={d} who="Who is buying it?" />}
+      {d.clients.length > 0 && (
+        <>
+          <p className="hint" style={{ margin: 0 }}>
+            {d.client ? (changed ? "Changed for this gift only. Your record stays the same." : "Filled in from your client portal. You can change it for this gift.") : ""}
+          </p>
+          <div>
+            <button type="button" className="btn btn-secondary" onClick={d.notMe}>
+              {d.clients.length > 1 ? "None of these" : `Not ${d.client?.name}?`}
+            </button>
+          </div>
+        </>
+      )}
+      {(d.clients.length === 0 || d.client) && (
+        <>
+          <Field label="Your name" autoComplete="name" hint="Shown on the gift certificate as who it's from." maxLength={80} value={d.name} onChange={(e) => d.setName(e.target.value)} />
+          <Field label="Your email" type="email" autoComplete="email" hint="Your receipt is sent here." maxLength={254} value={d.email} onChange={(e) => d.setEmail(e.target.value)} />
+        </>
+      )}
+    </>
+  );
+}
+
 /**
  * Signed in, for classes, packs and memberships: who it's for, where the emails go and their phone. Everything about these
  * goes to the email on their record, so it isn't typed here. Signed out: `children`, the page's own fields.
  */
-export function OwnDetails({ details: d, who, emailFor, phoneLabel, memberNote, children }: { details: ClientDetails; who: string; emailFor: string; phoneLabel: string; memberNote: (name: string) => string; children: ReactNode }) {
+export function OwnDetails({ details: d, who, emailFor, phoneLabel, memberNote, children, slug }: { slug: string; details: ClientDetails; who: string; emailFor: string; phoneLabel: string; memberNote: (name: string, pays: boolean) => string; children: ReactNode }) {
   if (!d.clients.length) return <>{children}</>;
   return (
     <>
@@ -147,7 +179,12 @@ export function OwnDetails({ details: d, who, emailFor, phoneLabel, memberNote, 
           {d.clients.length > 1 ? "None of these" : `Not ${d.client?.name}?`}
         </button>
       </div>
-      {d.client?.member && <Alert kind="info">{memberNote(d.client.name)}</Alert>}
+      {d.client?.member && (
+        <Alert kind="info">
+          <p style={{ margin: 0 }}>{memberNote(d.client.name, !!d.client.membershipId)}</p>
+          {d.client.membershipId && <OpenMembership slug={slug} id={d.client.membershipId} />}
+        </Alert>
+      )}
       {d.client && <Field label={phoneLabel} type="tel" autoComplete="tel" maxLength={30} value={d.phone} onChange={(e) => d.setPhone(e.target.value)} hint={d.newPhone && d.phone ? "This becomes the phone number on your record." : undefined} />}
     </>
   );

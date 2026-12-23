@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import { GIFT_DESIGNS, formatCents, giftExpiresOn, giftExpiryRule, parseDollars, seasonalGiftDesign, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { BackToPortal, GiftFromFields, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
 import { GiftCard } from "../components/GiftCard";
 import { TextArea } from "../components/TextArea";
@@ -24,7 +25,7 @@ interface Quote {
   feeLabel: string;
 }
 
-/** The public page where anyone can buy a gift certificate, paid by card through Stripe. No sign-in. */
+/** The public page where anyone can buy a gift certificate, paid by card through Stripe. No sign-in; a client signed in to the portal has their details filled in. */
 export function GiftBuyPage() {
   const { slug = "" } = useParams();
   const [search] = useSearchParams();
@@ -36,8 +37,8 @@ export function GiftBuyPage() {
   const [deliver, setDeliver] = useState<"recipient" | "me">("recipient");
   const [recipientEmail, setRecipientEmail] = useState("");
   const [deliverOn, setDeliverOn] = useState("");
-  const [fromName, setFromName] = useState("");
-  const [buyerEmail, setBuyerEmail] = useState("");
+  const details = useClientDetails(slug);
+  const { name: fromName, email: buyerEmail } = details;
   const [message, setMessage] = useState("");
   const [design, setDesign] = useState<string>("classic");
   const [website, setWebsite] = useState("");
@@ -122,6 +123,7 @@ export function GiftBuyPage() {
     if (pick?.kind === "other" && (valueCents! < shop!.minCents! || valueCents! > shop!.maxCents!)) return `Enter an amount from ${formatCents(shop!.minCents!)} to ${formatCents(shop!.maxCents!)}.`;
     if (!recipientName.trim()) return "Enter who the gift certificate is for.";
     if (deliver === "recipient" && !recipientEmail.trim()) return "Enter their email, or choose to have it emailed to you.";
+    if (details.clients.length && !details.client) return "Choose who is buying it.";
     if (!fromName.trim()) return "Enter your name.";
     if (!buyerEmail.trim()) return "Enter your email.";
     if (!cardReady) return "Enter your card details.";
@@ -155,7 +157,7 @@ export function GiftBuyPage() {
     setBusy(true);
     setError(null);
     try {
-      let r = await onlineGifts.buy(slug, {
+      let r = await details.send<BuyResult>("gift", {
         confirmationTokenId: quote.tokenId, choice, recipientName, recipientEmail: deliver === "recipient" ? recipientEmail : "", fromName, buyerEmail, message, design, deliver,
         deliverOn: deliver === "recipient" ? deliverOn : "", expectedTotalCents: quote.totalCents, website,
       });
@@ -278,8 +280,7 @@ export function GiftBuyPage() {
 
           <fieldset className="card stack" disabled={!!quote}>
             <legend className="legend">3. From you</legend>
-            <Field label="Your name" autoComplete="name" maxLength={80} value={fromName} onChange={(e) => setFromName(e.target.value)} />
-            <Field label="Your email" type="email" autoComplete="email" hint="Your receipt is sent here." maxLength={254} value={buyerEmail} onChange={(e) => setBuyerEmail(e.target.value)} />
+            <GiftFromFields details={details} />
             {/* Hidden from people; spam robots fill it in. */}
             <div className="visually-hidden" aria-hidden="true">
               <label>
@@ -372,6 +373,7 @@ export function GiftBuyPage() {
           Want to book a visit? <a href={shop.bookingPath}>Book online</a>.
         </p>
       )}
+      <BackToPortal slug={slug} details={details} />
       <PoweredBy />
     </main>
   );

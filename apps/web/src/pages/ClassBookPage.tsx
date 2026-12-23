@@ -6,6 +6,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { BackToPortal, OwnDetails, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
+import { OpenMembership } from "../components/PortalMembership";
 import { PoweredBy } from "../components/SasLogo";
 import { SurchargeReview } from "../components/SurchargeReview";
 import { ApiError } from "../lib/api";
@@ -28,6 +29,7 @@ export function ClassBookPage() {
   const [pick, setPick] = useState<Session | null>(null);
   const details = useClientDetails(slug);
   const { name, email, phone, setName, setEmail, setPhone } = details;
+  const mine = details.clients.find((c) => c.membershipId)?.membershipId;
   const [waitlist, setWaitlist] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -249,7 +251,7 @@ export function ClassBookPage() {
               {packPick.name}
             </h2>
             <p className="hint">{packWords(packPick)}</p>
-            <OwnDetails details={details} who="Who is this pack for?" emailFor="Your pack's private link is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
+            <OwnDetails slug={slug} details={details} who="Who is this pack for?" emailFor="Your pack's private link is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
               <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
               <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} hint="Your pack's private link is sent here." />
               <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
@@ -320,7 +322,7 @@ export function ClassBookPage() {
               {waitlist || pick.spotsLeft === 0 ? " · Waitlist" : ""}
             </p>
             {pick.description && <p>{pick.description}</p>}
-            <OwnDetails details={details} who="Who is this class for?" emailFor="Your confirmation is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
+            <OwnDetails slug={slug} details={details} who="Who is this class for?" emailFor="Your confirmation is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
               <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
               <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} />
               <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
@@ -357,8 +359,15 @@ export function ClassBookPage() {
       ) : (
         <>
           <p>
-            Members: book from your membership page (the link in your welcome email, or ask the front desk). Not a member yet? <a href={page.joinPath}>See memberships</a>.
+            {mine ? (
+              "You have a membership here. To use it for classes, book from your membership page."
+            ) : (
+              <>
+                Members: book from your membership page (the link in your welcome email, or ask the front desk). Not a member yet? <a href={page.joinPath}>See memberships</a>.
+              </>
+            )}
           </p>
+          {mine && <OpenMembership slug={slug} id={mine} />}
           {page.packs.length > 0 && (
             <section className="stack" aria-labelledby="cb-packs">
               <h2 id="cb-packs">Class packs</h2>
@@ -432,6 +441,7 @@ export function ClassBookPage() {
   );
 }
 
-const memberNote = (name: string) => `${name} has a membership here. To use it for classes, book from your membership page instead: the link is in your welcome email.`;
+const memberNote = (name: string, pays: boolean) =>
+  `${name} has a membership here. To use it for classes, ${pays ? "book from your membership page instead." : "ask the person who pays for it to book from their membership page."}`;
 const packWords = (x: PackOffer) =>
   `${x.classes} class${x.classes === 1 ? "" : "es"} for ${formatCents(x.priceCents)}${x.validDays ? ` · use within ${x.validDays} day${x.validDays === 1 ? "" : "s"}` : " · never expires"}`;

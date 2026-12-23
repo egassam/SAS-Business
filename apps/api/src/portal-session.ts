@@ -1,7 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import { recordAudit } from "./audit.js";
 import { HttpError } from "./auth.js";
-import { sha256, type FieldCrypto } from "./crypto.js";
+import { randomToken, sha256, type FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { PORTAL_COOKIE, VIEW_CLIENT_SQL } from "./practice-view.js";
 
@@ -27,6 +27,7 @@ export interface PortalBusiness {
   classes_online: boolean;
   /** Memberships are sold on the Join page. */
   join_online: boolean;
+  gifts_online: boolean;
 }
 
 export interface PortalClient {
@@ -38,6 +39,9 @@ export interface PortalClient {
   marketingEmails: boolean;
 }
 
+/** Keys to the membership page opened from the portal start like this; the ones in emails and QR codes don't. */
+const MEMBER_KEY = "portal-";
+
 export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) {
   const emailHash = (businessId: string, email: string) => crypto.lookup(`portal-email:${businessId}:${email.trim().toLowerCase()}`);
 
@@ -45,7 +49,8 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
     const b = (
       await db.query(
         `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version, portal_testing, classes_online,
-                (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
+                (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online,
+                (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online
            FROM businesses WHERE booking_slug = $1 AND portal_enabled AND closed_at IS NULL`,
         [slug.toLowerCase()],
       )
@@ -112,6 +117,36 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
     return { id: s.id, clients, viewing: !!s.view_client_id };
   }
 
+  /** A key to the membership page (`/member#<key>`) that works only as long as this portal session. */
+  async function memberKey(sessionId: string, accountId: string): Promise<string> {
+    const key = `${MEMBER_KEY}${randomToken(32)}`;
+    await db.query("INSERT INTO member_portal_links (portal_session_id, account_id, token_hash) VALUES ($1,$2,$3)", [sessionId, accountId, sha256(key)]);
+    return key;
+  }
+
+  /**
+   * The membership a portal key opens, or null when the key isn't from the portal. Using the page keeps the portal signed in.
+   * Refused once the portal session ended, or the person who pays is no longer one of its clients.
+   */
+  async function memberKeyAccount(key: string): Promise<{ accountId: string; slug: string } | null> {
+    if (!key.startsWith(MEMBER_KEY)) return null;
+    const signedOut = new HttpError(401, "portal_signed_out", "You were signed out of the client portal. Sign in there again to open your membership.");
+    const r = (
+      await db.query<{ account_id: string; payer_id: string; slug: string; email_hash: string; view_client_id: string | null }>(
+        `UPDATE portal_sessions s SET last_seen_at = now() FROM member_portal_links l, member_accounts a, businesses b
+          WHERE l.token_hash = $1 AND s.id = l.portal_session_id AND a.id = l.account_id AND b.id = s.business_id AND a.business_id = b.id AND b.portal_enabled AND b.closed_at IS NULL
+            AND s.expires_at > now() AND s.last_seen_at > now() - $2 * interval '1 minute'
+          RETURNING a.id AS account_id, a.client_id AS payer_id, b.booking_slug AS slug, s.email_hash, s.view_client_id`,
+        [sha256(key), IDLE_MINUTES],
+      )
+    ).rows[0];
+    if (!r) throw signedOut;
+    const b = await business(r.slug);
+    const clients = r.view_client_id ? await viewedClient(b.id, r.view_client_id) : await signInClients(b, r.email_hash);
+    if (!clients.some((c) => c.id === r.payer_id)) throw signedOut;
+    return { accountId: r.account_id, slug: r.slug };
+  }
+
   /**
    * The signed-in client a booking or waitlist request is for (the family member they picked), or a 401.
    * Only ever one of the session's own clients, in this business.
@@ -141,7 +176,7 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
     await recordAudit(db, { action: "client.sharing_update", outcome: "success", actorUserId: null, businessId, resourceType: "client", resourceId: clientId, ip, metadata: { providerId: userId, clientAgreed: true, source: "booking" } });
   }
 
-  return { emailHash, business, clientsFor, signInClients, session, bookingClient, savePhone, shareWithProvider };
+  return { emailHash, business, clientsFor, signInClients, session, memberKey, memberKeyAccount, bookingClient, savePhone, shareWithProvider };
 }
 
 export type PortalSessions = ReturnType<typeof portalSessions>;

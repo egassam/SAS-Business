@@ -105,12 +105,12 @@ export interface Audience {
 
 /**
  * The customers an audience reaches, of those the sender may see. "Came in" means checked out (a sale with them),
- * since that is when a visit really happened.
+ * since that is when a visit really happened. Buying a gift certificate online isn't coming in.
  */
 export async function campaignAudience(db: Pick<Db, "query">, businessId: string, userId: string, a: CampaignAudience, days: number): Promise<Audience> {
   const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [businessId])).rows[0]!.timezone;
   const since = new Date(Date.parse(`${utcToZoned(Date.now(), tz).date}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
-  const last = "(SELECT MAX(s.sale_date) FROM sales s WHERE s.client_id = c.id)";
+  const last = "(SELECT MAX(s.sale_date) FROM sales s WHERE s.client_id = c.id AND NOT EXISTS (SELECT 1 FROM online_gift_orders o WHERE o.sale_id = s.id))";
   const filter = a === "lapsed" ? `AND ${last} < $3` : a === "recent" ? `AND ${last} >= $3` : "";
   const rows = (
     await db.query<{ id: string; email: boolean; ok: boolean }>(

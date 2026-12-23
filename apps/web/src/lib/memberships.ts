@@ -226,6 +226,8 @@ export interface MemberView {
   bankPendingCents?: number;
   feeBps: number;
   surchargeNotice: string | null;
+  /** Opened from the client portal: the way back. */
+  portalPath: string | null;
 }
 
 export const memberPage = {

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
@@ -22,6 +22,7 @@ import { syncGift, syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendClientMail } from "../email.js";
 import { sendGiftEmail } from "../gifts.js";
+import { portalSessions } from "../portal-session.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 
@@ -29,6 +30,8 @@ import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "..
 const feeName = (bps: number) => (bps ? surchargeLabel(bps) : "Credit card surcharge");
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+/** A buyer can email the same gift again this many times a day (the first one counts). */
+const GIFT_SENDS_A_DAY = 3;
 const MAX_AMOUNTS = 8;
 const cents = z.number().int().min(500, "Make each amount at least $5.").max(100_000_000);
 
@@ -53,6 +56,7 @@ interface OrderDetails {
  */
 export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, config, stripe }: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi }): Promise<void> {
   const { settle, paidView } = giftOrderBook(db, crypto);
+  const portal = portalSessions({ db, crypto });
   // ---- The owner's settings ----------------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/online-gifts", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
@@ -323,7 +327,13 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return quoteView(value.cents, feeCents, bps);
   });
 
-  app.post<{ Params: { slug: string } }>("/api/gift/:slug/buy", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+  type Buy = FastifyRequest<{ Params: { slug: string } }>;
+  const buyLimit = { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } };
+  app.post<{ Params: { slug: string } }>("/api/gift/:slug/buy", buyLimit, (req, reply) => buy(req, reply, false));
+  /** Signed in to the client portal: the sale goes on the buyer's own record (owner, 2026-12-23). The From name and the receipt's email are for this gift only. */
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/gift-buy", buyLimit, (req, reply) => buy(req, reply, true));
+
+  async function buy(req: Buy, reply: FastifyReply, signedIn: boolean) {
     const b = await giftBusiness(req.params.slug);
     const body = z
       .object({
@@ -344,6 +354,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "Please try again.");
+    const clientId = signedIn ? (await portal.bookingClient(req, req.params.slug, b.id, z.object({ clientId: z.uuid() }).parse(req.body).clientId)).id : null;
     if (body.deliver === "recipient" && !body.recipientEmail) throw new HttpError(400, "invalid_input", "Enter the recipient's email, or choose to have it emailed to you.");
     const today = utcToZoned(Date.now(), b.timezone).date;
     if (body.deliverOn && (body.deliverOn < today || Date.parse(body.deliverOn) > Date.parse(today) + 366 * 86_400_000)) {
@@ -366,8 +377,8 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
       deliverOn: body.deliver === "recipient" && body.deliverOn > today ? body.deliverOn : "",
     };
     const orderId = (
-      await db.query<{ id: string }>("INSERT INTO online_gift_orders (business_id, amount_cents, fee_cents, fee_bps, details_enc) VALUES ($1,$2,$3,$4,$5) RETURNING id", [
-        b.id, value.cents, feeCents, feeCents ? feeBps : 0, crypto.encrypt(JSON.stringify(details)),
+      await db.query<{ id: string }>("INSERT INTO online_gift_orders (business_id, amount_cents, fee_cents, fee_bps, details_enc, client_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id", [
+        b.id, value.cents, feeCents, feeCents ? feeBps : 0, crypto.encrypt(JSON.stringify(details)), clientId,
       ])
     ).rows[0]!.id;
     const base = config.PUBLIC_URL ?? `${req.protocol}://${req.host}`;
@@ -405,7 +416,7 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     const result = await settle(b.id, first?.id ?? orderId, intent);
     reply.code(result.status === "paid" ? 201 : 200);
     return result;
-  });
+  }
 
   /** After the bank's check (3-D Secure), the page asks again: the order is finished once Stripe says it's paid. */
   app.post<{ Params: { slug: string; orderId: string } }>("/api/gift/:slug/orders/:orderId/finish", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
@@ -424,6 +435,59 @@ export async function registerOnlineGifts(app: FastifyInstance, { db, crypto, co
     return settle(b.id, orderId.data, intent);
   });
 
+  // ---- In the client portal (owner, 2026-12-23) --------------------------------------------------
+  type Bought = {
+    id: string; client_id: string; amount_cents: number; details_enc: string; created_date: string; refunded_at: Date | null; voided_at: Date | null; expires_on: string | null;
+    delivered_at: Date | null; recipient_email_enc: string | null;
+  };
+  /** Gift certificates the portal's signed-in clients bought here, newest first. */
+  const boughtBy = async (businessId: string, clientIds: string[], giftId?: string) =>
+    (
+      await db.query<Bought>(
+        `SELECT g.id, o.client_id, o.amount_cents, o.details_enc, g.created_date, o.refunded_at, g.voided_at, g.expires_on, g.delivered_at, g.recipient_email_enc
+           FROM online_gift_orders o JOIN gift_certificates g ON g.id = o.gift_id
+          WHERE o.business_id = $1 AND o.client_id = ANY($2) AND o.status = 'paid' AND ($3::uuid IS NULL OR g.id = $3) ORDER BY o.created_at DESC LIMIT 50`,
+        [businessId, clientIds, giftId ?? null],
+      )
+    ).rows;
+
+  /** What the buyer sees: who it's for and whether it was sent. Never the code, or what was spent from it. */
+  function boughtView(g: Bought, timezone: string) {
+    const d = JSON.parse(crypto.decrypt(g.details_enc)) as OrderDetails;
+    const today = utcToZoned(Date.now(), timezone).date;
+    const state = g.refunded_at ? "refunded" : g.voided_at ? "void" : g.expires_on && g.expires_on < today ? "expired" : g.delivered_at ? "sent" : d.deliverOn && d.deliverOn > today ? "scheduled" : "waiting";
+    // The team may have changed the address since: the buyer is shown only what they typed.
+    const now = g.recipient_email_enc ? crypto.decrypt(g.recipient_email_enc) : "";
+    return {
+      id: g.id, clientId: g.client_id, boughtOn: g.created_date, recipient: d.recipientName, goodFor: d.goodFor, amountCents: g.amount_cents, state, deliverOn: d.deliverOn,
+      sentOn: g.delivered_at ? utcToZoned(g.delivered_at.getTime(), timezone).date : null, toBuyer: d.deliver === "me", email: now === d.recipientEmail ? now : null,
+      canSend: state === "sent" || state === "waiting",
+    };
+  }
+
+  app.get<{ Params: { slug: string } }>("/api/portal/:slug/gifts", async (req) => {
+    const b = await portal.business(req.params.slug);
+    const s = await portal.session(req, b);
+    const gifts = (await boughtBy(b.id, s.clients.map((c) => c.id))).map((g) => boughtView(g, b.timezone));
+    if (gifts.length) await recordAudit(db, { action: "portal.gifts_view", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: s.clients[0]!.id, ip: req.ip, metadata: { gifts: gifts.length } });
+    return { gifts };
+  });
+
+  /** Emails a gift they bought again, to the address it was for. */
+  app.post<{ Params: { slug: string; giftId: string } }>("/api/portal/:slug/gifts/:giftId/send", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
+    const b = await portal.business(req.params.slug);
+    const s = await portal.session(req, b);
+    const giftId = z.uuid().safeParse(req.params.giftId);
+    const g = giftId.success ? (await boughtBy(b.id, s.clients.map((c) => c.id), giftId.data))[0] : undefined;
+    if (!g) throw new HttpError(404, "not_found");
+    if (!boughtView(g, b.timezone).canSend) throw new HttpError(409, "cannot_send", "This gift certificate can't be sent now. Reload the page to see why.");
+    const sent = (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM email_log WHERE gift_id = $1 AND kind = 'gift' AND status = 'sent' AND sent_at > now() - interval '1 day'", [g.id])).rows[0]!.n;
+    if (sent >= GIFT_SENDS_A_DAY) throw new HttpError(429, "sent_enough", `It was already emailed ${GIFT_SENDS_A_DAY} times in the last day. Ask them to check their spam folder, or contact ${b.name}.`);
+    const r = await sendGiftEmail(db, crypto, g.id);
+    await recordAudit(db, { action: "gift.send", outcome: r.ok ? "success" : "failure", actorUserId: null, businessId: b.id, resourceType: "gift", resourceId: g.id, ip: req.ip, metadata: { by: "buyer" } });
+    if (!r.ok) throw new HttpError(r.busy ? 409 : 503, "email_failed", r.busy ? "It's being emailed right now." : `It couldn't be emailed just now. Please try again later, or contact ${b.name}.`);
+    return { ok: true };
+  });
 }
 
 type Settled = { status: "paid"; deliveredTo: string; deliverOn: string } | { status: "action"; orderId: string; clientSecret: string } | { status: "failed"; message: string };
@@ -471,9 +535,9 @@ function giftOrderBook(db: Db, crypto: FieldCrypto) {
       const receipt = (await c.query<{ n: number }>("SELECT COALESCE(MAX(receipt_number), 0) + 1 AS n FROM sales WHERE business_id = $1", [businessId])).rows[0]!.n;
       const saleId = (
         await c.query<{ id: string }>(
-          `INSERT INTO sales (business_id, receipt_number, sale_date, subtotal_cents, discount_cents, order_discount_cents, tax_rate_bps, tax_cents, tip_cents, total_cents, change_cents, created_by)
-           VALUES ($1,$2,$3,$4,0,0,0,0,0,$5,0,$6) RETURNING id`,
-          [businessId, receipt, saleDate, o.amount_cents, total, owner],
+          `INSERT INTO sales (business_id, receipt_number, sale_date, subtotal_cents, discount_cents, order_discount_cents, tax_rate_bps, tax_cents, tip_cents, total_cents, change_cents, created_by, client_id)
+           VALUES ($1,$2,$3,$4,0,0,0,0,0,$5,0,$6,$7) RETURNING id`,
+          [businessId, receipt, saleDate, o.amount_cents, total, owner, o.client_id],
         )
       ).rows[0]!.id;
       await c.query("INSERT INTO sale_lines (sale_id, position, kind, name_enc, unit_cents, quantity, taxable) VALUES ($1,0,'gift',$3,$2,1,false)", [saleId, o.amount_cents, crypto.encrypt("Gift certificate (online)")]);

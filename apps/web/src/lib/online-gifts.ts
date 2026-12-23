@@ -46,6 +46,5 @@ export const onlineGifts = {
   shop: (slug: string) => api<GiftShop>(`/api/gift/${slug}`),
   quote: (slug: string, body: { confirmationTokenId: string; choice: GiftChoice }) =>
     api<{ amountCents: number; feeCents: number; totalCents: number; feeLabel: string }>(`/api/gift/${slug}/quote`, { body }),
-  buy: (slug: string, body: object) => api<BuyResult>(`/api/gift/${slug}/buy`, { body }),
   finish: (slug: string, orderId: string) => api<BuyResult>(`/api/gift/${slug}/orders/${orderId}/finish`, { method: "POST", body: {} }),
 };

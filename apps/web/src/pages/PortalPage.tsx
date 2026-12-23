@@ -5,6 +5,8 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../components/PortalExtras";
+import { PortalGifts } from "../components/PortalGifts";
+import { PortalMembership } from "../components/PortalMembership";
 import { PortalWorkouts } from "../components/PortalWorkouts";
 import { PortalStatement, StatementForm, type StatementAsk } from "../components/PortalStatement";
 import { PoweredBy } from "../components/SasLogo";
@@ -20,6 +22,7 @@ interface PortalInfo {
   bookingPath: string | null;
   classesPath: string | null;
   joinPath: string | null;
+  giftsPath: string | null;
 }
 
 interface Visit {
@@ -338,7 +341,11 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         )}
       </section>
 
+      <PortalMembership slug={slug} signedOut={props.signedOut} />
+
       <PortalWorkouts slug={slug} signedOut={props.signedOut} />
+
+      <PortalGifts slug={slug} buyPath={info.giftsPath} several={several} clients={me.clients} signedOut={props.signedOut} />
 
       {me.forms.length > 0 && (
         <section className="card stack" aria-labelledby="forms-title">

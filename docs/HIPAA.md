@@ -131,6 +131,14 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   8 hours, Sign out on either page, the portal turned off, or the email changed. Signed in this way, the person's name and
   program are not kept on the phone for use without signal; only sets not sent yet are, with ids and no name. Logged as
   `portal.workouts_view` and `fitness.phone_sign_in`.
+- **The membership from the portal (2026-12-23):** whoever pays sees a summary and opens the full page with a random key that
+  works only as long as that portal session (`member_portal_links`: only its SHA-256 is stored; checked on every request, also
+  that the person who pays still has that email). It goes after "#", so never to a server log. Others on the plan see the plan's name, its
+  status and their own check-in code only. Logged as `portal.membership_view` and `membership.portal_open`. The lasting links in
+  emails and at the desk are unchanged.
+- **Gift certificates from the portal (2026-12-23):** the sale goes on the buyer's own record (`online_gift_orders.client_id`).
+  They see gifts they bought: who for, amount, and whether it was sent; never the code, what was spent, or an address the team
+  changed later. Everyone sharing the sign-in email sees them, as with receipts. Sending again goes only to the address on the gift, 3 a day at most. Logged as `portal.gifts_view` and `gift.send`.
 - **Classes, packs and memberships while signed in (2026-12-23):** go only on the session's own clients' records; name and
   email come from the record, not from what was typed. An id sent without the portal's sign-in is ignored.
 - Part 2 (2026-12-13). **Paying:** unpaid invoices (incl. QuickBooks carried-over balances) open the

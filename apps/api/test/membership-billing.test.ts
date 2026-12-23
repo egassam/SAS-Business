@@ -481,3 +481,63 @@ describe("joining while signed in to the client portal", () => {
     expect(details.json().clients.map((c: { member: boolean }) => c.member)).toEqual([true, true]);
   });
 });
+
+describe("the membership in the client portal", () => {
+  it("opens for whoever pays, only as long as the portal; others on the plan see their own code and no payments", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET portal_enabled = true WHERE id = $1", [t.businessId]);
+    const planId = await t.plan({ name: "Family", family: "addon", addonCents: 2000, maxPeople: 4 });
+    const u = uniq();
+    const [pays, covered, other] = [`pays${u}@example.com`, `covered${u}@example.com`, `none${u}@example.com`];
+    const [jamie, riley] = [await t.client("Jamie Rivera", pays), await t.client("Riley Rivera", covered)];
+    await t.client("Sam Lee", other);
+    const id = (await t.req("POST", "/memberships", { planId, clientId: jamie, otherClientIds: [riley], agreed: true, signedName: "Jamie Rivera" })).json().id as string;
+
+    const call = (method: "GET" | "POST", url: string, cookie: string, payload?: object) => app.inject({ method, url: `/api/portal/${t.slug}${url}`, headers: { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const signIn = async (email: string) => {
+      await t.pub(`/portal/${t.slug}/code`, { email });
+      return `sas_portal=${(await t.pub(`/portal/${t.slug}/login`, { email, code: lastPortalCode(email) })).cookies.find((c) => c.name === "sas_portal")!.value}`;
+    };
+    const [payer, member, nobody] = [await signIn(pays), await signIn(covered), await signIn(other)];
+
+    const mine = (await call("GET", "/membership", payer)).json().memberships;
+    expect(mine).toMatchObject([{ id, planName: "Family", pays: true, people: ["Jamie Rivera", "Riley Rivera"] }]);
+    expect(mine[0].dueCents).toBeGreaterThan(0);
+    expect((await call("GET", "/membership", nobody)).json().memberships).toEqual([]);
+    const seen = await call("GET", "/membership", member);
+    expect(seen.json().memberships).toMatchObject([{ id, planName: "Family", pays: false, codes: [{ name: "Riley Rivera" }] }]);
+    expect(seen.json().memberships[0].codes).toHaveLength(1);
+    expect(seen.body).not.toMatch(/Cents|card|Jamie|planSummary/);
+
+    // Only whoever pays opens the page; the key works for the page and its classes.
+    expect((await call("POST", "/membership", member, { id })).statusCode).toBe(404);
+    expect((await call("POST", "/membership", "sas_portal=nope", { id })).statusCode).toBe(401);
+    const token = /^\/member#(portal-[A-Za-z0-9_-]+)$/.exec((await call("POST", "/membership", payer, { id })).json().path)![1]!;
+    expect((await t.pub("/member/view", { token })).json()).toMatchObject({ planName: "Family", portalPath: `/portal/${t.slug}` });
+    expect((await t.pub("/member/classes", { token })).statusCode).toBe(200);
+    expect((await db.query("SELECT 1 FROM member_portal_links WHERE token_hash = $1", [token])).rowCount).toBe(0);
+    const detail = async (cookie: string) => (await call("GET", "/booking-details", cookie)).json().clients[0];
+    expect(await detail(payer)).toMatchObject({ member: true, membershipId: id });
+    expect(await detail(member)).toMatchObject({ member: true, membershipId: null });
+    // The link from the desk or an email still works by itself, with no way back to a portal.
+    const own = await t.tokenOf(id);
+    expect((await t.pub("/member/view", { token: own })).json().portalPath).toBeNull();
+
+    // Using the page keeps the portal awake; 30 idle minutes, a changed email or Sign out ends both.
+    await db.query("UPDATE portal_sessions SET last_seen_at = now() - interval '20 minutes' WHERE business_id = $1", [t.businessId]);
+    expect((await t.pub("/member/view", { token })).statusCode).toBe(200);
+    expect((await call("GET", "/me", payer)).statusCode).toBe(200);
+    await db.query("UPDATE portal_sessions SET last_seen_at = now() - interval '31 minutes' WHERE business_id = $1", [t.businessId]);
+    expect((await t.pub("/member/view", { token })).json().error).toBe("portal_signed_out");
+    await db.query("UPDATE portal_sessions SET last_seen_at = now() WHERE business_id = $1", [t.businessId]);
+    await db.query("UPDATE clients SET email_enc = (SELECT email_enc FROM clients WHERE id = $2) WHERE id = $1", [jamie, riley]);
+    expect((await t.pub("/member/view", { token })).statusCode).toBe(401);
+    expect((await t.pub("/member/classes", { token })).statusCode).toBe(401);
+    const both = await signIn(covered); // they share an email now, so the one who pays is signed in too
+    const next = (await call("POST", "/membership", both, { id })).json().path.split("#")[1];
+    expect((await t.pub("/member/view", { token: next })).statusCode).toBe(200);
+    await call("POST", "/logout", both, {});
+    expect((await t.pub("/member/view", { token: next })).statusCode).toBe(401);
+    expect((await t.pub("/member/view", { token: own })).statusCode).toBe(200);
+  });
+});
