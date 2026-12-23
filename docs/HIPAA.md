@@ -49,7 +49,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [x] Written risk analysis (164.308(a)(1)): version 1 signed by the owner (security and privacy officer) 2026-12-06, on paper and in the private doc; keep 6 years, review yearly (next 2027-12-07)
 - [ ] Security policies, incident response and breach notification plan
 - [ ] Workforce training; named security and privacy officers
-- [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate)
+- [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate) (2026-12-23: none yet. The owner's eForms template was reviewed: needs changes and the attorney first, see the ROADMAP log)
 - [ ] Legal review by a HIPAA attorney
 
 ## Still to build
