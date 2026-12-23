@@ -39,9 +39,10 @@ function codesTo(to: string): string[] {
     .filter((c): c is string => !!c);
 }
 
-/** Every email the test mail server got for this address (long lines joined). */
+/** Every email the test mail server got for this address, oldest first (long lines joined). */
 export const mailTo = (address: string): string[] =>
   readdirSync(mailDir)
+    .sort((a, b) => parseInt(a) - parseInt(b))
     .map((f) => readFileSync(`${mailDir}/${f}`, "utf8"))
     .filter((m) => m.startsWith(`X-Test-To: ${address}`))
     .map((m) => m.replace(/=\r?\n/g, ""));

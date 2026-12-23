@@ -101,6 +101,10 @@ export function BookingPage() {
   /** Not booked online (an unpaid charge): the page says so, and why goes by email to the address on file. */
   const [notBooked, setNotBooked] = useState(false);
   const doneRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "center" });
+  }, [error]);
 
   useEffect(() => {
     document.title = "Book an appointment";
@@ -182,7 +186,8 @@ export function BookingPage() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the booking."));
   }, [slug, returning]);
 
-  if (error) {
+  // Only when the page itself didn't load. A problem while booking shows in the form, with everything still filled in.
+  if (error && !info) {
     return (
       <main className="booking" id="main">
         <Alert kind="error">{error}</Alert>
@@ -237,7 +242,7 @@ export function BookingPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
         setMinute(null);
-        const r = await api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}`).catch(() => ({ times: [] }));
+        const r = await api<{ times: number[] }>(`/api/book/${slug}/slots?serviceId=${serviceId}&date=${date}${who}`).catch(() => ({ times: [] }));
         setTimes(r.times);
       }
       setError(err instanceof ApiError ? err.message : "The booking did not go through. Please try again.");
@@ -245,6 +250,13 @@ export function BookingPage() {
       setBusy(false);
     }
   }
+
+  // By the Book button, or at the top when the time has to be chosen again.
+  const problem = error && (
+    <div ref={errorRef}>
+      <Alert kind="error">{error}</Alert>
+    </div>
+  );
 
   return (
     <main className="booking stack" id="main">
@@ -291,7 +303,7 @@ export function BookingPage() {
         />
       ) : (
         <form className="stack" onSubmit={book} noValidate>
-          {error && <Alert kind="error">{error}</Alert>}
+          {minute === null && problem}
           <fieldset className="card stack">
             <legend className="legend">1. What would you like to book?</legend>
             {info.services.length === 0 ? (
@@ -461,6 +473,7 @@ export function BookingPage() {
                 <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                 <span>I agree to the cancellation policy.</span>
               </label>
+              {problem}
               {sharing && (
                 <div className="stack" style={{ gap: "0.5rem" }}>
                   <Alert kind="info">

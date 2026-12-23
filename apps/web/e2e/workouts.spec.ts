@@ -282,7 +282,7 @@ test("progress: a personal best, goals that follow the sets, measurements, priva
   // Under 18: both are gone, for everyone.
   page.on("dialog", (d) => void d.accept());
   await page.goto(`/clients/${clientId}`);
-  await page.getByRole("checkbox", { name: /Jamie is under 18/ }).check();
+  await page.getByRole("checkbox", { name: /Jamie is under 18/ }).click(); // ticked once the server has saved it
   await expect(page.getByText("Jamie is marked as under 18.")).toBeVisible();
   await m.reload();
   await expect(m.getByRole("region", { name: "Personal bests" })).toBeVisible();

@@ -46,9 +46,10 @@ async function fromPortal(browser: Browser, info: TestInfo, slug: string, email:
   client.setDefaultTimeout(15_000);
   await client.goto(`/portal/${slug}`);
   await client.getByLabel("Email").fill(email);
-  await client.getByRole("button", { name: "Email me a code" }).click();
   const codes = () => mailTo(email).map((m) => /^Subject: (\d{6}) is your sign-in code/m.exec(m)?.[1]).filter(Boolean);
-  await expect.poll(() => codes().length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const before = codes().length;
+  await client.getByRole("button", { name: "Email me a code" }).click();
+  await expect.poll(() => codes().length, { timeout: 10_000 }).toBeGreaterThan(before);
   await client.getByLabel("6-digit code").fill(codes().at(-1)!);
   await client.getByRole("button", { name: "Sign in" }).click();
   await client.getByRole("link", { name: "Book an appointment" }).click();
@@ -163,13 +164,44 @@ test("a family sharing one email picks who it's for, on the booking page and the
   await expect(client.getByRole("heading", { name: "You're on the waitlist" })).toBeFocused();
   expect((await b.clients()).map((c) => c.name).sort()).toEqual(["Jamie Rivera", "Riley Rivera"]);
 
-  // Someone else on this phone: empty fields, like anyone.
+  // Signed out for being idle, halfway through: told so, what they typed stays, and trying again books.
   await client.reload();
   await client.getByRole("radio", { name: /60-minute massage/ }).check();
   await client.getByLabel("Or pick another date").fill(day);
-  await client.getByRole("radio", { name: "11:00 AM", exact: true }).check();
-  await client.getByRole("button", { name: "None of these" }).click();
-  await expect(client.getByLabel("Your name")).toHaveValue("");
-  await expect(client.getByLabel("Email")).toHaveValue("");
+  await client.getByRole("radio", { name: "1:00 PM", exact: true }).check();
+  await who.getByRole("radio", { name: "Riley Rivera" }).check();
+  await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
+  await sql("UPDATE portal_sessions SET last_seen_at = now() - interval '31 minutes' WHERE business_id = $1", [b.businessId]);
+  const late = client.getByRole("button", { name: /^Book 60-minute massage on .+ at 1:00 PM/ });
+  await late.click();
+  await expect(client.getByRole("alert")).toContainText("You were signed out of the client portal");
+  await expect(client.getByLabel("Your name")).toHaveValue("Riley Rivera");
+  await expect(client.getByLabel("Email")).toHaveValue(email);
+  await expectAccessible(client, "signed out while booking");
+  await late.click();
+  await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();
   await context.close();
+
+  // A time someone else just took: told so, the form stays, and another time works.
+  const again = await fromPortal(browser, info, b.slug, email);
+  await again.client.getByLabel("Or pick another date").fill(day);
+  await again.client.getByRole("radio", { name: "2:00 PM", exact: true }).check();
+  await again.client.getByRole("radio", { name: "Jamie Rivera" }).check();
+  await again.client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
+  await again.client.route("**/api/portal/*/book", (r) => r.fulfill({ status: 409, json: { error: "slot_taken", message: "Sorry, that time was just taken. Please choose another." } }), { times: 1 });
+  await again.client.getByRole("button", { name: /^Book 60-minute massage on .+ at 2:00 PM/ }).click();
+  await expect(again.client.getByRole("alert")).toContainText("that time was just taken");
+  await expect(again.client.getByRole("alert")).toBeInViewport();
+  await again.client.getByRole("radio", { name: "3:00 PM", exact: true }).check();
+  await expect(again.client.getByLabel("Your name")).toHaveValue("Jamie Rivera");
+  await again.client.reload();
+
+  // Someone else on this phone: empty fields, like anyone.
+  await again.client.getByRole("radio", { name: /60-minute massage/ }).check();
+  await again.client.getByLabel("Or pick another date").fill(day);
+  await again.client.getByRole("radio", { name: "11:00 AM", exact: true }).check();
+  await again.client.getByRole("button", { name: "None of these" }).click();
+  await expect(again.client.getByLabel("Your name")).toHaveValue("");
+  await expect(again.client.getByLabel("Email")).toHaveValue("");
+  await again.context.close();
 });
