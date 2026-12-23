@@ -458,7 +458,7 @@ One private bucket, `sas-<account>-videos`, in US East (Ohio), in a stack of its
 files there. No versions on purpose: a deleted video is gone. Cost: about 2 cents a GB a month, plus about 9 cents a GB
 watched after the first 100 GB a month. Until step 2, nothing about videos shows in the app.
 1. **Make the stack** (done 2026-12-23) with the ARN of the key behind `alias/sas-business` (KMS → Customer managed keys).
-2. **Switch the server on.** EC2 → the `sas-business` server → **Connect → Session Manager → Connect**, then (one line at a time):
+2. **Switch the server on** (done 2026-12-23; the file before it is kept as `start.sh.before-videos`). EC2 → the `sas-business` server → **Connect → Session Manager → Connect**, then (one line at a time):
    ```
    grep -q VIDEO_S3_BUCKET /opt/sas-config/start.sh || sudo sed -i 's|^RUN_JOBS=true$|RUN_JOBS=true\nVIDEO_S3_BUCKET=sas-003063005374-videos\nVIDEO_KMS_KEY_ID=alias/sas-business|' /opt/sas-config/start.sh
    sudo /opt/sas-config/start.sh
