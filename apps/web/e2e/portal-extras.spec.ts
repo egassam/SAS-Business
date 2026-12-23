@@ -17,6 +17,10 @@ async function ok(page: Page, method: "post" | "put", url: string, data: object)
 /** The client's own phone, signed in to the portal. */
 async function portal(browser: Browser, info: TestInfo, slug: string, email: string) {
   const context = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });
+  // Its own internet address, like a real phone: the limit on codes a minute counts by address, and tests run side by side.
+  const part = () => 1 + Math.floor(Math.random() * 250);
+  const address = `10.${part()}.${part()}.${part()}`;
+  await context.route("**/api/**", (r) => r.continue({ headers: { ...r.request().headers(), "x-forwarded-for": address } }));
   const m = await context.newPage();
   m.setDefaultTimeout(15_000);
   await m.route("https://js.stripe.com/v3/**", (r) => r.fulfill({ contentType: "application/javascript", body: FAKE_STRIPE_JS }));
