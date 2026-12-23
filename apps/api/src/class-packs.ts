@@ -243,6 +243,19 @@ export async function dropinBookingLink(db: Db | Q, crypto: FieldCrypto, busines
   return tokenLink(db, crypto, "class_bookings", bookingId, await publicBase(db, businessId, publicUrl), "/class-booking");
 }
 
+/**
+ * The link in emails about a booking: the pack's page, the membership page for the person who pays for it, or only this one
+ * booking. Someone else on the plan never gets the payer's link: it opens the card, the payments and cancelling (owner, 2026-12-23).
+ */
+export async function bookingLink(db: Db, crypto: FieldCrypto, b: { id: string; business_id: string; client_id: string; account_id: string | null; pack_id: string | null }, publicUrl?: string): Promise<string | null> {
+  if (b.pack_id) return packLink(db, crypto, b.business_id, b.pack_id, publicUrl);
+  if (b.account_id && (await paysFor(db, b.account_id, b.client_id))) return memberLink(db, crypto, b.business_id, b.account_id, publicUrl);
+  return dropinBookingLink(db, crypto, b.business_id, b.id, publicUrl);
+}
+
+export const paysFor = async (q: Q, accountId: string, clientId: string): Promise<boolean> =>
+  !!(await q.query("SELECT 1 FROM member_accounts WHERE id = $1 AND client_id = $2", [accountId, clientId])).rowCount;
+
 /** Where to buy another pack: the public class page, when it's on. */
 async function buyLink(db: Db, businessId: string, publicUrl?: string): Promise<string | null> {
   const b = (await db.query<{ booking_slug: string | null; classes_online: boolean }>("SELECT booking_slug, classes_online FROM businesses WHERE id = $1", [businessId])).rows[0];
@@ -352,11 +365,7 @@ export async function sendClassReminders(db: Db, crypto: FieldCrypto, publicUrl?
     // Started already, or booked inside the reminder hours: no reminder.
     const windowOpened = Date.now() - (r.hours * 60 - until) * 60_000;
     if (until <= 0 || new Date(r.since).getTime() > windowOpened) continue;
-    const link = r.pack_id
-      ? await packLink(db, crypto, r.business_id, r.pack_id, publicUrl)
-      : r.kind === "member" && r.account_id
-        ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl)
-        : await dropinBookingLink(db, crypto, r.business_id, r.id, publicUrl);
+    const link = await bookingLink(db, crypto, r, publicUrl);
     const ok = await logAndSend(db, crypto, r.business_id, r.client_id, "class_reminder", (name) =>
       classReminderEmail({
         name, business: r.display_name || r.name, className: r.hipaa ? null : r.class_name, date: r.class_date, minute: r.start_minute, link, cancelHours: r.cancel_hours, fromPack: !!r.pack_id,

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { birthdayText } from "@sas/core";
 import { api, ApiError } from "../lib/api";
+import { longDate } from "../lib/dates";
 import { scheduling, type Client } from "../lib/scheduling";
 import { Field } from "./Field";
 
@@ -9,12 +10,15 @@ import { Field } from "./Field";
  * reward). Month and day only: the year isn't needed.
  */
 export function ClientExtras({
-  businessId, clientId, clientName, birthday, referredBy, canEdit, onSaved,
+  businessId, clientId, clientName, birthday, birthDate, referredBy, canEdit, onSaved, onBirthDateCleared,
 }: {
   businessId: string;
   clientId: string;
   clientName: string;
   birthday: string;
+  /** Given in the client portal to book their own classes, or "". */
+  birthDate: string;
+  onBirthDateCleared: () => void;
   referredBy: { id: string; name: string } | null;
   canEdit: boolean;
   onSaved: (v: { birthday: string; referredBy: { id: string; name: string } | null }) => void;
@@ -38,6 +42,17 @@ export function ClientExtras({
       } catch {
         setOthers([]);
       }
+    }
+  }
+
+  async function clearBirthDate() {
+    setSaved(null);
+    try {
+      await api(`/api/businesses/${businessId}/clients/${clientId}/birth-date`, { method: "DELETE" });
+      onBirthDateCleared();
+      setSaved("Cleared. They'll be asked again in the client portal.");
+    } catch (err) {
+      setSaved(err instanceof ApiError ? err.message : "That didn't clear. Try again.");
     }
   }
 
@@ -68,6 +83,12 @@ export function ClientExtras({
               <dt>Birthday</dt>
               <dd>{birthday ? birthdayText(birthday) : "Not added"}</dd>
             </div>
+            {birthDate && (
+              <div>
+                <dt>Date of birth from the client portal</dt>
+                <dd>{longDate(birthDate)}</dd>
+              </div>
+            )}
             <div>
               <dt>Referred by</dt>
               <dd>{referredBy ? referredBy.name : "Nobody added"}</dd>
@@ -78,6 +99,11 @@ export function ClientExtras({
               <button className="btn btn-secondary" type="button" onClick={start} aria-label={`Change ${clientName}'s birthday or referral`}>
                 Change
               </button>
+              {birthDate && (
+                <button className="btn btn-secondary" type="button" onClick={() => void clearBirthDate()}>
+                  Clear date of birth<span className="visually-hidden"> {clientName} gave</span>
+                </button>
+              )}
               <span role="status">{saved}</span>
             </div>
           )}

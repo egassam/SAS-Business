@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatCents, formatMinute } from "@sas/core";
+import { formatCents, formatMinute, ownEmailNote } from "@sas/core";
 import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
@@ -8,7 +8,7 @@ import { ApiError } from "../lib/api";
 import { STATUS_LABEL, classEvent, dropinBooking, type DropinBooking } from "../lib/classes";
 import { longDate } from "../lib/dates";
 
-/** A drop-in's own class booking, from the link in their email (the private key is after "#"). See it or cancel it. */
+/** One class booking (a drop-in's, or someone's on a membership another person pays for), from the link in their email (the private key is after "#"). See it or cancel it. */
 export function ClassBookingPage() {
   const [token] = useState(() => window.location.hash.slice(1));
   const [v, setV] = useState<DropinBooking | null>(null);
@@ -41,7 +41,7 @@ export function ClassBookingPage() {
     setError(null);
     try {
       const r = await dropinBooking.cancel(token);
-      setNote(r.refundedCents ? `Cancelled. ${formatCents(r.refundedCents)} is being refunded to your card; it can take 5 to 10 days to show up.` : "Cancelled.");
+      setNote(r.refundedCents ? `Cancelled. ${formatCents(r.refundedCents)} is being refunded to your card; it can take 5 to 10 days to show up. ${ownEmailNote(r.email)}` : `Cancelled. ${ownEmailNote(r.email)}`);
       load();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't cancel it. Please try again.");
@@ -83,7 +83,7 @@ export function ClassBookingPage() {
           )}
           {v.classesPath && (
             <p>
-              <a href={v.classesPath}>See other classes</a>
+              <a href={v.classesPath}>{v.classesPath.startsWith("/portal/") ? "Book another class in your client portal" : "See other classes"}</a>
             </p>
           )}
         </section>

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
+  birthDateProblem,
   MAX_CANCEL_HOURS,
   MAX_CLASSES_BOOKED,
   MAX_CLASS_DAYS_AHEAD,
@@ -37,12 +38,14 @@ import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
 import { classEmail, mailSettings, sendClientMail } from "../email.js";
 import { publicBase } from "../intake-links.js";
+import { portalUrl } from "../portal-link.js";
+import { ageState, type AgeState } from "../adult.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { StripeError, type StripeApi, type StripeIntent } from "../stripe.js";
 import { loadSurcharge, quoteView, surchargeForCard, surchargeRefused } from "../surcharge.js";
 import { businessAddress } from "../visit-calendar.js";
 import { memberLink } from "./membership-billing.js";
-import { addSale, dropinBookingLink, emailPackBought, packLeft, packLink, packOwedCents, settlePack, syncPackUse, type PackRow } from "../class-packs.js";
+import { addSale, bookingLink, dropinBookingLink, emailPackBought, packLeft, packLink, paysFor, packOwedCents, settlePack, syncPackUse, type PackRow } from "../class-packs.js";
 import { ACCOUNT_COLS, catchUp, statusOf, type AccountRow, type PlanRow } from "./memberships.js";
 
 /**
@@ -361,11 +364,12 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const cls = await classOf(db, r.business_id, r.class_id);
     const session = (await db.query<SessionRow>("SELECT * FROM class_sessions WHERE class_id = $1 AND class_date = $2", [r.class_id, r.class_date])).rows[0];
     const gone = kind === "cancelled" || kind === "unbooked";
+    const member = r.kind === "member" && !!r.account_id;
     const link =
-      gone
-        ? r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : s.classes_online && s.booking_slug ? `${await publicBase(db, r.business_id, publicUrl)}/book-class/${s.booking_slug}` : null
-        : r.pack_id ? await packLink(db, crypto, r.business_id, r.pack_id, publicUrl)
-        : r.kind === "member" && r.account_id ? await memberLink(db, crypto, r.business_id, r.account_id, publicUrl) : await dropinLink(db, r.business_id, bookingId);
+      !gone ? await bookingLink(db, crypto, { ...r, id: bookingId }, publicUrl)
+      : member && (await paysFor(db, r.account_id!, r.client_id)) ? await memberLink(db, crypto, r.business_id, r.account_id!, publicUrl)
+      : member ? await portalUrl(db, r.business_id, publicUrl)
+      : s.classes_online && s.booking_slug ? `${await publicBase(db, r.business_id, publicUrl)}/book-class/${s.booking_slug}` : null;
     const msg = classEmail(kind, {
       name: crypto.decrypt(r.name_enc), business: s.display_name || s.name, className: s.hipaa ? null : cls.name, date: r.class_date, minute: effective(cls, session).startMinute,
       link, refundCents: o.refundCents ?? 0, waiting: o.waiting, paidAtDesk: r.kind === "dropin" && r.pay === "desk" && r.price_cents > 0,
@@ -1046,28 +1050,25 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   }
   const tokenBody = z.object({ token: z.string().max(100) });
 
-  /** Classes the member's household can book, with each person's bookings. */
-  app.post("/api/member/classes", limit(30), async (req) => {
-    const { token } = tokenBody.parse(req.body);
-    const a = await accountByToken(token);
+  /** Classes the people on a membership can book, with the bookings of those in `only` (or of everyone on it). */
+  async function memberClassesView(a: { id: string; business_id: string }, only: string[] | null) {
     const s = await settingsOf(db, a.business_id);
     const now = nowIn(s.timezone);
     const plan = (await db.query<PlanRow>("SELECT p.* FROM member_accounts a JOIN membership_plans p ON p.id = a.plan_id WHERE a.id = $1", [a.id])).rows[0]!;
-    const people = (await db.query<{ id: string; client_id: string }>("SELECT id, client_id FROM membership_members WHERE account_id = $1 AND removed_at IS NULL ORDER BY added_at", [a.id])).rows;
+    const people = (await db.query<{ id: string }>("SELECT id FROM membership_members WHERE account_id = $1 AND removed_at IS NULL AND ($2::uuid[] IS NULL OR id = ANY($2)) ORDER BY added_at", [a.id, only])).rows;
     const anyClasses = (await db.query("SELECT 1 FROM gym_classes WHERE business_id = $1 LIMIT 1", [a.business_id])).rowCount;
-    if (!anyClasses) return { offered: false };
+    if (!anyClasses) return { offered: false as const };
     const list = (await sessionsBetween(a.business_id, now.date, addDays(now.date, s.class_days_ahead))).filter((x) => !x.session?.cancelled_at && minutesUntil(x.date, x.startMinute, now) > 0);
     const mine = (
       await db.query<{ id: string; member_id: string; status: string; class_id: string; class_date: string }>(
         `SELECT cb.id, cb.member_id, cb.status, s.class_id, s.class_date FROM class_bookings cb JOIN class_sessions s ON s.id = cb.session_id
-          WHERE cb.account_id = $1 AND cb.status IN ('booked','waitlist') AND s.class_date >= $2`,
-        [a.id, now.date],
+          WHERE cb.account_id = $1 AND cb.status IN ('booked','waitlist') AND s.class_date >= $2 AND ($3::uuid[] IS NULL OR cb.member_id = ANY($3))`,
+        [a.id, now.date, only],
       )
     ).rows;
     const names = new Map((await instructors(a.business_id)).map((i) => [i.id, i.name.split(" ")[0] ?? ""]));
-    await recordAudit(db, { action: "class.member_view", outcome: "success", actorUserId: null, businessId: a.business_id, resourceType: "membership", resourceId: a.id, ip: req.ip });
     return {
-      offered: true,
+      offered: true as const,
       included: plan.classes !== "none",
       usesVisit: usesVisit(plan),
       cancelHours: s.class_cancel_hours,
@@ -1083,6 +1084,37 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
         bookings: mine.filter((b) => b.class_id === x.cls.id && b.class_date === x.date).map((b) => ({ id: b.id, memberId: b.member_id, status: b.status })),
       })),
     };
+  }
+  const auditView = (req: FastifyRequest, a: { id: string; business_id: string }, by: "member" | "portal") =>
+    recordAudit(db, { action: "class.member_view", outcome: "success", actorUserId: null, businessId: a.business_id, resourceType: "membership", resourceId: a.id, ip: req.ip, metadata: { by } });
+
+  /** Someone on a membership books for themselves, or whoever pays books for them. The person booked is emailed. */
+  async function memberBooks(req: FastifyRequest, businessId: string, b: { memberId: string; classId: string; date: string; waitlist: boolean }, by: "member" | "portal") {
+    const cls = await classOf(db, businessId, b.classId);
+    const s = await settingsOf(db, businessId);
+    const out = await inTx(db, (c) => bookMember(c, s, cls, b.date, b.memberId, { waitlist: b.waitlist, override: false, actorUserId: null }));
+    await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: null, businessId, resourceType: "class_booking", resourceId: out.id, ip: req.ip, metadata: { kind: "member", status: out.status, by } });
+    return { id: out.id, status: out.status, email: out.status === "booked" ? await tell(true, out.id, "booked") : null };
+  }
+
+  /** Cancelling it themselves: not within the owner's hours before class (they call then). They're emailed that it's cancelled. */
+  async function memberCancels(req: FastifyRequest, row: BookingRow, by: "member" | "portal") {
+    const s = await settingsOf(db, row.business_id);
+    const session = (await db.query<SessionRow>("SELECT * FROM class_sessions WHERE id = $1", [row.session_id])).rows[0]!;
+    const cls = await classOf(db, row.business_id, session.class_id);
+    if (row.status === "booked" && pastCancelCutoff(session.class_date, effective(cls, session).startMinute, nowIn(s.timezone), s.class_cancel_hours)) {
+      throw new HttpError(409, "past_cutoff", `It's less than ${s.class_cancel_hours} hour${s.class_cancel_hours === 1 ? "" : "s"} before class, so it can't be cancelled here. Please call the front desk.`);
+    }
+    await cancelBooking(row, { late: false, waive: false, actorUserId: null });
+    await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by } });
+    return { ok: true, email: await tell(true, row.id, "unbooked", { waiting: row.status === "waitlist" }) };
+  }
+
+  /** Classes the member's household can book, with each person's bookings. */
+  app.post("/api/member/classes", limit(30), async (req) => {
+    const a = await accountByToken(tokenBody.parse(req.body).token);
+    await auditView(req, a, "member");
+    return memberClassesView(a, null);
   });
 
   app.post("/api/member/classes/book", limit(20), async (req) => {
@@ -1090,29 +1122,91 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const a = await accountByToken(b.token);
     const mm = await db.query("SELECT 1 FROM membership_members WHERE id = $1 AND account_id = $2 AND removed_at IS NULL", [b.memberId, a.id]);
     if (!mm.rowCount) throw new HttpError(400, "invalid_input", "Choose who is coming.");
-    const cls = await classOf(db, a.business_id, b.classId);
-    const s = await settingsOf(db, a.business_id);
-    const out = await inTx(db, (c) => bookMember(c, s, cls, b.date, b.memberId, { waitlist: b.waitlist, override: false, actorUserId: null }));
-    await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: null, businessId: a.business_id, resourceType: "class_booking", resourceId: out.id, ip: req.ip, metadata: { kind: "member", status: out.status, by: "member" } });
-    if (out.status === "booked") await emailBooking(out.id, "booked").catch(() => {});
-    return { id: out.id, status: out.status };
+    return memberBooks(req, a.business_id, b, "member");
   });
 
-  /** A member cancels from their page: not within the owner's hours before class (they call the gym then). */
+  /** A member cancels from their page. */
   app.post("/api/member/classes/cancel", limit(20), async (req) => {
     const b = tokenBody.extend({ bookingId: z.uuid() }).parse(req.body);
     const a = await accountByToken(b.token);
     const row = (await db.query<BookingRow>("SELECT * FROM class_bookings WHERE id = $1 AND account_id = $2", [b.bookingId, a.id])).rows[0];
     if (!row) throw new HttpError(404, "not_found");
-    const s = await settingsOf(db, a.business_id);
-    const session = (await db.query<SessionRow>("SELECT * FROM class_sessions WHERE id = $1", [row.session_id])).rows[0]!;
-    const cls = await classOf(db, a.business_id, session.class_id);
-    if (row.status === "booked" && pastCancelCutoff(session.class_date, effective(cls, session).startMinute, nowIn(s.timezone), s.class_cancel_hours)) {
-      throw new HttpError(409, "past_cutoff", `It's less than ${s.class_cancel_hours} hour${s.class_cancel_hours === 1 ? "" : "s"} before class, so it can't be cancelled here. Please call the front desk.`);
+    return memberCancels(req, row, "member");
+  });
+
+  // ---- Adults on someone else's membership, from their own client portal (owner, 2026-12-23) ---------
+  type Covered = { id: string; clientId: string; name: string; accountId: string; planName: string; age: AgeState };
+  /** The portal's signed-in people who are on a membership somebody else pays for, and whether each is an adult. */
+  async function covered(req: FastifyRequest, slug: string): Promise<{ businessId: string; phone: string; today: string; people: Covered[] }> {
+    const b = await portal.business(slug);
+    const { clients } = await portal.session(req, b);
+    const ids = clients.map((c) => c.id);
+    const today = nowIn(b.timezone).date;
+    const rows = (
+      await db.query<{ id: string; client_id: string; account_id: string; plan_name: string }>(
+        `SELECT mm.id, mm.client_id, a.id AS account_id, p.name AS plan_name FROM membership_members mm JOIN member_accounts a ON a.id = mm.account_id JOIN membership_plans p ON p.id = a.plan_id
+          WHERE mm.business_id = $1 AND mm.client_id = ANY($2) AND mm.removed_at IS NULL AND a.client_id <> ALL($2) AND (a.ends_on IS NULL OR a.ends_on >= $3)
+          ORDER BY a.created_at, mm.added_at`,
+        [b.id, ids, today],
+      )
+    ).rows;
+    const people: Covered[] = [];
+    for (const r of rows) {
+      const age = await ageState(db, crypto, r.client_id, today);
+      await recordAudit(db, { action: "client.age_check", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: r.client_id, ip: req.ip, metadata: { by: "portal" } });
+      people.push({ id: r.id, clientId: r.client_id, name: clients.find((c) => c.id === r.client_id)!.name, accountId: r.account_id, planName: r.plan_name, age });
     }
-    await cancelBooking(row, { late: false, waive: false, actorUserId: null });
-    await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: a.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: "member" } });
-    return { ok: true };
+    return { businessId: b.id, phone: b.contact_phone ?? "", today, people };
+  }
+  type Slug = { Params: { slug: string } };
+  const adultsOnly = () => new HttpError(403, "adults_only", "Only people 18 or older book their own classes. The person who pays for the membership can book for you.");
+
+  /** The classes each signed-in adult can book. Never the payer's bookings, or anyone else's on the plan. */
+  app.get<Slug>("/api/portal/:slug/member-classes", limit(60), async (req) => {
+    const c = await covered(req, req.params.slug);
+    const memberships = [];
+    for (const accountId of new Set(c.people.map((p) => p.accountId))) {
+      const people = c.people.filter((p) => p.accountId === accountId);
+      const a = { id: accountId, business_id: c.businessId };
+      const classes = await memberClassesView(a, people.filter((p) => p.age === "ok").map((p) => p.id));
+      if (!classes.offered) continue;
+      await auditView(req, a, "portal");
+      memberships.push({ id: accountId, planName: people[0]!.planName, people: people.map((p) => ({ id: p.id, name: p.name, age: p.age })), classes });
+    }
+    return { phone: c.phone, memberships };
+  });
+
+  /** Asked once, when no date of birth is on file. A wrong one is cleared by the team on the client's page. */
+  app.post<Slug>("/api/portal/:slug/member-classes/birth-date", limit(10), async (req) => {
+    const b = z.object({ memberId: z.uuid(), birthDate: z.string().max(10) }).parse(req.body);
+    const c = await covered(req, req.params.slug);
+    const me = c.people.find((p) => p.id === b.memberId);
+    if (!me) throw new HttpError(404, "not_found");
+    if (me.age !== "ask") throw new HttpError(409, "on_file", "Your date of birth is already on your record. If it's wrong, ask the front desk.");
+    const problem = birthDateProblem(b.birthDate, c.today);
+    if (problem) throw new HttpError(400, "invalid_input", problem);
+    const saved = await db.query("UPDATE clients SET birth_date_enc = $2 WHERE id = $1 AND birth_date_enc IS NULL", [me.clientId, crypto.encrypt(b.birthDate)]);
+    if (!saved.rowCount) throw new HttpError(409, "on_file", "Your date of birth is already on your record. If it's wrong, ask the front desk.");
+    await recordAudit(db, { action: "client.update", outcome: "success", actorUserId: null, businessId: c.businessId, resourceType: "client", resourceId: me.clientId, ip: req.ip, metadata: { fields: "birth_date", from: "portal" } });
+    return { age: await ageState(db, crypto, me.clientId, c.today) };
+  });
+
+  app.post<Slug>("/api/portal/:slug/member-classes/book", limit(20), async (req) => {
+    const b = z.object({ memberId: z.uuid({ message: "Choose who is coming." }), classId: z.uuid(), date, waitlist: z.boolean().default(false) }).parse(req.body);
+    const c = await covered(req, req.params.slug);
+    const me = c.people.find((p) => p.id === b.memberId);
+    if (!me) throw new HttpError(404, "not_found", "Choose who is coming.");
+    if (me.age !== "ok") throw adultsOnly();
+    return memberBooks(req, c.businessId, b, "portal");
+  });
+
+  app.post<Slug>("/api/portal/:slug/member-classes/cancel", limit(20), async (req) => {
+    const { bookingId } = z.object({ bookingId: z.uuid() }).parse(req.body);
+    const c = await covered(req, req.params.slug);
+    const row = (await db.query<BookingRow>("SELECT * FROM class_bookings WHERE id = $1 AND business_id = $2 AND member_id = ANY($3)", [bookingId, c.businessId, c.people.map((p) => p.id)])).rows[0];
+    if (!row) throw new HttpError(404, "not_found");
+    if (c.people.find((p) => p.id === row.member_id)!.age !== "ok") throw adultsOnly();
+    return memberCancels(req, row, "portal");
   });
 
   // ---- The public class page (drop-ins) ------------------------------------------------------------
@@ -1310,7 +1404,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     return { status: "booked", link: await dropinLink(db, businessId, bookingId), payAtDesk: false };
   }
 
-  /** A drop-in's own booking, from the link in their email. */
+  /** One booking, from the link in their email: a drop-in's, or someone's on a membership another person pays for. */
   async function bookingByToken(token: string) {
     const t = LINK_TOKEN.parse(token);
     const row = (
@@ -1338,7 +1432,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       classId: cls.id, timezone: s.timezone, address: await businessAddress(db, row.business_id), className: cls.name, date: row.class_date, startMinute: eff.startMinute, durationMinutes: cls.duration_minutes, status: session.cancelled_at ? "gym_cancelled" : row.status,
       pay: row.pay, priceCents: row.price_cents, paidCents: row.sale_id ? row.price_cents + row.fee_cents : 0, refunded: !!row.refunded_at,
       canCancel: ["booked", "waitlist"].includes(row.status) && !session.cancelled_at && (row.status === "waitlist" || !pastCancelCutoff(row.class_date, eff.startMinute, now, s.class_cancel_hours)),
-      cancelHours: s.class_cancel_hours, classesPath: s.classes_online && s.booking_slug ? `/book-class/${s.booking_slug}` : null,
+      cancelHours: s.class_cancel_hours,
+      // On a membership, classes are booked from the client portal (the class page is for paying by the class).
+      classesPath: row.kind === "member" ? ((await portalUrl(db, row.business_id, publicUrl)) && s.booking_slug ? `/portal/${s.booking_slug}` : null) : s.classes_online && s.booking_slug ? `/book-class/${s.booking_slug}` : null,
     };
   });
 
@@ -1353,9 +1449,10 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       throw new HttpError(409, "past_cutoff", `It's less than ${s.class_cancel_hours} hour${s.class_cancel_hours === 1 ? "" : "s"} before class, so it can't be cancelled online. Please call.`);
     }
     await cancelBooking(row, { late: false, waive: false, actorUserId: null });
-    await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: "dropin" } });
+    await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: row.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: row.kind === "member" ? "member_link" : "dropin" } });
     const after = (await db.query<{ refunded_at: Date | null }>("SELECT refunded_at FROM class_bookings WHERE id = $1", [row.id])).rows[0]!;
-    return { ok: true, refundedCents: after.refunded_at ? row.price_cents + row.fee_cents : 0 };
+    const refundedCents = after.refunded_at ? row.price_cents + row.fee_cents : 0;
+    return { ok: true, refundedCents, email: await tell(true, row.id, "unbooked", { waiting: row.status === "waitlist", refundCents: refundedCents }) };
   });
 
   // ---- Class packs (owner, 2026-12-17) ---------------------------------------------------------------
@@ -1700,6 +1797,6 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     }
     await cancelBooking(row, { late: false, waive: false, actorUserId: null });
     await recordAudit(db, { action: "class.cancel", outcome: "success", actorUserId: null, businessId: p.business_id, resourceType: "class_booking", resourceId: row.id, ip: req.ip, metadata: { by: "pack" } });
-    return { ok: true, left: await packLeft(db, p.id) };
+    return { ok: true, left: await packLeft(db, p.id), email: await tell(true, row.id, "unbooked", { waiting: row.status === "waitlist" }) };
   });
 }

@@ -89,7 +89,7 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       await client.query("BEGIN");
       const rows = (
         await client.query(
-          "SELECT id, phone_enc, email_enc, birthday_enc, referred_by FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
+          "SELECT id, phone_enc, email_enc, birthday_enc, birth_date_enc, referred_by FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
           [m.businessId, [keepId, duplicateId]],
         )
       ).rows;
@@ -147,9 +147,9 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
 
       // Contact details the kept client doesn't have yet. Its name, and its email choices, stay.
       await client.query(
-        `UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), email_enc = COALESCE(email_enc, $3), birthday_enc = COALESCE(birthday_enc, $4),
+        `UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), email_enc = COALESCE(email_enc, $3), birthday_enc = COALESCE(birthday_enc, $4), birth_date_enc = COALESCE(birth_date_enc, $6),
            referred_by = COALESCE(referred_by, CASE WHEN $5::uuid = $1 THEN NULL ELSE $5::uuid END) WHERE id = $1`,
-        [keepId, dup.phone_enc, dup.email_enc, dup.birthday_enc, dup.referred_by],
+        [keepId, dup.phone_enc, dup.email_enc, dup.birthday_enc, dup.referred_by, dup.birth_date_enc],
       );
       await client.query("SELECT set_config('sas.merging_client', '', true)");
       await client.query("DELETE FROM clients WHERE id = $1", [duplicateId]);

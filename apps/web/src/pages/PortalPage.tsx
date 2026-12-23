@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../components/PortalExtras";
+import { PortalClasses } from "../components/PortalClasses";
 import { PortalGifts } from "../components/PortalGifts";
 import { PortalMembership } from "../components/PortalMembership";
 import { PortalWorkouts } from "../components/PortalWorkouts";
@@ -342,6 +343,8 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
       </section>
 
       <PortalMembership slug={slug} signedOut={props.signedOut} />
+
+      <PortalClasses slug={slug} business={info.business} signedOut={props.signedOut} />
 
       <PortalWorkouts slug={slug} signedOut={props.signedOut} />
 

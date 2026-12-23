@@ -30,6 +30,8 @@ export function ClassBookPage() {
   const details = useClientDetails(slug);
   const { name, email, phone, setName, setEmail, setPhone } = details;
   const mine = details.clients.find((c) => c.membershipId)?.membershipId;
+  /** On a membership someone else pays for. */
+  const covered = !mine && details.clients.some((c) => c.member);
   const [waitlist, setWaitlist] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -361,6 +363,10 @@ export function ClassBookPage() {
           <p>
             {mine ? (
               "You have a membership here. To use it for classes, book from your membership page."
+            ) : covered ? (
+              <>
+                You're on a membership here. To use it for classes, <a href={`/portal/${slug}`}>book from your client portal</a>.
+              </>
             ) : (
               <>
                 Members: book from your membership page (the link in your welcome email, or ask the front desk). Not a member yet? <a href={page.joinPath}>See memberships</a>.
@@ -442,6 +448,6 @@ export function ClassBookPage() {
 }
 
 const memberNote = (name: string, pays: boolean) =>
-  `${name} has a membership here. To use it for classes, ${pays ? "book from your membership page instead." : "ask the person who pays for it to book from their membership page."}`;
+  `${name} has a membership here. To use it for classes, ${pays ? "book from your membership page instead." : "adults book from the front page of the client portal, and the person who pays books for anyone under 18."}`;
 const packWords = (x: PackOffer) =>
   `${x.classes} class${x.classes === 1 ? "" : "es"} for ${formatCents(x.priceCents)}${x.validDays ? ` · use within ${x.validDays} day${x.validDays === 1 ? "" : "s"}` : " · never expires"}`;

@@ -260,7 +260,7 @@ test("gift certificates and the membership from the client portal", async ({ pag
   await expect.poll(() => mailTo(pats).length).toBe(2);
 
   // The membership: a summary, and the whole page with no second code.
-  const box = m.getByRole("region", { name: "Membership" });
+  const box = m.getByRole("region", { name: "Membership", exact: true });
   await expect(box).toContainText("Household: Active");
   await expect(box).toContainText("Covers Jamie Rivera and Riley Rivera");
   await expect(box).toContainText("Due now: $69.00");
@@ -291,12 +291,57 @@ test("gift certificates and the membership from the client portal", async ({ pag
 
   // Riley is on the plan but doesn't pay: the plan and their own code, and no payments.
   const second = await portal(browser, info, slug, rileys);
-  const theirs = second.m.getByRole("region", { name: "Membership" });
+  const theirs = second.m.getByRole("region", { name: "Membership", exact: true });
   await expect(theirs).toContainText("Household: Active");
   await expect(theirs.getByRole("list", { name: "Check-in codes" }).getByRole("listitem")).toHaveCount(1);
   await expect(theirs).not.toContainText("$");
   await expect(theirs.getByRole("button")).toHaveCount(0);
   await check(second.m, "portal of someone on the plan");
   await shot(second.m, info, "portal-covered");
+
+  // An adult on the plan books their own class: asked for a date of birth once, told a late fee goes to the payer, and emailed.
+  await sql("UPDATE businesses SET class_late_action = 'fee', class_late_fee_cents = 1000 WHERE id = $1", [businessId]);
+  await second.m.reload();
+  const classes = second.m.getByRole("region", { name: "Classes with your membership" });
+  await classes.getByRole("button", { name: "Save" }).click();
+  await expect(classes.getByLabel("Your date of birth")).toBeFocused();
+  await expect(classes.getByRole("alert")).toHaveText("Enter your date of birth.");
+  await check(second.m, "asked for a date of birth");
+  await shot(second.m, info, "portal-birth-date");
+  await classes.getByLabel("Your date of birth").fill("1990-03-14");
+  await classes.getByRole("button", { name: "Save" }).click();
+  await expect(classes.getByText("Thank you. You can book your classes now.")).toBeVisible();
+  await expect(classes).toContainText("costs $10.00, charged to the person who pays for the membership.");
+  await classes.getByRole("button", { name: /^Book Spin/ }).first().click();
+  await expect(classes.getByText("Booked. We emailed you about it.")).toBeVisible();
+  await expect(classes.getByText("Thank you.")).toHaveCount(0);
+  await expect(classes.getByRole("list", { name: "Classes coming up" }).getByRole("listitem")).toHaveCount(5);
+  await classes.getByRole("button", { name: /^Show all \d+ classes$/ }).click();
+  await expect(classes.getByRole("list", { name: "Classes coming up" }).getByRole("listitem").nth(5)).toBeVisible();
+  await expect(classes.getByRole("list", { name: "Your classes" })).toContainText("Spin");
+  const booked = () => mailTo(rileys).filter((x) => /^Subject: You're booked/m.test(x)).map((x) => x.replace(/=\r?\n/g, "").replace(/=3D/g, "="));
+  await expect.poll(() => booked().length).toBe(1);
+  expect(booked()[0]).not.toContain("/member#");
+  await check(second.m, "a class booked by someone on the plan");
+  await shot(second.m, info, "portal-own-classes");
+
+  // The class page points them back here, and the email opens only that class, where it can be cancelled.
+  await second.m.getByRole("link", { name: "Book a class" }).click();
+  await expect(second.m.getByRole("link", { name: "book from your client portal" })).toBeVisible();
+  await second.m.goto(/https?:\/\/\S+\/class-booking#[A-Za-z0-9_-]+/.exec(booked()[0]!)![0]);
+  await second.m.getByRole("button", { name: "Cancel my booking" }).click();
+  await expect(second.m.getByText("Cancelled. We emailed you about it.")).toBeVisible();
+  await expect(second.m.getByRole("link", { name: "Book another class in your client portal" })).toBeVisible();
+  await check(second.m, "one class of someone on the plan");
+  await expect.poll(() => mailTo(rileys).filter((x) => /^Subject: Your booking is cancelled/m.test(x)).length).toBe(1);
   await second.context.close();
+
+  // The team sees the date on their page and can clear a wrong one.
+  await page.goto(`/clients/${riley}`);
+  const extras = page.getByRole("region", { name: "Birthday and referral" });
+  await expect(extras).toContainText("March 14, 1990");
+  await check(page, "client page with a date of birth");
+  await extras.getByRole("button", { name: "Clear date of birth Riley Rivera gave" }).click();
+  await expect(extras.getByRole("status")).toHaveText("Cleared. They'll be asked again in the client portal.");
+  await expect(extras).not.toContainText("1990");
 });

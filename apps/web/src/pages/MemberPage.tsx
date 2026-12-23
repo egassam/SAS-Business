@@ -1,6 +1,7 @@
 import { MemberDoor } from "../components/MemberDoor";
 import { MemberClasses } from "../components/MemberClasses";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { memberClasses } from "../lib/classes";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
@@ -23,6 +24,7 @@ type Message = { kind: "success" | "error"; text: string } | null;
  */
 export function MemberPage() {
   const [token] = useState(() => window.location.hash.slice(1));
+  const classes = useMemo(() => memberClasses(token), [token]);
   const [view, setView] = useState<MemberView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [message, setMessage] = useState<Message>(null);
@@ -196,7 +198,7 @@ export function MemberPage() {
 
       <MemberDoor token={token} view={v} />
 
-      <MemberClasses token={token} view={v} />
+      <MemberClasses actions={classes} people={v.people} phone={v.phone} />
 
       <section className="stack" aria-labelledby="mp-cards">
         <h2 id="mp-cards">Check-in {v.people.length === 1 ? "code" : "codes"}</h2>

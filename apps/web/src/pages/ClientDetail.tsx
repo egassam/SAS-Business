@@ -192,6 +192,8 @@ export function ClientDetail() {
         clientId={client.id}
         clientName={client.name}
         birthday={client.birthday}
+        birthDate={client.birthDate}
+        onBirthDateCleared={() => setClient({ ...client, birthDate: "" })}
         referredBy={client.referredBy}
         canEdit={business.permissions.includes("phi:write")}
         onSaved={(v) => setClient({ ...client, ...v })}

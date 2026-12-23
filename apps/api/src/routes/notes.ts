@@ -304,7 +304,7 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
     // The front desk sees name, contact and attendance; never the notes.
     const full = await seesFullClient(db, m.businessId, m.userId, clientId.data);
     const c = (
-      await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails, birthday_enc, referred_by, text_ok, multi_booking FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])
+      await db.query("SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails, birthday_enc, birth_date_enc, referred_by, text_ok, multi_booking FROM clients WHERE id = $1 AND business_id = $2", [clientId.data, m.businessId])
     ).rows[0];
     if (!c) throw new HttpError(404, "not_found");
     const notes = (
@@ -339,6 +339,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       multiBooking: c.multi_booking,
       /** "MM-DD", or "" when not added. */
       birthday: dec(c.birthday_enc),
+      /** The whole date of birth they gave in the client portal to book their own classes, or "". */
+      birthDate: dec(c.birth_date_enc),
       /** Who referred them (their name only if you may see that client). */
       referredBy: c.referred_by ? { id: c.referred_by as string, name: (await canSeeClient(db, m.businessId, m.userId, c.referred_by)) ? dec((await db.query("SELECT name_enc FROM clients WHERE id = $1", [c.referred_by])).rows[0]?.name_enc ?? null) : "Another client" } : null,
       /** Front desk view: name, contact, attendance and payments only. */

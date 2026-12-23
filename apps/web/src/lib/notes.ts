@@ -31,6 +31,8 @@ export interface ClientDetail {
   multiBooking: boolean;
   /** "MM-DD", or "" when not added. */
   birthday: string;
+  /** The whole date of birth they gave in the client portal, or "". */
+  birthDate: string;
   referredBy: { id: string; name: string } | null;
   /** Front desk view: no notes or clinical details. */
   limited?: boolean;

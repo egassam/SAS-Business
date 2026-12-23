@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
+import { sendClassReminders } from "../src/class-packs.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "../src/routes/membership-billing.js";
 import { stripeApi } from "../src/stripe.js";
 import { H, lastPortalCode, setupApp, signUp } from "./helpers.js";
@@ -539,5 +540,102 @@ describe("the membership in the client portal", () => {
     await call("POST", "/logout", both, {});
     expect((await t.pub("/member/view", { token: next })).statusCode).toBe(401);
     expect((await t.pub("/member/view", { token: own })).statusCode).toBe(200);
+  });
+});
+
+describe("adults on someone else's membership book their own classes from the portal", () => {
+  it("asks for the date of birth once, books and cancels for that adult only, and never sends them the payer's link", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET portal_enabled = true WHERE id = $1", [t.businessId]);
+    const planId = await t.plan({ name: "Family", family: "addon", addonCents: 2000, maxPeople: 4, classes: "free" });
+    const u = uniq();
+    const [pays, covered, kids] = [`pays${u}@example.com`, `covered${u}@example.com`, `kid${u}@example.com`];
+    const [jamie, riley, kid] = [await t.client("Jamie Rivera", pays), await t.client("Riley Rivera", covered), await t.client("Casey Rivera", kids)];
+    const id = (await t.req("POST", "/memberships", { planId, clientId: jamie, otherClientIds: [riley, kid], agreed: true, signedName: "Jamie Rivera" })).json().id as string;
+    const owner = (await db.query("SELECT user_id FROM memberships WHERE business_id = $1", [t.businessId])).rows[0].user_id as string;
+    const now = Date.now();
+    const at = (n: number) => new Date(now + n * 86400_000).toISOString().slice(0, 10);
+    const made = await t.req("POST", "/classes", { name: "Spin", description: "", instructorUserId: owner, roomId: null, weekdays: [0, 1, 2, 3, 4, 5, 6], startMinute: 600, durationMinutes: 45, capacity: 5, dropinCents: 0, startsOn: at(1), endsOn: null });
+    expect(made.statusCode, made.body).toBe(201);
+    const classId = made.json().id as string;
+    const memberOf = async (clientId: string) => (await db.query("SELECT id FROM membership_members WHERE account_id = $1 AND client_id = $2", [id, clientId])).rows[0].id as string;
+    const [mJamie, mRiley, mKid] = [await memberOf(jamie), await memberOf(riley), await memberOf(kid)];
+
+    const call = (method: "GET" | "POST", url: string, cookie: string, payload?: object) => app.inject({ method, url: `/api/portal/${t.slug}/member-classes${url}`, headers: { ...H, cookie }, ...(payload ? { payload } : {}) });
+    const signIn = async (email: string) => {
+      await t.pub(`/portal/${t.slug}/code`, { email });
+      return `sas_portal=${(await t.pub(`/portal/${t.slug}/login`, { email, code: lastPortalCode(email) })).cookies.find((c) => c.name === "sas_portal")!.value}`;
+    };
+    const mails = (to: string) => inbox.filter((m) => m.to === to).map((m) => m.raw.replace(/=\r?\n/g, "").replace(/=3D/g, "="));
+    const [payer, member, child] = [await signIn(pays), await signIn(covered), await signIn(kids)];
+
+    // Whoever pays has their own page; signed out gets nothing.
+    expect((await call("GET", "", payer)).json().memberships).toEqual([]);
+    expect((await call("GET", "", "sas_portal=nope")).statusCode).toBe(401);
+
+    // No date of birth on file: asked first, nothing booked until then. Encrypted, and asked only once.
+    expect((await call("GET", "", member)).json().memberships).toMatchObject([{ id, people: [{ id: mRiley, name: "Riley Rivera", age: "ask" }] }]);
+    const book = (cookie: string, memberId: string, n = 2) => call("POST", "/book", cookie, { memberId, classId, date: at(n) });
+    expect((await book(member, mRiley)).json().error).toBe("adults_only");
+    expect((await call("POST", "/birth-date", member, { memberId: mRiley, birthDate: "2999-01-01" })).statusCode).toBe(400);
+    expect((await call("POST", "/birth-date", member, { memberId: mKid, birthDate: "1990-03-14" })).statusCode).toBe(404);
+    expect((await call("POST", "/birth-date", member, { memberId: mRiley, birthDate: "1990-03-14" })).json()).toEqual({ age: "ok" });
+    expect((await call("POST", "/birth-date", member, { memberId: mRiley, birthDate: "1991-03-14" })).statusCode).toBe(409);
+    expect((await db.query("SELECT birth_date_enc FROM clients WHERE id = $1", [riley])).rows[0].birth_date_enc).not.toContain("1990");
+
+    // The payer books one too: Riley never sees or cancels it, and can't book for anyone else.
+    const token = await t.tokenOf(id);
+    const theirs = (await t.pub("/member/classes/book", { token, memberId: mJamie, classId, date: at(2) })).json();
+    expect(theirs.email).toMatchObject({ emailed: true });
+    expect((await book(member, mJamie)).statusCode).toBe(404);
+    expect((await call("POST", "/cancel", member, { bookingId: theirs.id })).statusCode).toBe(404);
+
+    const mine = (await book(member, mRiley)).json();
+    expect(mine).toMatchObject({ status: "booked", email: { emailed: true } });
+    const seen = (await call("GET", "", member)).json();
+    expect(seen.memberships[0].classes.sessions.flatMap((s: { bookings: object[] }) => s.bookings)).toMatchObject([{ id: mine.id, memberId: mRiley }]);
+    // The payer sees it on their page.
+    expect(JSON.stringify((await t.pub("/member/classes", { token })).json())).toContain(mine.id);
+
+    // Riley's email opens only this booking; the payer's still opens the membership.
+    const mail = mails(covered).find((m) => m.includes("You're booked"))!;
+    expect(mail).not.toContain("/member#");
+    expect(mails(pays).find((m) => m.includes("You're booked"))).toContain("/member#");
+    const link = /\/class-booking#([A-Za-z0-9_-]+)/.exec(mail)![1]!;
+    expect((await t.pub("/class-booking/view", { token: link })).json()).toMatchObject({ status: "booked", canCancel: true, classesPath: `/portal/${t.slug}` });
+    // The reminder too.
+    await db.query("UPDATE businesses SET class_reminder_hours = 72 WHERE id = $1", [t.businessId]);
+    await db.query("UPDATE class_bookings SET created_at = now() - interval '10 days', changed_at = NULL WHERE id = $1", [mine.id]);
+    await sendClassReminders(db, crypto, "https://app.example.com");
+    const reminder = mails(covered).find((m) => m.includes("This is a reminder"))!;
+    expect(reminder).toContain("/class-booking#");
+    expect(reminder).not.toContain("/member#");
+
+    // Cancelled from the portal, then another from the email's link: emailed both times, never with the payer's link.
+    expect((await call("POST", "/cancel", member, { bookingId: mine.id })).json()).toMatchObject({ ok: true, email: { emailed: true } });
+    const again = (await book(member, mRiley, 3)).json();
+    const second = /\/class-booking#([A-Za-z0-9_-]+)/.exec(mails(covered).filter((m) => m.includes("You're booked")).at(-1)!)![1]!;
+    expect((await t.pub("/class-booking/cancel", { token: second })).json()).toMatchObject({ ok: true, email: { emailed: true } });
+    expect((await db.query("SELECT status FROM class_bookings WHERE id = $1", [again.id])).rows[0].status).toBe("cancelled");
+    const gone = mails(covered).filter((m) => m.includes("is cancelled"));
+    expect(gone).toHaveLength(2);
+    expect(mails(covered).join()).not.toContain("/member#");
+
+    // Under 18: the payer books. The team can clear a wrong date, and then it's asked again.
+    expect((await call("POST", "/birth-date", child, { memberId: mKid, birthDate: at(-3650) })).json()).toEqual({ age: "minor" });
+    expect((await book(child, mKid)).json().error).toBe("adults_only");
+    expect((await t.req("GET", `/clients/${kid}`)).json().birthDate).toBe(at(-3650));
+    expect((await t.req("DELETE", `/clients/${kid}/birth-date`)).statusCode).toBe(200);
+    expect((await call("GET", "", child)).json().memberships[0].people[0].age).toBe("ask");
+    // Marked under 18 by the team counts over any date.
+    await db.query("INSERT INTO fitness_people (client_id, business_id, minor) VALUES ($1,$2,true)", [riley, t.businessId]);
+    expect((await book(member, mRiley, 4)).json().error).toBe("adults_only");
+
+    const log = JSON.stringify((await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1", [t.businessId])).rows);
+    expect(log).toContain("client.age_check");
+    expect(log).not.toMatch(/1990|Riley/);
+    // Off the plan: nothing to book.
+    await db.query("UPDATE membership_members SET removed_at = now() WHERE id = $1", [mRiley]);
+    expect((await call("GET", "", member)).json().memberships).toEqual([]);
   });
 });

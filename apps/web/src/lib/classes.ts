@@ -158,11 +158,18 @@ export type MemberClasses =
       sessions: MemberClassSession[];
     };
 
-export const memberClasses = {
-  view: (token: string) => api<MemberClasses>("/api/member/classes", { body: { token } }),
-  book: (token: string, body: { memberId: string; classId: string; date: string; waitlist?: boolean }) => api<{ id: string; status: "booked" | "waitlist" }>("/api/member/classes/book", { body: { token, ...body } }),
-  cancel: (token: string, bookingId: string) => api("/api/member/classes/cancel", { body: { token, bookingId } }),
-};
+/** Seeing, booking and cancelling classes on a membership: from the membership page, or an adult's own client portal. */
+export interface MemberClassActions {
+  view: () => Promise<MemberClasses>;
+  book: (body: { memberId: string; classId: string; date: string; waitlist?: boolean }) => Promise<{ id: string; status: "booked" | "waitlist"; email: VisitEmailResult | null }>;
+  cancel: (bookingId: string) => Promise<{ ok: true; email: VisitEmailResult }>;
+}
+
+export const memberClasses = (token: string): MemberClassActions => ({
+  view: () => api("/api/member/classes", { body: { token } }),
+  book: (body) => api("/api/member/classes/book", { body: { token, ...body } }),
+  cancel: (bookingId) => api("/api/member/classes/cancel", { body: { token, bookingId } }),
+});
 
 // ---- Drop-ins (the public class page) ------------------------------------------------------------
 
@@ -219,7 +226,7 @@ export interface DropinBooking {
 
 export const dropinBooking = {
   view: (token: string) => api<DropinBooking>("/api/class-booking/view", { body: { token } }),
-  cancel: (token: string) => api<{ ok: true; refundedCents: number }>("/api/class-booking/cancel", { body: { token } }),
+  cancel: (token: string) => api<{ ok: true; refundedCents: number; email: VisitEmailResult }>("/api/class-booking/cancel", { body: { token } }),
 };
 
 // ---- Class packs (owner, 2026-12-17) ------------------------------------------------------------
@@ -308,7 +315,7 @@ export interface PackPage {
 export const packPage = {
   view: (token: string) => api<PackPage>("/api/class-pack/view", { body: { token } }),
   book: (token: string, body: { classId: string; date: string; waitlist?: boolean }) => api<{ id: string; status: "booked" | "waitlist"; left: number }>("/api/class-pack/book", { body: { token, ...body } }),
-  cancel: (token: string, bookingId: string) => api<{ ok: true; left: number }>("/api/class-pack/cancel", { body: { token, bookingId } }),
+  cancel: (token: string, bookingId: string) => api<{ ok: true; left: number; email: VisitEmailResult }>("/api/class-pack/cancel", { body: { token, bookingId } }),
 };
 
 /** A booked class as a calendar entry: the same id on the booking screen and from the emailed link, so a calendar keeps one. */

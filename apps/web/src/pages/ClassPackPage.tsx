@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatMinute } from "@sas/core";
+import { formatMinute, ownEmailNote } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { PoweredBy } from "../components/SasLogo";
@@ -133,7 +133,10 @@ export function ClassPackPage() {
                           type="button"
                           className="btn btn-secondary"
                           disabled={busy}
-                          onClick={() => run(async () => `Cancelled. The class is back in your pack: ${classesWord((await packPage.cancel(token, b.id)).left)} left.`)}
+                          onClick={() => run(async () => {
+                            const r = await packPage.cancel(token, b.id);
+                            return `Cancelled. The class is back in your pack: ${classesWord(r.left)} left. ${ownEmailNote(r.email)}`;
+                          })}
                         >
                           {b.status === "waitlist" ? "Leave the waitlist" : "Cancel"}
                           <span className="visually-hidden">

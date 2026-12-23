@@ -15,3 +15,11 @@ export function visitEmailNote(r: VisitEmailResult | null | undefined): string {
     failed: "The client's email could not be sent. Check More, Email and reminders, and call or text them.",
   }[r.reason];
 }
+
+/** The same for the person who booked or cancelled it themselves. */
+export function ownEmailNote(r: VisitEmailResult | null | undefined): string {
+  if (!r) return "";
+  if (r.emailed) return "We emailed you about it.";
+  if (r.reason === "no_email") return "We didn't email you: there's no email address on your record.";
+  return "We couldn't email you about it, so please make a note.";
+}

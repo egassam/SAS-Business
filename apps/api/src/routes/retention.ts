@@ -103,6 +103,19 @@ export async function registerRetention(app: FastifyInstance, { db, crypto }: { 
     return { ok: true, snoozeUntil: until };
   });
 
+  /** Clears the date of birth a client gave in the portal (a mistake), so they're asked again. */
+  app.delete<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/birth-date", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "phi:write");
+    if (!z.uuid().safeParse(req.params.clientId).success) throw new HttpError(404, "not_found");
+    await requireClient(db, m, req.params.clientId);
+    await db.query("UPDATE clients SET birth_date_enc = NULL WHERE id = $2 AND business_id = $1", [m.businessId, req.params.clientId]);
+    await recordAudit(db, {
+      action: "client.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", resourceId: req.params.clientId, ip: req.ip,
+      metadata: { fields: "birth_date", cleared: true },
+    });
+    return { ok: true };
+  });
+
   /** A client's birthday (month and day) and who referred them. */
   app.put<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/details", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
