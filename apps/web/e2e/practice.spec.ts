@@ -39,6 +39,7 @@ async function check(page: Page, name: string, part?: string) {
 
 test("practice business: the admin makes it, invites a tester as owner, payroll shows, and Reset starts over", async ({ page }) => {
   test.setTimeout(300_000);
+  page.setDefaultTimeout(15_000);
   await massagePractice(page);
   const me = await (await page.request.get("/api/auth/me")).json();
   // This test's business stands in for the never-billed one.
@@ -104,6 +105,43 @@ async function steps(page: Page, section: Locator) {
   await check(page, "practice training appointments added");
   await page.goto("/schedule?view=day");
   await expect(page.getByRole("button", { name: /Blake Testwell/ })).toBeVisible();
+
+  // View as client: from the box at the top, picking one, into their portal, and back.
+  await banner.getByRole("button", { name: "View as client" }).click();
+  await banner.getByLabel("Which client?").selectOption({ label: "Avery Sample" });
+  await check(page, "practice view as client");
+  await banner.getByRole("button", { name: "Their portal" }).click();
+  const bar = page.getByRole("region", { name: "Viewing as a client" });
+  await expect(bar).toContainText("Viewing as Avery Sample.");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByLabel("6-digit code")).toHaveCount(0);
+  await expect(page.getByText(/Personal training, 60 minutes/).first()).toBeVisible();
+  await check(page, "a fake client's portal");
+  await bar.getByRole("button", { name: "Back to the app" }).click();
+  await expect(page).toHaveURL(/\/schedule\?view=day/);
+  await expect(bar).toHaveCount(0);
+
+  // From an appointment, into their workouts.
+  await page.getByRole("button", { name: /Blake Testwell/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /View as client ?: Blake Testwell/ }).click();
+  await check(page, "a visit with view as client open");
+  await page.getByRole("dialog").getByRole("button", { name: "Their workouts" }).click();
+  await expect(bar).toContainText("Viewing as Blake Testwell.");
+  await expect(page.getByRole("link", { name: "Form checks" }).or(page.getByRole("button", { name: "Sign out" })).first()).toBeVisible();
+  await check(page, "a fake client's workouts");
+  // The browser's own Back also ends it.
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Schedule" })).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  // From the client's page; a client with no trainer is told why.
+  await page.goto("/clients");
+  await page.getByRole("link", { name: /Finley Demo/ }).click();
+  await page.getByRole("button", { name: /View as client ?: Finley Demo/ }).click();
+  await page.getByRole("button", { name: "Their workouts" }).click();
+  await expect(page.getByText(/This client can't use workouts yet/)).toBeVisible();
+  await check(page, "client page with view as client");
+  await page.goto("/schedule?view=day");
 
   // Reset, with a confirm step.
   await banner.getByRole("button", { name: "Reset to fresh fake data" }).click();

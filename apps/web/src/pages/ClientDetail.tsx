@@ -22,6 +22,7 @@ import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
 import { InsuranceCheck } from "../components/InsuranceCheck";
 import { IntakeSection } from "../components/IntakeSection";
+import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
 import { ClientSharing } from "../components/ClientSharing";
@@ -84,6 +85,7 @@ export function ClientDetail() {
           </div>
         </section>
       )}
+      {business.plan?.status === "practice" && <ViewAsClient businessId={business.id} client={client} />}
       <ClientContact
         businessId={business.id}
         clientId={client.id}

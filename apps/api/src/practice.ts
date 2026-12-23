@@ -6,6 +6,7 @@ import { HttpError, requireAuth, requireMembership } from "./auth.js";
 import { deleteBusiness } from "./closing.js";
 import type { Db } from "./db.js";
 import { isPlatformAdmin } from "./platform-billing.js";
+import { openClientPages } from "./practice-view.js";
 import { businessToday } from "./routes/memberships.js";
 import { DEFAULT_SERVICES } from "./routes/scheduling.js";
 
@@ -232,6 +233,7 @@ export async function seedPractice(app: FastifyInstance, db: Db, req: FastifyReq
   }
   // Fake clients are seen by everyone in the practice business (normally only by the person who added them).
   await db.query("UPDATE clients SET share_all = true WHERE business_id = $1", [businessId]);
+  await openClientPages(db, businessId);
   if (req.auth) missed.push(...(await seedTraining(app, db, req, businessId, req.auth.userId)).missed);
   await recordAudit(db, { action: "practice.seed", outcome: missed.length ? "failure" : "success", actorUserId: req.auth?.userId ?? null, businessId, resourceType: "business", resourceId: businessId, ip: req.ip, metadata: { missed: missed.length } });
   return missed;

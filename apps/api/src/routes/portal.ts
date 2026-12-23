@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { PORTAL_COOKIE, VIEW_CLIENT_SQL } from "../practice-view.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
@@ -28,7 +29,7 @@ import { registerPortalStatements } from "./statements.js";
  * change is in the activity log with ids only.
  */
 
-export const PORTAL_COOKIE = "sas_portal";
+export { PORTAL_COOKIE };
 const CODE_MINUTES = 10;
 const CODE_MAX_TRIES = 5;
 const CODE_RESEND_SECONDS = 30;
@@ -127,21 +128,27 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     return invited.rowCount ? found : [];
   }
 
+  /** "View as client" in the practice business: that one client, with or without an email. */
+  async function viewedClient(businessId: string, clientId: string): Promise<PortalClient[]> {
+    const rows = (await db.query(`SELECT c.id, c.name_enc, c.phone_enc, c.email_enc, c.email_reminders, c.marketing_emails FROM clients c WHERE ${VIEW_CLIENT_SQL}`, [clientId, businessId])).rows;
+    return rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: r.phone_enc ? crypto.decrypt(r.phone_enc) : "", email: r.email_enc ? crypto.decrypt(r.email_enc) : "", emailReminders: r.email_reminders, marketingEmails: r.marketing_emails }));
+  }
+
   /** The signed-in client's session for this business, or a 401. Keeps it alive while in use. */
   async function session(req: FastifyRequest, b: PortalBusiness): Promise<{ id: string; clients: PortalClient[] }> {
     const token = req.cookies[PORTAL_COOKIE];
     const signedOut = new HttpError(401, "portal_signed_out", "Please sign in again.");
     if (!token) throw signedOut;
     const s = (
-      await db.query<{ id: string; email_hash: string }>(
+      await db.query<{ id: string; email_hash: string; view_client_id: string | null }>(
         `UPDATE portal_sessions SET last_seen_at = now()
           WHERE token_hash = $1 AND business_id = $2 AND expires_at > now() AND last_seen_at > now() - $3 * interval '1 minute'
-          RETURNING id, email_hash`,
+          RETURNING id, email_hash, view_client_id`,
         [sha256(token), b.id, IDLE_MINUTES],
       )
     ).rows[0];
     if (!s) throw signedOut;
-    const clients = await signInClients(b, s.email_hash);
+    const clients = s.view_client_id ? await viewedClient(b.id, s.view_client_id) : await signInClients(b, s.email_hash);
     // The business removed or changed the email: the session ends.
     if (!clients.length) {
       await db.query("DELETE FROM portal_sessions WHERE id = $1", [s.id]);

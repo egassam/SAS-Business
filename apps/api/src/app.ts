@@ -86,6 +86,7 @@ import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
 import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
+import { registerPracticeView } from "./practice-view.js";
 import { practiceGuard, registerPractice } from "./practice.js";
 import { isPlatformAdmin, planOf, platformBusinessId, syncPlan } from "./platform-billing.js";
 import { stripeApi, type StripeApi } from "./stripe.js";
@@ -841,6 +842,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerSoftware(app, { db, crypto, stripe });
   await registerSubscriptions(app, { db, crypto, config, stripe });
   await registerPractice(app, { db });
+  registerPracticeView(app, { db, config });
   await registerAvailability(app, { db, crypto });
   await registerPos(app, { db, crypto, stripe });
   await registerNotesToFinish(app, { db, crypto });

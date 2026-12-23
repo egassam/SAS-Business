@@ -7,6 +7,7 @@ import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { ClientVisitSearch } from "../components/ClientVisitSearch";
 import { PageTitle } from "../components/PageTitle";
+import { ViewAsClient } from "../components/ViewAsClient";
 import { VideoWaiting } from "../components/VideoWaiting";
 import { fitness } from "../lib/workouts";
 import { useSession } from "../lib/session";
@@ -647,6 +648,7 @@ export function Schedule() {
             <VisitActions
               key={`${open.appointmentId}:${open.date}`}
               businessId={business.id}
+              practice={business.plan?.status === "practice"}
               visit={open}
               today={today}
               canWrite={canWrite}
@@ -664,7 +666,7 @@ export function Schedule() {
   );
 }
 
-function VisitActions({ businessId, visit, today, canWrite, onDone }: { businessId: string; visit: Visit; today: string; canWrite: boolean; onDone: (message: string, clientEmail?: VisitEmailResult | null) => void }) {
+function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: { businessId: string; practice: boolean; visit: Visit; today: string; canWrite: boolean; onDone: (message: string, clientEmail?: VisitEmailResult | null) => void }) {
   const [action, setAction] = useState<Action>(null);
   const [newDate, setNewDate] = useState(visit.date);
   const [newTime, setNewTime] = useState(minuteToTime(visit.startMinute));
@@ -846,6 +848,7 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
       )}
       {canSeeClient && (
         <section className="stack" aria-label="Client">
+          {practice && <ViewAsClient businessId={businessId} client={{ id: visit.clientId, name: visit.clientName }} />}
           <div className="row">
             <Link className="btn btn-secondary" to={`/clients/${visit.clientId}`}>
               Client page

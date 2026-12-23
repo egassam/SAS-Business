@@ -984,3 +984,6 @@ h1 { overflow-wrap: break-word; }
 .card-photo { display: block; width: 100%; max-width: 24rem; height: auto; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); }
 .progress-photos { list-style: none; margin-bottom: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
 .progress-photos img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--radius); background: var(--surface-2); display: block; }
+
+/* Practice business: whose pages are being viewed, above a client's page. */
+.viewing-bar { margin: 0.5rem; justify-content: space-between; }

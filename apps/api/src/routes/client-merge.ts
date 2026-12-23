@@ -46,6 +46,9 @@ export const MOVED_TABLES = [
   "fitness_notes",
 ] as const;
 
+/** Practice "View as client" sessions (view_client_id): not records. They end when the duplicate is deleted (ON DELETE CASCADE). */
+export const ENDED_TABLES = ["portal_sessions", "fitness_phones"];
+
 /** Tables where the kept client may already have the same row (a unique key with client_id): the kept row wins. */
 export const DEDUPED_TABLES: Record<string, string[]> = {
   client_access: ["user_id"],

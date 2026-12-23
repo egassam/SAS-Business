@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { DEDUPED_TABLES, MOVED_TABLES } from "../src/routes/client-merge.js";
+import { ENDED_TABLES, DEDUPED_TABLES, MOVED_TABLES } from "../src/routes/client-merge.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
@@ -125,7 +125,7 @@ describe("merging two client records", () => {
           WHERE c.contype = 'f' AND c.confrelid = 'clients'::regclass AND conrelid::regclass::text <> 'clients'`,
       )
     ).rows.map((r) => r.t);
-    const handled = [...MOVED_TABLES, ...Object.keys(DEDUPED_TABLES)];
+    const handled = [...MOVED_TABLES, ...Object.keys(DEDUPED_TABLES), ...ENDED_TABLES];
     for (const t of fks) expect(handled).toContain(t);
   });
 });

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLocation } from "react-router";
 import { ApiError } from "../lib/api";
 import { rememberBusiness, useCurrentBusiness } from "../lib/business";
+import { ViewAsClient } from "./ViewAsClient";
 import { practice } from "../lib/practice";
 
 /**
@@ -75,6 +76,7 @@ export function PracticeBanner() {
           <strong>On this screen:</strong> {refused.what}.
         </p>
       )}
+      {business.permissions.includes("phi:read") && <ViewAsClient businessId={business.id} />}
       {owner &&
         (confirming ? (
           <div className="stack">

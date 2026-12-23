@@ -12,6 +12,7 @@ import { checkinBody, checkinsOf, setNotesOk } from "./fitness-team.js";
 import { registerProgress } from "./fitness-progress.js";
 import { registerMyFormChecks, sendVideo } from "./form-checks.js";
 import { CLIP_COLUMNS, type Videos } from "../videos.js";
+import { VIEW_CLIENT_SQL, VIEW_HOURS, WORKOUT_COOKIE } from "../practice-view.js";
 import type { PortalMailer } from "./portal.js";
 
 /**
@@ -26,7 +27,7 @@ const CODE_MINUTES = 10;
 const CODE_MAX_TRIES = 5;
 const CODE_RESEND_SECONDS = 30;
 export const PHONE_DAYS = 365;
-const COOKIE = "sas_workout";
+const COOKIE = WORKOUT_COOKIE;
 
 interface Gym { id: string; name: string; timezone: string; brand_color: string | null; workout_code: string }
 interface Person { id: string; name: string; access: WorkoutAccess }
@@ -76,18 +77,26 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
     return out;
   }
 
+  /** "View as client" in the practice business: that one client, with or without an email. */
+  async function viewedPerson(g: Gym, clientId: string): Promise<Person[]> {
+    const r = (await db.query(`SELECT c.id, c.name_enc FROM clients c WHERE ${VIEW_CLIENT_SQL}`, [clientId, g.id])).rows[0];
+    const access = r ? await workoutAccess(db, g.id, r.id, todayOf(g)) : "none";
+    return access === "none" ? [] : [{ id: r.id, name: crypto.decrypt(r.name_enc).split(" ")[0]!, access }];
+  }
+
   /** The people this phone is signed in for, or null. */
   async function phone(req: FastifyRequest, g: Gym): Promise<{ id: string; people: Person[] } | null> {
     const token = req.cookies[COOKIE];
     if (!token) return null;
     const p = (
-      await db.query<{ id: string; email_hash: string }>(
-        "UPDATE fitness_phones SET last_seen_at = now() WHERE token_hash = $1 AND business_id = $2 AND last_seen_at > now() - $3 * interval '1 day' RETURNING id, email_hash",
-        [sha256(token), g.id, PHONE_DAYS],
+      await db.query<{ id: string; email_hash: string; view_client_id: string | null }>(
+        `UPDATE fitness_phones SET last_seen_at = now() WHERE token_hash = $1 AND business_id = $2 AND last_seen_at > now() - $3 * interval '1 day'
+           AND (view_client_id IS NULL OR created_at > now() - $4 * interval '1 hour') RETURNING id, email_hash, view_client_id`,
+        [sha256(token), g.id, PHONE_DAYS, VIEW_HOURS],
       )
     ).rows[0];
     if (!p) return null;
-    const people = await peopleFor(g, p.email_hash);
+    const people = p.view_client_id ? await viewedPerson(g, p.view_client_id) : await peopleFor(g, p.email_hash);
     return people.length ? { id: p.id, people: people.map(({ id, name, access }) => ({ id, name, access })) } : null;
   }
 
