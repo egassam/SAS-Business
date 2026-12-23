@@ -90,7 +90,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Gift certificates and the membership in the client portal (2026-12-23): **Buy a gift certificate** fills in the buyer (changeable for that gift), the sale goes on their record, and gifts they bought are listed with **Send it again**. Members get a **Membership** box: a summary and **Open my membership** (no second code) for whoever pays; the plan, status and own check-in code for others on it.
   - Adults on a family plan book their own classes from the client portal (2026-12-23): 18 or older, from the signed health history or a date of birth asked once. Under 18, the person who pays books. Everyone who cancels a class themselves is emailed too.
   - Personal training forms (2026-12-23): services marked **This is personal training** get their own intake form (goals, health screening, injuries on a body map) and the trainer's visit form instead of the massage forms and SOAP note. Finishing the visit form puts the exercises in Workouts, and the client sees the exercises, the plan for next time and homework in the portal and in Workouts.
-- **Latest tests (2026-12-23, personal training forms):** typecheck clean; full run still in progress.
+- **Latest tests (2026-12-23, personal training forms):** typecheck clean; site 15, core 526, API 639 passed; browser 341 passed, 1 skipped, none failed.
 - **Earlier (2026-12-23, adults on a family plan book their own classes):** typecheck clean; site 15, core 522, API 631 passed; browser 336 passed, 1 skipped, 1 failed once (the test phones shared one address and hit the portal's limit of 10 codes a minute; each now has its own, and `portal-extras.spec.ts` passes, every test twice).
 - **Earlier (2026-12-23, gift certificates and the membership in the portal):** typecheck clean; site 15, core 519, API 630 passed; browser 336 passed, 1 skipped, 1 failed once (a test in `portal-extras.spec.ts` pressed the portal's Sign out before the workouts page opened; the test now waits, and all 6 in that file pass).
 - **Earlier (2026-12-23, workouts, classes and memberships in the portal):** typecheck clean; site 15, core 519, API 628 passed; browser 335 passed, 1 skipped, none failed.
@@ -336,7 +336,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Built, client's side: **From your trainer** in the portal and in Workouts, with exercises, next time and homework; never ratings, pain, measurements or notes.
 - Services: a **This is personal training** box. Migration 155 marked existing services whose name says so or that a personal trainer does.
 - Also fixed: the details list on SOAP notes and visit forms scrolled sideways at 200% text on a narrow phone.
-- Tests: typecheck clean; full run still in progress. New: core `training.test.ts` (4), API `training.test.ts` (8), browser `training-forms.spec.ts` (2, phone and desktop, light and dark, 320px, 200% text).
+- Tests: typecheck clean; site 15, core 526, API 639 passed; browser 341 passed, 1 skipped, none failed. New: core `training.test.ts` (4), API `training.test.ts` (8), browser `training-forms.spec.ts` (2, phone and desktop, light and dark, 320px, 200% text).
 - Next: item 10, video chat, when the owner asks (questions first).
 
 ### 2026-12-23: Adults on a family plan book their own classes
