@@ -67,7 +67,7 @@ test("live bank connection: off for HIPAA, set up by the admin, connected, lines
   await section.getByRole("link", { name: "Connect a bank" }).click();
 
   // Back from the bank's sign-in: choose where each account's lines go.
-  await expect(section.getByRole("status")).toContainText("Your bank is connected.");
+  await expect(section.getByRole("status")).toContainText("Your bank is connected.", { timeout: 15_000 }); // the sign-in and two full page loads
   const conn = section.getByRole("group", { name: "Fake E2E Bank" });
   await expect(conn.getByLabel("Fake Checking ending 1111: lines go to")).toHaveValue(/[0-9a-f-]{36}/);
   await expect(conn.getByLabel("Fake Card ending 2222: lines go to")).toHaveValue(/[0-9a-f-]{36}/);
