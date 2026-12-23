@@ -4,7 +4,7 @@ import { formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
-import { ClientDetailsFields, useClientDetails } from "../components/ClientDetails";
+import { BackToPortal, ClientDetailsFields, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { WaitlistJoin } from "../components/WaitlistJoin";
@@ -492,11 +492,8 @@ export function BookingPage() {
           )}
         </form>
       )}
-      {details.clients.length > 0 ? (
-        <p className="hint">
-          <a href={`/portal/${slug}`}>Back to your client portal</a>
-        </p>
-      ) : info.portalPath && (
+      <BackToPortal slug={slug!} details={details} />
+      {details.clients.length === 0 && info.portalPath && (
         <p className="hint">
           Already a client? <a href={info.portalPath}>Sign in</a> to see or change your appointments.
         </p>

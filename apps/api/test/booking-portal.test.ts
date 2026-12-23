@@ -89,8 +89,8 @@ describe("booking while signed in to the client portal", () => {
     expect((await t.pub("GET", url, undefined, "sas_portal=not-a-real-session-token")).json()).toEqual({ clients: [] });
     expect((await t.pub("GET", url, undefined, t.session)).json()).toEqual({
       clients: [
-        { id: t.jamie, name: "Jamie Rivera", email: t.email, phone: "555-010-0101" },
-        { id: t.riley, name: "Riley Rivera", email: t.email, phone: "" },
+        { id: t.jamie, name: "Jamie Rivera", email: t.email, phone: "555-010-0101", member: false },
+        { id: t.riley, name: "Riley Rivera", email: t.email, phone: "", member: false },
       ],
     });
     // A session at one business says nothing at another.

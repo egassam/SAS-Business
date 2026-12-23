@@ -4,6 +4,7 @@ import { formatCents, formatMinute } from "@sas/core";
 import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { BackToPortal, OwnDetails, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { SurchargeReview } from "../components/SurchargeReview";
@@ -17,7 +18,7 @@ type Session = PublicClasses["sessions"][number];
 /**
  * The public class page (owner, 2026-12-11): drop-ins see the schedule and book, paying the drop-in price by
  * card (the business's Stripe) or at the desk. A full class takes a waitlist. Members are pointed to their
- * own membership page. No sign-in.
+ * own membership page. No sign-in; a client signed in to the portal has their details filled in (owner, 2026-12-23).
  */
 export function ClassBookPage() {
   const { slug = "" } = useParams();
@@ -25,9 +26,8 @@ export function ClassBookPage() {
   const [page, setPage] = useState<PublicClasses | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pick, setPick] = useState<Session | null>(null);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const details = useClientDetails(slug);
+  const { name, email, phone, setName, setEmail, setPhone } = details;
   const [waitlist, setWaitlist] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,12 +115,23 @@ export function ClassBookPage() {
     setDone(r);
   }
 
+  const missing = (what: string) => {
+    if (details.clients.length) return details.client ? null : "Choose who it's for.";
+    if (name.trim().length < 2) return "Enter your name.";
+    return /^\S+@\S+\.\S+$/.test(email.trim()) ? null : `Enter your email, so we can send ${what}.`;
+  };
+  /** Signed out for being idle: back to the form, to check the details. */
+  function failed(err: unknown, words: string) {
+    if (err instanceof ApiError && err.status === 401) setQuote(null);
+    setError(err instanceof Error ? err.message : words);
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!pick) return;
     setError(null);
-    if (name.trim().length < 2) return setError("Enter your name.");
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter your email, so we can send your booking.");
+    const problem = missing("your booking");
+    if (problem) return setError(problem);
     setBusy(true);
     try {
       if (byCard) {
@@ -130,9 +141,9 @@ export function ClassBookPage() {
           setQuote({ tokenId, ...q });
           return;
         }
-        await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, confirmationTokenId: tokenId }));
+        await finish(await details.send<DropinDone>("class", { classId: pick.classId, date: pick.date, confirmationTokenId: tokenId }));
       } else {
-        await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, waitlist }));
+        await finish(await details.send<DropinDone>("class", { classId: pick.classId, date: pick.date, waitlist }));
       }
     } catch (err) {
       if (err instanceof ApiError && err.code === "full") {
@@ -161,8 +172,8 @@ export function ClassBookPage() {
     e.preventDefault();
     if (!packPick) return;
     setError(null);
-    if (name.trim().length < 2) return setError("Enter your name.");
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter your email, so we can send your pack's link.");
+    const problem = missing("your pack's link");
+    if (problem) return setError(problem);
     setBusy(true);
     try {
       const tokenId = await card.token();
@@ -171,7 +182,7 @@ export function ClassBookPage() {
         setQuote({ tokenId, ...q });
         return;
       }
-      await finishPack(await publicPacks.buy(slug, { typeId: packPick.id, name, email, phone, confirmationTokenId: tokenId }));
+      await finishPack(await details.send<PackDone>("pack", { typeId: packPick.id, confirmationTokenId: tokenId }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't buy the pack. Please try again.");
     } finally {
@@ -184,10 +195,10 @@ export function ClassBookPage() {
       setBusy(true);
       setError(null);
       try {
-        await finishPack(await publicPacks.buy(slug, { typeId: packPick.id, name, email, phone, confirmationTokenId: quote.tokenId }));
+        await finishPack(await details.send<PackDone>("pack", { typeId: packPick.id, confirmationTokenId: quote.tokenId }));
         setQuote(null);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Couldn't buy the pack. Please try again.");
+        failed(err, "Couldn't buy the pack. Please try again.");
       } finally {
         setBusy(false);
       }
@@ -197,10 +208,10 @@ export function ClassBookPage() {
     setBusy(true);
     setError(null);
     try {
-      await finish(await publicClasses.book(slug, { classId: pick.classId, date: pick.date, name, email, phone, confirmationTokenId: quote.tokenId }));
+      await finish(await details.send<DropinDone>("class", { classId: pick.classId, date: pick.date, confirmationTokenId: quote.tokenId }));
       setQuote(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't book it. Please try again.");
+      failed(err, "Couldn't book it. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -238,9 +249,11 @@ export function ClassBookPage() {
               {packPick.name}
             </h2>
             <p className="hint">{packWords(packPick)}</p>
-            <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
-            <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} hint="Your pack's private link is sent here." />
-            <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            <OwnDetails details={details} who="Who is this pack for?" emailFor="Your pack's private link is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
+              <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+              <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} hint="Your pack's private link is sent here." />
+              <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            </OwnDetails>
             <div className="stack" style={{ gap: "0.5rem" }}>
               <h3>Card</h3>
               {page.surchargeNotice && <p className="hint">{page.surchargeNotice}</p>}
@@ -307,9 +320,11 @@ export function ClassBookPage() {
               {waitlist || pick.spotsLeft === 0 ? " · Waitlist" : ""}
             </p>
             {pick.description && <p>{pick.description}</p>}
-            <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
-            <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} />
-            <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            <OwnDetails details={details} who="Who is this class for?" emailFor="Your confirmation is sent to" phoneLabel="Phone (optional)" memberNote={memberNote}>
+              <Field label="Your name" autoComplete="name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+              <Field label="Email" type="email" autoComplete="email" value={email} maxLength={200} onChange={(e) => setEmail(e.target.value)} />
+              <Field label="Phone (optional)" type="tel" autoComplete="tel" value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} />
+            </OwnDetails>
             {byCard && !waitlist && (
               <div className="stack" style={{ gap: "0.5rem" }}>
                 <h3>Card</h3>
@@ -411,10 +426,12 @@ export function ClassBookPage() {
           ))}
         </>
       )}
+      <BackToPortal slug={slug} details={details} />
       <PoweredBy />
     </main>
   );
 }
 
+const memberNote = (name: string) => `${name} has a membership here. To use it for classes, book from your membership page instead: the link is in your welcome email.`;
 const packWords = (x: PackOffer) =>
   `${x.classes} class${x.classes === 1 ? "" : "es"} for ${formatCents(x.priceCents)}${x.validDays ? ` · use within ${x.validDays} day${x.validDays === 1 ? "" : "s"}` : " · never expires"}`;

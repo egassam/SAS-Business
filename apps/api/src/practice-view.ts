@@ -5,7 +5,7 @@ import { recordAudit } from "./audit.js";
 import { HttpError, requireMembership } from "./auth.js";
 import { requireClient } from "./client-access.js";
 import { cookieSecure, type Config } from "./config.js";
-import { randomToken, sha256 } from "./crypto.js";
+import { randomToken, sha256, type FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { workoutAccess } from "./fitness.js";
 import { businessToday } from "./routes/memberships.js";
@@ -18,6 +18,12 @@ import { businessToday } from "./routes/memberships.js";
 export const VIEW_HOURS = 8;
 export const PORTAL_COOKIE = "sas_portal";
 export const WORKOUT_COOKIE = "sas_workout";
+/** Workouts opened from the client portal: signed in only as long as the portal is. */
+export const WORKOUT_PORTAL_COOKIE = "sas_workout_portal";
+/** The workouts page's keyed hash of an email. */
+export const workoutEmailHash = (crypto: FieldCrypto, businessId: string, email: string) => crypto.lookup(`workout-email:${businessId}:${email.trim().toLowerCase()}`);
+/** For a phone signed in from the portal; "View as client" has no email, and nobody else's session can match it. */
+export const portalPhoneHash = (crypto: FieldCrypto, businessId: string, email: string | null) => (email ? workoutEmailHash(crypto, businessId, email) : `view:${randomToken(8)}`);
 
 /** SQL: the client `$1` of business `$2`, only in a practice business. */
 export const VIEW_CLIENT_SQL = "c.id = $1 AND c.business_id = $2 AND c.archived_at IS NULL AND EXISTS (SELECT 1 FROM businesses pb WHERE pb.id = c.business_id AND pb.plan_status = 'practice')";
@@ -62,6 +68,8 @@ export function registerPracticeView(app: FastifyInstance, { db, config }: { db:
       await db.query("INSERT INTO fitness_phones (business_id, email_hash, token_hash, view_client_id) VALUES ($1,$2,$3,$4)", [m.businessId, noEmail, sha256(token), b.clientId]);
       await db.query("DELETE FROM fitness_phones WHERE view_client_id IS NOT NULL AND created_at < now() - $1 * interval '1 hour'", [VIEW_HOURS]);
       reply.setCookie(WORKOUT_COOKIE, token, { ...cookie, path: `/api/workouts/${g.workout_code}` });
+      // Workouts opened from a portal on this browser would come first otherwise.
+      reply.clearCookie(WORKOUT_PORTAL_COOKIE, { path: `/api/workouts/${g.workout_code}` });
       path = `/workout/${g.workout_code}`;
       signOut = `/api/workouts/${g.workout_code}/logout`;
     } else {

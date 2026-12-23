@@ -898,7 +898,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     onTeamChange: (businessId) => void syncPlan(db, crypto, stripe, businessId).catch((err) => app.log.error({ err: { name: (err as Error).name } }, "plan user count not updated")),
   });
   await registerSharing(app, { db, crypto });
-  registerPortal(app, { db, crypto, config, stripe, mailer: portalMailer });
+  registerPortal(app, { db, crypto, config, stripe, mailer: portalMailer, videosOn: videos.on });
   registerPortalInvites(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   registerPortalRefunds(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   registerStatementSettings(app, { db, crypto });

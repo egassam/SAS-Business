@@ -5,7 +5,7 @@ export interface Exercise { id: string; code: string; name: string; equipment: s
 export interface PublicExercise extends Exercise { broken: boolean }
 export type VideoState = "processing" | "ready" | "failed";
 export interface WorkoutPerson { id: string; name: string; access: "full" | "look" }
-export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[]; videos?: boolean }
+export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[]; videos?: boolean; portalPath?: string | null; /** Opened from the client portal: signed in only as long as it is, so nothing about the person is kept on the phone. */ withPortal?: boolean }
 export interface LoggedSet { id: string; exerciseId: string; name: string; measure: Measure; day: string; at: string; set: SetEntry; byTrainer: boolean }
 export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null; best: SetEntry | null }
 
@@ -76,6 +76,25 @@ export const workouts = {
   removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
 };
 
+/** Whose workouts to open first, chosen in the client portal by someone whose family shares one email. This tab only; an id. */
+const PERSON_KEY = "sas-workout-person";
+export const firstPerson = {
+  set: (id: string) => {
+    try {
+      sessionStorage.setItem(PERSON_KEY, id);
+    } catch {
+      // They choose on the page instead.
+    }
+  },
+  get: () => {
+    try {
+      return sessionStorage.getItem(PERSON_KEY);
+    } catch {
+      return null;
+    }
+  },
+};
+
 /** No answer at all: no signal, or the server can't be reached. */
 export const noSignal = (err: unknown) => !(err instanceof ApiError);
 
@@ -131,7 +150,7 @@ export const addWaiting = (gym: string, item: Waiting) => save(gym, [...waiting(
 export const dropWaiting = (gym: string, ids: string[]) => save(gym, waiting(gym).filter((x) => !ids.includes(x.id)));
 
 /** The gym's page as last seen, so a machine still opens with no signal. */
-export const rememberPage = (gym: string, page: GymPage) => store.set(pageKey(gym), JSON.stringify(page));
+export const rememberPage = (gym: string, page: GymPage) => store.set(pageKey(gym), JSON.stringify(page.withPortal ? { ...page, people: [], portalPath: null, withPortal: false } : page));
 export const rememberedPage = (gym: string): GymPage | null => read<GymPage>(pageKey(gym));
 /** Each person's program, so it's there with no signal. */
 const planKey = (gym: string) => `sas-workout-plans:${gym}`;

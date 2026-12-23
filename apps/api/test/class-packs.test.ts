@@ -7,7 +7,7 @@ import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
 import { expirePacks, sendClassReminders, sendPackNotices, syncAllPackUses } from "../src/class-packs.js";
 import { booksCheck } from "../src/routes/accounting.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { H, lastPortalCode, setupApp, signUp } from "./helpers.js";
 
 // Fake data only. A stand-in for Stripe: the card token's name says what happens ("declined", "3ds", "debit").
 type Obj = { id: string; status: string; amount?: number; client_secret: string; payment_method: string };
@@ -385,5 +385,56 @@ describe("class reminders", () => {
     expect(body).toContain("/class-pack#");
     // The purchase email leaves the pack's name out too.
     expect(mailsTo(email).some((x) => text(x.raw).includes("Your class pack has 5 classes"))).toBe(true);
+  });
+});
+
+describe("classes and packs while signed in to the client portal", () => {
+  it("go on the signed-in client's own record, email the address on it, and refuse anyone else's", async () => {
+    const t = await setup({ stripe: true });
+    await db.query("UPDATE businesses SET classes_online = true, portal_enabled = true, booking_enabled = true WHERE id = $1", [t.businessId]);
+    const email = `jamie${uniq()}@example.com`;
+    const jamie = await t.client("Jamie Rivera", email);
+    const riley = await t.client("Riley Rivera", email);
+    const sam = await t.client("Sam Lee", `sam${uniq()}@example.com`);
+    await t.pub(`/portal/${t.slug}/code`, { email });
+    const login = await t.pub(`/portal/${t.slug}/login`, { email, code: lastPortalCode(email) });
+    const cookie = `sas_portal=${login.cookies.find((c) => c.name === "sas_portal")!.value}`;
+    const own = (url: string, payload: object, as = cookie) => app.inject({ method: "POST", url: `/api/portal/${t.slug}${url}`, headers: { ...H, cookie: as }, payload });
+
+    // The portal links to what's sold online; the details say who already has a membership.
+    expect((await t.pub(`/portal/${t.slug}`)).json()).toMatchObject({ classesPath: `/book-class/${t.slug}`, joinPath: null });
+    await t.plan({ online: true });
+    expect((await t.pub(`/portal/${t.slug}`)).json().joinPath).toBe(`/join/${t.slug}`);
+    const details = await app.inject({ method: "GET", url: `/api/portal/${t.slug}/booking-details`, headers: { cookie } });
+    expect(details.json().clients).toMatchObject([{ id: jamie, member: false }, { id: riley, member: false }]);
+
+    const free = await t.makeClass({ dropinCents: 0 });
+    const what = { classId: free, date: t.day };
+    // What was typed doesn't matter: the record's own name and email count, and the new phone number is saved.
+    const r = await own("/class-book", { ...what, clientId: riley, name: "Someone Else", email: "else@example.com", phone: "555-010-0777" });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().status).toBe("booked");
+    expect((await db.query("SELECT client_id FROM class_bookings WHERE business_id = $1", [t.businessId])).rows).toEqual([{ client_id: riley }]);
+    expect(mailsTo(email).filter((m) => m.raw.includes("class"))).not.toHaveLength(0);
+    expect(mailsTo("else@example.com")).toHaveLength(0);
+    const people = (await t.req("GET", "/clients")).json().clients as Array<{ id: string; phone: string }>;
+    expect(people).toHaveLength(3);
+    expect(people.find((c) => c.id === riley)!.phone).toBe("555-010-0777");
+    expect((await own("/class-book", { ...what, clientId: riley })).json().error).toBe("already_booked");
+    expect((await own("/class-book", { ...what, clientId: sam })).statusCode).toBe(404);
+    expect((await own("/class-book", { ...what, clientId: jamie }, "sas_portal=nope")).statusCode).toBe(401);
+    // An id without the portal's sign-in means nothing: they're a new client, by the email typed.
+    expect((await t.pub(`/classes/${t.slug}/book`, { ...what, clientId: jamie, name: "Alex Kim", email: "alex.kim@example.com" })).json().status).toBe("booked");
+    expect((await t.req("GET", "/clients")).json().clients).toHaveLength(4);
+
+    const typeId = (await t.req("POST", "/class-pack-types", { name: "Five classes", classes: 5, priceCents: 5000, validDays: 90, online: true })).json().id as string;
+    const pack = await own("/class-pack", { typeId, confirmationTokenId: "ctoken_debit1", clientId: jamie });
+    expect(pack.statusCode, pack.body).toBe(200);
+    expect(pack.json().status).toBe("active");
+    expect((await db.query("SELECT client_id FROM class_packs WHERE business_id = $1", [t.businessId])).rows).toEqual([{ client_id: jamie }]);
+    expect(mailsTo(email).some((m) => tokenIn(m.raw))).toBe(true);
+    expect((await own("/class-pack", { typeId, confirmationTokenId: "ctoken_debit2", clientId: sam })).statusCode).toBe(404);
+    const audit = (await db.query("SELECT metadata::text AS m FROM audit_events WHERE business_id = $1 AND action IN ('class.book','class_pack.start')", [t.businessId])).rows;
+    expect(JSON.stringify(audit)).not.toMatch(/Riley|Jamie|example\.com|555/);
   });
 });

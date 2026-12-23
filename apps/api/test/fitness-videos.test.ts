@@ -209,7 +209,16 @@ describe("form checks", () => {
     expect(sent).toContain("You have a reply from Iron Oak Gym");
     expect(sent).toContain(`/workout/${t.code}/videos`);
     expect(sent).not.toMatch(/knees|Leg press|video of|trainer/i);
+    // The client portal says there's a new answer until it's opened.
+    const slug = `videos-${t.code}`;
+    await db.query("UPDATE businesses SET booking_slug = $2, portal_enabled = true WHERE id = $1", [t.id, slug]);
+    const portal = (method: "GET" | "POST", url: string, payload?: object, cookie = "") => app.inject({ method, url: `/api/portal/${slug}${url}`, headers: { ...H, cookie }, ...(payload ? { payload } : {}) });
+    await portal("POST", "/code", { email: m.email });
+    const inPortal = `sas_portal=${(await portal("POST", "/login", { email: m.email, code: lastPortalCode(m.email) })).cookies.find((c) => c.name === "sas_portal")!.value}`;
+    const answers = async () => (await portal("GET", "/workouts", undefined, inPortal)).json().people[0].answers;
+    expect(await answers()).toBe(1);
     expect((await m.mine("GET", "/form-checks")).json().checks).toMatchObject([{ reply: "Keep your knees out", video: "ready" }]);
+    expect(await answers()).toBe(0);
     // Each viewing is in the activity log, by ids only.
     const log = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'fitness.form_check%'", [t.id])).rows;
     expect(log.map((x) => x.action)).toEqual(expect.arrayContaining(["fitness.form_check_add", "fitness.form_check_video_view", "fitness.form_check_reply"]));

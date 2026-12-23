@@ -34,7 +34,7 @@ Skipped for now: meal plans; Apple Watch and Apple Health (need an App Store app
 - **Who sees it:** the person's trainer and the owner. Other staff see only broken machines. With no trainer, "This hurts" goes to the owner and managers.
 - **Programs:** build by hand and reuse; AI writes a draft the trainer approves; the trainer logs during a session; ready-made starter programs.
 - **Progress:** strength and personal bests, body weight and measurements, goals, progress photos (seen by the member and whoever they allow).
-- **Signing in:** a code by email, once per phone. Without signing in: how to use the machine and report it broken.
+- **Signing in:** a code by email, once per phone. Or from the client portal with no second code (owner, 2026-12-23), signed in only as long as the portal. Without signing in: how to use the machine and report it broken.
 - **Under 18:** workouts and programs yes; no progress photos or body measurements.
 - **When they leave:** look and download but not add, for 1 year; picks up again if they come back; then deleted.
 - **Also in this build:** who's slipping away, massage and trainer notes (client's OK), weekly check-in.

@@ -124,6 +124,15 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   (for example a parent and child) is shown together; that address's owner already gets their emails.
 - Changing or cancelling goes through the same private visit link as in emails (24-hour rule); forms
   through a one-day forms link. Clients can change their phone number and email choices.
+- **Workouts from the portal (2026-12-23):** the portal shows the session's own clients who may use workouts their
+  program's next day, the date and exercises of their last workout (never the numbers) and how many trainer answers are
+  new. **Open workouts** makes a second random cookie (`sas_workout_portal`: httpOnly, SameSite=Strict, sent only to
+  `/api/workouts/<gym>`, only its SHA-256 stored) tied to that portal session, so it ends with it: 30 idle minutes,
+  8 hours, Sign out on either page, the portal turned off, or the email changed. Signed in this way, the person's name and
+  program are not kept on the phone for use without signal; only sets not sent yet are, with ids and no name. Logged as
+  `portal.workouts_view` and `fitness.phone_sign_in`.
+- **Classes, packs and memberships while signed in (2026-12-23):** go only on the session's own clients' records; name and
+  email come from the record, not from what was typed. An id sent without the portal's sign-in is ignored.
 - Part 2 (2026-12-13). **Paying:** unpaid invoices (incl. QuickBooks carried-over balances) open the
   invoice's own pay page; no-show and late-cancel fees are paid in the portal through the business's
   own Stripe account. Stripe gets amounts and our attempt id only (`portal_fee_payments`); the sale is

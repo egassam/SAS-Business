@@ -285,12 +285,10 @@ export interface JoinInfo {
   /** Card, plus a bank account (us_bank_account) and Cash App Pay (cashapp) where the business takes them. */
   methodTypes?: string[];
 }
-export interface JoinPerson { name: string; email: string; phone: string }
+export interface JoinPerson { name: string; email: string; phone: string; /** One of the signed-in portal client's family. */ clientId?: string }
 
 export const joinPage = {
   get: (slug: string) => api<JoinInfo>(`/api/join/${encodeURIComponent(slug)}`),
   quote: (slug: string, body: { confirmationTokenId: string; planId: string; people: number }) => api<Quote>(`/api/join/${encodeURIComponent(slug)}/quote`, { body }),
-  join: (slug: string, body: { confirmationTokenId: string; planId: string; payer: JoinPerson; others: JoinPerson[]; agreed: boolean; signedName: string; guardian: boolean; expectedTotalCents: number; website: string }) =>
-    api<PayDone>(`/api/join/${encodeURIComponent(slug)}`, { body }),
   finish: (slug: string, paymentId: string) => api<PayDone>(`/api/join/${encodeURIComponent(slug)}/finish`, { body: { paymentId } }),
 };

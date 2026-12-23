@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { Field } from "../components/Field";
 import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../components/PortalExtras";
+import { PortalWorkouts } from "../components/PortalWorkouts";
 import { PortalStatement, StatementForm, type StatementAsk } from "../components/PortalStatement";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
@@ -17,6 +18,8 @@ interface PortalInfo {
   phone: string;
   phoneVia?: string;
   bookingPath: string | null;
+  classesPath: string | null;
+  joinPath: string | null;
 }
 
 interface Visit {
@@ -175,7 +178,7 @@ function SignIn({ slug, info, notice, onSignedIn }: { slug: string; info: Portal
       {notice && <Alert kind="info">{notice}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       {!sentTo ? (
-        <form className="stack" onSubmit={sendCode} noValidate>
+        <form key="email" className="stack" onSubmit={sendCode} noValidate>
           <p>See your appointments and receipts, pay what you owe, fill in forms and choose which emails you get. Use the email address {info.business} has for you.</p>
           <Field label="Email" type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={emailError} />
           <button className="btn btn-block" type="submit" disabled={busy}>
@@ -183,7 +186,7 @@ function SignIn({ slug, info, notice, onSignedIn }: { slug: string; info: Portal
           </button>
         </form>
       ) : (
-        <form className="stack" onSubmit={signIn} noValidate>
+        <form key="code" className="stack" onSubmit={signIn} noValidate>
           <p role="status">
             If {sentTo} is the email {info.business} has for you, we've sent a 6-digit code. It works for 10 minutes. Check your spam folder if it isn't there.
           </p>
@@ -319,7 +322,23 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         ) : (
           <p className="hint">Online booking isn't open yet{info.phone ? `. To book, ${reachBy(info.phoneVia, info.phone)}.` : "."}</p>
         )}
+        {(info.classesPath || info.joinPath) && (
+          <div className="row">
+            {info.classesPath && (
+              <a className="btn btn-secondary" href={info.classesPath}>
+                Book a class
+              </a>
+            )}
+            {info.joinPath && (
+              <a className="btn btn-secondary" href={info.joinPath}>
+                See memberships
+              </a>
+            )}
+          </div>
+        )}
       </section>
+
+      <PortalWorkouts slug={slug} signedOut={props.signedOut} />
 
       {me.forms.length > 0 && (
         <section className="card stack" aria-labelledby="forms-title">

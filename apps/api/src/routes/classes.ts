@@ -31,6 +31,7 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { classBlocks, dayBefore } from "../class-times.js";
 import { grantProvider, visibleSql } from "../client-access.js";
+import { portalSessions, type PortalClient } from "../portal-session.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncSale } from "../ledger.js";
 import type { Db } from "../db.js";
@@ -319,6 +320,7 @@ async function dropinClient(c: Q, crypto: FieldCrypto, businessId: string, p: { 
 }
 
 export async function registerClasses(app: FastifyInstance, { db, crypto, stripe, publicUrl }: { db: Db; crypto: FieldCrypto; stripe: StripeApi; publicUrl?: string }): Promise<void> {
+  const portal = portalSessions({ db, crypto });
   /** Booking, rosters and check-in need sales:write; changing classes and settings is the owner's (business:manage). */
   async function staff(req: FastifyRequest, businessId: string, need: "sell" | "manage") {
     const m = await requireMembership(db, req, businessId, null);
@@ -1155,12 +1157,30 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     };
   });
 
-  const dropinBody = z.object({
-    classId: z.uuid(),
-    date,
+  /** Who it's for: anyone types their details. */
+  const typedBody = z.object({
     name: z.string().trim().min(2, "Enter your name.").max(120),
     email: z.email({ message: "Enter your email." }).max(200),
     phone: z.string().trim().max(40).default(""),
+  });
+  /**
+   * Signed in to the client portal (owner, 2026-12-23): it goes on their own record, and emails go to the address on it,
+   * whatever was typed. A new phone number goes on the record too.
+   */
+  type Who = { typed: z.infer<typeof typedBody>; me?: undefined } | { me: PortalClient; phone: string; typed?: undefined };
+  async function whoFor(req: FastifyRequest<{ Params: { slug: string } }>, businessId: string, signedIn: boolean): Promise<Who> {
+    if (!signedIn) return { typed: typedBody.parse(req.body) };
+    const b = z.object({ clientId: z.uuid(), phone: z.string().trim().max(40).default("") }).parse(req.body);
+    return { me: await portal.bookingClient(req, req.params.slug, businessId, b.clientId), phone: b.phone };
+  }
+  const clientOf = (c: Q, businessId: string, w: Who) => (w.me ? Promise.resolve(w.me.id) : dropinClient(c, crypto, businessId, w.typed));
+  const keepPhone = async (businessId: string, w: Who, ip: string) => {
+    if (w.me && w.phone) await portal.savePhone(businessId, w.me, w.phone, ip);
+  };
+
+  const dropinBody = z.object({
+    classId: z.uuid(),
+    date,
     waitlist: z.boolean().default(false),
     confirmationTokenId: ctoken.optional(),
   });
@@ -1179,9 +1199,10 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   type Paid = { status: "booked" | "waitlist"; link: string | null; payAtDesk: boolean } | { status: "action"; bookingId: string; clientSecret: string } | { status: "failed"; message: string };
 
   /** A drop-in books: free classes and waitlists right away; paid classes by card when the business takes cards, otherwise paid at the desk. */
-  app.post<{ Params: { slug: string } }>("/api/classes/:slug/book", limit(10), async (req): Promise<Paid> => {
+  async function bookDropin(req: FastifyRequest<{ Params: { slug: string } }>, signedIn: boolean): Promise<Paid> {
     const { id, s } = await publicBusiness(req.params.slug);
     const b = dropinBody.parse(req.body);
+    const who = await whoFor(req, id, signedIn);
     const cls = await classOf(db, id, b.classId);
     const now = nowIn(s.timezone);
     if (b.date > addDays(now.date, s.class_days_ahead)) throw new HttpError(400, "invalid_input", `Classes can be booked up to ${s.class_days_ahead} days ahead.`);
@@ -1192,7 +1213,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       const session = await ensureSession(c, id, cls, b.date);
       if (session.cancelled_at) throw new HttpError(409, "cancelled", "This class is cancelled that day.");
       if (minutesUntil(b.date, effective(cls, session).startMinute, now) <= 0) throw new HttpError(409, "started", "This class has already started.");
-      const clientId = await dropinClient(c, crypto, id, b);
+      const clientId = await clientOf(c, id, who);
       const mine = await c.query("SELECT 1 FROM class_bookings WHERE session_id = $1 AND client_id = $2 AND status = ANY($3)", [session.id, clientId, ACTIVE]);
       if (mine.rowCount) throw new HttpError(409, "already_booked", "You're already booked (or waiting) for this class.");
       const full = (await takenSpots(c, session.id)) >= cls.capacity;
@@ -1210,7 +1231,8 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
       ).rows[0]!.id;
       return { id: bookingId, status, byCard };
     });
-    await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: null, businessId: id, resourceType: "class_booking", resourceId: booking.id, ip: req.ip, metadata: { kind: "dropin", status: booking.status } });
+    await recordAudit(db, { action: "class.book", outcome: "success", actorUserId: null, businessId: id, resourceType: "class_booking", resourceId: booking.id, ip: req.ip, metadata: { kind: "dropin", status: booking.status, ...(signedIn ? { from: "portal" } : {}) } });
+    await keepPhone(id, who, req.ip);
     if (!booking.byCard) {
       const link = await dropinLink(db, id, booking.id);
       if (booking.status === "booked") await emailBooking(booking.id, "booked").catch(() => {});
@@ -1231,7 +1253,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     }
     await db.query("UPDATE class_bookings SET payment_intent_id = $2 WHERE id = $1", [booking.id, intent.id]);
     return settleDropin(id, booking.id, intent);
-  });
+  }
+  app.post<{ Params: { slug: string } }>("/api/classes/:slug/book", limit(10), (req) => bookDropin(req, false));
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/class-book", limit(10), (req) => bookDropin(req, true));
 
   /** After the bank's check (3-D Secure): finishes the booking from Stripe's answer. */
   app.post<{ Params: { slug: string } }>("/api/classes/:slug/finish", limit(20), async (req): Promise<Paid> => {
@@ -1538,17 +1562,10 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
 
   type PackPaid = { status: "active"; link: string | null } | { status: "action"; packId: string; clientSecret: string } | { status: "failed"; message: string };
 
-  app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/buy", limit(10), async (req): Promise<PackPaid> => {
+  async function buyPack(req: FastifyRequest<{ Params: { slug: string } }>, signedIn: boolean): Promise<PackPaid> {
     const { id, s } = await publicBusiness(req.params.slug);
-    const b = z
-      .object({
-        typeId: z.uuid(),
-        name: z.string().trim().min(2, "Enter your name.").max(120),
-        email: z.email({ message: "Enter your email." }).max(200),
-        phone: z.string().trim().max(40).default(""),
-        confirmationTokenId: ctoken,
-      })
-      .parse(req.body);
+    const b = z.object({ typeId: z.uuid(), confirmationTokenId: ctoken }).parse(req.body);
+    const who = await whoFor(req, id, signedIn);
     const t = await onlinePackType(id, b.typeId);
     if (!s.stripe_secret_enc || !s.stripe_publishable_key) throw new HttpError(400, "no_stripe", "Card payments aren't set up here.");
     const secret = crypto.decrypt(s.stripe_secret_enc);
@@ -1556,7 +1573,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     const feeCents = await surchargeForCard(stripe, secret, b.confirmationTokenId, t.price_cents, bps);
     const today = nowIn(s.timezone).date;
     const packId = await inTx(db, async (c) => {
-      const clientId = await dropinClient(c, crypto, id, b);
+      const clientId = await clientOf(c, id, who);
       return (
         await c.query<{ id: string }>(
           `INSERT INTO class_packs (business_id, type_id, client_id, name, classes, price_cents, fee_bps, fee_cents, bought_on, expires_on, status, pay)
@@ -1565,7 +1582,8 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
         )
       ).rows[0]!.id;
     });
-    await recordAudit(db, { action: "class_pack.start", outcome: "success", actorUserId: null, businessId: id, resourceType: "class_pack", resourceId: packId, ip: req.ip });
+    await recordAudit(db, { action: "class_pack.start", outcome: "success", actorUserId: null, businessId: id, resourceType: "class_pack", resourceId: packId, ip: req.ip, ...(signedIn ? { metadata: { from: "portal" } } : {}) });
+    await keepPhone(id, who, req.ip);
     let intent: StripeIntent;
     try {
       intent = await stripe.charge(secret, {
@@ -1581,7 +1599,9 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
     }
     await db.query("UPDATE class_packs SET payment_intent_id = $2 WHERE id = $1", [packId, intent.id]);
     return packResult(id, packId, intent);
-  });
+  }
+  app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/buy", limit(10), (req) => buyPack(req, false));
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/class-pack", limit(10), (req) => buyPack(req, true));
 
   app.post<{ Params: { slug: string } }>("/api/classes/:slug/pack/finish", limit(20), async (req): Promise<PackPaid> => {
     const { id, s } = await publicBusiness(req.params.slug);

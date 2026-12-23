@@ -500,3 +500,124 @@ describe("workouts: the team side", () => {
     expect((await list())[0].cantEmail).toMatch(/Call or text/);
   });
 });
+
+describe("workouts in the client portal", () => {
+  async function portal(t: Awaited<ReturnType<typeof gym>>, email: string) {
+    const slug = `gym-${randomUUID().slice(0, 12)}`;
+    await db.query("UPDATE businesses SET booking_slug = $2, portal_enabled = true WHERE id = $1", [t.id, slug]);
+    const call = (method: M, url: string, payload?: object, cookie = "") => app.inject({ method, url: `/api/portal/${slug}${url}`, headers: { ...H, ...(cookie ? { cookie } : {}) }, ...(payload ? { payload } : {}) });
+    await call("POST", "/code", { email });
+    const cookie = `sas_portal=${(await call("POST", "/login", { email, code: lastPortalCode(email) })).cookies.find((c) => c.name === "sas_portal")!.value}`;
+    const open = async () => {
+      const r = await call("POST", "/workouts", {}, cookie);
+      expect(r.statusCode, r.body).toBe(200);
+      expect(r.json().path).toBe(`/workout/${t.code}`);
+      return r.cookies.find((c) => c.name === "sas_workout_portal")!;
+    };
+    return { slug, call, cookie, open };
+  }
+  const peopleOn = async (t: Awaited<ReturnType<typeof gym>>, cookie: string) => (await t.pub("GET", "", undefined, cookie)).json();
+
+  it("says what's next, what was last and what's answered, for people who can use workouts and nobody else", async () => {
+    const t = await gym();
+    const jamie = await t.client("Jamie Rivera");
+    const riley = await t.client("Riley Rivera", jamie.email);
+    const p = await portal(t, jamie.email);
+    expect((await p.call("GET", "/workouts")).statusCode).toBe(401);
+    expect((await p.call("GET", "/workouts", undefined, p.cookie)).json()).toEqual({ people: [] });
+    expect((await p.call("POST", "/workouts", {}, p.cookie)).statusCode).toBe(404);
+    await t.join(jamie.id);
+    const get = async () => (await p.call("GET", "/workouts", undefined, p.cookie)).json().people;
+    expect(await get()).toEqual([{ id: jamie.id, name: "Jamie Rivera", access: "full", next: null, last: null, answers: 0 }]);
+
+    const [press, curl] = [t.ex("Leg press"), t.ex("Leg curl")];
+    const item = (e: { id: string }) => ({ exerciseId: e.id, sets: 3, target: "10 reps", note: "" });
+    const program = { name: "Legs twice", about: "", days: [{ name: "Day A", items: [item(press)] }, { name: "Day B", items: [item(curl), item(press)] }] };
+    const put = await t.req("PUT", `/fitness/people/${jamie.id}/plan`, { program });
+    expect(put.statusCode, put.body).toBe(200);
+    const yesterday = new Date(Date.now() - 86400_000).toISOString();
+    await t.req("POST", `/fitness/people/${jamie.id}/sets`, { sets: [aSet(press.id, { at: yesterday }), aSet(press.id, { at: yesterday })] });
+    expect(await get()).toMatchObject([{ next: { program: "Legs twice", day: "Day B", exercises: 2, startedToday: false }, last: { day: yesterday.slice(0, 10), exercises: ["Leg press"] } }]);
+    await t.req("POST", `/fitness/people/${jamie.id}/sets`, { sets: [aSet(curl.id)] });
+    expect(await get()).toMatchObject([{ next: { day: "Day B", startedToday: true }, last: { exercises: ["Leg curl"] } }]);
+    expect(JSON.stringify(await get())).not.toContain(riley.id);
+
+    const audit = (await db.query("SELECT resource_id, metadata::text AS m FROM audit_events WHERE business_id = $1 AND action = 'portal.workouts_view'", [t.id])).rows;
+    expect(audit.length).toBeGreaterThan(2);
+    expect(JSON.stringify(audit)).not.toMatch(/Jamie|Legs|example/);
+    await t.req("PUT", "/fitness", { on: false });
+    expect(await get()).toEqual([]);
+  });
+
+  it("opens workouts with no second code, only as long as the portal: idle, 8 hours, Sign out on either side, or the portal turned off", async () => {
+    const t = await gym();
+    const c = await t.client("Jamie Rivera");
+    await t.join(c.id);
+    const p = await portal(t, c.email);
+    const k = await p.open();
+    expect(k).toMatchObject({ path: `/api/workouts/${t.code}`, httpOnly: true, sameSite: "Strict" });
+    expect(k.maxAge).toBeUndefined();
+    const phone = `sas_workout_portal=${k.value}`;
+    expect(await peopleOn(t, phone)).toMatchObject({ people: [{ id: c.id, access: "full" }], withPortal: true, portalPath: `/portal/${p.slug}` });
+    expect((await t.pub("POST", `/people/${c.id}/sets`, { sets: [aSet(t.ex("Leg press").id)] }, phone)).json().saved).toBe(1);
+    // The same token isn't the kind that stays signed in.
+    expect((await peopleOn(t, `sas_workout=${k.value}`)).people).toEqual([]);
+
+    const idle = (m: number) => db.query("UPDATE portal_sessions SET last_seen_at = now() - $2 * interval '1 minute' WHERE business_id = $1", [t.id, m]);
+    await idle(29);
+    expect((await peopleOn(t, phone)).people).toHaveLength(1);
+    // Working out kept the portal awake too.
+    await idle(20);
+    await peopleOn(t, phone);
+    expect(Number((await db.query("SELECT extract(epoch FROM now() - last_seen_at) AS s FROM portal_sessions WHERE business_id = $1", [t.id])).rows[0].s)).toBeLessThan(60);
+    await idle(31);
+    expect((await peopleOn(t, phone)).people).toEqual([]);
+    expect((await t.pub("GET", `/people/${c.id}/history`, undefined, phone)).statusCode).toBe(401);
+
+    const again = async () => {
+      const q = await portal(t, c.email);
+      return { q, phone: `sas_workout_portal=${(await q.open()).value}` };
+    };
+    await db.query("DELETE FROM portal_codes WHERE business_id = $1", [t.id]);
+    const a = await again();
+    await db.query("UPDATE portal_sessions SET expires_at = now() - interval '1 second' WHERE business_id = $1", [t.id]);
+    expect((await peopleOn(t, a.phone)).people).toEqual([]);
+    await db.query("DELETE FROM portal_codes WHERE business_id = $1", [t.id]);
+    const b = await again();
+    await db.query("UPDATE businesses SET portal_enabled = false WHERE id = $1", [t.id]);
+    expect((await peopleOn(t, b.phone)).people).toEqual([]);
+    await db.query("UPDATE businesses SET portal_enabled = true WHERE id = $1", [t.id]);
+    expect((await peopleOn(t, b.phone)).people).toHaveLength(1);
+    await b.q.call("POST", "/logout", {}, b.q.cookie);
+    expect((await peopleOn(t, b.phone)).people).toEqual([]);
+    await db.query("DELETE FROM portal_codes WHERE business_id = $1", [t.id]);
+    const d = await again();
+    expect((await t.pub("POST", "/logout", {}, d.phone)).statusCode).toBe(200);
+    expect((await d.q.call("GET", "/me", undefined, d.q.cookie)).statusCode).toBe(401);
+  });
+
+  it("a phone signed in with its own code stays signed in; someone else's portal on it goes first, and only while it lasts", async () => {
+    const t = await gym();
+    const jamie = await t.client("Jamie Rivera");
+    const alex = await t.client("Alex Kim");
+    await t.join(jamie.id);
+    await t.join(alex.id);
+    const own = await t.phone(jamie.email);
+    const p = await portal(t, jamie.email);
+    const both = `${own.cookie}; sas_workout_portal=${(await p.open()).value}`;
+    // The same person: the longer sign-in counts, with the way back to the portal.
+    expect(await peopleOn(t, both)).toMatchObject({ people: [{ id: jamie.id }], withPortal: false, portalPath: `/portal/${p.slug}` });
+    await p.call("POST", "/logout", {}, p.cookie);
+    expect(await peopleOn(t, both)).toMatchObject({ people: [{ id: jamie.id }], portalPath: null });
+
+    const q = await portal(t, alex.email);
+    const shared = `${own.cookie}; sas_workout_portal=${(await q.open()).value}`;
+    expect(await peopleOn(t, shared)).toMatchObject({ people: [{ id: alex.id }], withPortal: true });
+    expect((await t.pub("GET", `/people/${jamie.id}/history`, undefined, shared)).statusCode).toBe(404);
+    await q.call("POST", "/logout", {}, q.cookie);
+    expect((await peopleOn(t, shared)).people).toMatchObject([{ id: jamie.id }]);
+    // One gym's portal opens nothing at another.
+    const other = await gym();
+    expect((await peopleOn(other, shared)).people).toEqual([]);
+  });
+});

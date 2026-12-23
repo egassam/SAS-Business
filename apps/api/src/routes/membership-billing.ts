@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { z } from "zod";
@@ -23,6 +23,7 @@ import {
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { grantProvider, visibleSql } from "../client-access.js";
+import { portalSessions } from "../portal-session.js";
 import type { Config } from "../config.js";
 import type { FieldCrypto } from "../crypto.js";
 import { syncSale } from "../ledger.js";
@@ -81,9 +82,11 @@ const feeName = (bps: number) => (bps ? surchargeLabel(bps) : "Credit card surch
 const tokenKey = (prefix: string, t: string) => `${prefix}-${createHash("sha256").update(t).digest("hex").slice(0, 40)}`;
 
 /** What someone joining online filled in, kept encrypted on the join until it is paid. */
+interface JoinPerson { name: string; email: string; phone: string; clientId?: string }
 interface JoinDetails {
-  payer: { name: string; email: string; phone: string };
-  others: Array<{ name: string; email: string; phone: string }>;
+  /** `clientId`: signed in to the client portal, so it goes on that record (owner, 2026-12-23). */
+  payer: JoinPerson;
+  others: JoinPerson[];
   signedName: string;
   guardian: boolean;
   /** The plan's prices when they joined (what they agreed to). */
@@ -199,8 +202,11 @@ export function membershipBook(db: Db, crypto: FieldCrypto, stripe: StripeApi, p
       created.push(id);
       return id;
     };
-    people.push(match && !(await onMembership(c, businessId, match.id, today)) ? match.id : await add({ ...d.payer, email }));
-    for (const o of d.others) people.push(await add(o));
+    /** The record they were signed in to, unless it was archived or joined some other way since. */
+    const own = async (id?: string) =>
+      id && (await c.query("SELECT 1 FROM clients WHERE id = $1 AND business_id = $2 AND archived_at IS NULL", [id, businessId])).rowCount && !(await onMembership(c, businessId, id, today)) ? id : null;
+    people.push((await own(d.payer.clientId)) ?? (!d.payer.clientId && match && !(await onMembership(c, businessId, match.id, today)) ? match.id : await add({ ...d.payer, email })));
+    for (const o of d.others) people.push((await own(o.clientId)) ?? (await add(o)));
     const p = d.plan;
     const accountId = (
       await c.query<{ id: string }>(
@@ -819,14 +825,36 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     return { ...quoteView(priced.amountCents, choice.feeCents, bps), taxCents: priced.taxCents };
   });
 
-  app.post<{ Params: { slug: string } }>("/api/join/:slug", limit(10), async (req, reply) => {
+  const portal = portalSessions({ db, crypto });
+  /**
+   * Signed in to the client portal: the payer, and any family member on the same email they added, are their own records.
+   * What the emails need (name and address) comes from the record, whatever was typed.
+   */
+  async function fromPortal(req: FastifyRequest<{ Params: { slug: string } }>, businessId: string): Promise<{ payer: JoinPerson; ids: string[]; newPhone: () => Promise<void> }> {
+    const b = z
+      .object({ clientId: z.uuid(), payer: z.object({ phone: z.string().trim().min(7, "Enter your phone number.").max(30) }), others: z.array(z.object({ clientId: z.uuid().optional() })).max(11).default([]) })
+      .parse(req.body);
+    const ids = [b.clientId, ...b.others.flatMap((o) => (o.clientId ? [o.clientId] : []))];
+    if (new Set(ids).size !== ids.length) throw new HttpError(400, "invalid_input", "Someone is on this membership twice. Remove one.");
+    const today = await businessToday(db, businessId);
+    const people = [];
+    for (const id of ids) {
+      const c = await portal.bookingClient(req, req.params.slug, businessId, id);
+      if (await onMembership(db, businessId, id, today)) throw new HttpError(409, "already_member", `${c.name} already has a membership here. The link to it is in the welcome email.`);
+      people.push(c);
+    }
+    const me = people[0]!;
+    return { payer: { name: me.name, email: me.email, phone: b.payer.phone, clientId: me.id }, ids, newPhone: () => portal.savePhone(businessId, me, b.payer.phone, req.ip) };
+  }
+
+  async function joinOnline(req: FastifyRequest<{ Params: { slug: string } }>, reply: FastifyReply, signedIn: boolean) {
     const { b, plans } = await joinBusiness(req.params.slug);
     const body = z
       .object({
         confirmationTokenId: ctoken,
         planId: z.uuid(),
-        payer: person.extend({ email: z.email("Enter your email. Your membership link is sent there.").max(254), phone: z.string().trim().min(7, "Enter your phone number.").max(30) }),
-        others: z.array(person).max(11).default([]),
+        payer: signedIn ? z.unknown() : person.extend({ email: z.email("Enter your email. Your membership link is sent there.").max(254), phone: z.string().trim().min(7, "Enter your phone number.").max(30) }),
+        others: z.array(person.extend({ clientId: z.uuid().optional() })).max(11).default([]),
         agreed: z.literal(true, { message: "Agree to the membership terms and the waiver to join." }),
         signedName: z.string().trim().min(2, "Type your full name to sign.").max(120),
         /** The payer signs for anyone under 18 on the membership, as their parent or guardian. */
@@ -837,6 +865,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "Please try again.");
+    const mine = signedIn ? await fromPortal(req, b.id) : null;
     const plan = plans.find((p) => p.id === body.planId);
     if (!plan) throw new HttpError(400, "invalid_input", "Choose a plan.");
     const people = 1 + body.others.length;
@@ -853,8 +882,9 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     const waiverId =
       waiver.id ?? (await db.query<{ id: string }>("INSERT INTO membership_waivers (business_id, body, is_default) VALUES ($1,$2,true) RETURNING id", [b.id, waiver.body])).rows[0]!.id;
     const details: JoinDetails = {
-      payer: body.payer,
-      others: body.others,
+      payer: mine?.payer ?? (body.payer as JoinPerson),
+      // An id counts only when it's one of the signed-in person's own.
+      others: body.others.map(({ clientId, ...o }) => (mine && clientId ? { ...o, clientId } : o)),
       signedName: body.signedName,
       guardian: body.guardian,
       plan: {
@@ -871,6 +901,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
         [b.id, joinId, priced.amountCents, priced.taxCents, fee, fee ? bps : 0, choice.type],
       )
     ).rows[0]!.id;
+    await mine?.newPhone();
     let done: Done;
     try {
       const customer = (await stripe.createCustomer(secret, { ref: joinId, idempotencyKey: `mcus-${joinId}` })).id;
@@ -897,7 +928,9 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     }
     reply.code(done.status === "paid" || done.status === "pending" ? 201 : 200);
     return done;
-  });
+  }
+  app.post<{ Params: { slug: string } }>("/api/join/:slug", limit(10), (req, reply) => joinOnline(req, reply, false));
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/join", limit(10), (req, reply) => joinOnline(req, reply, true));
 
   app.post<{ Params: { slug: string } }>("/api/join/:slug/finish", limit(20), async (req) => {
     const { b } = await joinBusiness(req.params.slug);

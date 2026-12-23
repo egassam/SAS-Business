@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import { formatCents, periodCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
+import { BackToPortal, OwnDetails, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { ApiError } from "../lib/api";
@@ -14,7 +15,7 @@ const EMPTY: JoinPerson = { name: "", email: "", phone: "" };
 /**
  * Joining online (owner, 2026-12-11): the plans the owner offers on the Join page; the payer types each
  * person's name, agrees to the terms and the waiver (signing for anyone under 18 as their parent or guardian),
- * and pays the sign-up fee and first period by card, which is saved for the next payments. No sign-in.
+ * and pays the sign-up fee and first period by card, which is saved for the next payments. No sign-in; a client signed in to the portal has their details filled in (owner, 2026-12-23).
  */
 export function MembershipJoinPage() {
   const { slug = "" } = useParams();
@@ -23,7 +24,7 @@ export function MembershipJoinPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [planId, setPlanId] = useState("");
-  const [payer, setPayer] = useState<JoinPerson>(EMPTY);
+  const details = useClientDetails(slug);
   const [others, setOthers] = useState<JoinPerson[]>([]);
   const [agreed, setAgreed] = useState(false);
   const [signedName, setSignedName] = useState("");
@@ -70,6 +71,11 @@ export function MembershipJoinPage() {
   useEffect(() => {
     if (plan && others.length > plan.maxPeople - 1) setOthers((o) => o.slice(0, plan.maxPeople - 1));
   }, [plan, others.length]);
+  // Whoever is joining and paying isn't added a second time.
+  const payerId = details.client?.id;
+  useEffect(() => {
+    if (payerId) setOthers((o) => (o.some((x) => x.clientId === payerId) ? o.filter((x) => x.clientId !== payerId) : o));
+  }, [payerId]);
   useEffect(() => {
     if (done) doneRef.current?.focus();
   }, [done]);
@@ -96,9 +102,11 @@ export function MembershipJoinPage() {
 
   function problem(): string | null {
     if (!plan) return "Choose a plan.";
-    if (payer.name.trim().length < 2) return "Enter your full name.";
-    if (!payer.email.trim()) return "Enter your email. Your membership link is sent there.";
-    if (payer.phone.trim().length < 7) return "Enter your phone number.";
+    if (details.clients.length && !details.client) return "Choose who's joining and paying.";
+    if (details.client?.member) return `${details.client.name} already has a membership here.`;
+    if (details.name.trim().length < 2) return "Enter your full name.";
+    if (!details.client && !details.email.trim()) return "Enter your email. Your membership link is sent there.";
+    if (details.phone.trim().length < 7) return "Enter your phone number.";
     if (others.some((o) => o.name.trim().length < 2)) return "Enter each person's full name, or remove the empty one.";
     if (!agreed) return "Agree to the membership terms and the waiver to join.";
     if (signedName.trim().length < 2) return "Type your full name to sign.";
@@ -127,7 +135,7 @@ export function MembershipJoinPage() {
     setBusy(true);
     setError(null);
     try {
-      let r = await joinPage.join(slug, { confirmationTokenId: quote.tokenId, planId, payer, others, agreed, signedName, guardian, expectedTotalCents: quote.totalCents, website });
+      let r = await details.send<PayDone>("join", { confirmationTokenId: quote.tokenId, planId, payer: { name: details.name, email: details.email, phone: details.phone }, others, agreed, signedName, guardian, expectedTotalCents: quote.totalCents, website });
       if (r.status === "action") {
         await card.confirm(r.clientSecret);
         r = await joinPage.finish(slug, r.paymentId);
@@ -192,10 +200,28 @@ export function MembershipJoinPage() {
 
           <fieldset className="card stack" disabled={!!quote}>
             <legend className="legend">2. Who's joining</legend>
-            <Field label="Your full name" autoComplete="name" maxLength={80} value={payer.name} onChange={(e) => setPayer({ ...payer, name: e.target.value })} />
-            <Field label="Your email" type="email" autoComplete="email" maxLength={254} hint="Your membership link and receipts are sent here." value={payer.email} onChange={(e) => setPayer({ ...payer, email: e.target.value })} />
-            <Field label="Your phone" type="tel" autoComplete="tel" maxLength={30} value={payer.phone} onChange={(e) => setPayer({ ...payer, phone: e.target.value })} />
-            {others.map((o, i) => (
+            <OwnDetails
+              details={details}
+              who="Who's joining and paying?"
+              emailFor="Your membership link and receipts are sent to"
+              phoneLabel="Your phone"
+              memberNote={(name) => `${name} already has a membership here. The link to it is in the welcome email.`}
+            >
+              <Field label="Your full name" autoComplete="name" maxLength={80} value={details.name} onChange={(e) => details.setName(e.target.value)} />
+              <Field label="Your email" type="email" autoComplete="email" maxLength={254} hint="Your membership link and receipts are sent here." value={details.email} onChange={(e) => details.setEmail(e.target.value)} />
+              <Field label="Your phone" type="tel" autoComplete="tel" maxLength={30} value={details.phone} onChange={(e) => details.setPhone(e.target.value)} />
+            </OwnDetails>
+            {others.map((o, i) => o.clientId && details.client ? (
+              <div key={i} className="card stack" role="group" aria-labelledby={`join-person-${i}`}>
+                <h3 id={`join-person-${i}`}>Person {i + 2}</h3>
+                <p style={{ margin: 0 }}>{o.name}</p>
+                <div>
+                  <button type="button" className="btn btn-secondary" onClick={() => setOthers((x) => x.filter((_, j) => j !== i))}>
+                    Remove person {i + 2}
+                  </button>
+                </div>
+              </div>
+            ) : (
               <div key={i} className="card stack" role="group" aria-labelledby={`join-person-${i}`}>
                 <h3 id={`join-person-${i}`}>Person {i + 2}</h3>
                 <Field label="Full name" autoComplete="off" maxLength={80} value={o.name} onChange={(e) => setOther(i, { name: e.target.value })} />
@@ -210,9 +236,16 @@ export function MembershipJoinPage() {
             ))}
             {plan && plan.maxPeople > people && (
               <div>
-                <button type="button" className="btn btn-secondary" onClick={() => setOthers((x) => [...x, { ...EMPTY }])}>
-                  Add a person
-                </button>
+                <div className="row">
+                  {details.client && details.clients.filter((c) => c.id !== details.client!.id && !c.member && !others.some((o) => o.clientId === c.id)).map((c) => (
+                    <button key={c.id} type="button" className="btn btn-secondary" onClick={() => setOthers((x) => [...x, { name: c.name, email: c.email, phone: c.phone, clientId: c.id }])}>
+                      Add {c.name}
+                    </button>
+                  ))}
+                  <button type="button" className="btn btn-secondary" onClick={() => setOthers((x) => [...x, { ...EMPTY }])}>
+                    {details.clients.length > 1 && details.client ? "Add someone else" : "Add a person"}
+                  </button>
+                </div>
                 {plan.family === "addon" && <p className="hint">{formatCents(plan.addonCents)} a {period} for each extra person. Up to {plan.maxPeople} people.</p>}
                 {plan.family === "flat" && <p className="hint">One price for up to {plan.maxPeople} people.</p>}
               </div>
@@ -336,6 +369,7 @@ export function MembershipJoinPage() {
           Want to book a visit? <a href={info.bookingPath}>Book online</a>.
         </p>
       )}
+      <BackToPortal slug={slug} details={details} />
       <PoweredBy />
     </main>
   );

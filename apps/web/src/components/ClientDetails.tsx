@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../lib/api";
+import { Alert } from "./Alert";
 import { Field } from "./Field";
 
 interface PortalClient {
@@ -7,12 +8,23 @@ interface PortalClient {
   name: string;
   email: string;
   phone: string;
+  /** Already on a membership here. */
+  member: boolean;
 }
+
+/** Where each request goes: from anyone, and from someone signed in to the client portal. */
+const SEND = {
+  book: (slug: string) => [`/api/book/${slug}`, `/api/portal/${slug}/book`],
+  waitlist: (slug: string) => [`/api/book/${slug}/waitlist`, `/api/portal/${slug}/waitlist`],
+  class: (slug: string) => [`/api/classes/${slug}/book`, `/api/portal/${slug}/class-book`],
+  pack: (slug: string) => [`/api/classes/${slug}/pack/buy`, `/api/portal/${slug}/class-pack`],
+  join: (slug: string) => [`/api/join/${slug}`, `/api/portal/${slug}/join`],
+} as const;
 
 const digits = (v: string) => v.replace(/\D/g, "").slice(-10);
 
 /**
- * Who is booking (or joining the waitlist). A client signed in to the portal gets their name, email and phone filled
+ * Who is booking, joining the waitlist, or buying a class pack or membership. A client signed in to the portal gets their name, email and phone filled
  * in, and it goes on their own record (owner, 2026-12-23). They come from the server, never through the address.
  */
 export function useClientDetails(slug: string) {
@@ -45,11 +57,12 @@ export function useClientDetails(slug: string) {
 
   const newPhone = !!client && digits(phone) !== digits(client.phone);
 
-  /** Sends the booking or waitlist request: as the signed-in client, or as anyone. */
-  async function send<T>(what: "book" | "waitlist", body: object): Promise<T> {
-    if (!client) return api<T>(what === "book" ? `/api/book/${slug}` : `/api/book/${slug}/waitlist`, { body: { ...body, name, email, phone } });
+  /** Sends the request: as the signed-in client, or as anyone. */
+  async function send<T>(what: keyof typeof SEND, body: object): Promise<T> {
+    const [open, own] = SEND[what](encodeURIComponent(slug));
+    if (!client) return api<T>(open!, { body: { ...body, name, email, phone } });
     try {
-      return await api<T>(`/api/portal/${slug}/${what}`, { body: { ...body, name, email, phone, clientId, ...(newPhone && savePhone ? { savePhone: true } : {}) } });
+      return await api<T>(own!, { body: { ...body, name, email, phone, clientId, ...(newPhone && savePhone ? { savePhone: true } : {}) } });
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) throw err;
       setClients([]);
@@ -77,19 +90,7 @@ export function ClientDetailsFields({ details: d, who, emailHint }: { details: C
   const emailChanged = !!d.client?.email && d.email.trim().toLowerCase() !== d.client.email.toLowerCase();
   return (
     <>
-      {d.clients.length > 1 && (
-        <div role="radiogroup" aria-labelledby="details-who" className="stack" style={{ gap: "0.5rem" }}>
-          <strong id="details-who">{who}</strong>
-          <div className="choice-list">
-            {d.clients.map((c) => (
-              <label key={c.id} className="choice">
-                <input type="radio" name="details-client" checked={d.client?.id === c.id} onChange={() => d.pick(c.id)} />
-                <span>{c.name}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
+      {d.clients.length > 1 && <WhoPicker details={d} who={who} />}
       {d.clients.length > 0 && (
         <p className="hint" style={{ margin: 0 }}>
           {d.client ? "Filled in from your client portal. " : ""}
@@ -124,3 +125,54 @@ export function ClientDetailsFields({ details: d, who, emailHint }: { details: C
     </>
   );
 }
+
+/**
+ * Signed in, for classes, packs and memberships: who it's for, where the emails go and their phone. Everything about these
+ * goes to the email on their record, so it isn't typed here. Signed out: `children`, the page's own fields.
+ */
+export function OwnDetails({ details: d, who, emailFor, phoneLabel, memberNote, children }: { details: ClientDetails; who: string; emailFor: string; phoneLabel: string; memberNote: (name: string) => string; children: ReactNode }) {
+  if (!d.clients.length) return <>{children}</>;
+  return (
+    <>
+      {d.clients.length > 1 && <WhoPicker details={d} who={who} />}
+      {d.client && (
+        <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+          {d.clients.length === 1 && <strong style={{ display: "block" }}>{d.client.name}</strong>}
+          {d.client.email && `${emailFor} ${d.client.email}. `}
+          <span className="hint">Filled in from your client portal, where you can change your email.</span>
+        </p>
+      )}
+      <div>
+        <button type="button" className="btn btn-secondary" onClick={d.notMe}>
+          {d.clients.length > 1 ? "None of these" : `Not ${d.client?.name}?`}
+        </button>
+      </div>
+      {d.client?.member && <Alert kind="info">{memberNote(d.client.name)}</Alert>}
+      {d.client && <Field label={phoneLabel} type="tel" autoComplete="tel" maxLength={30} value={d.phone} onChange={(e) => d.setPhone(e.target.value)} hint={d.newPhone && d.phone ? "This becomes the phone number on your record." : undefined} />}
+    </>
+  );
+}
+
+function WhoPicker({ details: d, who }: { details: ClientDetails; who: string }) {
+  return (
+    <div role="radiogroup" aria-labelledby="details-who" className="stack" style={{ gap: "0.5rem" }}>
+      <strong id="details-who">{who}</strong>
+      <div className="choice-list">
+        {d.clients.map((c) => (
+          <label key={c.id} className="choice">
+            <input type="radio" name="details-client" checked={d.client?.id === c.id} onChange={() => d.pick(c.id)} />
+            <span>{c.name}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The way back for someone who came from the portal. */
+export const BackToPortal = ({ slug, details }: { slug: string; details: ClientDetails }) =>
+  details.clients.length > 0 ? (
+    <p className="hint">
+      <a href={`/portal/${slug}`}>Back to your client portal</a>
+    </p>
+  ) : null;

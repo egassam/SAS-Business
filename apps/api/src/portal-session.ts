@@ -9,7 +9,7 @@ import { PORTAL_COOKIE, VIEW_CLIENT_SQL } from "./practice-view.js";
  * Who is signed in to a business's client portal: used by the portal itself, and by online booking and the waitlist,
  * where a signed-in client books on their own record (owner, 2026-12-23).
  */
-const IDLE_MINUTES = 30;
+export const IDLE_MINUTES = 30;
 
 export interface PortalBusiness {
   id: string;
@@ -24,6 +24,9 @@ export interface PortalBusiness {
   logo_version: number;
   /** Testing (owner, 2026-12-14): only invited clients can sign in. */
   portal_testing: boolean;
+  classes_online: boolean;
+  /** Memberships are sold on the Join page. */
+  join_online: boolean;
 }
 
 export interface PortalClient {
@@ -41,7 +44,8 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
   async function business(slug: string): Promise<PortalBusiness> {
     const b = (
       await db.query(
-        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version, portal_testing
+        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version, portal_testing, classes_online,
+                (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
            FROM businesses WHERE booking_slug = $1 AND portal_enabled AND closed_at IS NULL`,
         [slug.toLowerCase()],
       )
@@ -86,7 +90,7 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
   }
 
   /** The signed-in client's session for this business, or a 401. Keeps it alive while in use. */
-  async function session(req: FastifyRequest, b: PortalBusiness): Promise<{ id: string; clients: PortalClient[] }> {
+  async function session(req: FastifyRequest, b: PortalBusiness): Promise<{ id: string; clients: PortalClient[]; /** "View as client" in the practice business. */ viewing: boolean }> {
     const token = req.cookies[PORTAL_COOKIE];
     const signedOut = new HttpError(401, "portal_signed_out", "Please sign in again.");
     if (!token) throw signedOut;
@@ -105,7 +109,7 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
       await db.query("DELETE FROM portal_sessions WHERE id = $1", [s.id]);
       throw signedOut;
     }
-    return { id: s.id, clients };
+    return { id: s.id, clients, viewing: !!s.view_client_id };
   }
 
   /**

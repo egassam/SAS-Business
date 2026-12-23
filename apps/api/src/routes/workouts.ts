@@ -12,7 +12,8 @@ import { checkinBody, checkinsOf, setNotesOk } from "./fitness-team.js";
 import { registerProgress } from "./fitness-progress.js";
 import { registerMyFormChecks, sendVideo } from "./form-checks.js";
 import { CLIP_COLUMNS, type Videos } from "../videos.js";
-import { VIEW_CLIENT_SQL, VIEW_HOURS, WORKOUT_COOKIE } from "../practice-view.js";
+import { VIEW_CLIENT_SQL, VIEW_HOURS, WORKOUT_COOKIE, WORKOUT_PORTAL_COOKIE, workoutEmailHash } from "../practice-view.js";
+import { IDLE_MINUTES } from "../portal-session.js";
 import type { PortalMailer } from "./portal.js";
 
 /**
@@ -43,7 +44,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
   type P = { Params: { gym: string } };
   type PX = { Params: { gym: string; code: string } };
   type PP = { Params: { gym: string; personId: string } };
-  const emailHash = (businessId: string, email: string) => crypto.lookup(`workout-email:${businessId}:${email.trim().toLowerCase()}`);
+  const emailHash = (businessId: string, email: string) => workoutEmailHash(crypto, businessId, email);
   const codeHash = (businessId: string, hash: string, code: string) => crypto.lookup(`workout-code:${businessId}:${hash}:${code}`);
 
   async function gymOf(code: string): Promise<Gym> {
@@ -84,20 +85,47 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
     return access === "none" ? [] : [{ id: r.id, name: crypto.decrypt(r.name_enc).split(" ")[0]!, access }];
   }
 
-  /** The people this phone is signed in for, or null. */
-  async function phone(req: FastifyRequest, g: Gym): Promise<{ id: string; people: Person[] } | null> {
+  interface Phone { id: string; email_hash: string; view_client_id: string | null }
+  /** Signed in once with an emailed code: stays signed in. */
+  async function ownPhone(req: FastifyRequest, g: Gym): Promise<Phone | null> {
     const token = req.cookies[COOKIE];
     if (!token) return null;
     const p = (
-      await db.query<{ id: string; email_hash: string; view_client_id: string | null }>(
-        `UPDATE fitness_phones SET last_seen_at = now() WHERE token_hash = $1 AND business_id = $2 AND last_seen_at > now() - $3 * interval '1 day'
+      await db.query<Phone>(
+        `UPDATE fitness_phones SET last_seen_at = now() WHERE token_hash = $1 AND business_id = $2 AND portal_session_id IS NULL AND last_seen_at > now() - $3 * interval '1 day'
            AND (view_client_id IS NULL OR created_at > now() - $4 * interval '1 hour') RETURNING id, email_hash, view_client_id`,
         [sha256(token), g.id, PHONE_DAYS, VIEW_HOURS],
       )
     ).rows[0];
+    return p ?? null;
+  }
+  /** Opened from the client portal: only while that portal session lasts. Using workouts counts as using the portal. */
+  async function portalPhone(req: FastifyRequest, g: Gym): Promise<(Phone & { slug: string }) | null> {
+    const token = req.cookies[WORKOUT_PORTAL_COOKIE];
+    if (!token) return null;
+    const p = (
+      await db.query<Phone & { slug: string }>(
+        `UPDATE portal_sessions s SET last_seen_at = now() FROM fitness_phones f, businesses b
+          WHERE f.token_hash = $1 AND f.business_id = $2 AND s.id = f.portal_session_id AND b.id = s.business_id AND b.portal_enabled
+            AND s.expires_at > now() AND s.last_seen_at > now() - $3 * interval '1 minute'
+          RETURNING f.id, f.email_hash, f.view_client_id, b.booking_slug AS slug`,
+        [sha256(token), g.id, IDLE_MINUTES],
+      )
+    ).rows[0];
+    return p ?? null;
+  }
+
+  /**
+   * The people this phone is signed in for, or null. Someone who came from the portal goes first. `withPortal`: signed in
+   * only as long as the portal, so nothing about them is kept on the phone.
+   */
+  async function phone(req: FastifyRequest, g: Gym): Promise<{ id: string; people: Person[]; portalPath: string | null; withPortal: boolean } | null> {
+    const own = await ownPhone(req, g);
+    const via = await portalPhone(req, g);
+    const p = via && own?.email_hash !== via.email_hash ? via : own;
     if (!p) return null;
     const people = p.view_client_id ? await viewedPerson(g, p.view_client_id) : await peopleFor(g, p.email_hash);
-    return people.length ? { id: p.id, people: people.map(({ id, name, access }) => ({ id, name, access })) } : null;
+    return people.length ? { id: p.id, people: people.map(({ id, name, access }) => ({ id, name, access })), portalPath: via ? `/portal/${via.slug}` : null, withPortal: p === via } : null;
   }
 
   async function person(req: FastifyRequest, g: Gym, personId: string, adding = false): Promise<Person> {
@@ -134,7 +162,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
   app.get<P>("/api/workouts/:gym", async (req) => {
     const g = await gymOf(req.params.gym);
     const s = await phone(req, g);
-    return { business: g.name, palette: g.brand_color ? brandPalette(g.brand_color) : null, today: todayOf(g), people: s?.people ?? [], exercises: await exercises(g), videos: videos.on };
+    return { business: g.name, palette: g.brand_color ? brandPalette(g.brand_color) : null, today: todayOf(g), people: s?.people ?? [], portalPath: s?.portalPath ?? null, withPortal: s?.withPortal ?? false, exercises: await exercises(g), videos: videos.on };
   });
 
   app.get<PX>("/api/workouts/:gym/exercises/:code/photo", async (req, reply) => {
@@ -222,11 +250,19 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
     await db.query("DELETE FROM fitness_phones WHERE last_seen_at < now() - $1 * interval '1 day'", [PHONE_DAYS]);
     await recordAudit(db, { action: "fitness.phone_sign_in", outcome: "success", businessId: g.id, resourceType: "client", resourceId: people[0]!.id, ip: req.ip, metadata: { phone: id } });
     setCookie(reply, g, token);
+    reply.clearCookie(WORKOUT_PORTAL_COOKIE, { path: `/api/workouts/${g.workout_code}` });
     return { people: people.map(({ id: pid, name, access }) => ({ id: pid, name, access })) };
   });
 
   app.post<P>("/api/workouts/:gym/logout", async (req, reply) => {
     const g = await gymOf(req.params.gym);
+    // Opened from the portal: one sign-in, so one Sign out ends both.
+    const via = req.cookies[WORKOUT_PORTAL_COOKIE];
+    if (via) {
+      const r = await db.query<{ id: string }>("DELETE FROM portal_sessions s USING fitness_phones f WHERE f.token_hash = $1 AND f.business_id = $2 AND s.id = f.portal_session_id RETURNING f.id", [sha256(via), g.id]);
+      if (r.rowCount) await recordAudit(db, { action: "fitness.phone_sign_out", outcome: "success", businessId: g.id, ip: req.ip, metadata: { phone: r.rows[0]!.id, from: "portal" } });
+      reply.clearCookie(WORKOUT_PORTAL_COOKIE, { path: `/api/workouts/${g.workout_code}` });
+    }
     const token = req.cookies[COOKIE];
     if (token) {
       const r = await db.query<{ id: string }>("DELETE FROM fitness_phones WHERE token_hash = $1 AND business_id = $2 RETURNING id", [sha256(token), g.id]);

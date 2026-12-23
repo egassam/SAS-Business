@@ -16,7 +16,7 @@ import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
 import { longDate } from "../lib/dates";
 import {
-  addWaiting, dropWaiting, forgetPhone, noSignal, openWithoutSignal, forgetPlans, rememberPage, rememberPlan, rememberedPage, rememberedPlan, sendWaiting, waiting, workouts,
+  addWaiting, dropWaiting, firstPerson, forgetPhone, noSignal, openWithoutSignal, forgetPlans, rememberPage, rememberPlan, rememberedPage, rememberedPlan, sendWaiting, waiting, workouts,
   type ExerciseLog, type GymPage, type LoggedSet, type PlanInfo, type PublicExercise, type Waiting, type WaitingSet, type WorkoutPerson,
 } from "../lib/workouts";
 
@@ -33,23 +33,27 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
   const [page, setPage] = useState<GymPage | null>(null);
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [personId, setPersonId] = useState<string | null>(null);
+  const [personId, setPersonId] = useState<string | null>(firstPerson.get);
   const [queue, setQueue] = useState<Waiting[]>(() => waiting(gym));
   const [problem, setProblem] = useState<Problem>("none");
   const [notice, setNotice] = useState<string | null>(null);
   /** Goes up when sets reached the server, so what's shown is read again. */
   const [saved, setSaved] = useState(0);
 
+  /** Signed in from the client portal: what's on the screen stays when the signal drops, because the phone keeps nothing. */
+  const fromPortal = useRef<GymPage | null>(null);
   const load = useCallback(async () => {
     try {
       const p = await workouts.page(gym);
       rememberPage(gym, p);
-      if (!p.people.length) forgetPlans(gym);
+      if (!p.people.length || p.withPortal) forgetPlans(gym);
+      if (fromPortal.current && !p.people.length) setNotice("You were signed out with your client portal, after 30 minutes without activity. Sign in below, or open workouts from the portal again.");
+      fromPortal.current = p.withPortal ? p : null;
       setPage(p);
       setOffline(false);
       setError(null);
     } catch (err) {
-      const kept = noSignal(err) ? rememberedPage(gym) : null;
+      const kept = noSignal(err) ? (fromPortal.current ?? rememberedPage(gym)) : null;
       if (kept) {
         setPage(kept);
         setOffline(true);
@@ -100,6 +104,7 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
 
   // Their program and recent sets, for what's next. The program is kept on the phone for when there's no signal.
   const who = person?.id;
+  const keepPlan = !page?.withPortal;
   const [mineInfo, setMineInfo] = useState<{ plan: PlanInfo; sets: LoggedSet[] | null; error: string | null } | null>(null);
   const [planRound, setPlanRound] = useState(0);
   useEffect(() => {
@@ -107,7 +112,7 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
     let on = true;
     void Promise.allSettled([workouts.plan(gym, who), workouts.history(gym, who)]).then(([p, h]) => {
       if (!on) return;
-      if (p.status === "fulfilled") rememberPlan(gym, who, p.value.plan);
+      if (p.status === "fulfilled" && keepPlan) rememberPlan(gym, who, p.value.plan);
       setMineInfo({
         plan: p.status === "fulfilled" ? p.value : { plan: rememberedPlan(gym, who), choices: [] },
         sets: h.status === "fulfilled" ? h.value.sets : null,
@@ -117,7 +122,7 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
     return () => {
       on = false;
     };
-  }, [gym, who, saved, planRound]);
+  }, [gym, who, saved, planRound, keepPlan]);
 
   const add = (item: Waiting) => {
     addWaiting(gym, item);
@@ -141,6 +146,7 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
       return setNotice(say(err, NO_SIGNAL));
     }
     forgetPhone(gym);
+    fromPortal.current = null;
     setQueue([]);
     setNotice("You're signed out on this phone.");
     await load();
@@ -157,6 +163,11 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
       {(code || progress || videos) && (
         <p style={{ margin: 0 }}>
           <Link to={`/workout/${gym}`}>{progress || videos ? "Back to workouts" : "All exercises"}</Link>
+        </p>
+      )}
+      {page.portalPath && (
+        <p style={{ margin: 0 }}>
+          <a href={page.portalPath}>Back to your client portal</a>
         </p>
       )}
       {notice && <Alert kind="info">{notice}</Alert>}
@@ -221,7 +232,7 @@ export function WorkoutPage({ progress = false, videos = false }: { progress?: b
       )}
       {person && (
         <section className="stack" aria-label="This phone">
-          <p className="hint" style={{ margin: 0 }}>Signed in as {people.map((p) => p.name).join(" and ")}. Sign out if this isn't your phone.</p>
+          <p className="hint" style={{ margin: 0 }}>Signed in as {people.map((p) => p.name).join(" and ")}. {page.withPortal ? "You're signed in from your client portal, and signing out ends both." : "Sign out if this isn't your phone."}</p>
           <button className="btn btn-secondary" style={{ justifySelf: "start" }} type="button" onClick={() => void signOut()}>
             Sign out
           </button>

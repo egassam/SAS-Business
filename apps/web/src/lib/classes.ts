@@ -193,8 +193,6 @@ export const publicClasses = {
   view: (slug: string) => api<PublicClasses>(`/api/classes/${encodeURIComponent(slug)}`),
   quote: (slug: string, classId: string, confirmationTokenId: string) =>
     api<{ amountCents: number; feeCents: number; totalCents: number; feeLabel: string }>(`/api/classes/${encodeURIComponent(slug)}/quote`, { body: { classId, confirmationTokenId } }),
-  book: (slug: string, body: { classId: string; date: string; name: string; email: string; phone: string; waitlist?: boolean; confirmationTokenId?: string }) =>
-    api<DropinDone>(`/api/classes/${encodeURIComponent(slug)}/book`, { body }),
   finish: (slug: string, bookingId: string) => api<DropinDone>(`/api/classes/${encodeURIComponent(slug)}/finish`, { body: { bookingId } }),
 };
 
@@ -286,8 +284,6 @@ export type PackDone = { status: "active"; link: string | null } | { status: "ac
 export const publicPacks = {
   quote: (slug: string, typeId: string, confirmationTokenId: string) =>
     api<{ amountCents: number; feeCents: number; totalCents: number; feeLabel: string }>(`/api/classes/${encodeURIComponent(slug)}/pack/quote`, { body: { typeId, confirmationTokenId } }),
-  buy: (slug: string, body: { typeId: string; name: string; email: string; phone: string; confirmationTokenId: string }) =>
-    api<PackDone>(`/api/classes/${encodeURIComponent(slug)}/pack/buy`, { body }),
   finish: (slug: string, packId: string) => api<PackDone>(`/api/classes/${encodeURIComponent(slug)}/pack/finish`, { body: { packId } }),
 };
 

@@ -6,7 +6,7 @@ import { viewing } from "../lib/practice";
 /** On a client's pages opened with "View as client": who it is, and the way back to the app. */
 export function ViewingBar() {
   const { pathname } = useLocation();
-  const theirs = /^\/(workout|portal|book|gift|intake|visit)(\/|$)/.test(pathname);
+  const theirs = /^\/(workout|portal|book|book-class|class-booking|class-pack|join|member|gift|intake|visit)(\/|$)/.test(pathname);
   const [v] = useState(() => viewing.now());
   const [busy, setBusy] = useState(false);
   // Back in the app some other way (the browser's Back button): no longer viewing.

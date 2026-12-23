@@ -65,6 +65,7 @@ export function registerMyFormChecks(app: FastifyInstance, { db, crypto, videos 
       )
     ).rows;
     const people = await pickable(w);
+    await db.query("UPDATE fitness_form_checks SET read_at = now() WHERE client_id = $1 AND replied_at IS NOT NULL AND read_at IS NULL", [w.clientId]);
     await audit(req, w, "fitness.form_checks_view");
     return {
       on: videos.on, age: await ageOf(w), canAdd: w.canAdd, people,

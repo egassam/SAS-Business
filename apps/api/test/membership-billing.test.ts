@@ -7,7 +7,7 @@ import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "../src/routes/membership-billing.js";
 import { stripeApi } from "../src/stripe.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { H, lastPortalCode, setupApp, signUp } from "./helpers.js";
 
 // Fake data only. A stand-in for Stripe: the card token's name says what happens ("declined", "3ds", "debit",
 // "laterfails": a card that pays now and is refused when charged later).
@@ -438,3 +438,46 @@ describe("automatic payments", () => {
   });
 });
 
+
+describe("joining while signed in to the client portal", () => {
+  it("puts the payer and the family on their own records; not twice, not a member already, and nobody else's", async () => {
+    const t = await setup();
+    await db.query("UPDATE businesses SET portal_enabled = true WHERE id = $1", [t.businessId]);
+    const planId = await t.plan({ online: true, family: "addon", addonCents: 2000, maxPeople: 4 });
+    const email = `rivera${uniq()}@example.com`;
+    const add = async (name: string, e: string) => (await t.req("POST", "/clients", { name, email: e })).json().id as string;
+    const [jamie, riley, sam] = [await add("Jamie Rivera", email), await add("Riley Rivera", email), await add("Sam Lee", `sam${uniq()}@example.com`)];
+    await t.pub(`/portal/${t.slug}/code`, { email });
+    const login = await t.pub(`/portal/${t.slug}/login`, { email, code: lastPortalCode(email) });
+    const cookie = `sas_portal=${login.cookies.find((c) => c.name === "sas_portal")!.value}`;
+    const join = (over: object = {}, as = cookie) =>
+      app.inject({
+        method: "POST", url: `/api/portal/${t.slug}/join`, headers: { ...H, cookie: as },
+        payload: { confirmationTokenId: `ctoken_debit${uniq().replace("-", "")}`, planId, clientId: jamie, payer: { name: "Typed", email: "typed@example.com", phone: "555-010-0888" }, others: [{ name: "Riley Rivera", clientId: riley }, { name: "Pat Newhere" }], agreed: true, signedName: "Jamie Rivera", expectedTotalCents: 9000, ...over },
+      });
+    expect((await join({}, "sas_portal=nope")).statusCode).toBe(401);
+    expect((await join({ clientId: sam })).statusCode).toBe(404);
+    expect((await join({ others: [{ name: "Sam Lee", clientId: sam }] })).statusCode).toBe(404);
+    expect((await join({ others: [{ name: "Jamie Rivera", clientId: jamie }] })).statusCode).toBe(400);
+
+    const r = await join();
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().status).toBe("paid");
+    const members = (await db.query<{ client_id: string }>("SELECT client_id FROM membership_members WHERE business_id = $1", [t.businessId])).rows.map((x) => x.client_id);
+    expect(members).toHaveLength(3);
+    expect(members).toEqual(expect.arrayContaining([jamie, riley]));
+    // One new person only: Pat. Jamie's new phone number is on the record, and the link went to the email on it.
+    const people = (await t.req("GET", "/clients")).json().clients as Array<{ id: string; name: string; phone: string }>;
+    expect(people.map((c) => c.name).sort()).toEqual(["Jamie Rivera", "Pat Newhere", "Riley Rivera", "Sam Lee"]);
+    expect(people.find((c) => c.id === jamie)!.phone).toBe("555-010-0888");
+    expect(mailsTo(email).some((m) => linkIn(m.raw))).toBe(true);
+    expect(mailsTo("typed@example.com")).toHaveLength(0);
+
+    const again = await join({ others: [], expectedTotalCents: 5000 });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error).toBe("already_member");
+    expect((await db.query("SELECT details_enc FROM membership_joins WHERE business_id = $1", [t.businessId])).rows).toHaveLength(1);
+    const details = await app.inject({ method: "GET", url: `/api/portal/${t.slug}/booking-details`, headers: { cookie } });
+    expect(details.json().clients.map((c: { member: boolean }) => c.member)).toEqual([true, true]);
+  });
+});

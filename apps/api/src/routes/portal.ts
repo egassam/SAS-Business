@@ -15,7 +15,9 @@ import { mailSettings, sendClientMail } from "../email.js";
 import { formsNeeded } from "../intake-links.js";
 import { newVisitToken, visitStartsAt } from "../visit-links.js";
 import type { StripeApi } from "../stripe.js";
+import { onMembership } from "./memberships.js";
 import { portalOwed, registerPortalExtras } from "./portal-pay.js";
+import { registerPortalWorkouts } from "./portal-workouts.js";
 import { registerPortalStatements } from "./statements.js";
 
 /**
@@ -57,7 +59,7 @@ const emailBody = z.object({ email: z.email("Enter your email address, like name
 
 export type { PortalBusiness, PortalClient };
 
-export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; mailer?: PortalMailer }): void {
+export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; mailer?: PortalMailer; /** Videos in workouts are set up. */ videosOn: boolean }): void {
   const { db, crypto, config } = deps;
 
   const mailer = deps.mailer ?? defaultPortalMailer(db, crypto, config);
@@ -78,6 +80,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       phone: b.contact_phone ?? "",
       phoneVia: b.phone_contact,
       bookingPath: b.booking_enabled ? `/book/${b.booking_slug}` : null,
+      classesPath: b.classes_online ? `/book-class/${b.booking_slug}` : null,
+      joinPath: b.join_online ? `/join/${b.booking_slug}` : null,
     };
   });
 
@@ -230,8 +234,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
   });
 
   /**
-   * The booking page fills in who's booking from here (owner, 2026-12-23). Signed out, or no portal: nobody, not an
-   * error, because everyone who opens the booking page asks.
+   * The booking, class and Join pages fill in who it is from here (owner, 2026-12-23). Signed out, or no portal: nobody, not an
+   * error, because everyone who opens those pages asks.
    */
   app.get<{ Params: { slug: string } }>("/api/portal/:slug/booking-details", async (req) => {
     if (!req.cookies[PORTAL_COOKIE]) return { clients: [] };
@@ -239,7 +243,10 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       const b = await business(slugParam.parse(req.params).slug);
       const s = await session(req, b);
       await recordAudit(db, { action: "portal.booking_details", outcome: "success", businessId: b.id, resourceType: "client", resourceId: s.clients[0]!.id, ip: req.ip, metadata: { clients: s.clients.length } });
-      return { clients: s.clients.map((c) => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })) };
+      const today = utcToZoned(Date.now(), b.timezone).date;
+      const clients = [];
+      for (const c of s.clients) clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, member: await onMembership(db, b.id, c.id, today) });
+      return { clients };
     } catch (err) {
       if (err instanceof HttpError && (err.status === 401 || err.status === 404)) return { clients: [] };
       throw err;
@@ -313,6 +320,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     return { ok: true };
   });
 
+  registerPortalWorkouts(app, { db, crypto, config, videosOn: deps.videosOn, portal: { business, session } });
   registerPortalExtras(app, { db, crypto, config, stripe: deps.stripe, mailer, business, session, clientsFor, emailHash });
   registerPortalStatements(app, { db, crypto, config, stripe: deps.stripe, mailer, business, session, clientsFor, emailHash });
 }

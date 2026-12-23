@@ -63,6 +63,15 @@ describe("view as client", () => {
     expect(goals.statusCode).toBe(200);
     expect((await phone("GET", `/api/workouts/${gym}/people/${blake}/history`)).statusCode).toBe(404);
 
+    // From the portal viewed as Avery: Avery's workouts only, and Back to the app ends those too.
+    const open = await t.side(p)("POST", `/api/portal/${slug}/workouts`, {});
+    expect(open.statusCode, open.body).toBe(200);
+    const via = { cookie: `sas_workout_portal=${open.cookies.find((c) => c.name === "sas_workout_portal")!.value}` };
+    const viaPeople = async () => (await app.inject({ method: "GET", url: `/api/workouts/${gym}`, headers: via })).json().people;
+    expect(await viaPeople()).toEqual([{ id: avery, name: "Avery", access: "full" }]);
+    await t.side(p)("POST", p.json().signOut, {});
+    expect(await viaPeople()).toEqual([]);
+
     // Back to the app ends it.
     expect((await phone("POST", w.json().signOut, {})).statusCode).toBe(200);
     expect((await phone("GET", `/api/workouts/${gym}`)).json().people).toEqual([]);
