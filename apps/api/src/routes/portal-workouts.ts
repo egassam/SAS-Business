@@ -7,6 +7,7 @@ import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { planOf, workoutAccess, type WorkoutAccess } from "../fitness.js";
 import type { PortalBusiness, PortalClient, PortalSessions } from "../portal-session.js";
+import { visitsForClient } from "../training.js";
 import { WORKOUT_PORTAL_COOKIE, portalPhoneHash } from "../practice-view.js";
 
 /**
@@ -28,6 +29,20 @@ export function registerPortalWorkouts(app: FastifyInstance, { db, crypto, confi
     }
     return out;
   }
+
+  /** Their finished training visits: exercises, the plan for next time and homework. Also for clients who don't use Workouts. */
+  app.get<P>("/api/portal/:slug/training", async (req) => {
+    const b = await portal.business(req.params.slug);
+    const s = await portal.session(req, b);
+    const people = [];
+    for (const client of s.clients) {
+      const visits = await visitsForClient(db, crypto, client.id);
+      if (!visits.length) continue;
+      await recordAudit(db, { action: "portal.training_view", outcome: "success", businessId: b.id, resourceType: "client", resourceId: client.id, ip: req.ip, metadata: { count: visits.length } });
+      people.push({ id: client.id, name: client.name, visits });
+    }
+    return { people };
+  });
 
   app.get<P>("/api/portal/:slug/workouts", async (req) => {
     const b = await portal.business(req.params.slug);

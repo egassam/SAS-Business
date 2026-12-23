@@ -224,7 +224,7 @@ export async function registerEmergency(app: FastifyInstance, deps: { db: Db; cr
     const m = await requireMembership(db, req, req.params.id, "audit:read");
     const { rows } = await db.query(
       `SELECT ea.*, u.name_enc AS person_enc, r.name_enc AS reviewer_enc, c.name_enc AS client_enc,
-              (SELECT count(*)::int FROM audit_events e WHERE e.business_id = ea.business_id AND e.actor_user_id = ea.user_id AND (e.resource_id = ea.client_id::text OR e.resource_id IN (SELECT n.id::text FROM soap_notes n WHERE n.client_id = ea.client_id) OR e.resource_id IN (SELECT f.id::text FROM intake_forms f WHERE f.client_id = ea.client_id))
+              (SELECT count(*)::int FROM audit_events e WHERE e.business_id = ea.business_id AND e.actor_user_id = ea.user_id AND (e.resource_id = ea.client_id::text OR e.resource_id IN (SELECT n.id::text FROM soap_notes n WHERE n.client_id = ea.client_id) OR e.resource_id IN (SELECT t.id::text FROM training_visits t WHERE t.client_id = ea.client_id) OR e.resource_id IN (SELECT f.id::text FROM intake_forms f WHERE f.client_id = ea.client_id))
                   AND e.outcome = 'success' AND e.action NOT LIKE 'emergency_access.%'
                   AND e.occurred_at >= ea.started_at AND e.occurred_at <= LEAST(COALESCE(ea.ended_at, ea.expires_at), ea.expires_at)) AS views
          FROM emergency_access ea JOIN users u ON u.id = ea.user_id JOIN clients c ON c.id = ea.client_id LEFT JOIN users r ON r.id = ea.reviewed_by

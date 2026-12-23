@@ -115,6 +115,7 @@ import { InstallApp } from "./pages/InstallApp";
 import { Appearance } from "./pages/Appearance";
 import { NewAppointment } from "./pages/NewAppointment";
 import { Note } from "./pages/Note";
+import { TrainingVisit } from "./pages/TrainingVisit";
 import { NotesToFinishPage } from "./pages/NotesToFinishPage";
 import { PackagesReport } from "./pages/PackagesReport";
 import { PaymentSettings } from "./pages/PaymentSettings";
@@ -380,6 +381,7 @@ export function App() {
         <Route path="/clients/:clientId" element={<ClientDetail />} />
         <Route path="/notes/to-finish" element={<NotesToFinishPage />} />
         <Route path="/notes/:noteId" element={<Note />} />
+        <Route path="/training-visits/:visitId" element={<TrainingVisit />} />
         <Route path="/services" element={<Services />} />
         <Route path="/availability" element={<Availability />} />
         <Route path="/calendar-sync" element={<CalendarSync />} />

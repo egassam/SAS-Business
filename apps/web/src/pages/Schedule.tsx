@@ -1,4 +1,5 @@
 import { AgreementPrompt } from "../components/AgreementPrompt";
+import { training } from "../lib/training";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
@@ -359,6 +360,7 @@ export function Schedule() {
         {!v.saleId && v.billing?.status === "invoiced" && <> · <span aria-hidden="true">🧾 </span>Invoiced</>}
         {!v.saleId && v.billing?.status === "monthly" && <> · <span aria-hidden="true">🗓️ </span>Bill monthly</>}
         {v.note && <> · <span aria-hidden="true">📝 </span>{v.note.signed ? "Note signed" : "Note draft"}</>}
+        {v.visitForm && <> · <span aria-hidden="true">📝 </span>{v.visitForm.finished ? "Visit form done" : "Visit form draft"}</>}
       </span>
     </>
   );
@@ -772,6 +774,14 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
     }
   }
 
+  async function startVisitForm() {
+    try {
+      navigate(`/training-visits/${await training.start(businessId, visit)}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not start the form.");
+    }
+  }
+
   async function run<T>(e: FormEvent | null, call: () => Promise<T>, message: string | ((result: T) => string)) {
     e?.preventDefault();
     setError(null);
@@ -890,11 +900,26 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
         </section>
       )}
       <div className="row">
+        {visit.visitForm ? (
+          <Link className="btn btn-secondary" to={`/training-visits/${visit.visitForm.id}`}>
+            {visit.visitForm.finished ? "View visit form" : "Continue visit form"}
+          </Link>
+        ) : (
+          visit.training &&
+          !visit.note &&
+          canWriteNotes && (
+            <button className="btn btn-secondary" onClick={startVisitForm}>
+              Fill in visit form
+            </button>
+          )
+        )}
         {visit.note ? (
           <Link className="btn btn-secondary" to={`/notes/${visit.note.id}`}>
             {visit.note.signed ? "View SOAP note" : "Continue SOAP note"}
           </Link>
         ) : (
+          !visit.training &&
+          !visit.visitForm &&
           canWriteNotes && (
             <button className="btn btn-secondary" onClick={startNote}>
               Write SOAP note

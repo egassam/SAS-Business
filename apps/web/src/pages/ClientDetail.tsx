@@ -22,6 +22,7 @@ import { longDate, shortDate } from "../lib/dates";
 import { notes, type ClientDetail as Detail } from "../lib/notes";
 import { InsuranceCheck } from "../components/InsuranceCheck";
 import { IntakeSection } from "../components/IntakeSection";
+import { training } from "../lib/training";
 import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
@@ -47,6 +48,14 @@ export function ClientDetail() {
   if (!business || !client) return <p role="status">Loading…</p>;
   const canSeeMoney = business.permissions.includes("sales:write") || business.permissions.includes("finance:read");
   const canWrite = business.permissions.includes("notes:write");
+
+  async function newVisitForm() {
+    try {
+      navigate(`/training-visits/${await training.start(business!.id, { clientId: client!.id })}`);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not start a form.");
+    }
+  }
 
   async function newNote() {
     try {
@@ -296,7 +305,33 @@ export function ClientDetail() {
       {client.limited && (
         <p className="hint">Front desk view: contact, visits, forms status and payments. Notes, form answers and health details are only for the client's providers.</p>
       )}
-      {!client.limited && (
+      {!client.limited && (client.comesFor.training || client.visitForms.length > 0) && (
+        <section className="stack" aria-labelledby="visit-forms-title">
+          <h2 id="visit-forms-title">Training visits</h2>
+          {canWrite && (
+            <button className="btn btn-secondary" onClick={newVisitForm} style={{ justifySelf: "start" }}>
+              New visit form (not linked to a visit)
+            </button>
+          )}
+          {client.visitForms.length === 0 ? (
+            <p className="muted">No visit forms yet. Open a visit on the schedule and choose Fill in visit form.</p>
+          ) : (
+            <ul className="visit-list">
+              {client.visitForms.map((v) => (
+                <li key={v.id}>
+                  <Link className="card more-link" to={`/training-visits/${v.id}`}>
+                    <strong>
+                      {longDate(v.date)} · {v.finished ? "Finished" : "Draft"}
+                    </strong>
+                    {v.preview && <span className="hint">{v.preview}</span>}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {!client.limited && (client.comesFor.other || client.notes.length > 0) && (
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>
         {canWrite && (

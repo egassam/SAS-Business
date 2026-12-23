@@ -8,6 +8,7 @@ import { EmailChange, OwedSection, PortalReceipt, type Owed } from "../component
 import { PortalClasses } from "../components/PortalClasses";
 import { PortalGifts } from "../components/PortalGifts";
 import { PortalMembership } from "../components/PortalMembership";
+import { PortalTraining } from "../components/PortalTraining";
 import { PortalWorkouts } from "../components/PortalWorkouts";
 import { PortalStatement, StatementForm, type StatementAsk } from "../components/PortalStatement";
 import { PoweredBy } from "../components/SasLogo";
@@ -56,7 +57,7 @@ interface Me {
   owed: Owed;
 }
 
-const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent" };
+const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent", training: "Personal training form" };
 
 /** Where the visit and forms pages offer a way back to. */
 export const PORTAL_RETURN_KEY = "sas-portal-return";
@@ -345,6 +346,8 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
       <PortalMembership slug={slug} signedOut={props.signedOut} />
 
       <PortalClasses slug={slug} business={info.business} signedOut={props.signedOut} />
+
+      <PortalTraining slug={slug} signedOut={props.signedOut} />
 
       <PortalWorkouts slug={slug} signedOut={props.signedOut} />
 

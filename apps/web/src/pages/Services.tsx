@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { formatCents, parseDollars } from "@sas/core";
+import { formatCents, looksLikeTraining, parseDollars } from "@sas/core";
 import { SERVICE_GROUPS, getSpecialty, suggestedServiceGroups, teamSpecialtyChoices, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -19,6 +19,9 @@ export function Services() {
   const [minutes, setMinutes] = useState("60");
   const [price, setPrice] = useState("");
   const [who, setWho] = useState("");
+  /** Ticked by the name and who does it, until the owner chooses. */
+  const [trainingPick, setTrainingPick] = useState<boolean | null>(null);
+  const isTraining = trainingPick ?? looksLikeTraining(name, who);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(() => {
@@ -68,12 +71,13 @@ export function Services() {
       return setMessage({ kind: "error", text: `You already have a service called ${name.trim()}. Change the name to add another.` });
     }
     try {
-      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null } });
+      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining } });
       setMessage({ kind: "success", text: `${name.trim()} was added.` });
       setPick(CUSTOM);
       setName("");
       setPrice("");
       setWho("");
+      setTrainingPick(null);
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
@@ -105,6 +109,7 @@ export function Services() {
               <p className="hint" style={{ margin: 0 }}>
                 {s.durationMinutes} minutes · {s.priceCents ? formatCents(s.priceCents) : "no price set"}
                 {s.taxable ? " · taxable" : ""}
+                {s.training ? " · training forms" : ""}
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
@@ -160,6 +165,7 @@ export function Services() {
               ))}
             </select>
           </div>
+          <TrainingBox checked={isTraining} onChange={setTrainingPick} />
           <button className="btn" type="submit">
             Add service
           </button>
@@ -169,16 +175,29 @@ export function Services() {
   );
 }
 
+function TrainingBox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="choice">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        This is personal training
+        <span className="hint">Its visits get the personal training intake form and the trainer's visit form, instead of the health history, consent and SOAP note.</span>
+      </span>
+    </label>
+  );
+}
+
 function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { businessId: string; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
   const [specialty, setSpecialty] = useState(service.specialty ?? "");
+  const [training, setTraining] = useState(!!service.training);
   const [error, setError] = useState<string | null>(null);
   if (!open) {
     return (
       <button className="btn btn-secondary" onClick={() => setOpen(true)}>
-        Change price or who does it<span className="visually-hidden"> for {service.name}</span>
+        Change price, who does it or forms<span className="visually-hidden"> for {service.name}</span>
       </button>
     );
   }
@@ -189,7 +208,7 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
     try {
       await api(`/api/businesses/${businessId}/services/${service.id}`, {
         method: "PUT",
-        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null },
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training },
       });
       setOpen(false);
       onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
@@ -204,6 +223,7 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
         <span>Charge sales tax on this service</span>
       </label>
+      <TrainingBox checked={training} onChange={setTraining} />
       <div className="field">
         <label htmlFor={`who-${service.id}`}>Who does it</label>
         <span id={`who-${service.id}-hint`} className="hint">

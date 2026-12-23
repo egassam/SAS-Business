@@ -40,7 +40,7 @@ export async function fillBirthdaysFromForms(db: Db, crypto: FieldCrypto, limit 
     const forms = (
       await db.query<{ client_id: string; content_enc: string }>(
         `SELECT DISTINCT ON (f.client_id) f.client_id, f.content_enc FROM intake_forms f JOIN clients c ON c.id = f.client_id
-          WHERE f.business_id = $1 AND f.kind = 'health_history' AND c.birthday_enc IS NULL ORDER BY f.client_id, f.signed_at DESC`,
+          WHERE f.business_id = $1 AND f.kind IN ('health_history','training') AND c.birthday_enc IS NULL ORDER BY f.client_id, f.signed_at DESC`,
         [b.id],
       )
     ).rows;

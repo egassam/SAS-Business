@@ -3,6 +3,9 @@ import {
   CONDITIONS,
   EMPTY_HEALTH_HISTORY,
   EMPTY_INSURANCE_INTAKE,
+  EMPTY_TRAINING_INTAKE,
+  trainingIntakeProblems,
+  type TrainingIntake,
   insuranceIntakeProblems,
   type InsuranceIntake,
   INTAKE_LABELS,
@@ -20,6 +23,7 @@ import { BodyMap } from "../components/BodyMap";
 import { BrandTheme } from "../components/BrandTheme";
 import { InsuranceIntakeForm, type CardPhoto } from "../components/InsuranceIntakeForm";
 import { CustomQuestions } from "../components/CustomQuestions";
+import { TrainingIntakeForm } from "../components/TrainingIntakeForm";
 import { SignaturePad } from "../components/SignaturePad";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
@@ -46,6 +50,7 @@ export function IntakePage() {
   const [info, setInfo] = useState<IntakePageInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hh, setHh] = useState<HealthHistory>(EMPTY_HEALTH_HISTORY);
+  const [tr, setTr] = useState<TrainingIntake>(EMPTY_TRAINING_INTAKE);
   const [ins, setIns] = useState<InsuranceIntake>(EMPTY_INSURANCE_INTAKE);
   const [cards, setCards] = useState<CardPhoto[]>([]);
   const [agreed, setAgreed] = useState(false);
@@ -84,14 +89,19 @@ export function IntakePage() {
 
   // The date of birth is asked once: the health history's is used for the insurance part.
   const both = !!info?.kinds.includes("health_history");
-  const insured: InsuranceIntake = both ? { ...ins, person: { ...ins.person, dob: hh.dateOfBirth } } : ins;
+  const forTraining = !!info?.kinds.includes("training");
+  const dobAsked = both || forTraining;
+  const insured: InsuranceIntake = dobAsked ? { ...ins, person: { ...ins.person, dob: both ? hh.dateOfBirth : tr.dateOfBirth } } : ins;
+  // So are the emergency contact and medicines, for someone who fills in both forms.
+  const trained: TrainingIntake = both ? { ...tr, dateOfBirth: hh.dateOfBirth, emergencyName: hh.emergencyName, emergencyPhone: hh.emergencyPhone, medications: hh.medications } : tr;
 
   function check(): Record<string, string> {
     if (!info) return {};
     return {
       ...(info.kinds.includes("health_history") ? prefix("healthHistory", healthHistoryProblems(hh, info.today)) : {}),
       ...(info.kinds.includes("health_history") ? prefix("healthHistory.custom", customAnswerProblems(info.questions ?? [], answers)) : {}),
-      ...(info.kinds.includes("insurance") ? Object.fromEntries(Object.entries(prefix("insurance", insuranceIntakeProblems(insured, info.today))).filter(([k]) => !both || k !== "insurance.person.dob")) : {}),
+      ...(forTraining ? Object.fromEntries(Object.entries(prefix("training", trainingIntakeProblems(trained, info.today))).filter(([k]) => !both || !["training.dateOfBirth", "training.emergencyName", "training.emergencyPhone", "training.medications"].includes(k))) : {}),
+      ...(info.kinds.includes("insurance") ? Object.fromEntries(Object.entries(prefix("insurance", insuranceIntakeProblems(insured, info.today))).filter(([k]) => !dobAsked || k !== "insurance.person.dob")) : {}),
       ...(info.kinds.includes("consent") ? prefix("consent", consentProblems({ text: info.consentText, agreed, privacyNoticeReceived: privacy })) : {}),
       ...(info.kinds.includes("consent") && info.privacyNotice && !privacy ? { "consent.privacyNoticeReceived": "Check the box to confirm you received the Notice of Privacy Practices." } : {}),
       ...prefix("signature", signatureProblems(sig)),
@@ -113,6 +123,7 @@ export function IntakePage() {
       const r = await intake.submit({
         token,
         ...(info.kinds.includes("health_history") ? { healthHistory: hh } : {}),
+        ...(forTraining ? { training: trained } : {}),
         ...(info.kinds.includes("insurance") ? { insurance: { using: insured.using, person: insured.person, policies: insured.policies, accident: insured.accident, permissionAgreed: insured.permission.agreed, cards } } : {}),
         ...(info.kinds.includes("consent") ? { consent: { agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) } } : {}),
         signature: sig.method === "drawn" ? sig : { name: sig.name, signer: sig.signer, relationship: sig.relationship },
@@ -287,6 +298,8 @@ export function IntakePage() {
             </>
           )}
 
+          {forTraining && <TrainingIntakeForm v={tr} set={(part) => setTr((x) => ({ ...x, ...part }))} today={info.today} err={err} fid={fid} aboutAsked={both} dobHint={info.birthdayEmail ? BIRTHDAY_NOTE : undefined} />}
+
           {info.kinds.includes("insurance") && (
             <InsuranceIntakeForm
               v={ins}
@@ -297,13 +310,14 @@ export function IntakePage() {
               fid={fid}
               business={info.business}
               permissionText={info.insuranceText ?? ""}
-              dobAsked={both}
+              dobAsked={dobAsked}
               dobHint={info.birthdayEmail ? BIRTHDAY_NOTE : undefined}
               onFile={info.insuranceOnFile}
               onFill={async (dob) => {
                 const r = await intake.prefill(token, dob);
                 setIns((x) => ({ ...x, person: r.person, policies: r.policies.length ? r.policies : x.policies }));
                 if (both && !hh.dateOfBirth) set("dateOfBirth", dob);
+                if (!both && forTraining) setTr((x) => ({ ...x, dateOfBirth: x.dateOfBirth || dob }));
               }}
             />
           )}

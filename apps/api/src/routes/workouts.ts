@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { bestsOf, brandPalette, isBodyRegion, swapsFor, utcToZoned, weekOf, type Measure, type Program } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { visitsForClient } from "../training.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { cookieSecure, type Config } from "../config.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
@@ -334,7 +335,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, vid
     const week = weekOf(todayOf(g));
     const notesOk = !!(await db.query("SELECT 1 FROM fitness_notes_ok WHERE client_id = $1", [p.id])).rowCount;
     await log(req, g, p, "fitness.team_view");
-    return { trainers: trainers.map((t) => crypto.decrypt(t.name_enc).split(" ")[0]!), week, checkin: now?.week === week ? { ...now.answers, seen: now.seen } : null, notesOk };
+    return { trainers: trainers.map((t) => crypto.decrypt(t.name_enc).split(" ")[0]!), week, checkin: now?.week === week ? { ...now.answers, seen: now.seen } : null, notesOk, visits: await visitsForClient(db, crypto, p.id, 3) };
   });
   /** This week's check-in. It can be changed until the trainer has read it. */
   app.put<PP>("/api/workouts/:gym/people/:personId/checkin", async (req) => {

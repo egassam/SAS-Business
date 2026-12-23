@@ -52,8 +52,10 @@ export const regionLabel = (id: string): string => BODY_REGIONS.find((r) => r.id
 // ---- Body map marks and drawing (owner, 2026-12-20) ---------------------------------------
 /** What was found at a spot. The client marks only pain, tension and numbness on the intake form. */
 export const MARK_KINDS = ["pain", "tension", "trigger", "numbness"] as const;
-export type MarkKind = (typeof MARK_KINDS)[number];
-export const MARK_LABELS: Record<MarkKind, string> = { pain: "Pain", tension: "Tension or knot", trigger: "Trigger point", numbness: "Numbness or tingling" };
+/** Past injuries and surgeries are marked only on the personal training intake form (owner, 2026-12-23). */
+export const ALL_MARK_KINDS = [...MARK_KINDS, "injury", "surgery"] as const;
+export type MarkKind = (typeof ALL_MARK_KINDS)[number];
+export const MARK_LABELS: Record<MarkKind, string> = { pain: "Pain", tension: "Tension or knot", trigger: "Trigger point", numbness: "Numbness or tingling", injury: "Past injury", surgery: "Surgery" };
 export const CLIENT_MARK_KINDS: readonly MarkKind[] = ["pain", "tension", "numbness"];
 /** The drawing's size (both figures side by side): marks and lines are stored in these units. */
 export const BODY_MAP_WIDTH = 220;

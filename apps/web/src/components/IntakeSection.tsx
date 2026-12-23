@@ -7,6 +7,14 @@ import { useCurrentBusiness } from "../lib/business";
 import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
 import { Alert } from "./Alert";
 
+/** The forms this business uses. */
+const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" ? s.trainingOn : true));
+/** "Needed", "Out of date" or when it was signed. */
+function Status({ date, due, ask }: { date: string | null; due: boolean; ask: string }) {
+  if (!date) return <span className="badge badge-warn">Needed</span>;
+  return due ? <><span className="badge badge-warn">Out of date</span> signed {longDate(date)}, {ask}</> : <>signed {longDate(date)}</>;
+}
+
 /** Intake forms on a client's page: status, things to check before treatment, and ways to fill them in. */
 export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { businessId: string; clientId: string; hasEmail: boolean; canTake: boolean }) {
   const { business } = useCurrentBusiness();
@@ -24,7 +32,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        if (!picked.current) setKinds(s.needed.length ? s.needed : INTAKE_KINDS.filter((k) => k !== "insurance" || s.insuranceOn));
+        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" ? s.training : !s.trainingOnly)));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
@@ -82,30 +90,44 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
     <section className="stack" aria-labelledby="intake-title" id="intake">
       <h2 id="intake-title">Intake forms</h2>
       <ul className="intake-status">
-        <li>
-          <strong>Health history: </strong>
-          {!hh ? <span className="badge badge-warn">Needed</span> : hh.due ? <><span className="badge badge-warn">Out of date</span> signed {longDate(hh.date)}, ask for an update</> : <>signed {longDate(hh.date)}</>}
-        </li>
-        <li>
-          <strong>Consent: </strong>
-          {summary.consent ? <>signed {longDate(summary.consent.date)}</> : <span className="badge badge-warn">Needed</span>}
-        </li>
-        {summary.insurance && (
+        {summary.training && (
+          <li>
+            <strong>{INTAKE_LABELS.training}: </strong>
+            <Status date={summary.training.date} due={summary.training.due} ask="ask for an update" />
+          </li>
+        )}
+        {/* Someone who comes only for personal training isn't asked for these; signed ones still show. */}
+        {(hh || !summary.trainingOnly) && (
+          <li>
+            <strong>Health history: </strong>
+            <Status date={hh?.date ?? null} due={!!hh?.due && !summary.trainingOnly} ask="ask for an update" />
+          </li>
+        )}
+        {(summary.consent || !summary.trainingOnly) && (
+          <li>
+            <strong>Consent: </strong>
+            <Status date={summary.consent?.date ?? null} due={false} ask="" />
+          </li>
+        )}
+        {summary.insurance && (summary.insurance.date || !summary.trainingOnly) && (
           <li>
             <strong>Insurance: </strong>
-            {!summary.insurance.date ? <span className="badge badge-warn">Needed</span> : summary.insurance.due ? <><span className="badge badge-warn">Out of date</span> signed {longDate(summary.insurance.date)}, ask if anything changed</> : <>signed {longDate(summary.insurance.date)}</>}
+            <Status date={summary.insurance.date} due={summary.insurance.due && !summary.trainingOnly} ask="ask if anything changed" />
           </li>
         )}
       </ul>
       {summary.cautions.length > 0 && (
         <div className="alert alert-caution">
-          <strong>Check before treatment:</strong>
+          <strong>Check before {summary.trainingOnly ? "training" : "treatment"}:</strong>
           <ul>
             {summary.cautions.map((c) => (
               <li key={c}>{c}</li>
             ))}
           </ul>
-          {hh && <Link to={`/intake-forms/${hh.id}`}>Read the health history</Link>}
+          <span className="row" style={{ gap: "1rem" }}>
+            {hh && <Link to={`/intake-forms/${hh.id}`}>Read the health history</Link>}
+            {summary.training?.id && <Link to={`/intake-forms/${summary.training.id}`}>Read the personal training form</Link>}
+          </span>
         </div>
       )}
 
@@ -114,7 +136,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           <fieldset>
             <legend className="legend">Forms to fill in</legend>
             <div className="choice-list compact-list">
-              {INTAKE_KINDS.filter((k) => k !== "insurance" || summary.insuranceOn).map((k) => (
+              {offered(summary).map((k) => (
                 <label key={k} className="choice compact">
                   <input type="checkbox" checked={kinds.includes(k)} onChange={(e) => { picked.current = true; setKinds(e.target.checked ? INTAKE_KINDS.filter((x) => x === k || kinds.includes(x)) : kinds.filter((x) => x !== k)); }} />
                   <span>{INTAKE_LABELS[k]}</span>
@@ -204,7 +226,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
   );
 }
 
-/** A short reminder for the therapist (on a SOAP note): conditions to check, or forms still needed. */
+/** A short reminder for the therapist or trainer (on a SOAP note or visit form): conditions to check, or forms still needed. */
 export function IntakeReminder({ businessId, clientId }: { businessId: string; clientId: string }) {
   const [summary, setSummary] = useState<IntakeSummary | null>(null);
   useEffect(() => {
@@ -215,7 +237,7 @@ export function IntakeReminder({ businessId, clientId }: { businessId: string; c
     <div className="alert alert-caution no-print">
       {summary.cautions.length > 0 && (
         <>
-          <strong>Check before treatment:</strong> {summary.cautions.join(", ")}.{" "}
+          <strong>Check before {summary.trainingOnly ? "training" : "treatment"}:</strong> {summary.cautions.join(", ")}.{" "}
         </>
       )}
       {summary.needed.length > 0 && <>Intake forms needed: {new Intl.ListFormat("en-US").format(summary.needed.map((k) => INTAKE_LABELS[k].toLowerCase()))}. </>}

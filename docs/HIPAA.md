@@ -208,6 +208,16 @@ the address learned from signed-in staff's successful requests: never from a pub
 so nobody outside the business can make emails point somewhere else. Only one automatic link per client
 is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
 
+Personal training forms (2026-12-23). The client's personal training form is one more `intake_forms` kind
+(`training`), encrypted, locked and audited like the rest. The trainer's visit form (`training_visits.content_enc`) and
+its additions are encrypted; a database trigger refuses changes to a finished form. The same people as SOAP notes can
+see it (the client's own providers; never the front desk), and `training_visit.create`, `.view`, `.update`, `.finish`,
+`.addition` and `.delete_draft` are audited with ids and counts only. The client's own view (portal and Workouts,
+`portal.training_view`) has the exercises, the plan for next time and homework, never ratings, pain, measurements or
+notes. Measurements are refused for anyone under 18. **For the practice to decide:** a client who comes only for
+personal training isn't asked for the consent form, so the Notice of Privacy Practices box isn't on what they sign;
+tick Consent on their page to send it too.
+
 Intake extras (2026-12-14). The owner's own questions are stored plainly on the business
 (`businesses.intake_questions`): they are the business's wording, not client information. A client's
 answers are stored inside the encrypted health history, with the question wording copied in, and are never

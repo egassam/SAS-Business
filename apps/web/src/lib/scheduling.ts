@@ -18,6 +18,9 @@ export interface Visit {
   duringTimeOff?: boolean;
   saleId?: string | null;
   note?: { id: string; signed: boolean } | null;
+  /** Personal training: the trainer's visit form instead of a SOAP note. */
+  training?: boolean;
+  visitForm?: { id: string; finished: boolean } | null;
   noShow?: boolean;
   formsNeeded?: boolean;
   /** Another provider's visit: time only, no client details. */
@@ -83,6 +86,8 @@ export interface Service {
   taxable: boolean;
   /** Who does it (a specialty), or null for anyone. */
   specialty?: string | null;
+  /** Personal training: its visits get the training forms. */
+  training?: boolean;
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];

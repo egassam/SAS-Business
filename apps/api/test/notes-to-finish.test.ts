@@ -117,7 +117,7 @@ describe("notes to finish", () => {
     const appt = await t.visit(yesterday, 600);
     const res = await t.req("GET", "/notes/to-finish");
     expect(res.statusCode).toBe(200);
-    expect(res.json().visits).toEqual([{ appointmentId: appt, date: yesterday, startMinute: 600, clientId: t.client, clientName: "Jamie Rivera", serviceName: null, noteId: null }]);
+    expect(res.json().visits).toEqual([{ appointmentId: appt, date: yesterday, startMinute: 600, clientId: t.client, clientName: "Jamie Rivera", serviceName: null, training: false, noteId: null }]);
     const audit = (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = 'note.to_finish_view'", [t.businessId])).rows;
     expect(audit).toEqual([{ metadata: { count: 1 } }]);
     const desk = await signUp(app);

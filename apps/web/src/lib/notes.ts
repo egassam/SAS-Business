@@ -42,6 +42,9 @@ export interface ClientDetail {
   lateCancels: string[];
   fees: Array<{ id: string; kind: "no_show" | "late_cancel"; date: string; cents: number; status: "owed" | "paid" | "waived" | "invoiced" }>;
   notes: Array<{ id: string; date: string; signed: boolean; preview: string }>;
+  /** The trainer's forms for personal training visits. */
+  visitForms: Array<{ id: string; date: string; finished: boolean; preview: string }>;
+  comesFor: { training: boolean; other: boolean };
 }
 
 /** A visit of the person's own that still needs its SOAP note (owner, 2026-12-20). */
@@ -53,6 +56,8 @@ export interface NoteToFinish {
   clientName: string;
   serviceName: string | null;
   noteId: string | null;
+  /** Personal training: the visit form instead of a SOAP note. */
+  training: boolean;
 }
 
 export const notes = {

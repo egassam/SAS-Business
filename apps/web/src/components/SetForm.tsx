@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { cleanSet, setProblem, type Measure, type SetEntry } from "@sas/core";
 import { Field } from "./Field";
 
-const FIELDS: Record<Measure, Array<{ key: keyof SetEntry; label: string; whole: boolean; optional?: boolean }>> = {
+export const FIELDS: Record<Measure, Array<{ key: keyof SetEntry; label: string; whole: boolean; optional?: boolean }>> = {
   weight_reps: [{ key: "weight", label: "Weight (pounds)", whole: false }, { key: "reps", label: "Reps", whole: true }],
   reps: [{ key: "reps", label: "Reps", whole: true }],
   seconds: [{ key: "seconds", label: "Seconds", whole: true }],

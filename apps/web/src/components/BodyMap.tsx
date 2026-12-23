@@ -1,5 +1,5 @@
-import { useRef, useState, type PointerEvent, type Ref } from "react";
-import { BODY_MAP_HEIGHT, BODY_MAP_WIDTH, BODY_REGIONS, CLIENT_MARK_KINDS, MARK_KINDS, MARK_LABELS, MAX_MARKS, MAX_STROKE_POINTS, MAX_STROKES, regionLabel, type BodyMark, type BodyStroke, type MarkKind } from "@sas/core";
+import { useId, useRef, useState, type PointerEvent, type Ref } from "react";
+import { BODY_MAP_HEIGHT, BODY_MAP_WIDTH, BODY_REGIONS, ALL_MARK_KINDS, CLIENT_MARK_KINDS, MARK_KINDS, MARK_LABELS, MAX_MARKS, MAX_STROKE_POINTS, MAX_STROKES, regionLabel, type BodyMark, type BodyStroke, type MarkKind } from "@sas/core";
 import { BACK, FRONT, type Shape } from "./BodyDiagram";
 
 /**
@@ -45,6 +45,14 @@ function Symbol({ kind, x, y, r = 3.2 }: { kind: MarkKind; x: number; y: number;
         <line x1={x - r} y1={y + r} x2={x + r} y2={y - r} />
       </g>
     );
+  if (kind === "injury")
+    return (
+      <g className={cls}>
+        <line x1={x - r} y1={y} x2={x + r} y2={y} />
+        <line x1={x} y1={y - r} x2={x} y2={y + r} />
+      </g>
+    );
+  if (kind === "surgery") return <rect x={x - r * 0.8} y={y - r * 0.8} width={r * 1.6} height={r * 1.6} className={cls} />;
   return <rect x={x - r * 0.85} y={y - r * 0.85} width={r * 1.7} height={r * 1.7} transform={`rotate(45 ${x} ${y})`} className={cls} />;
 }
 
@@ -140,7 +148,7 @@ export function MarkList({ marks }: { marks: BodyMark[] }) {
 
 /** A read-only body map with its marks in words. */
 export function BodyMapView({ areas = [], marks, strokes = [], small, hideAreaList }: { areas?: string[]; marks: BodyMark[]; strokes?: BodyStroke[]; small?: boolean; hideAreaList?: boolean }) {
-  const kinds = MARK_KINDS.filter((k) => marks.some((m) => m.kind === k));
+  const kinds = ALL_MARK_KINDS.filter((k) => marks.some((m) => m.kind === k));
   return (
     <div className="stack" style={{ gap: "0.5rem" }}>
       <Drawing areas={areas} marks={marks} strokes={strokes} className={small ? "diagram-svg small" : "diagram-svg"} />
@@ -160,7 +168,7 @@ type Tool = "areas" | MarkKind | "draw";
 
 /**
  * The editable body map. `areas` and `strokes` are only offered on SOAP notes (pass `forClient` on
- * the intake form: marks only, client kinds, no notes).
+ * the intake form: marks only, client kinds, no notes). `only` picks other kinds of mark for a client map (personal training).
  */
 export function BodyMap({
   areas = [],
@@ -168,14 +176,19 @@ export function BodyMap({
   strokes = [],
   onChange,
   forClient,
+  only,
+  listTitle = "Where it hurts",
 }: {
   areas?: string[];
   marks: BodyMark[];
   strokes?: BodyStroke[];
   onChange: (v: { areas: string[]; marks: BodyMark[]; strokes: BodyStroke[] }) => void;
   forClient?: boolean;
+  only?: readonly MarkKind[];
+  listTitle?: string;
 }) {
-  const kinds = forClient ? CLIENT_MARK_KINDS : MARK_KINDS;
+  const group = useId();
+  const kinds = only ?? (forClient ? CLIENT_MARK_KINDS : MARK_KINDS);
   const [tool, setTool] = useState<Tool>(forClient ? "pain" : "areas");
   const [addRegion, setAddRegion] = useState("");
   const [addKind, setAddKind] = useState<MarkKind>("pain");
@@ -247,18 +260,18 @@ export function BodyMap({
   return (
     <div className="body-diagram">
       <div className="stack body-map-draw" style={{ gap: "0.5rem" }}>
-        <fieldset>
+        {tools.length > 1 && <fieldset>
           <legend className="legend">{forClient ? "Tap the drawing to mark" : "Tap the drawing to"}</legend>
           <div className="tool-grid">
             {tools.map((t) => (
               <label key={t.id} className="choice compact">
-                <input type="radio" name={forClient ? "client-map-tool" : "map-tool"} checked={tool === t.id} onChange={() => setTool(t.id)} />
+                <input type="radio" name={`${group}tool`} checked={tool === t.id} onChange={() => setTool(t.id)} />
                 <span>{t.label}</span>
               </label>
             ))}
           </div>
           {tool === "draw" && <p className="hint">Draw on the figure with your finger or mouse.</p>}
-        </fieldset>
+        </fieldset>}
         <Drawing areas={areas} marks={marks} strokes={strokes} svgRef={svgRef} onTap={tool === "draw" ? undefined : onTap} pen={pen} />
         <MarkKey kinds={kinds} />
         {!forClient && strokes.length > 0 && (
@@ -294,7 +307,7 @@ export function BodyMap({
           ))}
 
         <fieldset className="stack" style={{ gap: "0.5rem" }}>
-          <legend className="legend">{forClient ? "Where it hurts" : "Marks"}</legend>
+          <legend className="legend">{forClient ? listTitle : "Marks"}</legend>
           {marks.length === 0 ? (
             <p className="hint" style={{ margin: 0 }}>
               {forClient ? "Nothing marked yet." : "No marks yet."}
@@ -341,7 +354,7 @@ export function BodyMap({
                 ))}
               </select>
             </label>
-            <label className="field">
+            {kinds.length > 1 && <label className="field">
               <span>Kind</span>
               <select value={addKind} onChange={(e) => setAddKind(e.target.value as MarkKind)}>
                 {kinds.map((k) => (
@@ -350,7 +363,7 @@ export function BodyMap({
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             <button
               type="button"
               className="btn btn-secondary"

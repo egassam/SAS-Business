@@ -4,12 +4,13 @@ import { formatMinute } from "@sas/core";
 import { ApiError } from "../lib/api";
 import { shortDate } from "../lib/dates";
 import { notes, type NoteToFinish } from "../lib/notes";
+import { training } from "../lib/training";
 import { Alert } from "./Alert";
 
 /**
  * Notes to finish (owner, 2026-12-20): your own visits of the last two weeks that still need their SOAP note,
  * with Write note (or Continue note for a draft). On the home screen it shows the first three and hides
- * itself when there are none.
+ * itself when there are none. Personal training visits get the trainer's visit form instead (owner, 2026-12-23).
  */
 export function NotesToFinish({ businessId, card = false }: { businessId: string; card?: boolean }) {
   const [visits, setVisits] = useState<NoteToFinish[] | null>(null);
@@ -27,13 +28,14 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
   if (!visits) return <p role="status">Loading…</p>;
 
   async function open(v: NoteToFinish) {
-    if (v.noteId) return navigate(`/notes/${v.noteId}`);
+    const page = v.training ? "/training-visits" : "/notes";
+    if (v.noteId) return navigate(`${page}/${v.noteId}`);
     setOpening(`${v.appointmentId}:${v.date}`);
     setError(null);
     try {
-      navigate(`/notes/${await notes.startForVisit(businessId, v)}`);
+      navigate(`${page}/${await (v.training ? training.start(businessId, v) : notes.startForVisit(businessId, v))}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't start the note. Try again.");
+      setError(err instanceof ApiError ? err.message : "Couldn't start it. Try again.");
       setOpening(null);
     }
   }
@@ -43,7 +45,7 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
     <>
       {error && <Alert kind="error">{error}</Alert>}
       {visits.length === 0 ? (
-        <p>All caught up: every visit of the last two weeks has a signed note.</p>
+        <p>All caught up: every visit of the last two weeks has its note or visit form.</p>
       ) : (
         <ul className="visit-list">
           {shown.map((v) => (
@@ -58,7 +60,7 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
                 </span>
               </span>
               <button type="button" className="btn" disabled={opening === `${v.appointmentId}:${v.date}`} onClick={() => void open(v)}>
-                {v.noteId ? "Continue note" : "Write note"}
+                {v.training ? (v.noteId ? "Continue visit form" : "Fill in visit form") : v.noteId ? "Continue note" : "Write note"}
                 <span className="visually-hidden"> for {v.clientName}, {shortDate(v.date)}</span>
               </button>
             </li>

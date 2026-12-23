@@ -3,6 +3,7 @@ import { CHECKIN_ANSWERS, CHECKIN_LABELS, CHECKIN_QUESTIONS, checkinText, type C
 import { ApiError } from "../lib/api";
 import { workouts, type MyTeamInfo } from "../lib/workouts";
 import { Alert } from "./Alert";
+import { TrainerSays } from "./TrainerSays";
 
 const say = (e: unknown) => (e instanceof ApiError ? e.message : "There's no signal right now. Please try again in a moment.");
 
@@ -17,7 +18,13 @@ export function MyTeam({ gym, personId, canAdd }: { gym: string; personId: strin
   // With no signal it isn't shown: logging sets doesn't need it.
   const load = useCallback(() => workouts.team(gym, personId).then(setData).catch(() => undefined), [gym, personId]);
   useEffect(() => void load(), [load]);
-  if (!data?.trainers.length) return null;
+  const visits = data && data.visits.length > 0 && (
+    <section className="card stack" aria-labelledby="from-trainer-title">
+      <h2 id="from-trainer-title" style={{ margin: 0 }}>From your trainer</h2>
+      <TrainerSays visits={data.visits} />
+    </section>
+  );
+  if (!data?.trainers.length) return visits || null;
   const trainers = data.trainers.join(" and ");
   const done = data.checkin;
 
@@ -49,6 +56,8 @@ export function MyTeam({ gym, personId, canAdd }: { gym: string; personId: strin
     }
   }
   return (
+    <>
+    {visits}
     <section className="card stack" aria-labelledby="my-team-title">
       <h2 id="my-team-title" style={{ margin: 0 }}>Weekly check-in</h2>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
@@ -104,5 +113,6 @@ export function MyTeam({ gym, personId, canAdd }: { gym: string; personId: strin
         </span>
       </label>
     </section>
+    </>
   );
 }

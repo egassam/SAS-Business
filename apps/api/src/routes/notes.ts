@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { EMPTY_SOAP, can, occurrenceDays, fillFromForm, formIsNewSince, formatDiagnosis, readyToSign, soapTemplateFor, toDay, validateSoap, type HealthHistory, type Recurrence, type SoapContent, type SoapTemplateId } from "@sas/core";
+import { EMPTY_SOAP, can, occurrenceDays, fillFromForm, formIsNewSince, formatDiagnosis, readyToSign, soapTemplateFor, toDay, validateSoap, type HealthHistory, type Recurrence, type SoapContent, type SoapTemplateId, type TrainingVisit, utcToZoned } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { billsInsurance, claimFromNote, type NoteClaim } from "../claim-start.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { seesFullClient, requireFullClient, canSeeClient, requireClient, openEmergencyAccess } from "../client-access.js";
+import { visitKinds } from "../training.js";
 import { inTransaction } from "./scheduling.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -312,6 +313,8 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
         ? await db.query("SELECT id, visit_date, created_at, signed_at, content_enc FROM soap_notes WHERE client_id = $1 ORDER BY COALESCE(visit_date, to_char(created_at, 'YYYY-MM-DD')) DESC, created_at DESC", [c.id])
         : { rows: [] as Array<{ id: string; visit_date: string | null; created_at: Date; signed_at: Date | null; content_enc: string }> }
     ).rows;
+    // The trainer's forms for personal training visits (owner, 2026-12-23).
+    const visitForms = full ? (await db.query<{ id: string; visit_date: string; finished_at: Date | null; content_enc: string }>("SELECT id, visit_date, finished_at, content_enc FROM training_visits WHERE client_id = $1 ORDER BY visit_date DESC, created_at DESC", [c.id])).rows : [];
     // No-shows and late cancellations, newest first (dates only).
     const outcomes = (
       await db.query<{ id: string; visit_date: string; kind: "no_show" | "late_cancel"; fee_cents: number; fee_status: string }>(
@@ -350,6 +353,11 @@ export async function registerNotes(app: FastifyInstance, { db, crypto }: { db: 
       noShows: outcomes.filter((o) => o.kind === "no_show").map((o) => o.visit_date),
       lateCancels: outcomes.filter((o) => o.kind === "late_cancel").map((o) => o.visit_date),
       fees: outcomes.filter((o) => o.fee_status !== "none").map((o) => ({ id: o.id, kind: o.kind, date: o.visit_date, cents: o.fee_cents, status: o.fee_status })),
+      comesFor: await visitKinds(db, m.businessId, c.id, utcToZoned(Date.now(), (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone).date),
+      visitForms: visitForms.map((v) => {
+        const content = JSON.parse(crypto.decrypt(v.content_enc)) as TrainingVisit;
+        return { id: v.id, date: v.visit_date, finished: v.finished_at !== null, preview: (content.notes || content.exercises.map((e) => e.name).join(", ")).slice(0, 120) };
+      }),
       notes: notes.map((n) => {
         const content = JSON.parse(crypto.decrypt(n.content_enc)) as SoapContent;
         return {

@@ -1,3 +1,4 @@
+import type { ClientVisit } from "./training";
 import type { Best, BodyEntry, Checkin, Goal, LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
 import { api, apiInBackground, ApiError, type BrandPalette } from "./api";
 
@@ -46,7 +47,7 @@ export interface TeamFormCheck extends FormCheck { clientId: string; name: strin
 export interface MyFormChecks { on: boolean; age: "ok" | "ask" | "minor"; canAdd: boolean; people: Array<{ userId: string; name: string }>; checks: MyFormCheck[] }
 /** Time a trainer sets aside each week to answer videos. */
 export interface VideoTime { id: string; weekday: number; startMinute: number; durationMinutes: number }
-export interface MyTeamInfo { trainers: string[]; week: string; checkin: (Checkin & { seen: boolean }) | null; notesOk: boolean }
+export interface MyTeamInfo { trainers: string[]; week: string; checkin: (Checkin & { seen: boolean }) | null; notesOk: boolean; visits: ClientVisit[] }
 export interface TeamNotesInfo { ok: boolean; byClient: boolean; hasTrainer: boolean; notes: Array<{ id: string; text: string; at: string; by: string; mine: boolean }> }
 export interface NewCheckin { id: string; clientId: string; name: string; week: string; answers: Checkin }
 export interface Slipping { clientId: string; name: string; reasons: string[]; phone: string | null; lastSent: string | null; message: string; cantEmail: string | null }

@@ -51,8 +51,8 @@ export async function buildStatement(db: Q, crypto: FieldCrypto, businessId: str
     )
   ).rows[0];
   const c = (await db.query("SELECT name_enc FROM clients WHERE id = $1 AND business_id = $2", [clientId, businessId])).rows[0];
-  // Date of birth: from the client's latest signed health history.
-  const hh = (await db.query("SELECT content_enc FROM intake_forms WHERE client_id = $1 AND business_id = $2 AND kind = 'health_history' ORDER BY signed_at DESC LIMIT 1", [clientId, businessId])).rows[0];
+  // Date of birth: from the client's latest signed health history or training form.
+  const hh = (await db.query("SELECT content_enc FROM intake_forms WHERE client_id = $1 AND business_id = $2 AND kind IN ('health_history','training') ORDER BY signed_at DESC LIMIT 1", [clientId, businessId])).rows[0];
   const dob = hh ? ((JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).dateOfBirth ?? "") : "";
 
   const providers = new Map<string, { name: string; license: string; npi: string }>();

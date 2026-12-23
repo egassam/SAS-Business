@@ -3,6 +3,7 @@ import { recordAudit } from "./audit.js";
 import { billsInsurance } from "./claim-start.js";
 import { randomToken, sha256 } from "./crypto.js";
 import type { Db } from "./db.js";
+import { visitKinds } from "./training.js";
 
 /**
  * The forms link that goes in booking confirmations and reminders when a client
@@ -10,7 +11,11 @@ import type { Db } from "./db.js";
  * this way for the same client stop working, so only one is ever live.
  */
 
-/** Forms a client still needs for a visit on `visitDate` (consent once; health history, and insurance where it's billed, every 12 months). */
+/**
+ * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months. Any other
+ * visit: consent once; health history, and insurance where it's billed, every 12 months. A client who comes for both gets
+ * both (owner, 2026-12-23), whichever visit is being asked about, because only one emailed link works at a time.
+ */
 export async function formsNeeded(db: Pick<Db, "query">, businessId: string, clientId: string, visitDate: string): Promise<IntakeKind[]> {
   const rows = (
     await db.query<{ kind: IntakeKind; signed_date: string }>(
@@ -19,7 +24,11 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
     )
   ).rows;
   const latest = (k: IntakeKind) => rows.find((r) => r.kind === k)?.signed_date ?? null;
-  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...(latest("consent") ? [] : ["consent" as const]), ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
+  const today = (await db.query<{ d: string }>("SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM businesses WHERE id = $1", [businessId])).rows[0]!.d;
+  const kinds = await visitKinds(db, businessId, clientId, today < visitDate ? today : visitDate);
+  const training = kinds.training && healthHistoryDue(latest("training"), visitDate) ? ["training" as const] : [];
+  if (!kinds.other) return training;
+  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...(latest("consent") ? [] : ["consent" as const]), ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;

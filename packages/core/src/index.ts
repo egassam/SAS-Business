@@ -68,3 +68,4 @@ export * from "./fitness-programs.js";
 export * from "./fitness-progress.js";
 export * from "./fitness-video.js";
 export * from "./fitness-checkin.js";
+export * from "./training.js";

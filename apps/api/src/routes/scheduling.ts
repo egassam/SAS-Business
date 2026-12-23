@@ -26,6 +26,7 @@ import {
   utcToZoned,
   healthHistoryDue,
   SPECIALTY_IDS,
+  looksLikeTraining,
 } from "@sas/core";
 import { billsInsurance } from "../claim-start.js";
 import { recordAudit } from "../audit.js";
@@ -472,12 +473,14 @@ export async function registerScheduling(
     priceCents: z.number().int().min(0).max(10_000_000).default(0),
     /** Who does it: a specialty, or null/left out for anyone on the team. */
     specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
+    /** Personal training: its visits get the training forms (owner, 2026-12-23). Left out: guessed from the name and who does it. */
+    training: z.boolean().optional(),
   });
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
-      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
+      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
       [m.businessId],
     );
     // What the people on the team do, so the Services screen can suggest their usual services.
@@ -486,7 +489,7 @@ export async function registerScheduling(
       [m.businessId],
     );
     return {
-      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, usesRoom: r.uses_room, roomIds: r.room_ids,
+      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, usesRoom: r.uses_room, roomIds: r.room_ids,
         deposit: r.deposit_kind ? { kind: r.deposit_kind, value: r.deposit_value } : null })),
       teamSpecialties: team.rows.map((r) => r.specialty),
     };
@@ -496,8 +499,8 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = serviceBody.parse(req.body);
     const { rows } = await db.query<{ id: string }>(
-      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null],
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, b.training ?? looksLikeTraining(b.name, b.specialty)],
     );
     await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
@@ -597,9 +600,9 @@ export async function registerScheduling(
     const fromN = toDay(from);
     const toN = toDay(to);
     if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
-    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; room_name: string | null }>(
+    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; room_name: string | null }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
-              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, r.name AS room_name
+              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, r.name AS room_name
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id LEFT JOIN rooms r ON r.id = a.room_id
         WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2 AND ${mayOccurOnOrAfter("a", 3)}`,
       [m.businessId, to, fromDay(fromN - 1)],
@@ -626,6 +629,8 @@ export async function registerScheduling(
         serviceId: mine ? r.service_id : null,
         servicePriceCents: mine ? (r.service_price_cents ?? 0) : 0,
         serviceTaxable: mine ? (r.service_taxable ?? false) : false,
+        /** Personal training: the training forms instead of the massage forms and SOAP note. */
+        training: mine ? (r.service_training ?? false) : false,
         summary: mine ? describeSchedule(schedule) : "",
         /** Rooms are the business's own; a busy visit still shows its room is taken. */
         roomId: r.room_id ?? null,
@@ -663,6 +668,14 @@ export async function registerScheduling(
           [m.businessId, from, to],
         )
       ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, signed: r.signed_at !== null }]),
+    );
+    const visitForms = new Map(
+      (
+        await db.query<{ id: string; appointment_id: string; visit_date: string; finished_at: Date | null }>(
+          "SELECT id, appointment_id, visit_date, finished_at FROM training_visits WHERE business_id = $1 AND appointment_id IS NOT NULL AND visit_date BETWEEN $2 AND $3",
+          [m.businessId, from, to],
+        )
+      ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, finished: r.finished_at !== null }]),
     );
     const noShows = new Map(
       (
@@ -717,13 +730,17 @@ export async function registerScheduling(
     const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
     const today = utcToZoned(Date.now(), tz).date;
     const insured = clientIds.length > 0 && (await billsInsurance(db, m.businessId));
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; visitForm?: { id: string; finished: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
       v.formsNeeded =
-        v.date >= today && (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date)));
+        v.date >= today &&
+        (v.training
+          ? healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
+          : !latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date)));
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       const ns = noShows.get(`${v.appointmentId}:${v.date}`);
       v.noShowFee = ns && ns.feeStatus !== "none" ? ns : null;
       v.note = notes.get(`${v.appointmentId}:${v.date}`) ?? null;
+      v.visitForm = visitForms.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.deposit = deposits.get(`${v.appointmentId}:${v.date}`) ?? null;
       v.duringTimeOff = timeOff.some((t) => t.userId === v.staffUserId && t.startDate <= v.date && v.date <= t.endDate);
       v.saleId = sales.get(`${v.appointmentId}:${v.date}`) ?? null;
@@ -740,6 +757,7 @@ export async function registerScheduling(
         v.noShow = false;
         v.noShowFee = null;
         v.note = null;
+        v.visitForm = null;
         v.saleId = null;
         v.billing = null;
         v.deposit = null;

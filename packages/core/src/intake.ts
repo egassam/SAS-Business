@@ -7,10 +7,11 @@
  */
 import { bodyMapProblem, CLIENT_MARK_KINDS, type BodyMark } from "./soap.js";
 
-export type IntakeKind = "health_history" | "consent" | "insurance";
-export const INTAKE_KINDS: readonly IntakeKind[] = ["health_history", "insurance", "consent"];
+export type IntakeKind = "health_history" | "training" | "consent" | "insurance";
+export const INTAKE_KINDS: readonly IntakeKind[] = ["health_history", "training", "insurance", "consent"];
 export const INTAKE_LABELS: Record<IntakeKind, string> = {
   health_history: "Health history",
+  training: "Personal training form",
   consent: "Consent to treatment",
   insurance: "Insurance",
 };

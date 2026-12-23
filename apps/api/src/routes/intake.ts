@@ -19,6 +19,7 @@ import {
   consentProblems,
   healthHistoryDue,
   healthHistoryProblems,
+  cleanTrainingIntake, screeningFlags, trainingIntakeProblems, SCREENING, type TrainingIntake,
   signatureProblems,
   utcToZoned,
   DEFAULT_INSURANCE_PERMISSION, EMPTY_PERSON, MAX_CARDS_PER_FORM, cleanInsuranceIntake, companyKey, insuranceIntakeProblems, policyDetailsOf, sameInsurance,
@@ -32,13 +33,14 @@ import { HttpError, requireMembership } from "../auth.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailSettings, sendClientMail } from "../email.js";
-import { publicBase } from "../intake-links.js";
+import { formsNeeded, publicBase } from "../intake-links.js";
+import { visitKinds } from "../training.js";
 import { requireFullClient, seesFullClient, requireClient } from "../client-access.js";
 import { billsInsurance } from "../claim-start.js";
 import { jpegSize } from "../social.js";
 import { inTransaction } from "./scheduling.js";
 
-const kindSchema = z.enum(["health_history", "consent", "insurance"]);
+const kindSchema = z.enum(["health_history", "training", "consent", "insurance"]);
 const healthHistorySchema = z.object({
   dateOfBirth: z.string().max(10),
   emergencyName: z.string().max(200),
@@ -55,6 +57,24 @@ const healthHistorySchema = z.object({
   other: z.string().max(4000),
   /** Where it hurts, tapped on a body map (2026-12-20; optional). Checked in full by healthHistoryProblems. */
   painMarks: z.array(z.object({ region: z.string().max(40), kind: z.string().max(20), x: z.number().optional(), y: z.number().optional() })).max(60).optional(),
+});
+/** The personal training form (owner, 2026-12-23). Checked in full by trainingIntakeProblems. */
+const trainingSchema = z.object({
+  dateOfBirth: z.string().max(10),
+  emergencyName: z.string().max(200),
+  emergencyPhone: z.string().max(60),
+  goals: z.array(z.string().max(30)).max(10),
+  goalDetails: z.string().max(4000),
+  targetDate: z.string().max(10),
+  experience: z.string().max(30),
+  pastTraining: z.string().max(4000),
+  activity: z.string().max(30),
+  screening: z.partialRecord(z.enum(SCREENING.map((q) => q.id)), z.boolean()),
+  screeningDetails: z.string().max(4000),
+  medications: z.string().max(4000),
+  injuries: z.string().max(4000),
+  painMarks: z.array(z.object({ region: z.string().max(40), kind: z.string().max(20), x: z.number().optional(), y: z.number().optional() })).max(60),
+  other: z.string().max(4000),
 });
 const signatureSchema = z.object({
   name: z.string().max(200),
@@ -87,6 +107,7 @@ const PREFILL_TRIES = 5;
 const submitSchema = z.object({
   token: z.string().min(20).max(100),
   healthHistory: healthHistorySchema.optional(),
+  training: trainingSchema.optional(),
   consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
   insurance: insuranceSchema.optional(),
   signature: signatureSchema,
@@ -139,7 +160,7 @@ export async function registerIntake(
     const person = billing ? (JSON.parse(crypto.decrypt(billing.details_enc)) as ClaimPerson) : null;
     let dobs: string[] = [];
     if (person || policies.length) {
-      const hh = (await q.query("SELECT content_enc FROM intake_forms WHERE client_id = $1 AND kind = 'health_history' ORDER BY signed_at DESC LIMIT 1", [clientId])).rows[0];
+      const hh = (await q.query("SELECT content_enc FROM intake_forms WHERE client_id = $1 AND kind IN ('health_history','training') ORDER BY signed_at DESC LIMIT 1", [clientId])).rows[0];
       dobs = [person?.dob, hh && (JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).dateOfBirth].filter((d): d is string => !!d);
     }
     return { person, policies, dobs };
@@ -289,7 +310,14 @@ export async function registerIntake(
     const insurance = latest("insurance");
     const insuranceOn = await billsInsurance(db, businessId);
     const insuranceDue = insuranceOn && healthHistoryDue(insurance?.signed_date ?? null, today);
-    const cautions = hh ? cautionConditions(JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).map((c) => c.label) : [];
+    const training = latest("training");
+    const cautions = [
+      ...new Set([
+        ...(hh ? cautionConditions(JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).map((c) => c.label) : []),
+        ...(training ? screeningFlags(JSON.parse(crypto.decrypt(training.content_enc)) as TrainingIntake) : []),
+      ]),
+    ];
+    const kinds = await visitKinds(db, businessId, clientId, today);
     const open = (
       await db.query<{ id: string; kinds: string[]; mode: string; expires_at: Date }>(
         "SELECT id, kinds, mode, expires_at FROM intake_requests WHERE client_id = $1 AND business_id = $2 AND completed_at IS NULL AND expires_at > now() AND mode = 'link' ORDER BY created_at DESC",
@@ -298,11 +326,17 @@ export async function registerIntake(
     ).rows;
     return {
       healthHistory: hh ? { id: hh.id, date: hh.signed_date, due: healthHistoryDue(hh.signed_date, today) } : null,
+      /** Only for clients who come for personal training (or signed the form once). */
+      training: kinds.training || training ? { id: training?.id ?? null, date: training?.signed_date ?? null, due: kinds.training && healthHistoryDue(training?.signed_date ?? null, today) } : null,
+      /** Whether this business does personal training, so the form can be chosen. */
+      trainingOn: training !== null || !!(await db.query("SELECT 1 FROM services WHERE business_id = $1 AND training AND active LIMIT 1", [businessId])).rowCount,
+      /** They come only for personal training: the massage forms aren't asked for. */
+      trainingOnly: kinds.training && !kinds.other,
       consent: consent ? { id: consent.id, date: consent.signed_date } : null,
       /** Only where insurance is billed (or a form was signed while it was). */
       insurance: insuranceOn || insurance ? { id: insurance?.id ?? null, date: insurance?.signed_date ?? null, due: insuranceDue } : null,
       insuranceOn,
-      needed: [...(!hh || healthHistoryDue(hh.signed_date, today) ? ["health_history"] : []), ...(!consent ? ["consent"] : []), ...(insuranceDue ? ["insurance"] : [])] as IntakeKind[],
+      needed: await formsNeeded(db, businessId, clientId, today),
       cautions,
       forms: forms.map((f) => ({
         id: f.id,
@@ -378,7 +412,7 @@ export async function registerIntake(
     const client = await assertClient(m, clientId);
     const b = z
       .object({
-        kinds: z.array(kindSchema).min(1).max(3),
+        kinds: z.array(kindSchema).min(1).max(INTAKE_KINDS.length),
         mode: z.enum(["link", "in_person"]),
         /** Email the link to the client, to this page address (the one staff are using). */
         emailTo: z.object({ base: z.url().max(300) }).optional(),
@@ -508,6 +542,11 @@ export async function registerIntake(
       Object.assign(problems, prefix("healthHistory", healthHistoryProblems(hh, today)));
       Object.assign(problems, prefix("healthHistory.custom", customAnswerProblems(r.intake_questions as CustomQuestion[], (body.customAnswers ?? {}) as Record<string, CustomAnswer>)));
     }
+    const training = body.training as TrainingIntake | undefined;
+    if (kinds.includes("training")) {
+      if (!training) throw new HttpError(400, "invalid_input", "The personal training form is missing.");
+      Object.assign(problems, prefix("training", trainingIntakeProblems(training, today)));
+    }
     let consent: Consent | null = null;
     if (kinds.includes("consent")) {
       if (!body.consent) throw new HttpError(400, "invalid_input", "The consent form is missing.");
@@ -555,9 +594,11 @@ export async function registerIntake(
         const content =
           kind === "health_history"
             ? { ...cleanHealthHistory(hh!), ...(qs.length ? { custom: customAnswerRecords(qs, (body.customAnswers ?? {}) as Record<string, CustomAnswer>) } : {}) }
-            : kind === "consent"
-              ? consent!
-              : insurance!;
+            : kind === "training"
+              ? cleanTrainingIntake(training!)
+              : kind === "consent"
+                ? consent!
+                : insurance!;
         const row = await client.query<{ id: string }>(
           "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode, share_with_practice) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
           [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === "consent" && r.several_providers ? share : null],
@@ -573,7 +614,7 @@ export async function registerIntake(
         }
       }
       // Their birthday, for the birthday email (owner, 2026-12-22): what the client typed is used, even if the page had another.
-      const dob = hh?.dateOfBirth || insurance?.person.dob;
+      const dob = hh?.dateOfBirth || training?.dateOfBirth || insurance?.person.dob;
       if (dob) birthdaySet = await birthdayFromForm(client, crypto, r.client_id, dob);
       // The client's own signed answer decides whether every provider here may see their information.
       if (kinds.includes("consent") && r.several_providers) {

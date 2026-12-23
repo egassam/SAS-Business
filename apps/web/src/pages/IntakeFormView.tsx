@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, type Consent, type HealthHistory, type InsuranceIntake } from "@sas/core";
+import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, ACTIVITY_LEVELS, SCREENING, TRAINING_EXPERIENCE, goalLabels, type TrainingIntake, type Consent, type HealthHistory, type InsuranceIntake } from "@sas/core";
 import { InsuranceAnswers } from "../components/InsuranceCheck";
 import { Alert } from "../components/Alert";
 import { BodyMapView } from "../components/BodyMap";
@@ -41,6 +41,8 @@ export function IntakeFormView() {
       </div>
       {form.kind === "health_history" ? (
         <HealthHistoryView h={form.content as HealthHistory} />
+      ) : form.kind === "training" ? (
+        <TrainingView t={form.content as TrainingIntake} />
       ) : form.kind === "consent" ? (
         <ConsentView c={form.content as Consent} />
       ) : (
@@ -138,6 +140,70 @@ function HealthHistoryView({ h }: { h: HealthHistory }) {
           </dl>
         </section>
       )}
+    </>
+  );
+}
+
+/** The personal training form (owner, 2026-12-23): the health screening first, like the conditions on the health history. */
+function TrainingView({ t }: { t: TrainingIntake }) {
+  const yes = SCREENING.filter((q) => t.screening[q.id]);
+  return (
+    <>
+      <section className="card stack" aria-labelledby="screen-title">
+        <h2 id="screen-title">Health screening</h2>
+        {yes.length === 0 ? (
+          <p style={{ margin: 0 }}>Answered no to every question.</p>
+        ) : (
+          <ul className="condition-list">
+            {yes.map((q) => (
+              <li key={q.id} className="is-caution">
+                {q.flag}
+                <strong> (check before training)</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        {t.screeningDetails && (
+          <p style={{ margin: 0 }}>
+            <strong>Details: </strong>
+            {t.screeningDetails}
+          </p>
+        )}
+      </section>
+      <section className="card stack" aria-labelledby="answers-title">
+        <h2 id="answers-title">Answers</h2>
+        <dl className="answers">
+          <dt>Goals</dt>
+          <dd>
+            {goalLabels(t).join(", ")}
+            {t.goalDetails ? `. ${t.goalDetails}` : ""}
+          </dd>
+          <dt>Target date</dt>
+          <dd>{t.targetDate ? longDate(t.targetDate) : "None given"}</dd>
+          <dt>Training before</dt>
+          <dd>
+            {TRAINING_EXPERIENCE.find((x) => x.id === t.experience)?.label}
+            {t.pastTraining ? `. ${t.pastTraining}` : ""}
+          </dd>
+          <dt>Active now</dt>
+          <dd>{ACTIVITY_LEVELS.find((x) => x.id === t.activity)?.label}</dd>
+          <dt>Injuries and surgeries</dt>
+          <dd>
+            {shown(t.injuries)}
+            {t.painMarks.length ? <BodyMapView marks={t.painMarks} small /> : null}
+          </dd>
+          <dt>Medicines</dt>
+          <dd>{shown(t.medications)}</dd>
+          <dt>Date of birth</dt>
+          <dd>{longDate(t.dateOfBirth)}</dd>
+          <dt>Emergency contact</dt>
+          <dd>
+            {t.emergencyName}, {t.emergencyPhone}
+          </dd>
+          <dt>Anything else</dt>
+          <dd>{shown(t.other)}</dd>
+        </dl>
+      </section>
     </>
   );
 }

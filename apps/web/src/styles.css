@@ -488,6 +488,8 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .mark-tension { fill: var(--t2-line); }
 .mark-trigger { stroke: var(--t4-line); stroke-width: 1.6; stroke-linecap: round; }
 .mark-numbness { fill: var(--t5-line); }
+.mark-injury { stroke: var(--t4-line); stroke-width: 1.8; stroke-linecap: round; }
+.mark-surgery { fill: var(--t5-line); }
 .map-stroke { fill: none; stroke: var(--text); stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
 .mark-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.9rem; }
 .mark-key li { display: flex; align-items: center; gap: 0.35rem; }
@@ -500,9 +502,14 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .area-grid { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); margin-top: 0.5rem; }
 .choice.compact { padding: 0.55rem 0.7rem; align-items: center; }
 .note-text { white-space: pre-wrap; margin: 0 0 1rem; }
-.note-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; }
+.note-details { display: grid; overflow-wrap: anywhere; grid-template-columns: fit-content(45%) minmax(0, 1fr); gap: 0.35rem 1rem; }
 .note-details dt { font-weight: 600; }
 .note-details dd { margin: 0; }
+/* The trainer's visit form (2026-12-23): each set's number, boxes and Done wrap on a phone. */
+.visit-exercise { border-top: 1px solid var(--border); padding-top: 1rem; }
+.visit-exercise:first-child { border-top: 0; padding-top: 0; }
+.visit-set { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); align-items: end; }
+.visit-set-name { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 
 /* ---- Public booking page ---- */
 .booking { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 2rem; min-height: 100dvh; }

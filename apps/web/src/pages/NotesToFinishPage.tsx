@@ -14,8 +14,8 @@ export function NotesToFinishPage() {
   if (!business) return <p role="status">Loading…</p>;
   return (
     <div className="stack" style={{ maxWidth: "48rem" }}>
-      <PageTitle sub="Your visits of the last two weeks without a signed SOAP note">Notes to finish</PageTitle>
-      {business.permissions.includes("notes:write") ? <NotesToFinish key={version} businessId={business.id} /> : <p>SOAP notes are written by providers.</p>}
+      <PageTitle sub="Your visits of the last two weeks without a signed SOAP note or a finished visit form">Notes to finish</PageTitle>
+      {business.permissions.includes("notes:write") ? <NotesToFinish key={version} businessId={business.id} /> : <p>SOAP notes and visit forms are written by providers.</p>}
       {business.permissions.includes("business:manage") && <StartDate businessId={business.id} onSaved={() => setVersion((v) => v + 1)} />}
     </div>
   );

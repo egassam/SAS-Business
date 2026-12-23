@@ -13,7 +13,7 @@ test("checks out a visit with a product, tip, cash and Venmo, then refunds and c
   // Price the 60-minute massage.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /^Services/ }).click();
-  await page.getByRole("button", { name: "Change price or who does it for 60-minute massage" }).click();
+  await page.getByRole("button", { name: "Change price, who does it or forms for 60-minute massage" }).click();
   await page.getByLabel("Price of 60-minute massage in dollars").fill("90");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "now costs $90.00" })).toBeVisible();
