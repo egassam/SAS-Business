@@ -7,6 +7,9 @@ import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { ClientVisitSearch } from "../components/ClientVisitSearch";
 import { PageTitle } from "../components/PageTitle";
+import { VideoWaiting } from "../components/VideoWaiting";
+import { fitness } from "../lib/workouts";
+import { useSession } from "../lib/session";
 import { QuickLinks } from "../components/QuickLinks";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -98,6 +101,9 @@ export function Schedule() {
   /** The dates the visits shown were loaded for ("from:to"). */
   const [loadedRange, setLoadedRange] = useState("");
   const [personal, setPersonal] = useState<BusyTime[]>([]);
+  const [videoTimes, setVideoTimes] = useState<Array<Omit<BusyTime, "title">>>([]);
+  const { me } = useSession();
+  const [training, setTraining] = useState({ on: false, toAnswer: 0 });
   const [timeOff, setTimeOff] = useState<Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const location = useLocation();
@@ -135,6 +141,7 @@ export function Schedule() {
         setLoadedRange(`${from}:${to}`);
         setTimeOff(r.timeOff ?? []);
         setPersonal(r.busyTimes ?? []);
+        setVideoTimes(r.videoTimes ?? []);
         setError(null);
       })
       .catch((e) => current && setError(e instanceof ApiError ? e.message : "Could not load the schedule."));
@@ -148,6 +155,16 @@ export function Schedule() {
   useEffect(() => {
     if (business) scheduling.staff(business.id).then((r) => setStaff(r.staff)).catch(() => {});
   }, [business]);
+  // Workouts: the link, and videos waiting for an answer (nothing shows if it can't be read).
+  useEffect(() => {
+    setTraining({ on: false, toAnswer: 0 });
+    if (!scheduleBusinessId) return;
+    let current = true;
+    fitness.waiting(scheduleBusinessId).then((r) => current && setTraining(r)).catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [scheduleBusinessId]);
   const [roomList, setRoomList] = useState<Room[]>([]);
   useEffect(() => {
     if (business) roomsApi.list(business.id).then((r) => setRoomList(r.rooms)).catch(() => {});
@@ -247,7 +264,11 @@ export function Schedule() {
     appointmentId: `busy-${b.id}`, date: b.date, startMinute: b.startMinute, durationMinutes: b.durationMinutes, staffUserId: b.userId, clientId: "", clientName: "Busy",
     serviceName: null, repeating: false, recurrence: null, serviceId: null, summary: "", busy: true, personal: { title: b.title },
   }));
-  const calendarItems = visits ? [...visits, ...personalVisits] : null;
+  const videoVisits: Visit[] = videoTimes.map((t) => ({
+    appointmentId: `video-${t.id}`, date: t.date, startMinute: t.startMinute, durationMinutes: t.durationMinutes, staffUserId: t.userId, clientId: "", clientName: "Answer videos",
+    serviceName: null, repeating: true, recurrence: null, serviceId: null, summary: "", busy: true, personal: { title: null }, videoTime: t.userId === me?.user.id ? "mine" : "theirs",
+  }));
+  const calendarItems = visits ? [...visits, ...personalVisits, ...videoVisits] : null;
   const shown = (calendarItems ?? []).filter((v) => days.includes(v.date));
   const realShown = shown.filter((v) => !v.personal);
   const firstHour = Math.min(8, ...shown.map((v) => Math.floor(v.startMinute / 60)));
@@ -309,6 +330,16 @@ export function Schedule() {
     </>
   );
 
+  const videoLabel = (v: Visit) => (
+    <>
+      <span className="visit-time">
+        {formatMinute(v.startMinute)} – {formatMinute(v.startMinute + v.durationMinutes)}
+      </span>{" "}
+      <span className="visit-client"><span aria-hidden="true">🎥 </span>Answer videos</span>
+      {staff.length > 1 && <span className="cal-event-meta"> · {staffName(v.staffUserId)}</span>}
+    </>
+  );
+
   const eventLabel = (v: Visit) => (
     <>
       <span className="visit-time">
@@ -335,7 +366,8 @@ export function Schedule() {
     <div className="stack schedule">
       <PageTitle>Schedule</PageTitle>
       <AgreementPrompt />
-      <QuickLinks permissions={business.permissions} />
+      <QuickLinks permissions={business.permissions} workouts={training.on} />
+      <VideoWaiting n={training.toAnswer} />
       {business.permissions.includes("phi:read") && <ClientVisitSearch businessId={business.id} />}
 
       <div className="cal-toolbar">
@@ -483,7 +515,14 @@ export function Schedule() {
                           width: `${100 / lanes}%`,
                         }}
                       >
-                        {v.personal ? (
+                        {v.videoTime ? (
+                          // Time set aside for form-check videos: your own opens them.
+                          v.videoTime === "mine" ? (
+                            <Link className={`cal-event is-busy is-personal${v.durationMinutes < 50 ? " is-short" : ""}`} to="/workouts">{videoLabel(v)}</Link>
+                          ) : (
+                            <div className={`cal-event is-busy is-personal${v.durationMinutes < 50 ? " is-short" : ""}`}>{videoLabel(v)}</div>
+                          )
+                        ) : v.personal ? (
                           // A busy time from someone's own calendar: its title only for its own person.
                           <div className={`cal-event is-busy is-personal${v.durationMinutes < 50 ? " is-short" : ""}`}>
                             <span className="visit-time">
@@ -811,6 +850,11 @@ function VisitActions({ businessId, visit, today, canWrite, onDone }: { business
             <Link className="btn btn-secondary" to={`/clients/${visit.clientId}`}>
               Client page
             </Link>
+            {visit.workouts && (
+              <Link className="btn btn-secondary" to={`/workouts/people/${visit.clientId}`}>
+                Workouts
+              </Link>
+            )}
             {contact?.phone && (
               <>
                 <a className="btn btn-secondary" href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}>

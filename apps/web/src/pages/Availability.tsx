@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { formatMinute } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
+import { VideoTimes } from "../components/VideoTimes";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -282,6 +283,7 @@ export function Availability() {
           </div>
         )}
       </section>
+      {userId && <VideoTimes businessId={business.id} userId={userId} />}
     </div>
   );
 }

@@ -31,6 +31,7 @@ export function PracticeBanner() {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
   if (!business || business.plan?.status !== "practice") return null;
   const refused = REFUSED.find((r) => r.path.test(pathname.replace(/\/+$/, "") || "/"));
   const owner = business.permissions.includes("business:manage");
@@ -44,6 +45,22 @@ export function PracticeBanner() {
       window.location.assign("/");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not reset it. Try again.");
+      setBusy(false);
+    }
+  }
+
+  async function training() {
+    setBusy(true);
+    setError(null);
+    setAdded(null);
+    try {
+      const r = await practice.training(business!.id);
+      setAdded(
+        r.missed.length ? `Some of it couldn't be added: ${r.missed.join(", ")}.` : r.appointments ? "Training appointments added. Open the Schedule to see them." : "The training appointments are already there.",
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not add them. Try again.");
+    } finally {
       setBusy(false);
     }
   }
@@ -76,8 +93,12 @@ export function PracticeBanner() {
             <button type="button" className="btn btn-secondary" onClick={() => setConfirming(true)}>
               Reset to fresh fake data
             </button>
+            <button type="button" className="btn btn-secondary" onClick={training} disabled={busy}>
+              Add sample training appointments
+            </button>
           </div>
         ))}
+      <p role="status" style={{ margin: 0 }}>{added}</p>
       {error && (
         <p role="alert" style={{ margin: 0 }}>
           {error}

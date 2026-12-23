@@ -52,6 +52,7 @@ import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerDoor } from "./routes/door.js";
 import { registerClasses } from "./routes/classes.js";
 import { createVideos, videoStoreFromConfig } from "./videos.js";
+import { registerVideoTimes } from "./video-times.js";
 import { registerFormChecks } from "./routes/form-checks.js";
 import { registerFitness } from "./routes/fitness.js";
 import { registerFitnessTeam } from "./routes/fitness-team.js";
@@ -873,6 +874,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClasses(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   await registerMemberReports(app, { db, crypto });
   registerFitness(app, { db, crypto, videos, publicUrl: config.PUBLIC_URL });
+  registerVideoTimes(app, { db });
   registerFormChecks(app, { db, crypto, videos, publicUrl: config.PUBLIC_URL });
   registerFitnessPrograms(app, { db, crypto, ai, aiLimit: config.AI_DAILY_LIMIT_PER_BUSINESS });
   registerFitnessTeam(app, { db, crypto });

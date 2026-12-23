@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { FORM_CHECKS_WAITING_MAX } from "@sas/core";
+import { FORM_CHECKS_WAITING_MAX, can } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership, type MembershipContext } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -159,6 +159,17 @@ export function registerFormChecks(app: FastifyInstance, { db, crypto, videos, p
         sentAt: r.sent_at, repliedAt: r.replied_at, video: r.state ?? "gone",
       })),
     };
+  });
+
+  /** For the Schedule: whether workouts and videos are on, and how many videos wait for this person. A number only. */
+  app.get<P>("/api/businesses/:id/fitness/waiting", async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "schedule:read");
+    const on = (await db.query("SELECT workouts_on FROM businesses WHERE id = $1", [m.businessId])).rows[0].workouts_on as boolean;
+    const trains = on && videos.on && can(m.role, "notes:write");
+    const n = trains
+      ? (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM fitness_form_checks k JOIN clients c ON c.id = k.client_id AND c.archived_at IS NULL ${VIDEO} WHERE ${mine(m)} AND k.replied_at IS NULL AND v.state = 'ready'`, [m.businessId, m.userId])).rows[0]!.n
+      : 0;
+    return { on, videosOn: trains, toAnswer: n };
   });
 
   app.get<PK>("/api/businesses/:id/fitness/form-checks/:checkId/video", async (req, reply) => {

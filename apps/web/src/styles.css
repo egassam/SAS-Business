@@ -576,10 +576,10 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 .tone-5 { --tone-bg: var(--t5-bg); --tone-text: var(--t5-text); --tone-line: var(--t5-line); }
 
 .cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
-.cal-nav { display: flex; gap: 0.25rem; }
+.cal-nav { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .cal-arrow { min-width: var(--tap); padding: 0 0.5rem; font-size: 1.4rem; line-height: 1; }
 .cal-title { margin: 0; font-size: 1.3rem; flex: 1 1 12rem; }
-.segmented { display: inline-flex; border: 2px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.segmented { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 2px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .segmented button { font: inherit; min-height: var(--tap); padding: 0 1rem; background: var(--bg); color: var(--text); border: 0; cursor: pointer; }
 .segmented button + button { border-left: 1px solid var(--border); }
 .segmented button[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); font-weight: 700; }
@@ -745,6 +745,8 @@ a.tool-row:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px;
 /* Quick links at the top of the schedule: small tiles that wrap, never scroll sideways. */
 .quick-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (min-width: 48rem) { .quick-links ul { grid-template-columns: repeat(3, minmax(0, 11rem)); } }
+.quick-links ul.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 48rem) { .quick-links ul.four { grid-template-columns: repeat(4, minmax(0, 11rem)); } }
 .quick-links a { display: flex; justify-content: center; align-items: center; text-align: center; gap: 0.35rem; font-size: 0.9rem; min-height: var(--tap); padding: 0.3rem 0.4rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--primary); font-weight: 600; text-decoration: none; line-height: 1.2; overflow-wrap: anywhere; }
 .quick-links a:hover { background: var(--surface-2); text-decoration: underline; }
 

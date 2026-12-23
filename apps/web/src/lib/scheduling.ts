@@ -35,6 +35,10 @@ export interface Visit {
   roomName?: string | null;
   /** A busy time from someone's own calendar (calendar sync): its title only for its own person. */
   personal?: { title: string | null };
+  /** Time set aside to answer form-check videos: yours, or someone else's. */
+  videoTime?: "mine" | "theirs";
+  /** Workouts are on and the person signed in sees this client's. */
+  workouts?: boolean;
 }
 
 /** One of a client's visits, for the client's visit list. */
@@ -107,7 +111,7 @@ export interface ConflictInfo {
 }
 
 export const scheduling = {
-  visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>; busyTimes?: BusyTime[] }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
+  visits: (b: string, from: string, to: string) => api<{ visits: Visit[]; timeOff?: Array<{ id: string; userId: string; startDate: string; endDate: string; label: string }>; busyTimes?: BusyTime[]; videoTimes?: Array<Omit<BusyTime, "title">> }>(`/api/businesses/${b}/appointments?from=${from}&to=${to}`),
   clients: (b: string) => api<{ clients: Client[] }>(`/api/businesses/${b}/clients`),
   clientVisits: (b: string, clientId: string) => api<ClientVisits>(`/api/businesses/${b}/clients/${clientId}/visits`),
   services: (b: string) => api<{ services: Service[]; teamSpecialties?: string[] }>(`/api/businesses/${b}/services`),

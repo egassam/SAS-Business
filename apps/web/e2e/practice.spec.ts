@@ -95,6 +95,16 @@ async function steps(page: Page, section: Locator) {
   await expect(banner).toBeVisible();
   await expect(banner).not.toContainText("On this screen:");
 
+  // Sample training appointments: already there in a new one, and put back when they've gone.
+  await banner.getByRole("button", { name: "Add sample training appointments" }).click();
+  await expect(banner.getByRole("status")).toHaveText("The training appointments are already there.");
+  await sql("DELETE FROM appointments WHERE business_id = (SELECT id FROM businesses WHERE plan_status = 'practice' AND closed_at IS NULL)");
+  await banner.getByRole("button", { name: "Add sample training appointments" }).click();
+  await expect(banner.getByRole("status")).toHaveText("Training appointments added. Open the Schedule to see them.", { timeout: 15_000 });
+  await check(page, "practice training appointments added");
+  await page.goto("/schedule?view=day");
+  await expect(page.getByRole("button", { name: /Blake Testwell/ })).toBeVisible();
+
   // Reset, with a confirm step.
   await banner.getByRole("button", { name: "Reset to fresh fake data" }).click();
   await expect(banner.getByText(/Start over\? Everything in the practice business is erased/)).toBeVisible();

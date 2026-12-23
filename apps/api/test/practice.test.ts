@@ -59,6 +59,23 @@ describe("practice business", () => {
     const check = (await as("GET", `/api/businesses/${id}/ledger/check?from=2026-01-01&to=2027-12-31`)).json();
     expect(check.ok, JSON.stringify(check)).toBe(true);
 
+    // Training: four appointment types, sample appointments with the fake clients, and time to answer videos.
+    const training = (await db.query("SELECT id FROM services WHERE business_id = $1 AND name LIKE '%training%'", [id])).rows.map((r) => r.id as string);
+    expect(training).toHaveLength(4);
+    const booked = async () => (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM appointments WHERE business_id = $1 AND service_id = ANY($2)", [id, training])).rows[0]!.n;
+    expect(await booked()).toBe(6);
+    expect(await count("staff_video_times", id)).toBe(2);
+    expect(await count("fitness_trainers", id)).toBe(5);
+    expect(await count("fitness_exercises", id)).toBeGreaterThan(10);
+    // Added again, only what's missing goes in, and nothing else is touched.
+    expect((await as("POST", `/api/businesses/${id}/practice/training`)).json()).toEqual({ missed: [], appointments: 0 });
+    await db.query("DELETE FROM appointments WHERE business_id = $1 AND service_id = ANY($2)", [id, training]);
+    expect((await as("POST", `/api/businesses/${id}/practice/training`)).json()).toEqual({ missed: [], appointments: 6 });
+    expect(await booked()).toBe(6);
+    expect([await count("clients", id), await count("sales", id), await count("staff_video_times", id)]).toEqual([6, 7, 2]);
+    expect((await as("POST", `/api/businesses/${own}/practice/training`)).json().error).toBe("not_practice");
+    expect((await db.query("SELECT 1 FROM services WHERE business_id = $1 AND name LIKE '%training%'", [own])).rowCount).toBe(0);
+
     // Testers are invited as owners (only here), and don't become the platform admin.
     expect((await as("POST", `/api/businesses/${own}/team/invites`, { email: "tester@example.com", role: "owner" })).statusCode).toBe(400);
     const tester = await signUp(app);
@@ -115,7 +132,7 @@ describe("practice business", () => {
 
     // Activity log: ids only.
     const audit = (await db.query("SELECT action, metadata FROM audit_events WHERE business_id = ANY($1) AND action LIKE 'practice.%' ORDER BY occurred_at", [[id, fresh]])).rows;
-    expect(audit.map((a) => a.action)).toEqual(["practice.create", "practice.seed", "practice.reset", "practice.seed"]);
+    expect(audit.map((a) => a.action)).toEqual(["practice.create", "practice.training", "practice.seed", "practice.training", "practice.training", "practice.reset", "practice.training", "practice.seed"]);
     expect(JSON.stringify(audit)).not.toMatch(/Avery|Riley|example\.com/);
   });
 });

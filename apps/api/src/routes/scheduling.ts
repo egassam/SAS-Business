@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { emailClientAboutVisit, firstVisitDate } from "../visit-emails.js";
+import { hasWorkoutsSql, seesWorkoutsSql } from "../fitness.js";
+import { videoBlocks, type VideoBlock } from "../video-times.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
@@ -224,6 +226,23 @@ export async function availabilityProblem(c: PoolClient, businessId: string, sta
   // Busy times from the person's own calendar (calendar sync): staff are warned and may book anyway.
   const busyDate = await busyOverlap(c, businessId, staffUserId, schedule);
   if (busyDate) return new HttpError(409, "busy_personal", `This overlaps a busy time on this person's own calendar on ${busyDate}.`);
+  const videoDate = await videoOverlap(c, businessId, staffUserId, schedule);
+  if (videoDate) return new HttpError(409, "busy_personal", `This overlaps the time this person set aside to answer videos on ${videoDate}.`);
+  return null;
+}
+
+/** The first date a visit (or series) overlaps time set aside for videos, or null. Those repeat weekly, so a year ahead is enough. */
+async function videoOverlap(c: Pick<PoolClient, "query">, businessId: string, staffUserId: string, schedule: Schedule): Promise<string | null> {
+  const first = toDay(schedule.startDate);
+  const last = Math.min(lastDay(schedule) ?? Infinity, first + 366);
+  const blocks = await videoBlocks(c, businessId, fromDay(first), fromDay(last + 1), staffUserId);
+  if (!blocks.length) return null;
+  const on = new Map<string, VideoBlock[]>();
+  for (const b of blocks) on.set(b.date, [...(on.get(b.date) ?? []), b]);
+  for (const d of occurrenceDays(schedule, first, last + 1)) {
+    // A visit can run past midnight into the next day's.
+    if (overlapsBusy({ date: fromDay(d), startMinute: schedule.startMinute, durationMinutes: schedule.durationMinutes }, [...(on.get(fromDay(d)) ?? []), ...(on.get(fromDay(d + 1)) ?? [])])) return fromDay(d);
+  }
   return null;
 }
 
@@ -728,7 +747,19 @@ export async function registerScheduling(
     }
     visits.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
     await recordAudit(db, { action: "appointment.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", ip: req.ip, metadata: { from, to, count: visits.length } });
-    return { visits, timeOff, busyTimes };
+    // Whose workouts this person sees, for the Workouts button on a visit (owner, 2026-12-23).
+    const trained = new Set(
+      can(m.role, "notes:write") && clientIds.length
+        ? (
+            await db.query<{ id: string }>(
+              `SELECT c.id FROM clients c JOIN businesses b ON b.id = c.business_id AND b.workouts_on WHERE c.business_id = $1 AND c.id = ANY($3) AND ${seesWorkoutsSql("c.id", 2, m.role)}
+                AND ($2::uuid IS NOT NULL) AND (${hasWorkoutsSql("c.id")} OR EXISTS (SELECT 1 FROM fitness_trainers t WHERE t.client_id = c.id))`,
+              [m.businessId, m.userId, clientIds],
+            )
+          ).rows.map((r) => r.id)
+        : [],
+    );
+    return { visits: visits.map((v) => ({ ...v, workouts: !v.busy && trained.has(v.clientId) })), timeOff, busyTimes, videoTimes: await videoBlocks(db, m.businessId, from, to) };
   });
 
   /** Books one appointment: validates, then checks double-booking (always) and hours (unless booked anyway). */

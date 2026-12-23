@@ -81,6 +81,8 @@ export function Workouts() {
         </section>
       ) : (
         <>
+          {home.canEdit && <TeamFormChecks businessId={business.id} />}
+          {home.canEdit && home.videos && <p style={{ margin: 0 }}><Link to="/availability">Set aside time to answer videos</Link></p>}
           {hurts.length > 0 && (
             <section className="stack" aria-labelledby="hurts-title">
               <h2 id="hurts-title" style={{ margin: 0 }}>This hurts</h2>
@@ -120,7 +122,6 @@ export function Workouts() {
               </ul>
             </section>
           )}
-          {home.canEdit && <TeamFormChecks businessId={business.id} />}
           {checkins.length > 0 && (
             <section className="stack" aria-labelledby="checkins-title">
               <h2 id="checkins-title" style={{ margin: 0 }}>New check-ins</h2>

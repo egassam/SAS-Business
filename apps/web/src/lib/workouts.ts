@@ -44,6 +44,8 @@ interface FormCheck { id: string; exercise: string | null; note: string; reply: 
 export interface MyFormCheck extends FormCheck { trainer: string; closed: boolean }
 export interface TeamFormCheck extends FormCheck { clientId: string; name: string }
 export interface MyFormChecks { on: boolean; age: "ok" | "ask" | "minor"; canAdd: boolean; people: Array<{ userId: string; name: string }>; checks: MyFormCheck[] }
+/** Time a trainer sets aside each week to answer videos. */
+export interface VideoTime { id: string; weekday: number; startMinute: number; durationMinutes: number }
 export interface MyTeamInfo { trainers: string[]; week: string; checkin: (Checkin & { seen: boolean }) | null; notesOk: boolean }
 export interface TeamNotesInfo { ok: boolean; byClient: boolean; hasTrainer: boolean; notes: Array<{ id: string; text: string; at: string; by: string; mine: boolean }> }
 export interface NewCheckin { id: string; clientId: string; name: string; week: string; answers: Checkin }
@@ -221,6 +223,11 @@ export const fitness = {
   removeClip: (id: string, exercise: string) => api(`${f(id)}/exercises/${exercise}/clip`, { method: "DELETE" }),
   /** For a screen that checks by itself. */
   homeInBackground: (id: string) => apiInBackground<FitnessHome>(f(id)),
+  /** For the Schedule: is it on, and how many videos wait for the person signed in. */
+  waiting: (id: string) => api<{ on: boolean; videosOn: boolean; toAnswer: number }>(`${f(id)}/waiting`),
+  videoTimes: (id: string, user: string) => api<{ times: VideoTime[] }>(`/api/businesses/${id}/staff/${user}/video-times`),
+  addVideoTime: (id: string, user: string, body: Omit<VideoTime, "id">) => api(`/api/businesses/${id}/staff/${user}/video-times`, { body }),
+  removeVideoTime: (id: string, user: string, time: string) => api(`/api/businesses/${id}/staff/${user}/video-times/${time}`, { method: "DELETE" }),
   formChecks: (id: string, client?: string) => api<{ checks: TeamFormCheck[] }>(`${f(id)}/form-checks${client ? `?client=${client}` : ""}`),
   formCheckVideo: (id: string, check: string) => `${f(id)}/form-checks/${check}/video`,
   replyFormCheck: (id: string, check: string, text: string) => api<{ emailed: boolean; problem: string | null }>(`${f(id)}/form-checks/${check}/reply`, { body: { text } }),

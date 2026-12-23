@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, getTemplate } from "@sas/core";
+import { SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, fromDay, getTemplate, toDay, weekdayOf } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import { HttpError, requireAuth, requireMembership } from "./auth.js";
 import { deleteBusiness } from "./closing.js";
 import type { Db } from "./db.js";
 import { isPlatformAdmin } from "./platform-billing.js";
+import { businessToday } from "./routes/memberships.js";
 import { DEFAULT_SERVICES } from "./routes/scheduling.js";
 
 /**
@@ -85,6 +86,77 @@ async function createShell(db: Db, from: { template_id: string; modules: string[
   }
 }
 
+/** Uses the app's own routes as the person asking; what didn't go in is added to `missed`. */
+const caller =
+  (app: FastifyInstance, headers: Record<string, string>, businessId: string, missed: string[]) =>
+  async (method: "GET" | "POST" | "PUT", path: string, payload: object | null, what: string): Promise<Record<string, unknown> | null> => {
+    const res = await app.inject({ method, url: `/api/businesses/${businessId}${path}`, headers, ...(payload ? { payload } : {}) });
+    if (res.statusCode >= 300) {
+      missed.push(what);
+      return null;
+    }
+    return res.json();
+  };
+
+/** Training appointment types (owner, 2026-12-23: "create some appointments for them"; fake prices, practice business only). */
+const TRAINING = [
+  { name: "Personal training, 60 minutes", durationMinutes: 60, priceCents: 7000 },
+  { name: "Personal training, 30 minutes", durationMinutes: 30, priceCents: 4000 },
+  { name: "First training visit, 60 minutes", durationMinutes: 60, priceCents: 5000 },
+  { name: "Partner training, 60 minutes", durationMinutes: 60, priceCents: 10000 },
+];
+
+/**
+ * Workouts turned on, the training types, sample appointments with fake clients, and time set aside for videos. Done
+ * again, only what's missing is added.
+ */
+export async function seedTraining(app: FastifyInstance, db: Db, req: FastifyRequest, businessId: string, userId: string): Promise<{ missed: string[]; appointments: number }> {
+  const missed: string[] = [];
+  const call = caller(app, { cookie: req.headers.cookie ?? "", "x-sas-request": "1" }, businessId, missed);
+  await call("PUT", "/fitness", { on: true }, "workouts");
+  if (!(await db.query("SELECT 1 FROM fitness_exercises WHERE business_id = $1", [businessId])).rowCount) await call("POST", "/fitness/exercises/starter", {}, "the exercise list");
+  const services: string[] = [];
+  for (const s of TRAINING) {
+    const have = (await db.query<{ id: string }>("SELECT id FROM services WHERE business_id = $1 AND name = $2 AND active", [businessId, s.name])).rows[0]?.id;
+    const id = have ?? ((await call("POST", "/services", s, s.name))?.id as string | undefined);
+    if (id) services.push(id);
+  }
+  let appointments = 0;
+  const clients = (await db.query<{ id: string }>("SELECT id FROM clients WHERE business_id = $1 AND archived_at IS NULL AND share_all ORDER BY created_at, id LIMIT 5", [businessId])).rows.map((r) => r.id);
+  const today = toDay(await businessToday(db, businessId));
+  if (services.length === TRAINING.length && clients.length) {
+    for (const c of clients) {
+      const trainers = (await db.query<{ user_id: string }>("SELECT user_id FROM fitness_trainers WHERE client_id = $1", [c])).rows.map((t) => t.user_id);
+      if (!trainers.includes(userId)) await call("PUT", `/fitness/clients/${c}/trainers`, { trainers: [...trainers, userId] }, "a trainer");
+    }
+    // Days from today, start, type, client; the first one repeats weekly for a month.
+    const samples: Array<[number, number, number, number]> = [[1, 9 * 60, 0, 0], [0, 17 * 60, 1, 1], [1, 10 * 60 + 30, 1, 4], [2, 9 * 60, 2, 2], [2, 11 * 60, 0, 3], [4, 16 * 60, 3, 4]];
+    for (const [i, [days, start, type, client]] of samples.entries()) {
+      const already = await db.query("SELECT 1 FROM appointments WHERE business_id = $1 AND service_id = $2 AND client_id = $3 AND cancelled_at IS NULL AND start_date >= $4", [businessId, services[type], clients[client % clients.length], fromDay(i === 0 ? today - 21 : today)]);
+      if (already.rowCount) continue;
+      // Someone may have booked that time while trying things out: the next free half hour.
+      for (let at = start; ; at += 30) {
+        const res = await app.inject({
+          method: "POST", url: `/api/businesses/${businessId}/appointments`, headers: { cookie: req.headers.cookie ?? "", "x-sas-request": "1" },
+          payload: {
+            staffUserId: userId, clientId: clients[client % clients.length], serviceId: services[type], date: fromDay(today + days), startMinute: at, durationMinutes: TRAINING[type]!.durationMinutes, allowOutsideHours: true,
+            ...(i === 0 ? { recurrence: { freq: "weekly", interval: 1, weekdays: [weekdayOf(today + days)], end: { type: "count", count: 4 } } } : {}),
+          },
+        });
+        if (res.statusCode < 300) appointments++;
+        else if (res.statusCode === 409 && at < 21 * 60) continue;
+        else missed.push("an appointment");
+        break;
+      }
+    }
+  } else missed.push("the appointments");
+  if (!(await db.query("SELECT 1 FROM staff_video_times WHERE business_id = $1 AND user_id = $2", [businessId, userId])).rowCount) {
+    for (const days of [1, 3]) await call("POST", `/staff/${userId}/video-times`, { weekday: weekdayOf(today + days), startMinute: 12 * 60 + 30, durationMinutes: 30 }, "time to answer videos");
+  }
+  await recordAudit(db, { action: "practice.training", outcome: missed.length ? "failure" : "success", actorUserId: userId, businessId, resourceType: "business", resourceId: businessId, ip: req.ip, metadata: { appointments, missed: missed.length } });
+  return { missed, appointments };
+}
+
 /**
  * Fills a practice business with fake data through the app's own routes, as the person asking (so the books,
  * audit log and encryption work exactly as they do for real records). Returns what didn't go in, if anything.
@@ -92,14 +164,7 @@ async function createShell(db: Db, from: { template_id: string; modules: string[
 export async function seedPractice(app: FastifyInstance, db: Db, req: FastifyRequest, businessId: string): Promise<string[]> {
   const headers = { cookie: req.headers.cookie ?? "", "x-sas-request": "1" };
   const missed: string[] = [];
-  const call = async (method: "POST" | "PUT", path: string, payload: object, what: string): Promise<Record<string, unknown> | null> => {
-    const res = await app.inject({ method, url: `/api/businesses/${businessId}${path}`, headers, payload });
-    if (res.statusCode >= 300) {
-      missed.push(what);
-      return null;
-    }
-    return res.json();
-  };
+  const call = caller(app, headers, businessId, missed);
 
   // Clients (fake names, example.com addresses, 555-01xx phone numbers).
   const names = ["Avery Sample", "Blake Testwell", "Casey Placeholder", "Devon Fakename", "Emery Practice", "Finley Demo"];
@@ -167,6 +232,7 @@ export async function seedPractice(app: FastifyInstance, db: Db, req: FastifyReq
   }
   // Fake clients are seen by everyone in the practice business (normally only by the person who added them).
   await db.query("UPDATE clients SET share_all = true WHERE business_id = $1", [businessId]);
+  if (req.auth) missed.push(...(await seedTraining(app, db, req, businessId, req.auth.userId)).missed);
   await recordAudit(db, { action: "practice.seed", outcome: missed.length ? "failure" : "success", actorUserId: req.auth?.userId ?? null, businessId, resourceType: "business", resourceId: businessId, ip: req.ip, metadata: { missed: missed.length } });
   return missed;
 }
@@ -206,6 +272,13 @@ export async function registerPractice(app: FastifyInstance, { db }: { db: Db })
     await recordAudit(db, { action: "practice.create", outcome: "success", actorUserId: auth.userId, businessId: id, resourceType: "business", resourceId: id, ip: req.ip });
     const missed = await seedPractice(app, db, req, id);
     return reply.status(201).send({ id, missed });
+  });
+
+  /** Training samples added to a practice business that's already in use; nothing in it is erased. */
+  app.post<{ Params: { id: string } }>("/api/businesses/:id/practice/training", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
+    const m = await requireMembership(db, req, req.params.id, "business:manage");
+    if (!(await isPractice(db, m.businessId))) throw new HttpError(403, "not_practice", "Only the practice business can have fake data added.");
+    return seedTraining(app, db, req, m.businessId, m.userId);
   });
 
   /** Reset (any owner of the practice business): a fresh one with new fake data and the same people; the old one is deleted. */

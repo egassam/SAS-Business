@@ -28,6 +28,7 @@ Skipped for now: meal plans; Apple Watch and Apple Health (need an App Store app
 - **For:** members on their own and trainers with clients, both in the first build.
 - **Machine page:** how to use it, their last workout on it, log sets (saved right away, also with no signal), report it broken.
 - **Pictures and videos:** the business's own (video files since 2026-12-23, 1 minute each) and YouTube links; a written exercise list comes with the app.
+- **On the Schedule (2026-12-23):** a Workouts link, videos waiting for an answer, a Workouts button on a trained client's visit, and weekly time set aside to answer videos.
 - **This hurts:** tell staff and offer a swap the business approved.
 - **Who can use it:** active members, plus any client a trainer gives a program to, even without a membership.
 - **Who sees it:** the person's trainer and the owner. Other staff see only broken machines. With no trainer, "This hurts" goes to the owner and managers.

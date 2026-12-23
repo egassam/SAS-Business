@@ -18,13 +18,16 @@ const LINKS: QuickLink[] = [
   { to: "/gift-certificates", label: "Gift certificates", icon: "🎁", allowed: (has) => has("sales:write") || has("finance:read") },
 ];
 
-export function QuickLinks({ permissions }: { permissions: string[] }) {
+/** Workouts (the machine list and its videos) joins them on the Schedule once it's turned on (owner, 2026-12-23). */
+const WORKOUTS: QuickLink = { to: "/workouts", label: "Workouts", icon: "🏋️", allowed: () => true };
+
+export function QuickLinks({ permissions, workouts = false }: { permissions: string[]; workouts?: boolean }) {
   const has = (p: string) => permissions.includes(p);
-  const links = LINKS.filter((l) => l.allowed(has));
+  const links = [...LINKS, ...(workouts ? [WORKOUTS] : [])].filter((l) => l.allowed(has));
   if (links.length === 0) return null;
   return (
     <nav className="quick-links" aria-label="Quick links">
-      <ul>
+      <ul className={links.length === 4 ? "four" : undefined}>
         {links.map((l) => (
           <li key={l.to}>
             <Link to={l.to}>

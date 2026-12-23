@@ -1,3 +1,4 @@
+import { videoBlocks } from "../video-times.js";
 import { recordAdBooking } from "./ads.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
@@ -342,6 +343,8 @@ export function registerBooking(
         [b.id, staff.id, fromDay(toDay(day) - 1), day],
       )
     ).rows) booked.push({ startDate: r.start_date, startMinute: r.start_minute, durationMinutes: r.duration_minutes, recurrence: null });
+    // Neither is the time they set aside to answer form-check videos (owner, 2026-12-23).
+    for (const v of await videoBlocks(db, b.id, fromDay(toDay(day) - 1), day, staff.id)) booked.push({ startDate: v.date, startMinute: v.startMinute, durationMinutes: v.durationMinutes, recurrence: null });
     // Group classes this person teaches are never offered for online booking.
     for (const blk of await classBlocks(db, b.id, fromDay(toDay(day) - 1), { staffUserId: staff.id })) booked.push(blk.schedule);
     return openSlots({ date: day, durationMinutes: duration, hours: staff.hours, booked, timeOff, bufferMinutes: b.booking_buffer_minutes, earliestMinute });
