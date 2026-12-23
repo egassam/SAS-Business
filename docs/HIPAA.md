@@ -156,6 +156,13 @@ to see their own appointments, receipts and forms due, pay what they owe, and to
   and never stored. "Invite all clients" (owner only, portal on for everyone) emails each address not
   yet invited once, through the background job. Audited: `portal.invite_sent` (client id; whether a
   note was added) and `portal.invite_all` (a count).
+- Booking while signed in (2026-12-23). The booking page gets the session's own clients' name, email and
+  phone from `/api/portal/:slug/booking-details` (never through the address; nobody signed in is an empty
+  list), and books or joins the waitlist under `/api/portal`, only for a client in that session (anyone
+  else's id is a 404). The public booking address ignores a client id. A provider who can't see the record
+  gets it only with the client's OK, kept in `client_access` (`shared`, source `booking`) and audited
+  `client.sharing_update` (ids only); until then nothing is booked. The forms link goes only to the email
+  on file, whatever address is typed. Audited `portal.booking_details`.
 - Audited with ids only: `portal.code_sent`, `portal.login` (success and failure), `portal.view`,
   `portal.contact_update`, `portal.invoice_pay_link`, `portal.fee_payment`, `portal.receipt_view`,
   `portal.receipt_download`, `portal.receipt_email`, `portal.email_code`, `portal.email_change`

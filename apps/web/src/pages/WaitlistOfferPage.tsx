@@ -19,6 +19,8 @@ interface OfferInfo {
   durationMinutes: number;
   staffName: string;
   available: boolean;
+  /** This provider can't see the client's record yet: booking needs the client's OK. */
+  shareNeeded?: boolean;
   cancelPolicy?: string[];
 }
 
@@ -40,6 +42,7 @@ export function WaitlistOfferPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
+  const [shareOk, setShareOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -77,7 +80,7 @@ export function WaitlistOfferPage() {
     setError(null);
     setBusy(true);
     try {
-      const r = await api<{ emailed: boolean; changeByLink: boolean; calendar: OfferCalendar }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed } });
+      const r = await api<{ emailed: boolean; changeByLink: boolean; calendar: OfferCalendar }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed, ...(shareOk ? { shareOk: true } : {}) } });
       finished({ kind: "booked", emailed: r.emailed, changeByLink: r.changeByLink, calendar: r.calendar });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken" && info) setInfo({ ...info, available: false });
@@ -167,7 +170,16 @@ export function WaitlistOfferPage() {
                 <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                 <span>I agree to the cancellation policy.</span>
               </label>
-              <button className="btn btn-block" type="button" onClick={book} disabled={busy || !agreed}>
+              {info.shareNeeded && (
+                <label className="choice">
+                  <input type="checkbox" checked={shareOk} onChange={(e) => setShareOk(e.target.checked)} />
+                  <span>
+                    {info.staffName} may see my client record.
+                    <span className="hint">{info.staffName} can't see it yet, and needs to for this appointment.</span>
+                  </span>
+                </label>
+              )}
+              <button className="btn btn-block" type="button" onClick={book} disabled={busy || !agreed || (info.shareNeeded && !shareOk)}>
                 {busy ? "Booking…" : `Book ${formatMinute(info.startMinute)}`}
               </button>
             </>

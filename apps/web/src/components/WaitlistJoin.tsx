@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { WAITLIST_TIMES } from "@sas/core";
-import { api, ApiError } from "../lib/api";
+import { ApiError } from "../lib/api";
 import { addDays, longDate } from "../lib/dates";
 import { Alert } from "./Alert";
+import { ClientDetailsFields, type ClientDetails } from "./ClientDetails";
 import { Field } from "./Field";
 
 /**
@@ -11,7 +12,8 @@ import { Field } from "./Field";
  * is emailed at once and the first to book gets it.
  */
 export function WaitlistJoin(props: {
-  slug: string;
+  /** Who is joining (filled in when signed in to the client portal). */
+  details: ClientDetails;
   business: string;
   serviceId: string;
   serviceName: string;
@@ -27,9 +29,6 @@ export function WaitlistJoin(props: {
   const [toDate, setToDate] = useState(props.date > addDays(last, -6) ? last : addDays(props.date, 6));
   const [times, setTimes] = useState<string[]>([]);
   const [staffId, setStaffId] = useState("");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,9 +47,7 @@ export function WaitlistJoin(props: {
     setError(null);
     setBusy(true);
     try {
-      const r = await api<{ emailed: boolean }>(`/api/book/${props.slug}/waitlist`, {
-        body: { serviceId: props.serviceId, ...(staffId ? { staffId } : {}), fromDate, toDate, times, name, email, phone, website },
-      });
+      const r = await props.details.send<{ emailed: boolean }>("waitlist", { serviceId: props.serviceId, ...(staffId ? { staffId } : {}), fromDate, toDate, times, website });
       setDone(r);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't go through. Please try again.");
@@ -67,7 +64,7 @@ export function WaitlistJoin(props: {
         </h2>
         <p>
           If a time for <strong>{props.serviceName}</strong> opens up between <strong>{longDate(fromDate)}</strong> and <strong>{longDate(toDate)}</strong>, we'll email{" "}
-          {email} right away with a link to book it. The first person to book an opening gets it.
+          {props.details.email} right away with a link to book it. The first person to book an opening gets it.
         </p>
         {done.emailed && <p>We sent you an email to confirm.</p>}
       </section>
@@ -111,9 +108,7 @@ export function WaitlistJoin(props: {
           </select>
         </div>
       )}
-      <Field label="Your name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-      <Field label="Email" type="email" autoComplete="email" hint="Openings are emailed here." value={email} onChange={(e) => setEmail(e.target.value)} />
-      <Field label="Phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      <ClientDetailsFields details={props.details} who="Who is waiting?" emailHint="Openings are emailed here." />
       {/* Hidden from people; spam robots fill it in. */}
       <div className="visually-hidden" aria-hidden="true">
         <label>
@@ -123,7 +118,7 @@ export function WaitlistJoin(props: {
       </div>
       <p className="hint">Please do not include health details here.</p>
       <div className="row">
-        <button className="btn" type="submit" disabled={busy || !name || !email || !phone}>
+        <button className="btn" type="submit" disabled={busy || !props.details.ready}>
           {busy ? "Joining…" : "Join the waitlist"}
         </button>
         <button className="btn btn-secondary" type="button" onClick={props.onClose}>

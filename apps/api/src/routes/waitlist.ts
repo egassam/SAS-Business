@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   WAITLIST_TIME_IDS,
@@ -14,7 +14,8 @@ import {
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { cancelPolicyFor } from "../cancel-policy.js";
-import { requireClient, visibleSql } from "../client-access.js";
+import { canSeeClient, requireClient, visibleSql } from "../client-access.js";
+import { sameEmail, type PortalClient, type PortalSessions } from "../portal-session.js";
 import { randomToken, sha256, type FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { acceptsReplies, mailSettings, waitlistJoinedEmail, waitlistOfferEmail, sendClientMail } from "../email.js";
@@ -36,6 +37,9 @@ import { visitStartsAt } from "../visit-links.js";
  * Who sees an entry: one for a client record follows the client privacy rules; one from the booking page,
  * which has no client record yet, is seen by the provider it asked for (everyone who books, if it asked for
  * anyone) and the front desk. Audited with ids only.
+ *
+ * A client signed in to the portal joins on their own record (owner, 2026-12-23), so that entry follows the client
+ * privacy rules too. An opening with a provider who can't see their record asks for the client's OK before booking.
  */
 
 type Business = {
@@ -70,6 +74,7 @@ export interface WaitlistDeps {
     ip: string,
     source?: "staff" | "online",
   ) => Promise<{ id: string }>;
+  portal: PortalSessions;
 }
 
 /** Called when time on someone's schedule is freed (a visit cancelled or moved). */
@@ -84,7 +89,7 @@ const BUSINESS_COLS = `b.id, b.name, b.display_name, b.timezone, b.contact_phone
   b.booking_buffer_minutes, b.waitlist_enabled, b.waitlist_cutoff_hours, b.booking_enabled, b.booking_slug, b.brand_color, b.logo_mime, b.logo_version`;
 
 export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): NotifyOpening {
-  const { db, crypto, publicUrl, bookingLimit = 5, bookingBusiness, bookableStaff, slotsFor, matchClient, sendBookedEmails, createAppointment } = deps;
+  const { db, crypto, publicUrl, bookingLimit = 5, bookingBusiness, bookableStaff, slotsFor, matchClient, sendBookedEmails, createAppointment, portal } = deps;
   const dec = (v: string | null) => (v ? crypto.decrypt(v) : "");
   const todayIn = (tz: string) => utcToZoned(Date.now(), tz).date;
   /** Business settings as the slot finder needs them, with the waitlist cutoff as the minimum notice. */
@@ -160,7 +165,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
         /** Whether this person may open the client's page (with HIPAA off, others' clients are listed by name only). */
         clientVisible: r.client_visible,
         name: r.client_id ? dec(r.client_name_enc) : dec(r.name_enc),
-        hasEmail: r.client_id ? !!r.client_email_enc : true,
+        hasEmail: r.client_id ? !!(r.email_enc || r.client_email_enc) : true,
         email: r.client_id ? null : dec(r.email_enc),
         phone: r.client_id ? null : dec(r.phone_enc),
         serviceId: r.service_id,
@@ -212,8 +217,14 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
   });
 
   // ---- Public: joining from the booking page ---------------------------------------------------
-  app.post<{ Params: { slug: string } }>("/api/book/:slug/waitlist", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post<{ Params: { slug: string } }>("/api/book/:slug/waitlist", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, (req, reply) => join(req, reply, false));
+  /** By a client signed in to the portal: on their own record. */
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/waitlist", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, (req, reply) => join(req, reply, true));
+
+  async function join(req: FastifyRequest<{ Params: { slug: string } }>, reply: FastifyReply, signedIn: boolean) {
     const b = await bookingBusiness(req.params.slug);
+    const own = signedIn ? z.object({ clientId: z.uuid(), savePhone: z.boolean().optional() }).parse(req.body) : null;
+    const me: PortalClient | null = own ? await portal.bookingClient(req, req.params.slug, b.id, own.clientId) : null;
     if (!b.waitlist_enabled) throw new HttpError(404, "not_found", "This business doesn't have a waitlist.");
     const body = z
       .object({
@@ -237,22 +248,23 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     const email = body.email.trim().toLowerCase();
     const id = (
       await db.query<{ id: string }>(
-        `INSERT INTO waitlist_entries (business_id, name_enc, email_enc, phone_enc, service_id, staff_user_id, from_date, to_date, times, source)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'online') RETURNING id`,
-        [b.id, crypto.encrypt(body.name), crypto.encrypt(email), crypto.encrypt(body.phone), svc.id, body.staffId ?? null, body.fromDate, body.toDate, body.times],
+        `INSERT INTO waitlist_entries (business_id, name_enc, email_enc, phone_enc, service_id, staff_user_id, from_date, to_date, times, source, client_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'online',$10) RETURNING id`,
+        [b.id, crypto.encrypt(body.name), crypto.encrypt(email), crypto.encrypt(body.phone), svc.id, body.staffId ?? null, body.fromDate, body.toDate, body.times, me?.id ?? null],
       )
     ).rows[0]!.id;
+    if (me && own?.savePhone) await portal.savePhone(b.id, me, body.phone, req.ip);
     await recordAudit(db, { action: "waitlist.join", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "waitlist_entry", resourceId: id, ip: req.ip, metadata: { source: "online" } });
     const mail = await mailSettings(db, crypto, b.id);
     let emailed = false;
     if (mail) {
       const msg = waitlistJoinedEmail({ name: body.name, business: b.display_name || b.name, fromDate: body.fromDate, toDate: body.toDate });
-      emailed = await sendLogged(b.id, "waitlist_joined", null, null, () => sendClientMail(mail, email, msg.subject, msg.text, msg.html));
+      emailed = await sendLogged(b.id, "waitlist_joined", me?.id ?? null, null, () => sendClientMail(mail, email, msg.subject, msg.text, msg.html));
     }
     // An opening that is already free now is offered right away.
     await offerFreeTimesFor(id).catch(() => 0);
     return reply.status(201).send({ ok: true, emailed });
-  });
+  }
 
   // ---- Offering openings -----------------------------------------------------------------------
   interface Candidate {
@@ -268,8 +280,9 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
 
   /** Emails one offer; returns whether an offer was made (never twice for the same entry and time). */
   async function makeOffer(b: Business & { waitlist_cutoff_hours: number }, c: Candidate, staffUserId: string, day: string, minute: number): Promise<boolean> {
-    const to = c.client_id ? dec(c.client_email_enc) : dec(c.email_enc);
-    const name = c.client_id ? dec(c.client_name_enc) : dec(c.name_enc);
+    // What they typed when they joined, or (added by staff) the client's record.
+    const to = dec(c.email_enc ?? c.client_email_enc);
+    const name = dec(c.name_enc ?? c.client_name_enc);
     if (!to) return false;
     const base = await publicBase(db, b.id, publicUrl);
     const mail = await mailSettings(db, crypto, b.id);
@@ -297,7 +310,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
         `SELECT w.id, w.client_id, w.name_enc, w.email_enc, w.service_id, s.duration_minutes, s.specialty, w.staff_user_id, w.times, c.name_enc AS client_name_enc, c.email_enc AS client_email_enc
            FROM waitlist_entries w JOIN services s ON s.id = w.service_id AND s.active LEFT JOIN clients c ON c.id = w.client_id
           WHERE w.business_id = $1 AND w.status = 'waiting' AND w.from_date <= $3 AND w.to_date >= $3 AND (w.staff_user_id IS NULL OR w.staff_user_id = $2)
-            AND (w.client_id IS NULL OR (c.archived_at IS NULL AND ${visibleSql("c", 2)})) ${entryId ? "AND w.id = $4" : ""}
+            AND (w.client_id IS NULL OR (c.archived_at IS NULL AND (w.source = 'online' OR ${visibleSql("c", 2)}))) ${entryId ? "AND w.id = $4" : ""}
           ORDER BY w.created_at`,
         entryId ? [businessId, staffUserId, day, entryId] : [businessId, staffUserId, day],
       )
@@ -378,6 +391,8 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     return (await openTimes(row, staff, c, row.visit_date)).includes(row.start_minute);
   }
 
+  const needsShare = async (row: Awaited<ReturnType<typeof openOffer>>): Promise<boolean> => !!row.client_id && !(await canSeeClient(db, row.id, row.staff_user_id, row.client_id));
+
   app.post("/api/waitlist-offer/open", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const row = await openOffer(tokenBody.parse(req.body).token);
     return {
@@ -391,12 +406,14 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       durationMinutes: row.duration_minutes,
       staffName: dec(row.staff_name_enc).split(" ")[0] ?? "",
       available: await stillOpen(row),
+      /** This provider can't see the client's record yet: the page asks for the client's OK. */
+      shareNeeded: await needsShare(row),
       cancelPolicy: await cancelPolicyFor(db, row.id),
     };
   });
 
   app.post("/api/waitlist-offer/book", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = tokenBody.extend({ agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }) }).parse(req.body);
+    const body = tokenBody.extend({ agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }), shareOk: z.boolean().optional() }).parse(req.body);
     const row = await openOffer(body.token);
     const taken = () => new HttpError(409, "slot_taken", "Sorry, someone else booked this opening first. You're still on the waitlist.");
     if (!(await stillOpen(row))) throw taken();
@@ -407,11 +424,15 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     let name: string;
     let email: string;
     let formsOk = true;
+    const share = await needsShare(row);
+    if (share && !body.shareOk) throw new HttpError(409, "share_needed", `Please say ${staffName} may see your record, or leave this opening for someone else.`);
     if (row.client_id) {
       clientId = row.client_id;
       const c = (await db.query("SELECT name_enc, email_enc FROM clients WHERE id = $1", [clientId])).rows[0];
-      name = dec(c.name_enc);
-      email = dec(c.email_enc);
+      name = dec(row.name_enc ?? c.name_enc);
+      email = dec(row.email_enc ?? c.email_enc);
+      // The forms link goes only to the address on file.
+      formsOk = sameEmail(email, dec(c.email_enc));
       if (await owesFee(db, b.id, clientId)) {
         await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { reason: "fee_owed", source: "waitlist" } });
         throw new HttpError(409, "fee_owed", `This opening can't be booked online. Please ${b.contact_phone ? `contact ${b.display_name || b.name} at ${b.contact_phone}` : `contact ${b.display_name || b.name}`}.`);
@@ -445,6 +466,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       if (err instanceof HttpError && ["conflict", "room_conflict", "outside_hours", "time_off", "busy_personal", "fee_owed"].includes(err.code)) throw taken();
       throw err;
     }
+    if (share) await portal.shareWithProvider(b.id, clientId, row.staff_user_id, req.ip);
     await db.query("UPDATE waitlist_entries SET status = 'booked', appointment_id = $2, client_id = COALESCE(client_id, $3), ended_at = now() WHERE id = $1", [row.entry_id, appointmentId, clientId]);
     // The entry's other offers stop working; it got its time.
     await db.query("UPDATE waitlist_offers SET used_at = now() WHERE entry_id = $1 AND used_at IS NULL", [row.entry_id]);

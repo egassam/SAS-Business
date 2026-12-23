@@ -4,6 +4,7 @@ import { formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
+import { ClientDetailsFields, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
 import { PoweredBy } from "../components/SasLogo";
 import { WaitlistJoin } from "../components/WaitlistJoin";
@@ -55,9 +56,11 @@ interface BookedExtras {
   calendar?: { uid: string; timezone: string; durationMinutes: number };
 }
 
+/** `share_needed`: only for a client signed in to the portal, before anything is booked or charged. */
 type BookAnswer =
   | ({ status?: "booked"; date: string; startMinute: number; emailed: boolean; changeByLink?: boolean; depositCents?: number } & BookedExtras)
   | { status: "not_booked" }
+  | { status: "share_needed"; staffId: string; staffName: string }
   | { status: "action"; depositId: string; clientSecret: string }
   | { status: "failed"; message: string };
 
@@ -80,9 +83,9 @@ export function BookingPage() {
   const [date, setDate] = useState("");
   const [times, setTimes] = useState<number[] | null>(null);
   const [minute, setMinute] = useState<number | null>(null);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const details = useClientDetails(slug!);
+  /** A signed-in client's OK for a provider who can't see their record yet. */
+  const [share, setShare] = useState<{ staffId: string; staffName: string; ok: boolean } | null>(null);
   const [website, setWebsite] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [textOk, setTextOk] = useState(false);
@@ -110,6 +113,10 @@ export function BookingPage() {
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "This booking page is not available."));
   }, [slug]);
+
+  // A different day, time, person or client may not need the client's OK.
+  useEffect(() => setShare(null), [serviceId, date, minute, staffId, details.client?.id]);
+  const sharing = share !== null;
 
   const who = staffId ? `&staffId=${staffId}` : "";
 
@@ -168,7 +175,9 @@ export function BookingPage() {
             ? setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.")
             : r.status === "not_booked"
               ? setNotBooked(true)
-              : setDone(booked(r)),
+              : r.status === "share_needed"
+                ? undefined
+                : setDone(booked(r)),
       )
       .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't finish the booking."));
   }, [slug, returning]);
@@ -204,8 +213,12 @@ export function BookingPage() {
     setBusy(true);
     try {
       const confirmationTokenId = deposit > 0 ? await card.token() : undefined;
-      let r = await api<BookAnswer>(`/api/book/${slug}`, {
-        body: { serviceId, date, startMinute: minute, ...(staffId ? { staffId } : {}), name, email, phone, website, ad, agreePolicy: agreed, ...(info?.textReminders && textOk ? { textOk: true } : {}), ...(confirmationTokenId ? { confirmationTokenId } : {}) },
+      let r = await details.send<BookAnswer>("book", {
+        serviceId, date, startMinute: minute, website, ad, agreePolicy: agreed,
+        ...(staffId ? { staffId } : {}),
+        ...(share?.ok ? { shareWith: share.staffId } : {}),
+        ...(info?.textReminders && textOk ? { textOk: true } : {}),
+        ...(confirmationTokenId ? { confirmationTokenId } : {}),
       });
       if (r.status === "action") {
         try {
@@ -218,6 +231,8 @@ export function BookingPage() {
       if (r.status === "failed") return setError(r.message);
       if (r.status === "action") return setError("Your bank hasn't confirmed the card yet. Please check your email in a few minutes.");
       if (r.status === "not_booked") return setNotBooked(true);
+      if (r.status === "share_needed") return setShare({ staffId: r.staffId, staffName: r.staffName, ok: false });
+      setShare(null);
       setDone(booked(r));
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken") {
@@ -241,7 +256,7 @@ export function BookingPage() {
 
       {waiting && service ? (
         <WaitlistJoin
-          slug={slug!}
+          details={details}
           business={info.name}
           serviceId={service.id}
           serviceName={service.name}
@@ -263,7 +278,7 @@ export function BookingPage() {
         <BookedScreen
           info={info}
           done={done}
-          email={email}
+          email={details.email}
           serviceName={service?.name ?? null}
           staffName={done.staffName ?? chosenName ?? null}
           headingRef={doneRef}
@@ -404,9 +419,7 @@ export function BookingPage() {
           {minute !== null && (
             <fieldset className="card stack">
               <legend className="legend">{step(6)}. Your details</legend>
-              <Field label="Your name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-              <Field label="Email" type="email" autoComplete="email" hint="Your confirmation is sent here." value={email} onChange={(e) => setEmail(e.target.value)} />
-              <Field label="Phone" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <ClientDetailsFields details={details} who="Who is this appointment for?" emailHint="Your confirmation is sent here." />
               {/* Hidden from people; spam robots fill it in. */}
               <div className="visually-hidden" aria-hidden="true">
                 <label>
@@ -448,14 +461,29 @@ export function BookingPage() {
                 <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                 <span>I agree to the cancellation policy.</span>
               </label>
-              <button className="btn btn-block" type="submit" disabled={busy || !name || !email || !phone || !agreed || (deposit > 0 && !card.ready)}>
+              {sharing && (
+                <div className="stack" style={{ gap: "0.5rem" }}>
+                  <Alert kind="info">
+                    Not booked yet. {share!.staffName} can't see your client record. To book with {share!.staffName}, tick the box below, or choose someone else or another time.
+                  </Alert>
+                  <label className="choice">
+                    <input type="checkbox" checked={share!.ok} onChange={(e) => setShare({ ...share!, ok: e.target.checked })} />
+                    <span>{share!.staffName} may see my client record.</span>
+                  </label>
+                </div>
+              )}
+              <button className="btn btn-block" type="submit" disabled={busy || !details.ready || !agreed || (sharing && !share!.ok) || (deposit > 0 && !card.ready)}>
                 {busy ? "Booking…" : deposit > 0 ? `Pay ${formatCents(deposit)} deposit and book` : `Book ${service?.name ?? ""} on ${shortDay(date)} at ${formatMinute(minute)}`}
               </button>
             </fieldset>
           )}
         </form>
       )}
-      {info.portalPath && (
+      {details.clients.length > 0 ? (
+        <p className="hint">
+          <a href={`/portal/${slug}`}>Back to your client portal</a>
+        </p>
+      ) : info.portalPath && (
         <p className="hint">
           Already a client? <a href={info.portalPath}>Sign in</a> to see or change your appointments.
         </p>

@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
-import { PORTAL_COOKIE, VIEW_CLIENT_SQL } from "../practice-view.js";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { PORTAL_COOKIE } from "../practice-view.js";
+import { portalSessions, type PortalBusiness, type PortalClient } from "../portal-session.js";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
 import { recordAudit } from "../audit.js";
@@ -33,7 +34,6 @@ export { PORTAL_COOKIE };
 const CODE_MINUTES = 10;
 const CODE_MAX_TRIES = 5;
 const CODE_RESEND_SECONDS = 30;
-const IDLE_MINUTES = 30;
 const MAX_HOURS = 8;
 
 /** Emails a 6-digit code: to sign in, or (purpose "email_change") to confirm a new email address. */
@@ -55,107 +55,15 @@ export function defaultPortalMailer(db: Db, crypto: FieldCrypto, config: Config)
 const slugParam = z.object({ slug: z.string().min(1).max(60) });
 const emailBody = z.object({ email: z.email("Enter your email address, like name@example.com.").max(254) });
 
-export interface PortalBusiness {
-  id: string;
-  name: string;
-  timezone: string;
-  contact_phone: string | null;
-  phone_contact: string;
-  booking_enabled: boolean;
-  booking_slug: string;
-  brand_color: string | null;
-  logo_mime: string | null;
-  logo_version: number;
-  /** Testing (owner, 2026-12-14): only invited clients can sign in. */
-  portal_testing: boolean;
-}
-
-export interface PortalClient {
-  id: string;
-  name: string;
-  phone: string;
-  email: string;
-  emailReminders: boolean;
-  marketingEmails: boolean;
-}
+export type { PortalBusiness, PortalClient };
 
 export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: FieldCrypto; config: Config; stripe: StripeApi; mailer?: PortalMailer }): void {
   const { db, crypto, config } = deps;
 
   const mailer = deps.mailer ?? defaultPortalMailer(db, crypto, config);
 
-  const emailHash = (businessId: string, email: string) => crypto.lookup(`portal-email:${businessId}:${email.trim().toLowerCase()}`);
+  const { emailHash, business, clientsFor, signInClients, session } = portalSessions({ db, crypto });
   const codeHash = (businessId: string, hash: string, code: string) => crypto.lookup(`portal-code:${businessId}:${hash}:${code}`);
-
-  async function business(slug: string): Promise<PortalBusiness> {
-    const b = (
-      await db.query(
-        `SELECT id, COALESCE(display_name, name) AS name, timezone, contact_phone, phone_contact, booking_enabled, booking_slug, brand_color, logo_mime, logo_version, portal_testing
-           FROM businesses WHERE booking_slug = $1 AND portal_enabled AND closed_at IS NULL`,
-        [slug.toLowerCase()],
-      )
-    ).rows[0];
-    if (!b) throw new HttpError(404, "not_found", "This client portal isn't available. Check the address with the business.");
-    return b;
-  }
-
-  /** The business's clients whose email matches (decrypted here: emails are stored encrypted). */
-  async function clientsFor(businessId: string, hash: string): Promise<PortalClient[]> {
-    const rows = (
-      await db.query(
-        "SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails FROM clients WHERE business_id = $1 AND email_enc IS NOT NULL AND archived_at IS NULL ORDER BY created_at",
-        [businessId],
-      )
-    ).rows;
-    const out: PortalClient[] = [];
-    for (const r of rows) {
-      const email = crypto.decrypt(r.email_enc);
-      if (emailHash(businessId, email) !== hash) continue;
-      out.push({ id: r.id, name: crypto.decrypt(r.name_enc), phone: r.phone_enc ? crypto.decrypt(r.phone_enc) : "", email, emailReminders: r.email_reminders, marketingEmails: r.marketing_emails });
-    }
-    return out;
-  }
-
-  /**
-   * The clients a code or session at this email may see. While the portal is in testing, only
-   * an email that was sent an invitation (to any of its clients, as a family shares one) gets in;
-   * everyone else is answered as if the email weren't on file.
-   */
-  async function signInClients(b: PortalBusiness, hash: string): Promise<PortalClient[]> {
-    const found = await clientsFor(b.id, hash);
-    if (!b.portal_testing || !found.length) return found;
-    const invited = await db.query("SELECT 1 FROM portal_invites WHERE business_id = $1 AND client_id = ANY($2) AND status = 'sent' LIMIT 1", [b.id, found.map((c) => c.id)]);
-    return invited.rowCount ? found : [];
-  }
-
-  /** "View as client" in the practice business: that one client, with or without an email. */
-  async function viewedClient(businessId: string, clientId: string): Promise<PortalClient[]> {
-    const rows = (await db.query(`SELECT c.id, c.name_enc, c.phone_enc, c.email_enc, c.email_reminders, c.marketing_emails FROM clients c WHERE ${VIEW_CLIENT_SQL}`, [clientId, businessId])).rows;
-    return rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: r.phone_enc ? crypto.decrypt(r.phone_enc) : "", email: r.email_enc ? crypto.decrypt(r.email_enc) : "", emailReminders: r.email_reminders, marketingEmails: r.marketing_emails }));
-  }
-
-  /** The signed-in client's session for this business, or a 401. Keeps it alive while in use. */
-  async function session(req: FastifyRequest, b: PortalBusiness): Promise<{ id: string; clients: PortalClient[] }> {
-    const token = req.cookies[PORTAL_COOKIE];
-    const signedOut = new HttpError(401, "portal_signed_out", "Please sign in again.");
-    if (!token) throw signedOut;
-    const s = (
-      await db.query<{ id: string; email_hash: string; view_client_id: string | null }>(
-        `UPDATE portal_sessions SET last_seen_at = now()
-          WHERE token_hash = $1 AND business_id = $2 AND expires_at > now() AND last_seen_at > now() - $3 * interval '1 minute'
-          RETURNING id, email_hash, view_client_id`,
-        [sha256(token), b.id, IDLE_MINUTES],
-      )
-    ).rows[0];
-    if (!s) throw signedOut;
-    const clients = s.view_client_id ? await viewedClient(b.id, s.view_client_id) : await signInClients(b, s.email_hash);
-    // The business removed or changed the email: the session ends.
-    if (!clients.length) {
-      await db.query("DELETE FROM portal_sessions WHERE id = $1", [s.id]);
-      throw signedOut;
-    }
-    return { id: s.id, clients };
-  }
 
   const setCookie = (reply: FastifyReply, token: string) =>
     reply.setCookie(PORTAL_COOKIE, token, { path: "/api/portal", httpOnly: true, sameSite: "strict", secure: cookieSecure(config), maxAge: MAX_HOURS * 3600 });
@@ -319,6 +227,23 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
         id: r.id, number: r.receipt_number, date: r.sale_date, totalCents: r.total_cents, refundedCents: r.refunded_cents, items: (r.items as Array<{ name_enc: string | null }>).map((l) => storedName(crypto, l)), clientName: names.get(r.client_id) ?? "",
       })),
     };
+  });
+
+  /**
+   * The booking page fills in who's booking from here (owner, 2026-12-23). Signed out, or no portal: nobody, not an
+   * error, because everyone who opens the booking page asks.
+   */
+  app.get<{ Params: { slug: string } }>("/api/portal/:slug/booking-details", async (req) => {
+    if (!req.cookies[PORTAL_COOKIE]) return { clients: [] };
+    try {
+      const b = await business(slugParam.parse(req.params).slug);
+      const s = await session(req, b);
+      await recordAudit(db, { action: "portal.booking_details", outcome: "success", businessId: b.id, resourceType: "client", resourceId: s.clients[0]!.id, ip: req.ip, metadata: { clients: s.clients.length } });
+      return { clients: s.clients.map((c) => ({ id: c.id, name: c.name, email: c.email, phone: c.phone })) };
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 401 || err.status === 404)) return { clients: [] };
+      throw err;
+    }
   });
 
   /** A change-or-cancel link for one upcoming visit (the same page as the email link). */

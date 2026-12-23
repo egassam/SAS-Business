@@ -1,6 +1,6 @@
 import { videoBlocks } from "../video-times.js";
 import { recordAdBooking } from "./ads.js";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import QRCode from "qrcode";
 import { z } from "zod";
@@ -32,7 +32,8 @@ import { sha256 } from "../crypto.js";
 import type * as S from "./scheduling.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { emailFormsLink } from "../intake-links.js";
-import { grantProvider, visibleSql } from "../client-access.js";
+import { canSeeClient, grantProvider, visibleSql } from "../client-access.js";
+import { portalSessions, sameDigits, sameEmail, type PortalClient } from "../portal-session.js";
 import { assignRoom, roomCalendars } from "../rooms.js";
 import { classBlocks } from "../class-times.js";
 import { registerWaitlist, type NotifyOpening } from "./waitlist.js";
@@ -133,6 +134,34 @@ export function registerBooking(
     await recordAudit(db, { action: "client.text_consent", outcome: "success", actorUserId: null, businessId, resourceType: "client", resourceId: clientId, ip, metadata: { source: "booking", ok: true } });
   }
 
+  /** An unpaid no-show or late-cancel charge: nothing is booked, and why is told by email, only at the address on file. */
+  async function refusedForFee(
+    b: { id: string; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string },
+    clientId: string,
+    /** Their email on file ("" when there is none). */
+    onFile: string,
+    visitDate: string,
+    startMinute: number,
+    ip: string,
+  ): Promise<boolean> {
+    if (!(await owesFee(db, b.id, clientId))) return false;
+    await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: ip, metadata: { reason: "fee_owed" } });
+    const mail = await mailSettings(db, crypto, b.id);
+    if (mail && onFile) {
+      const msg = bookingNotMadeEmail({ business: b.display_name || b.name, date: visitDate, minute: startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, canReply: acceptsReplies(mail) });
+      const log = (
+        await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, clientId, visitDate])
+      ).rows[0]!.id;
+      try {
+        await sendClientMail(mail, onFile, msg.subject, msg.text, msg.html);
+        await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
+      } catch {
+        await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
+      }
+    }
+    return true;
+  }
+
   /**
    * Finds the client by email or phone among the provider's own clients, or adds them (online booking and
    * waitlist bookings). With an unpaid no-show or late-cancel charge nothing is booked: the client is told by
@@ -166,24 +195,7 @@ export function registerBooking(
     // The answer stays general, so it says nothing about whether this person is a client.
     // The page says it couldn't be booked online (owner, 2026-12-20: "Show the true result"), without the reason:
     // a match can come from a phone number anyone can type. Why is told by email, only at the address on file.
-    if (existing && (await owesFee(db, b.id, existing.id))) {
-      await recordAudit(db, { action: "booking.refused", outcome: "denied", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: existing.id, ip: ip, metadata: { reason: "fee_owed" } });
-      const mail = await mailSettings(db, crypto, b.id);
-      const onFile = existing.email_enc ? crypto.decrypt(existing.email_enc) : "";
-      if (mail && onFile) {
-        const msg = bookingNotMadeEmail({ business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, canReply: acceptsReplies(mail) });
-        const log = (
-          await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, visit_date, status, attempts) VALUES ($1,'booking_refused',$2,$3,'sending',1) RETURNING id", [b.id, existing.id, body.date])
-        ).rows[0]!.id;
-        try {
-          await sendClientMail(mail, onFile, msg.subject, msg.text, msg.html);
-          await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
-        } catch {
-          await db.query("UPDATE email_log SET status = 'failed', error = 'could not be sent' WHERE id = $1", [log]);
-        }
-      }
-      return { refused: { status: "not_booked", ok: false } };
-    }
+    if (existing && (await refusedForFee(b, existing.id, existing.email_enc ? crypto.decrypt(existing.email_enc) : "", visitDate, startMinute, ip))) return { refused: { status: "not_booked", ok: false } };
     let clientId: string;
     if (existing) {
       clientId = existing.id;
@@ -350,7 +362,8 @@ export function registerBooking(
     return openSlots({ date: day, durationMinutes: duration, hours: staff.hours, booked, timeOff, bufferMinutes: b.booking_buffer_minutes, earliestMinute });
   }
 
-  const notifyOpening = registerWaitlist(app, { db, crypto, publicUrl, bookingLimit, bookingBusiness, bookableStaff, slotsFor, matchClient, sendBookedEmails, createAppointment });
+  const portal = portalSessions({ db, crypto });
+  const notifyOpening = registerWaitlist(app, { db, crypto, publicUrl, bookingLimit, bookingBusiness, bookableStaff, slotsFor, matchClient, sendBookedEmails, createAppointment, portal });
 
   app.get<{ Params: { slug: string } }>("/api/book/:slug", async (req) => {
     const b = await bookingBusiness(req.params.slug);
@@ -449,8 +462,20 @@ export function registerBooking(
     return { openings };
   });
 
-  app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post<{ Params: { slug: string } }>("/api/book/:slug", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, (req, reply) => bookOnline(req, reply, false));
+
+  /**
+   * The same booking by a client signed in to the portal (owner, 2026-12-23): always on their own record, whatever
+   * email or phone they type. Under /api/portal, the only place the portal's cookie is sent.
+   */
+  app.post<{ Params: { slug: string } }>("/api/portal/:slug/book", { config: { rateLimit: { max: bookingLimit, timeWindow: "1 minute" } } }, (req, reply) => bookOnline(req, reply, true));
+
+  async function bookOnline(req: FastifyRequest<{ Params: { slug: string } }>, reply: FastifyReply, signedIn: boolean) {
     const b = await bookingBusiness(req.params.slug);
+    const own = signedIn
+      ? z.object({ clientId: z.uuid(), /** The provider the client agreed may see their record. */ shareWith: z.uuid().optional(), savePhone: z.boolean().optional() }).parse(req.body)
+      : null;
+    const me: PortalClient | null = own ? await portal.bookingClient(req, req.params.slug, b.id, own.clientId) : null;
     const body = z
       .object({
         serviceId: z.uuid(),
@@ -481,6 +506,10 @@ export function registerBooking(
     // Recheck the time is still open (someone may have just taken it), then pick who is free
     // (only people of the service's specialty).
     const staff = (await bookableStaff(b.id, svc.specialty)).filter((s) => !body.staffId || s.id === body.staffId);
+    // A signed-in client who chose "Anyone" goes first to someone who already sees their record.
+    const knows = new Set<string>();
+    if (me) for (const s of staff) if (await canSeeClient(db, b.id, s.id, me.id)) knows.add(s.id);
+    if (me) staff.sort((x, y) => Number(knows.has(y.id)) - Number(knows.has(x.id)));
     let chosen: string | null = null;
     for (const s of staff) {
       if ((await slotsFor(b, s, body.date, svc.duration_minutes)).includes(body.startMinute)) {
@@ -492,10 +521,22 @@ export function registerBooking(
       throw new HttpError(409, "slot_taken", "Sorry, that time was just taken. Please choose another.");
     }
 
-    const matched = await matchClient(b, chosen, body, req.ip, body.date, body.startMinute);
+    const email = body.email.trim().toLowerCase();
+    // Their record isn't handed to a provider who can't see it without their OK, so they're asked first.
+    const share = !!me && !knows.has(chosen);
+    if (share && own?.shareWith !== chosen) {
+      return reply.status(200).send({ status: "share_needed", staffId: chosen, staffName: staff.find((s) => s.id === chosen)!.name });
+    }
+    let matched: Awaited<ReturnType<typeof matchClient>>;
+    if (me) {
+      if (await refusedForFee(b, me.id, me.email, body.date, body.startMinute, req.ip)) return reply.status(200).send({ status: "not_booked", ok: false });
+      // Their forms link goes only to the address on file, as for anyone else.
+      matched = { clientId: me.id, existing: true, byEmail: sameEmail(me.email, email) };
+    } else {
+      matched = await matchClient(b, chosen, body, req.ip, body.date, body.startMinute);
+    }
     if (matched.refused) return reply.status(200).send(matched.refused);
     const { clientId, existing, byEmail } = matched;
-    const email = body.email.trim().toLowerCase();
 
     // Book with the normal checks: double-booking (all future dates) and working hours.
     let result: { id: string };
@@ -511,6 +552,11 @@ export function registerBooking(
         throw new HttpError(409, "slot_taken", "Sorry, that time is no longer available. Please choose another.");
       }
       throw err;
+    }
+    if (me) {
+      if (share) await portal.shareWithProvider(b.id, me.id, chosen, req.ip);
+      if (own?.savePhone) await portal.savePhone(b.id, me, body.phone, req.ip);
+      if (body.textOk && textingAvailable && !!b.text_reminders && body.phone.replace(/\D/g, "").length >= 10 && (own?.savePhone || sameDigits(body.phone, me.phone))) await recordTextConsent(b.id, me.id, req.ip);
     }
     await recordAdBooking(db, b.id, body.ad, result.id, !existing).catch(() => undefined);
     // Kept as proof the client agreed to the cancellation policy (ids only).
@@ -548,7 +594,7 @@ export function registerBooking(
       status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0,
       ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink }),
     });
-  });
+  }
 
   /** What the "You're booked" screen needs beyond the time: who, the calendar file's id, and the forms link for a new client. */
   function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null }) {
