@@ -98,6 +98,8 @@ test("workouts in the client portal: what's next, one button with no second code
   await first.context.close();
   const again = await portal(browser, info, slug, email);
   await again.m.getByRole("button", { name: "Open workouts" }).click();
+  // The portal has a Sign out button too: wait for the workouts page.
+  await expect(again.m.getByRole("heading", { name: "Today: Day B" })).toBeVisible();
   await again.m.getByRole("button", { name: "Sign out" }).click();
   await expect(again.m.getByText("You're signed out on this phone.")).toBeVisible();
   await again.m.goto(`/portal/${slug}`);
