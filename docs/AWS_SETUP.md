@@ -364,6 +364,12 @@ The laptop install has since been removed.)
 It takes no database snapshot first; the daily backups (step 11) are the way back if a database change goes wrong.
 Going back to the old code does not undo a database change, so changes are kept additive.
 
+**Old copies (since 2026-12-23):** after each good update, `/opt/sas-config/clean-images.sh` (source:
+`infra/aws/clean-images.sh`) deletes old app images, keeping the running one and the one before, and trims build
+leftovers to 2 GB. The result is in the same log. A server made again from `sas-business.yaml` needs it put back: copy
+the script there (mode 700) and, in `update.sh`, add this line after the "health check passed" one:
+`logger -t sas-update "clean-up: $(/opt/sas-config/clean-images.sh 2>&1 || true)" || true`
+
 By hand, when needed, on the server (Session Manager):
 1. **RDS → sas-db → Actions → Take snapshot** (`sas-db-before-update-<date>`).
 2. `cd /opt/sas && sudo git pull` (branch `foundation`).
