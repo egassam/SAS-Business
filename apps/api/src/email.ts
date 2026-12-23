@@ -596,6 +596,16 @@ export function classReminderEmail(v: { name: string; business: string; classNam
   return { subject, text, html };
 }
 
+/** A trainer answered a form check (owner, 2026-12-23): only that an answer is waiting, never what about. */
+export function formCheckReplyEmail(v: { name: string; business: string; link: string | null }) {
+  const first = v.name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const subject = `You have a reply from ${v.business}`;
+  const line = `Someone at ${v.business} wrote back to you. Open your page to read it.`;
+  const text = `Hi ${first},\n\n${line}${v.link ? `\n\nRead the reply:\n${v.link}` : ""}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${v.link ? `<p><a href="${esc(v.link)}">Read the reply</a></p>` : ""}<p>${esc(v.business)}</p>`;
+  return { subject, text, html };
+}
+
 /**
  * Class pack emails (owner, 2026-12-17): the purchase (with the private link to the pack's page), 1 class
  * left, and 7 days before it expires (with a link to buy another). The pack's name is left out where HIPAA

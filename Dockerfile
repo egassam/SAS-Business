@@ -14,6 +14,8 @@ RUN pnpm --filter @sas/web exec vite build
 
 FROM node:22-slim
 WORKDIR /app
+# ffmpeg makes workout videos smaller (apps/api/src/videos.ts).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN corepack enable && useradd --system --uid 10001 sas
 COPY --from=build /app /app
 USER sas

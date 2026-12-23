@@ -31,14 +31,19 @@ const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 const PHOTOS_MAX = 300;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.").refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), "Choose a date.");
 
-/** Marks someone under 18 (deleting any measurements and photos), or not. */
+/** Under 18: their form-check videos go; what the trainer wrote back stays. */
+export const deleteFormVideos = (q: Pick<Db, "query">, clientId: string) => q.query("DELETE FROM fitness_videos WHERE check_id IN (SELECT id FROM fitness_form_checks WHERE client_id = $1)", [clientId]);
+
+/** Marks someone under 18 (deleting any measurements, photos and form-check videos), or not. */
 export async function setMinor(db: Db, businessId: string, clientId: string, minor: boolean): Promise<void> {
   await inTransaction(db, async (c) => {
     await c.query(
       "INSERT INTO fitness_people (client_id, business_id, minor) VALUES ($1,$2,$3) ON CONFLICT (client_id) DO UPDATE SET minor = $3, adult_at = CASE WHEN $3 THEN NULL ELSE fitness_people.adult_at END",
       [clientId, businessId, minor],
     );
-    if (minor) for (const t of ["fitness_measures", "fitness_photos", "fitness_photo_viewers"]) await c.query(`DELETE FROM ${t} WHERE client_id = $1`, [clientId]);
+    if (!minor) return;
+    for (const t of ["fitness_measures", "fitness_photos", "fitness_photo_viewers"]) await c.query(`DELETE FROM ${t} WHERE client_id = $1`, [clientId]);
+    await deleteFormVideos(c, clientId);
   });
 }
 

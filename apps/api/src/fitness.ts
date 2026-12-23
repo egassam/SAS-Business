@@ -41,9 +41,9 @@ export async function workoutAccess(db: Q, businessId: string, clientId: string,
 
 /** Everything a person's workouts are made of. All of it is deleted a year after their access ends.
  * Notes between trainers and providers stay: they are part of the client's record with the business. */
-const PERSON_TABLES = ["fitness_sets", "fitness_hurts", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos", "fitness_photo_viewers", "fitness_checkins", "fitness_trainers", "fitness_people"];
+const PERSON_TABLES = ["fitness_sets", "fitness_hurts", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos", "fitness_photo_viewers", "fitness_checkins", "fitness_form_checks", "fitness_trainers", "fitness_people"];
 /** SQL: this client has something of their own saved. */
-export const hasWorkoutsSql = (clientCol: string) => `(${["fitness_sets", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos", "fitness_checkins"].map((t) => `EXISTS (SELECT 1 FROM ${t} h WHERE h.client_id = ${clientCol})`).join(" OR ")})`;
+export const hasWorkoutsSql = (clientCol: string) => `(${["fitness_sets", "fitness_plans", "fitness_goals", "fitness_measures", "fitness_photos", "fitness_checkins", "fitness_form_checks"].map((t) => `EXISTS (SELECT 1 FROM ${t} h WHERE h.client_id = ${clientCol})`).join(" OR ")})`;
 
 /** The last day a former member can still look: a year after their access ended. */
 export async function keptUntil(db: Q, businessId: string, clientId: string): Promise<string> {

@@ -7,6 +7,7 @@ import { cryptoFromConfig } from "./crypto.js";
 import { archiveStoreFromConfig } from "./audit-archive.js";
 import { createDb } from "./db.js";
 import { startJobs } from "./jobs.js";
+import { videoStoreFromConfig } from "./videos.js";
 import { createSmsSender } from "./sms.js";
 import { stripeApi } from "./stripe.js";
 
@@ -26,6 +27,7 @@ const stop = startJobs({
   stripe: stripeApi(config.STRIPE_API_BASE, fetch, watchStripe(db)),
   plaidApiBase: config.PLAID_API_BASE,
   metaApiBase: config.META_API_BASE,
+  videoStore: videoStoreFromConfig(config),
   sms: createSmsSender(config),
   ...(store ? { archive: { store, keepMonths: config.AUDIT_ARCHIVE_AFTER_MONTHS } } : {}),
 });

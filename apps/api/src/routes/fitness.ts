@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { LOAD_AREAS, MEASURES, NON_PROVIDER_ROLES, STARTER_EXERCISES, can, regionLabel, videoLinkProblem } from "@sas/core";
+import { LOAD_AREAS, MEASURES, NON_PROVIDER_ROLES, STARTER_EXERCISES, VIDEO_SPACE_BYTES, can, regionLabel, videoLinkProblem } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership, type MembershipContext } from "../auth.js";
 import { canSeeClient } from "../client-access.js";
@@ -11,6 +11,8 @@ import { newCode, planOf, runsTheGym, seesHurtSql, seesWorkoutsSql, setsOf } fro
 import { publicBase } from "../intake-links.js";
 import { jpegSize } from "../social.js";
 import { registerProgress, setMinor } from "./fitness-progress.js";
+import { CLIP_COLUMNS, type Videos } from "../videos.js";
+import { sendVideo, videoBody } from "./form-checks.js";
 import { businessToday } from "./memberships.js";
 import { inTransaction } from "./scheduling.js";
 
@@ -32,7 +34,7 @@ export async function requireWorkouts(db: Db, m: MembershipContext, clientId: st
   return clientId;
 }
 
-export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }: { db: Db; crypto: FieldCrypto; publicUrl?: string }): void {
+export function registerFitness(app: FastifyInstance, { db, crypto, videos, publicUrl }: { db: Db; crypto: FieldCrypto; videos: Videos; publicUrl?: string }): void {
   type P = { Params: { id: string } };
   type PE = { Params: { id: string; exerciseId: string } };
   type PC = { Params: { id: string; clientId: string } };
@@ -53,7 +55,7 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     const b = (await db.query("SELECT workouts_on, workout_code FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     const exercises = (
       await db.query(
-        `SELECT e.id, e.code, e.name, e.equipment, e.measure, e.areas, e.how_to, e.video_url, e.photo IS NOT NULL AS has_photo, e.photo_version,
+        `SELECT e.id, e.code, e.name, e.equipment, e.measure, e.areas, e.how_to, e.video_url, e.photo IS NOT NULL AS has_photo, e.photo_version, ${CLIP_COLUMNS},
                 ARRAY(SELECT w.swap_id FROM fitness_swaps w JOIN fitness_exercises s ON s.id = w.swap_id AND s.archived_at IS NULL WHERE w.exercise_id = e.id ORDER BY w.position)::text[] AS swaps
            FROM fitness_exercises e WHERE e.business_id = $1 AND e.archived_at IS NULL ORDER BY lower(e.name)`,
         [m.businessId],
@@ -68,9 +70,11 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
       link: b.workout_code ? `${base ?? ""}/workout/${b.workout_code}` : null,
       canManage: runsTheGym(m.role),
       canEdit: can(m.role, "notes:write"),
+      videos: videos.on ? { used: await videos.used(m.businessId), space: VIDEO_SPACE_BYTES } : null,
       exercises: exercises.map((e) => ({
         id: e.id, code: e.code, name: e.name, equipment: e.equipment, measure: e.measure, areas: e.areas, howTo: e.how_to, videoUrl: e.video_url, swaps: e.swaps,
         photoUrl: e.has_photo ? `/api/businesses/${m.businessId}/fitness/exercises/${e.id}/photo?v=${e.photo_version}` : null,
+        clipUrl: videos.on && e.clip_id ? `/api/businesses/${m.businessId}/fitness/exercises/${e.id}/clip?v=${e.clip_id}` : null, clipState: e.clip_state,
       })),
       broken: broken.map((r) => ({ id: r.id, exerciseId: r.exercise_id, name: r.name, note: r.note_enc ? crypto.decrypt(r.note_enc) : "", at: r.created_at })),
     };
@@ -170,6 +174,7 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     const m = await editor(req, req.params.id);
     const e = await exerciseIn(m, req.params.exerciseId);
     await db.query("UPDATE fitness_exercises SET archived_at = now() WHERE id = $1", [e.id]);
+    await db.query("DELETE FROM fitness_videos WHERE exercise_id = $1", [e.id]);
     await db.query("UPDATE fitness_broken SET fixed_at = now(), fixed_by = $2 WHERE exercise_id = $1 AND fixed_at IS NULL", [e.id, m.userId]);
     await audit(req, m, "fitness.exercise_remove", "fitness_exercise", e.id);
     return { ok: true };
@@ -193,6 +198,30 @@ export function registerFitness(app: FastifyInstance, { db, crypto, publicUrl }:
     const photo = (await db.query<{ photo: Buffer | null }>("SELECT photo FROM fitness_exercises WHERE id = $1", [e.id])).rows[0]!.photo;
     if (!photo) throw new HttpError(404, "not_found");
     return reply.type("image/jpeg").send(photo);
+  });
+
+  // ---- The business's own clip (owner, 2026-12-23): anyone who scans the machine's code sees it ----
+  app.put<PE>("/api/businesses/:id/fitness/exercises/:exerciseId/clip", { bodyLimit: 320 * 1024 * 1024 }, async (req) => {
+    const m = await editor(req, req.params.id);
+    const e = await exerciseIn(m, req.params.exerciseId);
+    const { body, bytes } = videoBody(req);
+    await videos.receive(body, bytes, { businessId: m.businessId, exerciseId: e.id });
+    await audit(req, m, "fitness.clip_set", "fitness_exercise", e.id);
+    return { ok: true };
+  });
+  app.delete<PE>("/api/businesses/:id/fitness/exercises/:exerciseId/clip", async (req) => {
+    const m = await editor(req, req.params.id);
+    const e = await exerciseIn(m, req.params.exerciseId);
+    await db.query("DELETE FROM fitness_videos WHERE exercise_id = $1", [e.id]);
+    await audit(req, m, "fitness.clip_remove", "fitness_exercise", e.id);
+    return { ok: true };
+  });
+  app.get<PE>("/api/businesses/:id/fitness/exercises/:exerciseId/clip", async (req, reply) => {
+    const m = await team(req, req.params.id);
+    const e = await exerciseIn(m, req.params.exerciseId);
+    const clip = (await db.query<{ clip_id: string | null }>(`SELECT ${CLIP_COLUMNS} FROM fitness_exercises e WHERE e.id = $1`, [e.id])).rows[0]!.clip_id;
+    if (!clip) throw new HttpError(404, "not_found");
+    return sendVideo(reply, await videos.read(clip));
   });
 
   /** QR signs to print: the machine's name and address, never a person. */

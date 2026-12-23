@@ -15,6 +15,7 @@ import { publishDuePosts } from "./social.js";
 import { sendAutoEmails } from "./auto-emails.js";
 import { runInvoiceFollowUps } from "./invoice-jobs.js";
 import { forgetFormerMembers } from "./fitness.js";
+import { tidyVideos, type VideoStore } from "./videos.js";
 import { deleteOldSaleDrafts } from "./routes/sale-drafts.js";
 import { RekeyError, rekeyIfNeeded } from "./rekey.js";
 import { checkWaitingGiftOrders } from "./routes/online-gifts.js";
@@ -92,9 +93,11 @@ export function startJobs(opts: {
   sms?: SmsSender | null;
   /** Tests only: a stand-in for Plaid. */
   plaidApiBase?: string;
+  /** Where workout videos are kept, when they are. */
+  videoStore?: VideoStore | null;
   metaApiBase?: string;
 }): () => void {
-  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms, plaidApiBase, metaApiBase } = opts;
+  const { db, crypto, log, intervalSeconds, archive, publicUrl, stripe, sms, plaidApiBase, metaApiBase, videoStore = null } = opts;
   const holder = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
   const leaseSeconds = Math.max(intervalSeconds * 3, 600);
   let running = false;
@@ -117,7 +120,7 @@ export function startJobs(opts: {
         await runAuditCheck(db, crypto, log).catch(() => {});
         // While the data key is being changed: encrypt everything again with the new key.
         try {
-          const r = await rekeyIfNeeded(db, crypto);
+          const r = await rekeyIfNeeded(db, crypto, videoStore);
           if (r) log.info({ ...r }, r.remaining ? "data key change: some values still on an earlier key" : "data key change: everything is on the new key");
         } catch (err) {
           log.error({ err: { name: (err as Error)?.name, message: err instanceof RekeyError ? err.message : undefined } }, "ALERT data key change could not finish");
@@ -191,6 +194,16 @@ export function startJobs(opts: {
         lastWorkoutRun = Date.now();
         const fm = await forgetFormerMembers(db);
         if (fm.deleted) log.info({ deleted: fm.deleted }, "former members' workouts deleted after a year");
+      }
+      // Workout videos: form checks past 90 days, and files of deleted videos (owner, 2026-12-23).
+      if (videoStore) {
+        try {
+          const tv = await tidyVideos(db, videoStore);
+          if (tv.expired || tv.files) log.info({ expired: tv.expired, files: tv.files }, "workout videos deleted");
+        } catch (err) {
+          // Storage not answering doesn't stop the rest; it's tried again next time.
+          log.error({ err: { name: (err as Error).name } }, "workout videos could not be tidied");
+        }
       }
       // Sales in progress left untouched for 7 days (owner, 2026-12-20).
       const sd = await deleteOldSaleDrafts(db);

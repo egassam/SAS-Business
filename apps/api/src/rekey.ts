@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { recordAudit } from "./audit.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
+import { rekeyVideos, type VideoStore } from "./videos.js";
 
 /**
  * Changing the data key (HIPAA 164.312(a)(2)(iv): a key that may have been exposed can be
@@ -88,7 +89,10 @@ export async function rekeyStatus(db: Pick<Db, "query">, crypto: FieldCrypto): P
     if (n) byTable[t.name] = n;
     remaining += n;
   }
-  return { keyId: crypto.keyId, remaining, byTable };
+  // Workout videos are files outside the database; each row says which key its file is on.
+  const videos = Number((await db.query("SELECT count(*) FROM fitness_videos WHERE state = 'ready' AND key_id <> $1", [crypto.keyId])).rows[0].count);
+  if (videos) byTable.fitness_videos = videos;
+  return { keyId: crypto.keyId, remaining: remaining + videos, byTable };
 }
 
 async function inTransaction<T>(db: Db, fn: (c: PoolClient) => Promise<T>): Promise<T> {
@@ -228,13 +232,14 @@ export interface RekeyResult {
  * hashes. Records the run and an activity log event (counts only). Throws RekeyError
  * when a value's key isn't loaded (the run is recorded with that error).
  */
-export async function runRekey(db: Db, crypto: FieldCrypto): Promise<RekeyResult> {
+export async function runRekey(db: Db, crypto: FieldCrypto, videoStore: VideoStore | null = null): Promise<RekeyResult> {
   const run = (await db.query<{ id: string }>("INSERT INTO rekey_runs (key_id) VALUES ($1) RETURNING id", [crypto.keyId])).rows[0]!.id;
   const counts = { values: 0, files: 0 };
   let lookups = 0;
   try {
     for (const t of await encryptedTables(db)) await rekeyTable(db, crypto, t, counts);
     lookups = await rekeyLookups(db, crypto);
+    if (videoStore) counts.files += await rekeyVideos(db, crypto, videoStore);
   } catch (err) {
     const message = err instanceof RekeyError ? err.message : ((err as Error)?.name ?? "Error");
     await db.query("UPDATE rekey_runs SET finished_at = now(), values_changed = $2, files_changed = $3, lookups_changed = $4, error = $5 WHERE id = $1", [
@@ -256,9 +261,9 @@ export async function runRekey(db: Db, crypto: FieldCrypto): Promise<RekeyResult
  * loaded and no run for the current key has finished with nothing left). Afterwards it
  * does nothing, so keeping earlier keys loaded for old backups costs nothing.
  */
-export async function rekeyIfNeeded(db: Db, crypto: FieldCrypto): Promise<RekeyResult | null> {
+export async function rekeyIfNeeded(db: Db, crypto: FieldCrypto, videoStore: VideoStore | null = null): Promise<RekeyResult | null> {
   if (!crypto.hasPreviousKeys) return null;
   const done = await db.query("SELECT 1 FROM rekey_runs WHERE key_id = $1 AND remaining = 0 AND error IS NULL", [crypto.keyId]);
   if (done.rowCount) return null;
-  return runRekey(db, crypto);
+  return runRekey(db, crypto, videoStore);
 }

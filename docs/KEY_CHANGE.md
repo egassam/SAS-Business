@@ -19,7 +19,7 @@ Nothing has to stop: the app keeps working while it changes.
    about it), so values under the old key are still read with the old key.
 3. The **rekey job** (`apps/api/src/rekey.ts`) encrypts every value again with the new key:
    every column named `*_enc` in every table (found from the database itself, so new
-   modules are covered), receipt files, and the lookup hashes. It works in batches of 500,
+   modules are covered), receipt files, workout videos (kept in the videos bucket), and the lookup hashes. It works in batches of 500,
    one transaction each, and changes a value only if nobody changed it meanwhile. Signed
    notes, intake forms, agreements and account credit stay locked: the database lets the
    job rewrite only their encrypted columns, and only while it runs (migration 056).

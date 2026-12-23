@@ -20,7 +20,7 @@ import type { Db } from "./db.js";
 /** App-internal tables, or ones with nothing of the business's own. */
 const SKIP_TABLES = new Set([
   "schema_migrations", "job_leases", "sessions", "users",
-  "audit_chain_heads", "audit_archive_marks", "audit_archives", "audit_check_runs", "audit_chain_status",
+  "audit_chain_heads", "audit_archive_marks", "audit_archives", "audit_check_runs", "audit_chain_status", "video_trash",
 ]);
 
 /** Columns never exported: sign-in secrets, link tokens, lookup hashes and the mailbox password. */
@@ -32,6 +32,8 @@ export function isSecretColumn(table: string, column: string): boolean {
   if (table === "hr_packets" && column === "draft_enc") return true;
   // A member's private progress photos: theirs, seen only by who they chose (owner, 2026-12-22).
   if (table === "fitness_photos" && column === "file_enc") return true;
+  // A form check is between the member and the one they picked, the owner left out (owner, 2026-12-23).
+  if (table === "fitness_form_checks" && column.endsWith("_enc")) return true;
   return false;
 }
 
@@ -142,7 +144,8 @@ What's inside
 
 Not included, on purpose: passwords, PINs, two-step sign-in secrets, link tokens and
 your email account's password. Members' progress photos aren't included either:
-each person downloads their own. Cell values a spreadsheet would treat as a formula
+each person downloads their own. Workout videos, and what's written in form checks,
+aren't included. Cell values a spreadsheet would treat as a formula
 start with an apostrophe (').
 `;
 

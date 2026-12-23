@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  No SAS Business - workout videos (owner approved, 2026-12-23). One private bucket and the server's permission to use it.
+  A stack of its own, so making or changing it never touches the live server. Steps: docs/AWS_SETUP.md, "Workout videos".
+
+Parameters:
+  DataKmsKeyArn:
+    Type: String
+    AllowedPattern: "^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[a-f0-9-]+$"
+    Description: ARN of the key behind alias/sas-business (KMS, Customer managed keys).
+  ServerRoleName:
+    Type: String
+    Default: sas-server
+
+Resources:
+  VideosBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "sas-${AWS::AccountId}-videos"
+      # No versions on purpose: a video a member deletes is gone, not kept behind the scenes.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: aws:kms, KMSMasterKeyID: !Ref DataKmsKeyArn }
+            BucketKeyEnabled: true
+            BlockedEncryptionTypes: { EncryptionType: [SSE-C] }
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: clear-unfinished-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+
+  VideosBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref VideosBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EncryptedConnectionsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt VideosBucket.Arn, !Sub "${VideosBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # The server's role already may use the KMS key (sas-business.yaml).
+  ServerVideosPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref ServerRoleName
+      PolicyName: sas-videos
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
+            Resource: !Sub "${VideosBucket.Arn}/videos/*"
+          # So a missing file reads as missing, not as "access denied".
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt VideosBucket.Arn
+
+Outputs:
+  BucketName:
+    Value: !Ref VideosBucket

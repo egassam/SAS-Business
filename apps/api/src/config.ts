@@ -46,6 +46,13 @@ const schema = z.object({
   AUDIT_ARCHIVE_S3_PREFIX: z.string().optional(),
   AUDIT_ARCHIVE_KMS_KEY_ID: z.string().optional(),
   AUDIT_ARCHIVE_DIR: z.string().optional(),
+  /**
+   * Videos in Workouts (owner, 2026-12-23): a private bucket online, or a folder in development and tests. Without
+   * either, nothing about videos shows. The app encrypts each file itself first (src/videos.ts).
+   */
+  VIDEO_S3_BUCKET: z.string().optional(),
+  VIDEO_KMS_KEY_ID: z.string().optional(),
+  VIDEO_DIR: z.string().optional(),
   AI_PROVIDER: z.enum(["mock", "bedrock"]).default("mock"),
   BEDROCK_MODEL_ID: z.string().optional(),
   /**
@@ -121,6 +128,7 @@ export function hostedProblems(config: Config): string[] {
   if (config.KISI_API_BASE !== "https://api.kisi.io") problems.push("KISI_API_BASE is for tests only; leave it out online.");
   if (config.PLAID_API_BASE) problems.push("PLAID_API_BASE is for tests only; leave it out online.");
   if (config.META_API_BASE) problems.push("META_API_BASE is for tests only; leave it out online.");
+  if (config.VIDEO_DIR) problems.push("VIDEO_DIR is for development and tests only; use VIDEO_S3_BUCKET online.");
   if (config.AUDIT_ARCHIVE_AFTER_MONTHS === 0) problems.push("AUDIT_ARCHIVE_AFTER_MONTHS must be set (e.g. 12) so the activity log is archived and kept 6 years.");
   return problems;
 }

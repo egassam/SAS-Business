@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { recordAudit } from "../audit.js";
+import { deleteFormVideos } from "./fitness-progress.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { requireClient } from "../client-access.js";
 import type { Db } from "../db.js";
@@ -41,6 +42,7 @@ export const MOVED_TABLES = [
   "fitness_goals",
   "fitness_measures",
   "fitness_photos",
+  "fitness_form_checks",
   "fitness_notes",
 ] as const;
 
@@ -115,7 +117,10 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       }
       // Under 18 on either record: under 18, so no measurements or photos (owner, 2026-12-22).
       const minor = await client.query("UPDATE fitness_people SET minor = true, adult_at = NULL WHERE client_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM fitness_people WHERE client_id = ANY($1::uuid[]) AND minor)", [[keepId, duplicateId]]);
-      if (minor.rowCount) for (const table of ["fitness_measures", "fitness_photos"]) await client.query(`DELETE FROM ${table} WHERE client_id = $1`, [keepId]);
+      if (minor.rowCount) {
+        for (const table of ["fitness_measures", "fitness_photos"]) await client.query(`DELETE FROM ${table} WHERE client_id = $1`, [keepId]);
+        await deleteFormVideos(client, keepId);
+      }
       // Notes the client took back their OK for stay hidden: with such notes on either record, it's asked again.
       await client.query(
         "DELETE FROM fitness_notes_ok WHERE client_id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM fitness_notes n WHERE n.client_id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM fitness_notes_ok o WHERE o.client_id = n.client_id))",

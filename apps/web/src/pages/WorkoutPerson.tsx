@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { ProgramEditor } from "../components/ProgramEditor";
 import { todaysDay } from "../components/ProgramToday";
+import { TeamFormChecks } from "../components/TeamFormChecks";
 import { TeamNotes } from "../components/TeamNotes";
 import { ProgressView } from "../components/ProgressView";
 import { SetForm } from "../components/SetForm";
@@ -46,6 +47,7 @@ export function WorkoutPerson() {
       </p>
       <PersonProgram businessId={id} clientId={clientId} data={data} exercises={exercises} programs={programs} onChange={load} />
       {exercises.length > 0 && <LogSession businessId={id} clientId={clientId} data={data} exercises={exercises} onChange={load} />}
+      <TeamFormChecks businessId={id} clientId={clientId} />
       <Checkins businessId={id} clientId={clientId} />
       <TeamNotes businessId={id} clientId={clientId} first={data.name.split(" ")[0]!} />
       <ProgressView at={fitness.progress(id, clientId)} exercises={exercises} mine={false} reload={data.sets.length} />

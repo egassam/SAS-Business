@@ -10,6 +10,8 @@ import type { Db } from "../db.js";
 import { endPlans, hasWorkoutsSql, planOf, saveSets, setsBody, setsOf, startPlan, workoutAccess, type WorkoutAccess } from "../fitness.js";
 import { checkinBody, checkinsOf, setNotesOk } from "./fitness-team.js";
 import { registerProgress } from "./fitness-progress.js";
+import { registerMyFormChecks, sendVideo } from "./form-checks.js";
+import { CLIP_COLUMNS, type Videos } from "../videos.js";
 import type { PortalMailer } from "./portal.js";
 
 /**
@@ -36,7 +38,7 @@ const uuid = (v: string) => {
   return r.data;
 };
 
-export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mailer }: { db: Db; crypto: FieldCrypto; config: Config; mailer: PortalMailer }): void {
+export function registerWorkouts(app: FastifyInstance, { db, crypto, config, videos, mailer }: { db: Db; crypto: FieldCrypto; config: Config; videos: Videos; mailer: PortalMailer }): void {
   type P = { Params: { gym: string } };
   type PX = { Params: { gym: string; code: string } };
   type PP = { Params: { gym: string; personId: string } };
@@ -105,7 +107,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
   async function exercises(g: Gym) {
     const rows = (
       await db.query(
-        `SELECT e.id, e.code, e.name, e.equipment, e.measure, e.areas, e.how_to, e.video_url, e.photo_version, e.photo IS NOT NULL AS has_photo,
+        `SELECT e.id, e.code, e.name, e.equipment, e.measure, e.areas, e.how_to, e.video_url, e.photo_version, e.photo IS NOT NULL AS has_photo, ${CLIP_COLUMNS},
                 EXISTS (SELECT 1 FROM fitness_broken b WHERE b.exercise_id = e.id AND b.fixed_at IS NULL) AS broken,
                 ARRAY(SELECT w.swap_id FROM fitness_swaps w JOIN fitness_exercises s ON s.id = w.swap_id AND s.archived_at IS NULL WHERE w.exercise_id = e.id ORDER BY w.position)::text[] AS swaps
            FROM fitness_exercises e WHERE e.business_id = $1 AND e.archived_at IS NULL ORDER BY lower(e.name)`,
@@ -114,7 +116,8 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     ).rows;
     return rows.map((e) => ({
       id: e.id as string, code: e.code as string, name: e.name as string, equipment: e.equipment as string, measure: e.measure as Measure, areas: e.areas as string[], howTo: e.how_to as string,
-      videoUrl: e.video_url as string | null, photoUrl: e.has_photo ? `/api/workouts/${g.workout_code}/exercises/${e.code}/photo?v=${e.photo_version}` : null, broken: e.broken as boolean, swaps: e.swaps as string[],
+      videoUrl: e.video_url as string | null, photoUrl: e.has_photo ? `/api/workouts/${g.workout_code}/exercises/${e.code}/photo?v=${e.photo_version}` : null,
+      clipUrl: videos.on && e.clip_id ? `/api/workouts/${g.workout_code}/exercises/${e.code}/clip?v=${e.clip_id}` : null, broken: e.broken as boolean, swaps: e.swaps as string[],
     }));
   }
 
@@ -122,7 +125,7 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
   app.get<P>("/api/workouts/:gym", async (req) => {
     const g = await gymOf(req.params.gym);
     const s = await phone(req, g);
-    return { business: g.name, palette: g.brand_color ? brandPalette(g.brand_color) : null, today: todayOf(g), people: s?.people ?? [], exercises: await exercises(g) };
+    return { business: g.name, palette: g.brand_color ? brandPalette(g.brand_color) : null, today: todayOf(g), people: s?.people ?? [], exercises: await exercises(g), videos: videos.on };
   });
 
   app.get<PX>("/api/workouts/:gym/exercises/:code/photo", async (req, reply) => {
@@ -130,6 +133,14 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     const e = (await db.query<{ photo: Buffer }>("SELECT photo FROM fitness_exercises WHERE business_id = $1 AND code = $2 AND archived_at IS NULL AND photo IS NOT NULL", [g.id, req.params.code])).rows[0];
     if (!e) throw new HttpError(404, "not_found");
     return reply.type("image/jpeg").send(e.photo);
+  });
+
+  // Anyone can play it and each time costs a little, so there's a limit for each internet connection.
+  app.get<PX>("/api/workouts/:gym/exercises/:code/clip", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const g = await gymOf(req.params.gym);
+    const clip = (await db.query<{ clip_id: string | null }>(`SELECT ${CLIP_COLUMNS} FROM fitness_exercises e WHERE e.business_id = $1 AND e.code = $2 AND e.archived_at IS NULL`, [g.id, req.params.code])).rows[0]?.clip_id;
+    if (!clip) throw new HttpError(404, "not_found");
+    return sendVideo(reply, await videos.read(clip));
   });
 
   app.post<PX>("/api/workouts/:gym/exercises/:code/broken", { config: { rateLimit: { max: 6, timeWindow: "1 minute" } } }, async (req, reply) => {
@@ -258,12 +269,14 @@ export function registerWorkouts(app: FastifyInstance, { db, crypto, config, mai
     return { ok: true };
   });
 
-  registerProgress(app, { db, crypto }, "/api/workouts/:gym/people/:personId", async (req) => {
+  const asThemselves = async (req: FastifyRequest) => {
     const { gym, personId } = req.params as { gym: string; personId: string };
     const g = await gymOf(gym);
     const p = await person(req, g, personId);
     return { businessId: g.id, clientId: p.id, userId: null, canAdd: p.access === "full" };
-  });
+  };
+  registerProgress(app, { db, crypto }, "/api/workouts/:gym/people/:personId", asThemselves);
+  registerMyFormChecks(app, { db, crypto, videos }, "/api/workouts/:gym/people/:personId", asThemselves);
 
   const log = (req: FastifyRequest, g: Gym, p: Person, action: string, metadata: Record<string, boolean> = {}) =>
     recordAudit(db, { action, outcome: "success", businessId: g.id, resourceType: "client", resourceId: p.id, ip: req.ip, metadata: { byMember: true, ...metadata } });

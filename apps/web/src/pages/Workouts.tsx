@@ -3,6 +3,7 @@ import { checkinText } from "@sas/core";
 import { Link } from "react-router";
 import { Alert } from "../components/Alert";
 import { SlippingAway } from "../components/SlippingAway";
+import { TeamFormChecks } from "../components/TeamFormChecks";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -119,6 +120,7 @@ export function Workouts() {
               </ul>
             </section>
           )}
+          {home.canEdit && <TeamFormChecks businessId={business.id} />}
           {checkins.length > 0 && (
             <section className="stack" aria-labelledby="checkins-title">
               <h2 id="checkins-title" style={{ margin: 0 }}>New check-ins</h2>

@@ -1,8 +1,10 @@
 // Starts the API against a fresh, throwaway database for browser tests. Fake data only.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { SMTPServer } from "smtp-server";
@@ -283,9 +285,13 @@ await client.end();
 const url = new URL(admin);
 url.pathname = `/${name}`;
 
+// Workout videos (made-up ones), gone when the tests end.
+const videoDir = mkdtempSync(path.join(tmpdir(), "sas-e2e-videos-"));
+process.on("exit", () => rmSync(videoDir, { recursive: true, force: true }));
+
 const child = spawn("pnpm", ["--filter", "@sas/api", "start"], {
   stdio: "inherit",
-  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", PLAID_API_BASE: "http://127.0.0.1:3195", META_API_BASE: "http://127.0.0.1:3194", SMS_PROVIDER: "mock" },
+  env: { ...process.env, NODE_ENV: "test", DATABASE_URL: url.toString(), DATA_KEY: randomBytes(32).toString("base64"), PORT: "3101", AUTH_RATE_LIMIT_PER_MINUTE: "1000", RATE_LIMIT_PER_MINUTE: "100000", INTAKE_SUBMIT_RATE_LIMIT_PER_MINUTE: "1000", BOOKING_RATE_LIMIT_PER_MINUTE: "1000", REMINDER_INTERVAL_SECONDS: "2", EARLY_LIST_URL: "http://127.0.0.1:3198", SYSTEM_SMTP_URL: "smtp://127.0.0.1:2526", SYSTEM_MAIL_FROM: "codes@example.com", STRIPE_API_BASE: "http://127.0.0.1:3197", KISI_API_BASE: "http://127.0.0.1:3196", PLAID_API_BASE: "http://127.0.0.1:3195", META_API_BASE: "http://127.0.0.1:3194", SMS_PROVIDER: "mock", VIDEO_DIR: videoDir },
 });
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
 child.on("exit", (code) => process.exit(code ?? 0));

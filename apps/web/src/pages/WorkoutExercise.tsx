@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { LOAD_AREAS, LOAD_AREA_LABELS, MEASURES, MEASURE_LABELS, videoLinkProblem, type Measure } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { ExerciseClip } from "../components/ExerciseClip";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
@@ -19,6 +20,7 @@ export function WorkoutExercise() {
   const { business } = useCurrentBusiness();
   const navigate = useNavigate();
   const [list, setList] = useState<Exercise[] | null>(null);
+  const [videos, setVideos] = useState<{ used: number } | null>(null);
   const [body, setBody] = useState<ExerciseBody>(EMPTY);
   const [nameError, setNameError] = useState<string | undefined>();
   const [videoError, setVideoError] = useState<string | undefined>();
@@ -28,8 +30,9 @@ export function WorkoutExercise() {
   const id = business?.id;
   const current = list?.find((e) => e.id === exerciseId);
 
-  async function load(fill: boolean) {
-    const h = await fitness.home(id!);
+  async function load(fill: boolean, inBackground = false) {
+    const h = await (inBackground ? fitness.homeInBackground(id!) : fitness.home(id!));
+    setVideos(h.videos);
     setList(h.exercises);
     const e = h.exercises.find((x) => x.id === exerciseId);
     if (fill) setBody(e ? { name: e.name, equipment: e.equipment, measure: e.measure, areas: e.areas, howTo: e.howTo, videoUrl: e.videoUrl, swaps: e.swaps } : EMPTY);
@@ -162,6 +165,7 @@ export function WorkoutExercise() {
               </div>
             </section>
           )}
+          {current && videos && <ExerciseClip businessId={business.id} exercise={current} used={videos.used} reload={(quiet) => load(false, quiet)} />}
           {current && (
             <button
               className="btn btn-danger"

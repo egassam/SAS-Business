@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { loadConfig } from "./config.js";
 import { cryptoFromConfig } from "./crypto.js";
 import { createDb } from "./db.js";
+import { videoStoreFromConfig } from "./videos.js";
 import { RekeyError, rekeyStatus, runRekey } from "./rekey.js";
 
 const [command] = process.argv.slice(2);
@@ -28,7 +29,7 @@ try {
       for (const [t, n] of Object.entries(s.byTable)) console.log(`  ${t}: ${n}`);
     }
   } else if (command === "run") {
-    const r = await runRekey(db, crypto);
+    const r = await runRekey(db, crypto, videoStoreFromConfig(config));
     console.log(`Encrypted again with key ${r.keyId}: ${r.values} values, ${r.files} files, ${r.lookups} lookup hashes.`);
     console.log(r.remaining ? `${r.remaining} values are still on an earlier key (changed while it ran): run it again.` : "Done: every encrypted value is on the new key.");
   } else {

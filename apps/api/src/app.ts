@@ -51,6 +51,8 @@ import { registerMemberships } from "./routes/memberships.js";
 import { registerMembershipBilling } from "./routes/membership-billing.js";
 import { registerDoor } from "./routes/door.js";
 import { registerClasses } from "./routes/classes.js";
+import { createVideos, videoStoreFromConfig } from "./videos.js";
+import { registerFormChecks } from "./routes/form-checks.js";
 import { registerFitness } from "./routes/fitness.js";
 import { registerFitnessTeam } from "./routes/fitness-team.js";
 import { registerFitnessPrograms } from "./routes/fitness-programs.js";
@@ -184,6 +186,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
         // React sets a few inline style attributes (brand colors); no inline scripts are allowed.
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:", "blob:"],
+        // Workout videos are fetched (signed in) and played from the page's own memory.
+        mediaSrc: ["'self'", "blob:"],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'none'"],
@@ -225,6 +229,10 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     return payload;
   });
   await app.register(cookie);
+  // Videos come as the file itself and are read as they arrive (videos.ts counts and limits them).
+  app.addContentTypeParser(/^video\//, (_req, payload, done) => done(null, payload));
+  const videos = createVideos({ db, crypto, store: videoStoreFromConfig(config) });
+  app.addHook("onClose", () => videos.close());
   // The limit is per internet address, and everyone in a gym shares one Wi-Fi: the members' workout pages get their own,
   // larger allowance, so logging sets at a busy time never blocks them or the front desk (found 2026-12-22).
   app.addHook("onRoute", (r) => {
@@ -864,10 +872,11 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerDoor(app, { db, crypto, kisi });
   await registerClasses(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   await registerMemberReports(app, { db, crypto });
-  registerFitness(app, { db, crypto, publicUrl: config.PUBLIC_URL });
+  registerFitness(app, { db, crypto, videos, publicUrl: config.PUBLIC_URL });
+  registerFormChecks(app, { db, crypto, videos, publicUrl: config.PUBLIC_URL });
   registerFitnessPrograms(app, { db, crypto, ai, aiLimit: config.AI_DAILY_LIMIT_PER_BUSINESS });
   registerFitnessTeam(app, { db, crypto });
-  registerWorkouts(app, { db, crypto, config, mailer: portalMailer ?? defaultPortalMailer(db, crypto, config) });
+  registerWorkouts(app, { db, crypto, config, videos, mailer: portalMailer ?? defaultPortalMailer(db, crypto, config) });
   await registerBalances(app, { db, crypto });
   await registerImports(app, { db, crypto });
   await registerCalendarSync(app, { db, crypto, publicUrl: config.PUBLIC_URL });

@@ -452,6 +452,20 @@ request to move to production and raise the monthly limit.
    (On a server set up before 2026-12-10, `SMS_PROVIDER=off` isn't in the file yet: add the two lines after
    `BEDROCK_MODEL_ID=...` instead.) Until then, owners can turn texts on and clients can agree; texts start when it's on.
 
+## 16d. Workout videos (owner approved, 2026-12-23)
+One private bucket, `sas-<account>-videos`, in US East (Ohio), in a stack of its own (`sas-videos`, template
+`infra/aws/videos.yaml`) so the live server's stack isn't touched. It also lets the server's role put, get and delete
+files there. No versions on purpose: a deleted video is gone. Cost: about 2 cents a GB a month, plus about 9 cents a GB
+watched after the first 100 GB a month. Until step 2, nothing about videos shows in the app.
+1. **Make the stack** (done 2026-12-23) with the ARN of the key behind `alias/sas-business` (KMS → Customer managed keys).
+2. **Switch the server on.** EC2 → the `sas-business` server → **Connect → Session Manager → Connect**, then (one line at a time):
+   ```
+   grep -q VIDEO_S3_BUCKET /opt/sas-config/start.sh || sudo sed -i 's|^RUN_JOBS=true$|RUN_JOBS=true\nVIDEO_S3_BUCKET=sas-003063005374-videos\nVIDEO_KMS_KEY_ID=alias/sas-business|' /opt/sas-config/start.sh
+   sudo /opt/sas-config/start.sh
+   ```
+   The app restarts in about a minute. Check: Workouts → an exercise shows "Your own video".
+A server made again from `sas-business.yaml` needs step 2 again.
+
 ## 17. Growing later (each step on its own, when needed)
 
 | When | Change | About + per month |

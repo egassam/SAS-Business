@@ -7,8 +7,10 @@ import { BrandTheme } from "../components/BrandTheme";
 import { EmailCodeSignIn } from "../components/EmailCodeSignIn";
 import { PoweredBy } from "../components/SasLogo";
 import { ProgramToday, todaysDay } from "../components/ProgramToday";
+import { MyFormChecks } from "../components/MyFormChecks";
 import { MyTeam } from "../components/MyTeam";
 import { ProgressView } from "../components/ProgressView";
+import { VideoPlayer } from "../components/VideoPlayer";
 import { SetForm } from "../components/SetForm";
 import { WorkoutDays } from "../components/WorkoutDays";
 import { ApiError } from "../lib/api";
@@ -26,7 +28,7 @@ type Problem = "none" | "no_signal" | "signed_out" | "look_only" | "other";
  * What a machine's QR code opens (owner, 2026-12-22; docs/FITNESS_PLAN.md). Anyone: how to use it, and report it broken.
  * Signed in once with an emailed code: last time, log sets, and "This hurts". Works with no signal: sets wait on the phone.
  */
-export function WorkoutPage({ progress = false }: { progress?: boolean }) {
+export function WorkoutPage({ progress = false, videos = false }: { progress?: boolean; videos?: boolean }) {
   const { gym = "", code } = useParams();
   const [page, setPage] = useState<GymPage | null>(null);
   const [offline, setOffline] = useState(false);
@@ -124,7 +126,7 @@ export function WorkoutPage({ progress = false }: { progress?: boolean }) {
   };
 
   const exercise = code ? page?.exercises.find((e) => e.code === code) : undefined;
-  const title = progress ? "Your progress" : (exercise?.name ?? "Workouts");
+  const title = progress ? "Your progress" : videos ? "Form checks" : (exercise?.name ?? "Workouts");
   useEffect(() => {
     if (page) document.title = `${title}: ${page.business}`;
   }, [page, title]);
@@ -152,9 +154,9 @@ export function WorkoutPage({ progress = false }: { progress?: boolean }) {
         <h1>{title}</h1>
         {exercise?.equipment && <p className="muted">{exercise.equipment}</p>}
       </header>
-      {(code || progress) && (
+      {(code || progress || videos) && (
         <p style={{ margin: 0 }}>
-          <Link to={`/workout/${gym}`}>{progress ? "Back to workouts" : "All exercises"}</Link>
+          <Link to={`/workout/${gym}`}>{progress || videos ? "Back to workouts" : "All exercises"}</Link>
         </p>
       )}
       {notice && <Alert kind="info">{notice}</Alert>}
@@ -193,7 +195,9 @@ export function WorkoutPage({ progress = false }: { progress?: boolean }) {
         </div>
       )}
       {code && !exercise && <Alert kind="error">This exercise isn't in the list any more. Choose another one.</Alert>}
-      {progress ? (
+      {videos ? (
+        person && <MyFormChecks key={person.id} gym={gym} personId={person.id} exercises={page.exercises} />
+      ) : progress ? (
         person && <ProgressView key={person.id} at={workouts.progress(gym, person.id)} exercises={page.exercises} mine businessName={page.business} reload={saved} />
       ) : exercise ? (
         <ExerciseView key={`${exercise.id}:${person?.id ?? ""}`} gym={gym} page={page} e={exercise} person={person} info={mineInfo} queue={mine} justSent={justSent} settled={settled} saved={saved} add={add} setQueue={() => setQueue(waiting(gym))} onRemoved={() => setPlanRound((n) => n + 1)} />
@@ -304,7 +308,10 @@ function GymHome({ gym, page, person, info, queue, onPlan }: { gym: string; page
       {person && (
         <section className="stack" aria-labelledby="past-title">
           <h2 id="past-title" style={{ margin: 0 }}>{page.people.length > 1 ? `${person.name}'s workouts` : "Your workouts"}</h2>
-          <Link className="btn btn-secondary" style={{ justifySelf: "start" }} to={`/workout/${gym}/progress`}>Progress and goals</Link>
+          <div className="row">
+            <Link className="btn btn-secondary" to={`/workout/${gym}/progress`}>Progress and goals</Link>
+            {page.videos && <Link className="btn btn-secondary" to={`/workout/${gym}/videos`}>Form checks</Link>}
+          </div>
           {person.access === "look" && <Alert kind="info">You can look at your workouts but not add to them, because your membership isn't active.</Alert>}
           {info?.error ? <Alert kind="info">{info.error}</Alert> : !sets ? <p role="status">Loading…</p> : sets.length === 0 ? <p className="muted">Nothing logged yet. Open an exercise, or scan the code on a machine.</p> : null}
           {sets && <WorkoutDays sets={all ? sets : sets.filter((s) => recent.includes(s.day))} today={page.today} />}
@@ -449,6 +456,7 @@ function ExerciseView({ gym, page, e, person, info, queue, justSent, settled, sa
       <section className="card stack" aria-labelledby="how-title">
         <h2 id="how-title" style={{ margin: 0 }}>How to do it</h2>
         {e.photoUrl && <img className="exercise-photo" src={e.photoUrl} alt={`How to use: ${e.name}`} />}
+        {e.clipUrl && <VideoPlayer key={e.clipUrl} src={e.clipUrl} name={`How to use: ${e.name}`} />}
         {e.howTo ? (
           <ol className="how-to">
             {e.howTo.split("\n").filter((l) => l.trim()).map((l, i) => (

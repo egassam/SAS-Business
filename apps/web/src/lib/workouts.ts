@@ -1,10 +1,11 @@
 import type { Best, BodyEntry, Checkin, Goal, LoadArea, Measure, Program, ProgramAsk, SetEntry } from "@sas/core";
-import { api, ApiError, type BrandPalette } from "./api";
+import { api, apiInBackground, ApiError, type BrandPalette } from "./api";
 
-export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; swaps: string[] }
+export interface Exercise { id: string; code: string; name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; photoUrl: string | null; clipUrl: string | null; swaps: string[]; clipState?: VideoState | null }
 export interface PublicExercise extends Exercise { broken: boolean }
+export type VideoState = "processing" | "ready" | "failed";
 export interface WorkoutPerson { id: string; name: string; access: "full" | "look" }
-export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[] }
+export interface GymPage { business: string; palette: BrandPalette | null; today: string; people: WorkoutPerson[]; exercises: PublicExercise[]; videos?: boolean }
 export interface LoggedSet { id: string; exerciseId: string; name: string; measure: Measure; day: string; at: string; set: SetEntry; byTrainer: boolean }
 export interface ExerciseLog { today: LoggedSet[]; last: { day: string; sets: LoggedSet[] } | null; best: SetEntry | null }
 
@@ -38,6 +39,11 @@ export const progressAt = (base: string) => ({
   sharePhotos: (userIds: string[]) => api(`${base}/photo-viewers`, { method: "PUT", body: { userIds } }),
 });
 export type ProgressApi = ReturnType<typeof progressAt>;
+/** Form checks: a member films a set for one trainer they pick, who writes back. */
+interface FormCheck { id: string; exercise: string | null; note: string; reply: string | null; sentAt: string; repliedAt: string | null; video: VideoState | "gone" }
+export interface MyFormCheck extends FormCheck { trainer: string; closed: boolean }
+export interface TeamFormCheck extends FormCheck { clientId: string; name: string }
+export interface MyFormChecks { on: boolean; age: "ok" | "ask" | "minor"; canAdd: boolean; people: Array<{ userId: string; name: string }>; checks: MyFormCheck[] }
 export interface MyTeamInfo { trainers: string[]; week: string; checkin: (Checkin & { seen: boolean }) | null; notesOk: boolean }
 export interface TeamNotesInfo { ok: boolean; byClient: boolean; hasTrainer: boolean; notes: Array<{ id: string; text: string; at: string; by: string; mine: boolean }> }
 export interface NewCheckin { id: string; clientId: string; name: string; week: string; answers: Checkin }
@@ -61,6 +67,10 @@ export const workouts = {
   checkin: (gym: string, person: string, answers: Checkin) => api(`${w(gym)}/people/${person}/checkin`, { method: "PUT", body: answers }),
   notesOk: (gym: string, person: string, ok: boolean) => api(`${w(gym)}/people/${person}/notes-ok`, { method: "PUT", body: { ok } }),
   progress: (gym: string, person: string) => progressAt(`${w(gym)}/people/${person}`),
+  formChecks: (gym: string, person: string) => api<MyFormChecks>(`${w(gym)}/people/${person}/form-checks`),
+  newFormCheck: (gym: string, person: string, body: { trainerId: string; exerciseId: string | null; note: string }) => api<{ id: string }>(`${w(gym)}/people/${person}/form-checks`, { body }),
+  formCheckVideo: (gym: string, person: string, id: string) => `${w(gym)}/people/${person}/form-checks/${id}/video`,
+  deleteFormCheck: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/form-checks/${id}`, { method: "DELETE" }),
   removeSet: (gym: string, person: string, id: string) => api(`${w(gym)}/people/${person}/sets/${id}`, { method: "DELETE" }),
 };
 
@@ -194,7 +204,7 @@ export function openWithoutSignal(): void {
 // ---- The team -----------------------------------------------------------------------------
 export interface BrokenReport { id: string; exerciseId: string; name: string; note: string; at: string }
 export interface Hurt { id: string; clientId: string | null; name: string; exercise: string; where: string; note: string; at: string }
-export interface FitnessHome { on: boolean; link: string | null; canManage: boolean; canEdit: boolean; exercises: Exercise[]; broken: BrokenReport[] }
+export interface FitnessHome { on: boolean; link: string | null; canManage: boolean; canEdit: boolean; videos: { used: number; space: number } | null; exercises: Exercise[]; broken: BrokenReport[] }
 export interface ExerciseBody { name: string; equipment: string; measure: Measure; areas: LoadArea[]; howTo: string; videoUrl: string | null; swaps: string[] }
 export interface Trainers { on: boolean; minor: boolean; people: Array<{ userId: string; name: string; trainer: boolean; isYou: boolean }>; canSeeWorkouts: boolean; canChooseAnyone: boolean }
 
@@ -207,6 +217,13 @@ export const fitness = {
   change: (id: string, exercise: string, body: ExerciseBody) => api(`${f(id)}/exercises/${exercise}`, { method: "PUT", body }),
   remove: (id: string, exercise: string) => api(`${f(id)}/exercises/${exercise}`, { method: "DELETE" }),
   photo: (id: string, exercise: string, image: string | null) => api(`${f(id)}/exercises/${exercise}/photo`, { method: "PUT", body: { image } }),
+  clipAt: (id: string, exercise: string) => `${f(id)}/exercises/${exercise}/clip`,
+  removeClip: (id: string, exercise: string) => api(`${f(id)}/exercises/${exercise}/clip`, { method: "DELETE" }),
+  /** For a screen that checks by itself. */
+  homeInBackground: (id: string) => apiInBackground<FitnessHome>(f(id)),
+  formChecks: (id: string, client?: string) => api<{ checks: TeamFormCheck[] }>(`${f(id)}/form-checks${client ? `?client=${client}` : ""}`),
+  formCheckVideo: (id: string, check: string) => `${f(id)}/form-checks/${check}/video`,
+  replyFormCheck: (id: string, check: string, text: string) => api<{ emailed: boolean; problem: string | null }>(`${f(id)}/form-checks/${check}/reply`, { body: { text } }),
   signs: (id: string) => api<{ signs: Array<{ id: string; name: string; url: string; qrSvg: string }> }>(`${f(id)}/signs`),
   fixed: (id: string, report: string) => api(`${f(id)}/broken/${report}/fixed`, { body: {} }),
   hurts: (id: string) => api<{ hurts: Hurt[] }>(`${f(id)}/hurts`),
