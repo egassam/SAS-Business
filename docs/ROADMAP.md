@@ -86,7 +86,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
   - Workouts on the Schedule (2026-12-23): once workouts are on, a **Workouts** link, a box when form-check videos wait for the person signed in, and a **Workouts** button on the visit of someone they train. **Time to answer videos** (More → Working hours and time off): a weekly block on the schedule, never offered online, staff warned before booking over it. The practice business has four training appointment types and sample appointments (**Add sample training appointments** in its banner).
   - View as client (2026-12-23), practice business only: on a client's page, on a visit in the Schedule and in the box at the top (with a list), a button opens that fake client's workouts or portal with no emailed code. A bar says who is being viewed and leads back.
   - Booking from the client portal (2026-12-23): name, email and phone are filled in, and the visit (or waitlist entry) always goes on the signed-in client's own record. Family members sharing an email pick who it's for. A provider who can't see their record gets it only once the client ticks the box.
-- **Latest tests (2026-12-23, booking from the portal):** full run in progress.
+- **Latest tests (2026-12-23, booking from the portal):** typecheck clean; site 15, core 519, API 623 passed; browser 331 passed, 1 skipped, none failed.
 - **Earlier (2026-12-23, View as client):** typecheck clean; site 15, core 519, API 616 passed; browser 327 passed, 1 skipped, none failed.
 - **Earlier (2026-12-23, workouts on the Schedule):** typecheck clean; site 15, core 519, API 612 passed; browser 326 passed, 1 skipped, 1 failed (`bank-link.spec.ts` on phone: the bank box was still loading after 5 seconds, most likely the busy test machine; it then passed 6 of 6 by itself, and that step now waits up to 15 seconds).
 - **Earlier (2026-12-23, video files in Workouts):** typecheck clean; site 15, core 519, API 609 passed; browser 325 passed, 1 skipped, none failed.
@@ -328,7 +328,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 - Bug found and fixed (older than this build, everyone booking online): any problem while booking (the time just taken, a declined card, signed out) replaced the whole page with the message, so the client lost the form and had to start over. Now the message shows by the Book button (or at the top when the time must be chosen again) and everything stays filled in.
 - Also fixed: the day buttons on the booking page made it scroll sideways by a hair at 320px and 200% text.
 - How: `apps/api/src/portal-session.ts` (who is signed in, moved out of `routes/portal.ts`), `GET /api/portal/:slug/booking-details`, `POST /api/portal/:slug/book` and `/waitlist` (same code as the public ones), `ClientDetails.tsx`. No migration.
-- Tests: full run in progress. New: `booking-portal.test.ts` (7); `portal-booking.spec.ts` (2, with the confirmation email arriving; phone and desktop, light and dark, 320px, 200% text).
+- Tests: typecheck clean; site 15, core 519, API 623 passed; browser 331 passed, 1 skipped, none failed. New: `booking-portal.test.ts` (7); `portal-booking.spec.ts` (2, with the confirmation email arriving; phone and desktop, light and dark, 320px, 200% text).
 - Next: item 10, video chat, when the owner asks (questions first).
 
 ### 2026-12-23: View as client in the practice business
