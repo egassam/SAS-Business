@@ -40,7 +40,7 @@ test("email campaign: write a we-miss-you email, test it, send it; someone who s
 
   // Email from the local test mail server.
   await page.goto("/email");
-  await page.getByRole("radio", { name: "Something else" }).check();
+  await page.getByRole("radio", { name: "Other" }).check();
   await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
   await page.getByLabel("Email password").fill("test-password");
   await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");

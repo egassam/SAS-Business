@@ -32,7 +32,7 @@ test("sets up email, sends a test, and a reminder goes out on its own", async ({
   await expect(page.getByRole("heading", { level: 1, name: "Email and reminders" })).toBeVisible();
   await expect(page.getByText(/App passwords/)).toBeVisible(); // Gmail steps shown first
   await expectAccessible(page, "email setup");
-  await page.getByRole("radio", { name: "Something else" }).check();
+  await page.getByRole("radio", { name: "Other" }).check();
   await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
   await page.getByLabel("Email password").fill("test-password");
   await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");
