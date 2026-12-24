@@ -137,7 +137,9 @@ export async function registerAccountingExtras(app: FastifyInstance, { db, crypt
       )
     ).rows[0]!.id;
     await recordAudit(db, { action: "expense_repeat.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense_repeat", resourceId: id, ip: req.ip, metadata: { frequency: b.frequency, amountCents: b.amountCents, category: b.category } });
-    const added = await postDueRepeats(db, m.businessId, t);
+    await postDueRepeats(db, m.businessId, t);
+    // Counted from what's there: another request may have added some of these first, and other repeating expenses may have been due.
+    const added = (await db.query<{ n: number }>("SELECT count(*)::int AS n FROM expenses WHERE repeat_id = $1", [id])).rows[0]!.n;
     return reply.status(201).send({ id, added, summary: describeExpenseRepeat({ frequency: b.frequency, startDate: b.startDate }) });
   });
 

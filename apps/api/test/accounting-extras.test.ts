@@ -59,6 +59,18 @@ describe("repeating expenses", () => {
     expect(repeats[0]).toMatchObject({ summary: "Every month on the 1st", stopped: false, nextDate: monthsAgo(-1, 1) });
   });
 
+  it("says how many of its own were added, whoever added them", async () => {
+    const t = await setup();
+    const { id } = (await t.req("POST", "/expense-repeats", { ...rent, startDate: monthsAgo(1, 1) })).json();
+    // Another repeating expense is due again when the next one is added: it isn't counted.
+    await db.query("DELETE FROM expenses WHERE repeat_id = $1", [id]);
+    await db.query("UPDATE expense_repeats SET posted_through = NULL WHERE id = $1", [id]);
+    expect((await t.req("POST", "/expense-repeats", { ...rent, startDate: monthsAgo(2, 1) })).json().added).toBe(3);
+    // The Expenses page loading at the same moment may add some first: still 3.
+    const [made] = await Promise.all([t.req("POST", "/expense-repeats", { ...rent, startDate: monthsAgo(2, 1) }), ...Array.from({ length: 8 }, () => t.expenses())]);
+    expect(made.json().added).toBe(3);
+  });
+
   it("a change applies from now on; stopping means nothing more is added", async () => {
     const t = await setup();
     const { id } = (await t.req("POST", "/expense-repeats", { ...rent, startDate: monthsAgo(1, 1) })).json();
