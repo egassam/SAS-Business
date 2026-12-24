@@ -231,6 +231,16 @@ health, medicines, reactions, signed consent), encrypted, locked and audited lik
 and `_remove` are audited with ids only. The front desk is told only that a patch test is needed; a reaction reads as
 out of date. Emails never mention the form's answers or the patch test.
 
+Job addresses (2026-12-24). `client_addresses` (name, address, access notes) and `invoices.work_address_enc` are encrypted.
+Access notes show only to the owner and the staff on that client's visits, and are never emailed or printed. Directions
+gives the phone's map app the address only, never a name or why someone is going. Adding, viewing and changing are audited with ids.
+
+Estimates (2026-12-24). What the work is, where, the message, the name typed and the reason for a no are encrypted
+(`estimates`, `estimate_lines`). The client's link has its key after `#`, so it's never in a server log; the key is stored
+encrypted and looked up by a keyed hash, and works only for that estimate. The client's email holds the business, number
+and total, with the estimate as a PDF; the owner's email names no one. Stripe gets the deposit amount and our ids. Seeing or
+changing one needs the same access as invoices. Audited as `estimate.*`, ids and amounts only.
+
 Lessons (2026-12-24). Lesson notes, practice and the private note (`lesson_visits`) are encrypted; only the student's own
 teachers and the owner read them. The parent sees what was covered and the practice in the portal, never the private
 note. Attendance and the missed choice are visible to the front desk. The parent link shares the parent's phone and email

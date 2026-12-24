@@ -61,6 +61,10 @@ export function ClientEstimatePage() {
     void first.then(open).catch((err) => setLoadError(said(err, "This link no longer works.")));
   }, [token]);
 
+  useEffect(() => {
+    if (justNow) headRef.current?.focus();
+  }, [justNow]);
+
   if (!e) return <main className="booking stack" id="main">{loadError ? <Alert kind="error">{loadError}</Alert> : <p role="status">Loading…</p>}</main>;
 
   const answering = e.status === "sent";
@@ -82,8 +86,6 @@ export function ClientEstimatePage() {
       const r = await clientEstimate.answer({ token, answer: how, name: name.trim(), version: e!.version, ...(how === "approve" ? { extras, expectedCents: totals.totalCents } : { note: reason }) });
       setE(r);
       setJustNow({ emailed: r.emailed });
-      window.scrollTo(0, 0);
-      setTimeout(() => headRef.current?.focus(), 0);
     } catch (err) {
       setError(said(err, "That didn't go through. Please try again."));
       // Changed by the business meanwhile: show it as it is now.
@@ -207,6 +209,10 @@ function Deposit({ e, token, onPaid }: { e: ClientEstimate; token: string; onPai
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const doneRef = useRef<HTMLParagraphElement>(null);
+  const [paidNow, setPaidNow] = useState(false);
+  useEffect(() => {
+    if (paidNow) doneRef.current?.focus();
+  }, [paidNow]);
   async function pay(ev: FormEvent) {
     ev.preventDefault();
     setError(null);
@@ -225,7 +231,7 @@ function Deposit({ e, token, onPaid }: { e: ClientEstimate; token: string; onPai
       }
       if (r.status === "paid") {
         onPaid();
-        setTimeout(() => doneRef.current?.focus(), 0);
+        setPaidNow(true);
       } else setError(r.status === "failed" ? r.message : "The payment isn't finished yet. Reload this page in a few minutes.");
     } catch (err) {
       setError(said(err, "The payment didn't go through. Please try again."));

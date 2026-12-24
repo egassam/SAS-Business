@@ -194,9 +194,11 @@ export const BUSINESS_PAGES: readonly BusinessPage[] = [
   },
   {
     template: "services", slug: "home-professional-services", title: "For home and professional services",
-    lead: "Jobs on the schedule, invoices out, money in.",
+    lead: "Send the estimate, book the job, get paid.",
     intro: "For cleaners, lawn care, handypeople and contractors, consultants, coaches, photographers and freelancers.",
     features: [
+      { name: "Estimates clients approve online", text: "Send a price with optional extras. They tap Approve and can pay a deposit by card. Then book the job or make the invoice in a tap." },
+      { name: "Every job's address", text: "Several per client, with directions in one tap, and gate codes only you and the staff on that job can see." },
       { name: "Jobs on a schedule", text: "One-time or repeating, for you or a crew. Clients get an email when a job is booked or moved." },
       { name: "Invoices from your phone", text: "A line for each job, sent as a PDF by email with a link to pay by card." },
       { name: "Bills that repeat", text: "Weekly, every two weeks or monthly, sent on their own. Or one bill a month for every visit." },
@@ -210,7 +212,6 @@ export const BUSINESS_PAGES: readonly BusinessPage[] = [
       { file: "services-invoices", alt: "The invoices list on a phone, with what's paid and what's due.", caption: "Who has paid, and who hasn't" },
       { file: "services-schedule", alt: "A cleaning company's jobs for the day on a phone.", caption: "Today's jobs" },
     ],
-    note: "Estimates and job addresses aren't in the app yet.",
   },
   {
     template: "software", slug: "software-companies", title: "For small software companies",

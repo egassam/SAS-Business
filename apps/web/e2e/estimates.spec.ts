@@ -85,7 +85,7 @@ test("an estimate goes from draft to approved, paid deposit, booked job and invo
   await check(client, "paying the deposit");
   await snap(client, info, "deposit");
   await client.getByRole("button", { name: "Pay the $40.00 deposit" }).click();
-  await expect(client.getByText("Your $40.00 deposit is paid.")).toBeVisible();
+  await expect(client.getByText("Your $40.00 deposit is paid.")).toBeFocused();
   await client.reload();
   await expect(client.getByRole("heading", { name: "This estimate is approved" })).toBeVisible();
   await context.close();
