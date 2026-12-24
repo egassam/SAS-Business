@@ -46,7 +46,7 @@ describe("text reminders by hand", () => {
     await t.book(yes, 600);
     await t.book(yes, 840);
     // A weekly visit made before shows on its day too.
-    await t.book(no, 660, day(2 - 7), { recurrence: { freq: "weekly", interval: 1, end: { type: "never" } } });
+    await t.book(no, 660, day(2 - 7), { recurrence: { freq: "weekly", interval: 1, weekdays: [new Date(day(2)).getUTCDay()], end: { type: "never" } } });
     await t.book(none, 720);
     await t.book(no, 600, day(3));
     const r = await t.list();

@@ -43,7 +43,7 @@ export const APP_GUIDE: GuideSection[] = [
     id: "hand-texts",
     title: "Text reminders by hand",
     paths: ["/schedule/text-reminders"],
-    keywords: ["text", "texts", "reminder", "remind", "by hand", "tomorrow", "send a text", "my own phone", "sms"],
+    keywords: ["by hand", "tomorrow", "my own phone", "tap to send", "text it myself", "text myself"],
     text: `Schedule, Text reminders (also under More) lists tomorrow's clients with a phone number; the buttons change the day. Tap Text it and your phone's texting app opens with the reminder written: tap Send there. The app marks it Texted; if you didn't send it, tap Not sent. It's free and needs no approval, and replies come to your own phone. A client who hasn't said yes to texts is marked: ask first, then tap They said yes. Someone who replied STOP has no Text button. Providers see their own visits; the owner and front desk see everyone's, except that another provider's private clients show only to that provider and the front desk. Texts that go out by themselves are the texting add-on (More, Texting).`,
   },
   {

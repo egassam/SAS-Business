@@ -73,12 +73,12 @@ export function HandTexts() {
           <span className="visually-hidden">Next day</span>
         </button>
       </div>
-      <h2 style={{ margin: 0 }}>
+      <h2 style={{ margin: "0.75rem 0 0" }}>
         {date === addDays(today, 1) ? "Tomorrow, " : date === today ? "Today, " : ""}
         {longDate(date)}
       </h2>
       {error && <Alert kind="error">{error}</Alert>}
-      <p role="status" style={{ margin: 0 }}>
+      <p role="status" style={{ margin: "0 0 0.5rem" }}>
         {!shown ? (error ? "" : "Loading…") : people.length === 0 ? "Nobody to text this day." : left === 0 ? "All done for this day." : `${left} ${left === 1 ? "client" : "clients"} left to text.`}
       </p>
       {shown?.practice && <Alert kind="info">This is the practice business, so texts can't be sent.</Alert>}

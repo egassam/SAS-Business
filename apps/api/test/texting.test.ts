@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SMTPServer } from "smtp-server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import type { TextingApplication } from "@sas/core";
 import type { FieldCrypto } from "../src/crypto.js";
@@ -31,7 +32,21 @@ let base = "";
 let admin: { req: Req; id: string };
 type Req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) => Promise<LightMyRequestResponse>;
 
+// A database of its own: No SAS Business's Stripe account is one setting for the whole server, which other tests change.
+const adminUrl = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres";
+const dbName = `sas_texting_test_${randomBytes(4).toString("hex")}`;
+async function adminSql(sql: string) {
+  const c = new pg.Client({ connectionString: adminUrl });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
 beforeAll(async () => {
+  await adminSql(`CREATE DATABASE ${dbName}`);
   server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -93,7 +108,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
   mailbox.port = (smtp.server.address() as AddressInfo).port;
-  ({ app, db, crypto } = await setupApp({ STRIPE_API_BASE: base, PUBLIC_URL: "https://app.example.com", SMS_PROVIDER: "mock", SYSTEM_SMTP_URL: `smtp://u:p@127.0.0.1:${mailbox.port}`, SYSTEM_MAIL_FROM: "app@example.com", DATA_KEY: randomBytes(32).toString("base64") }));
+  ({ app, db, crypto } = await setupApp({ DATABASE_URL: Object.assign(new URL(adminUrl), { pathname: `/${dbName}` }).toString(), STRIPE_API_BASE: base, PUBLIC_URL: "https://app.example.com", SMS_PROVIDER: "mock", SYSTEM_SMTP_URL: `smtp://u:p@127.0.0.1:${mailbox.port}`, SYSTEM_MAIL_FROM: "app@example.com", DATA_KEY: randomBytes(32).toString("base64") }));
   admin = await business("BCS Wellness");
   await db.query("UPDATE businesses SET plan_status = 'comped' WHERE id = $1", [admin.id]);
   await db.query("INSERT INTO platform_settings (id, stripe_publishable_key, stripe_secret_enc) VALUES (true, 'pk_test_x', $1) ON CONFLICT (id) DO UPDATE SET stripe_secret_enc = $1", [crypto.encrypt("sk_test_platform")]);
@@ -103,6 +118,7 @@ afterAll(async () => {
   await new Promise<void>((r) => smtp.close(r));
   await app.close();
   await db.end();
+  await adminSql(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
 });
 
 const item = (price: string): Item => ({ id: `si_${randomBytes(4).toString("hex")}`, quantity: 1, current_period_end: Math.floor(Date.now() / 1000) + 86400, price: prices.find((p) => p.id === price)! });
