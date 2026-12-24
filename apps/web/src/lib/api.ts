@@ -104,6 +104,8 @@ export interface BusinessDetail extends BusinessSummary {
   accountingBasis: "cash" | "accrual";
   /** Whether HIPAA applies (the owner's answer; starts from the business type). */
   hipaa: boolean;
+  /** The HIPAA agreement with No SAS Business: to sign before the first client, to sign now (clients are in), signed, or null (nothing to sign). */
+  agreement?: "first" | "now" | "signed" | null;
   /** No SAS Business's own business (owner, 2026-12-18). */
   platform?: boolean;
   branding: Branding;

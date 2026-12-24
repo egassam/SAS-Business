@@ -65,6 +65,8 @@ import { VisitPage } from "./pages/VisitPage";
 import { WaitlistOfferPage } from "./pages/WaitlistOfferPage";
 import { Waitlist } from "./pages/Waitlist";
 import { Openings } from "./pages/Openings";
+import { HipaaAgreementGate } from "./components/HipaaAgreementGate";
+import { HipaaAgreementPage } from "./pages/HipaaAgreement";
 import { Hipaa } from "./pages/Hipaa";
 import { Memberships } from "./pages/Memberships";
 import { MembershipPlans } from "./pages/MembershipPlans";
@@ -389,6 +391,7 @@ export function App() {
   }
 
   return (
+    <HipaaAgreementGate>
     <Layout>
       <Routes>
         <Route path="/" element={<Dashboard />} />
@@ -481,6 +484,7 @@ export function App() {
         <Route path="/schedule/waitlist" element={<Waitlist />} />
         <Route path="/openings" element={<Openings />} />
         <Route path="/hipaa" element={<Hipaa />} />
+        <Route path="/hipaa-agreement" element={<HipaaAgreementPage />} />
         <Route path="/classes" element={<Classes />} />
         <Route path="/member-reports" element={<MemberReports />} />
         <Route path="/software" element={<Software />} />
@@ -520,5 +524,6 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>
+    </HipaaAgreementGate>
   );
 }

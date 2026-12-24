@@ -90,6 +90,9 @@ const TODOS = { to: "/your-to-do", label: "Your to-do", hint: "Steps outside the
 /** For the owner: whether HIPAA applies (starts from the business type). */
 const HIPAA = { to: "/hipaa", label: "HIPAA", hint: "Whether HIPAA applies to your business. It decides who sees the waitlist." };
 
+/** For the owner: the agreement signed with No SAS Business (or to sign). */
+const HIPAA_AGREEMENT = { to: "/hipaa-agreement", label: "HIPAA agreement", hint: "The Business Associate Agreement between your business and No SAS Business: sign it, or read and print it." };
+
 /** For the owner: download all the business's data. */
 const YOUR_DATA = { to: "/your-data", label: "Your data", hint: "Download everything your business has in the app, in one file." };
 
@@ -192,7 +195,7 @@ export function More() {
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
     // Only in No SAS Business's own business (owner, 2026-12-18).
     ...(early && owner && platformHome ? [EARLY_LIST] : []),
-    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, YOUR_DATA, ...(plan === "practice" || business?.platform ? [] : [GETTING_STARTED])] : []),
+    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, ...(business?.agreement ? [HIPAA_AGREEMENT] : []), YOUR_DATA, ...(plan === "practice" || business?.platform ? [] : [GETTING_STARTED])] : []),
     ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
     ...(me?.platformAdmin && platformHome ? [ADMIN, PROBLEMS, TODOS] : []),
   ].filter((i) => {

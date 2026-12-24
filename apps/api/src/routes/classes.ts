@@ -29,6 +29,7 @@ import {
   type Weekday,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
+import { requireOpenToClients } from "../hipaa-agreement.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { classBlocks, dayBefore } from "../class-times.js";
 import { grantProvider, visibleSql } from "../client-access.js";
@@ -1213,6 +1214,7 @@ export async function registerClasses(app: FastifyInstance, { db, crypto, stripe
   async function publicBusiness(slug: string) {
     const b = (await db.query<{ id: string }>("SELECT id FROM businesses WHERE booking_slug = $1 AND classes_online AND closed_at IS NULL", [slug])).rows[0];
     if (!b) throw new HttpError(404, "not_found", "This class page isn't available.");
+    await requireOpenToClients(db, b.id);
     return { id: b.id, s: await settingsOf(db, b.id) };
   }
 

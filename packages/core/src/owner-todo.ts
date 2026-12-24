@@ -56,7 +56,7 @@ export const OWNER_TODOS: OwnerTodo[] = [
   },
   {
     id: "hipaa_paperwork", title: "Finish the HIPAA paperwork",
-    steps: "Security policies, a plan for incidents and breaches, a record of training, a BAA to sign with customers, a restore test, and an outside security check. The checklist is in docs/HIPAA.md.",
+    steps: "Security policies, a plan for incidents and breaches, a record of training, a restore test, and an outside security check. To have customers sign the HIPAA agreement in the app, fill in your legal name and mailing address on the admin page, HIPAA agreement with customers. The checklist is in docs/HIPAA.md.",
     links: [{ label: "HHS security risk assessment tool", url: "https://www.healthit.gov/topic/privacy-security-and-hipaa/security-risk-assessment-tool" }],
   },
   {

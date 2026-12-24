@@ -7,6 +7,7 @@ import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
 import { HelpButton, HelpProvider } from "./HelpButton";
 import { IdleWarning } from "./IdleWarning";
+import { HipaaAgreementBanner } from "./HipaaAgreementGate";
 import { PlanBanner } from "./PlanBanner";
 import { PracticeBanner } from "./PracticeBanner";
 import { ServiceNotice } from "./ServiceNotice";
@@ -99,6 +100,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       <main id="main" ref={main} tabIndex={-1}>
         <PracticeBanner />
         <PlanBanner />
+        {me && showNav && <HipaaAgreementBanner />}
         {me && showNav && <ServiceNotice />}
         {children}
       </main>

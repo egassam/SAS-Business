@@ -95,6 +95,8 @@ import { registerSaleDrafts } from "./routes/sale-drafts.js";
 import { registerPos } from "./routes/pos.js";
 import { registerClientMerge } from "./routes/client-merge.js";
 import { registerOnlineGifts } from "./routes/online-gifts.js";
+import { agreementState } from "./hipaa-agreement.js";
+import { registerHipaaAgreement } from "./routes/hipaa-agreement.js";
 import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
 import { registerPracticeView } from "./practice-view.js";
 import { practiceGuard, registerPractice } from "./practice.js";
@@ -697,6 +699,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       accountingBasis: b.accounting_basis as "cash" | "accrual",
       /** Whether HIPAA applies (the owner's answer). */
       hipaa: b.hipaa as boolean,
+      agreement: await agreementState(db, b.id),
       /** No SAS Business's own business (owner, 2026-12-18). */
       platform: b.is_platform as boolean,
       /** The No SAS Business plan: read-only once unpaid, and days left (for the banner). */
@@ -860,6 +863,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerClientMerge(app, { db, crypto });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerSoftware(app, { db, crypto, stripe });
+  registerHipaaAgreement(app, { db, crypto, config });
   await registerSubscriptions(app, { db, crypto, config, stripe });
   await registerPractice(app, { db });
   registerPracticeView(app, { db, config });

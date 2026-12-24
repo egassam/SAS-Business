@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
+import { HipaaAgreementAdmin } from "../components/HipaaAgreementAdmin";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { dayIn, shortDate } from "../lib/dates";
@@ -78,6 +79,8 @@ export function PlatformAdmin() {
               {busy ? "Checking with Stripe…" : v.stripe.connected ? "Replace keys" : "Connect"}
             </button>
           </form>
+
+          <HipaaAgreementAdmin contact={v.contact} />
 
           <section className="card stack" aria-labelledby="platform-tax">
             <h2 id="platform-tax">Sales tax on subscriptions</h2>

@@ -42,6 +42,8 @@ export interface PlanInfo {
 }
 
 export interface AdminView {
+  /** Where No SAS Business gets notices. */
+  contact: string;
   stripe: { connected: boolean; publishableKey: string; live: boolean };
   /** Stripe Tax is set up in No SAS Business's Stripe account, so sales tax is added to subscriptions. */
   salesTax: boolean;

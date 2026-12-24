@@ -49,7 +49,7 @@ Tested in `apps/api/test/api.test.ts` and `apps/api/test/crypto.test.ts`.
 - [x] Written risk analysis (164.308(a)(1)): version 1 signed by the owner (security and privacy officer) 2026-12-06, on paper and in the private doc; keep 6 years, review yearly (next 2027-12-07)
 - [ ] Security policies, incident response and breach notification plan (2026-12-23: written, in a private document; the owner still has to sign the sign-off)
 - [ ] Workforce training; named security and privacy officers (2026-12-23: officers named and training record filled in by the owner; three sections added afterward still to read)
-- [ ] BAA template offered to customers who are covered entities (SAS Business acts as their business associate) (2026-12-23: none yet. Draft in our own words for the attorney: `docs/legal/No-SAS-Business-BAA-draft.pdf`; not for signing until the attorney approves it and the open items here are done)
+- [ ] BAA with customers who are covered entities (SAS Business acts as their business associate) (2026-12-24: wording reviewed by the owner's attorney and built in: `packages/core/src/hipaa-agreement.ts`, PDF `docs/legal/No-SAS-Business-BAA.pdf`. Where HIPAA applies, the business's owner signs electronically before the first client goes in; one with clients already is asked the next time its owner opens the app. Signatures and the exact wording are stored encrypted, can't be changed or deleted, are kept after a business is deleted, and are logged with ids only. **Starts when the owner fills in the legal name, mailing address and signer on the admin page**)
 - [ ] Legal review by a HIPAA attorney
 
 ## Still to build

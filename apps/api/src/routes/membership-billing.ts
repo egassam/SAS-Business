@@ -22,6 +22,7 @@ import {
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
+import { requireOpenToClients } from "../hipaa-agreement.js";
 import { grantProvider, visibleSql } from "../client-access.js";
 import { portalSessions } from "../portal-session.js";
 import type { Config } from "../config.js";
@@ -827,6 +828,7 @@ export async function registerMembershipBilling(app: FastifyInstance, { db, cryp
     ).rows[0];
     const plans = b ? (await db.query<PlanRow>("SELECT * FROM membership_plans WHERE business_id = $1 AND active AND online ORDER BY price_cents, lower(name)", [b.id])).rows : [];
     if (!b || !plans.length) throw new HttpError(404, "not_found", "Memberships aren't offered online here.");
+    await requireOpenToClients(db, b.id);
     return { b, plans };
   }
 

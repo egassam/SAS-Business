@@ -1,4 +1,5 @@
 import { firstName, greeting, parentNameSql } from "../family.js";
+import { requireOpenToClients } from "../hipaa-agreement.js";
 import { addressesOn, addressRows, findOrAddAddress, visitAddress, visitWhere } from "../addresses.js";
 import { lessonsOn, moveMakeup } from "../lessons.js";
 import { videoBlocks } from "../video-times.js";
@@ -318,6 +319,7 @@ export function registerBooking(
       )
     ).rows[0];
     if (!b) throw new HttpError(404, "not_found", "This booking page is not available.");
+    await requireOpenToClients(db, b.id);
     return b;
   }
 

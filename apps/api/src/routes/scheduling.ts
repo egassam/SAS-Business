@@ -33,6 +33,7 @@ import { billsInsurance } from "../claim-start.js";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
 import { keepDeposit, moveDeposit, refundDeposit } from "../deposits.js";
+import { requireAgreement } from "../hipaa-agreement.js";
 import { addressesOn, addressesOnSql, mainAddress, requireAddress, servicePlace } from "../addresses.js";
 import { beautyOn, isBeautySql, patchTestOf } from "../beauty.js";
 import { isLessonSql, lessonsOn, moveMakeup, paidLessonSql } from "../lessons.js";
@@ -354,6 +355,7 @@ export async function registerScheduling(
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
+    await requireAgreement(db, m.businessId);
     const b = clientBody.parse(req.body);
     const { providerId } = z.object({ providerId: uuid.optional() }).parse(req.body);
     // The front desk is never a client's provider: they add the client for the provider they book with.
@@ -388,6 +390,7 @@ export async function registerScheduling(
   app.post<{ Params: { id: string } }>("/api/businesses/:id/clients/import", { bodyLimit: 5_000_000 }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "phi:write");
     if (!canImport(m.role, "clients")) throw new HttpError(403, "forbidden", "Only the owner and admins can import clients.");
+    await requireAgreement(db, m.businessId);
     const { clients, providerId } = z
       .object({
         clients: z.array(clientBody.extend({ birthday: z.string().regex(/^\d{2}-\d{2}$/).nullable().optional() })).min(1).max(5000),
@@ -956,6 +959,7 @@ export async function registerScheduling(
   app.post<{ Params: { id: string } }>("/api/businesses/:id/appointments/import-named", { bodyLimit: 5_000_000 }, async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     if (!canImport(m.role, "appointments")) throw new HttpError(403, "forbidden", "Only the owner and admins can import appointments.");
+    await requireAgreement(db, m.businessId);
     const { items } = z
       .object({
         items: z

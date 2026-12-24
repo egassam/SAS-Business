@@ -13,9 +13,10 @@ import { StripeError, type StripeApi } from "../stripe.js";
 
 /**
  * Writes a read-only business may still make: its plan, downloading or closing it, emergency access,
- * and removing people (which lowers the price). Everything else that adds or changes is refused.
+ * signing the HIPAA agreement, and removing people (which lowers the price). Everything else that adds or changes is refused.
  */
 const ALLOWED_WHEN_READ_ONLY = [
+  /^\/api\/businesses\/:id\/hipaa-agreement\/sign$/,
   /^\/api\/businesses\/:id\/subscription(\/|$)/,
   /^\/api\/businesses\/:id\/(export|close|reopen)$/,
   /^\/api\/businesses\/:id\/emergency-access/,
@@ -156,6 +157,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     // Made, but this admin isn't in it.
     const elsewhere = !pid && !!(await db.query("SELECT 1 FROM businesses WHERE is_platform AND closed_at IS NULL")).rowCount;
     return {
+      contact: PLATFORM_CONTACT,
       stripe: { connected: !!secret, publishableKey: s?.stripe_publishable_key ?? "", live: secret.includes("_live_") },
       salesTax,
       /** No SAS Business's own business (null until it's made). */

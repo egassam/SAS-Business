@@ -96,6 +96,13 @@ export const APP_GUIDE: GuideSection[] = [
     text: `More, HIPAA (owner only): Yes or No. It starts at Yes for medical, massage and wellness businesses and No for salons, restaurants, shops and the rest. With No, everyone on the team who takes bookings sees every waitlist entry (name, email and phone); with Yes, a waitlist entry from the booking page is seen only by the provider it asked for (everyone, if it asked for anyone) and the front desk, and one staff added follows the client privacy rules. Everything else stays the same either way: client details are encrypted, each look is in the activity log, each provider sees only their own clients, and emails never include health details. If you're not sure, ask your accountant or lawyer and keep it on Yes.`,
   },
   {
+    id: "hipaa-agreement",
+    title: "The HIPAA agreement with No SAS Business (owner)",
+    paths: ["/hipaa-agreement"],
+    keywords: ["hipaa agreement", "baa", "business associate agreement", "business associate", "sign agreement", "can't add clients", "clients can't be added"],
+    text: `More, HIPAA agreement. Where HIPAA applies, the owner signs a Business Associate Agreement with No SAS Business before the first client is added: read it, enter the business's legal name and your title, check the box, type your full name (that's your signature) and tap Sign the agreement. Until then clients can't be added or imported, and online booking and class pages aren't open. A business that already has clients is asked the next time its owner opens the app; the rest of the team keeps working. Only an owner can sign. A copy is emailed, and the signed one is always in More, HIPAA agreement, to read or print. If HIPAA doesn't apply to your business, choose No under More, HIPAA and there's nothing to sign.`,
+  },
+  {
     id: "openings",
     title: "Last-minute openings (post or email)",
     paths: ["/openings"],

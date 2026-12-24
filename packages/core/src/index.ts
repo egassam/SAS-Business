@@ -75,3 +75,4 @@ export * from "./lessons.js";
 export * from "./beauty.js";
 export * from "./addresses.js";
 export * from "./estimates.js";
+export * from "./hipaa-agreement.js";
