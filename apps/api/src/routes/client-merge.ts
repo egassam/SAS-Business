@@ -4,6 +4,8 @@ import { recordAudit } from "../audit.js";
 import { deleteFormVideos } from "./fitness-progress.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { requireClient } from "../client-access.js";
+import { patchTestOf } from "../beauty.js";
+import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 
 /**
@@ -74,7 +76,7 @@ export const DEDUPED_TABLES: Record<string, string[]> = {
  * client; contact details the kept client lacks are filled in from the duplicate; then the duplicate is
  * removed. One transaction: all of it happens or none of it.
  */
-export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db }): Promise<void> {
+export async function registerClientMerge(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): Promise<void> {
   const ids = z.object({ duplicateId: z.uuid() });
 
   app.post<{ Params: { id: string; clientId: string } }>("/api/businesses/:id/clients/:clientId/merge", async (req) => {
@@ -92,7 +94,7 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       await client.query("BEGIN");
       const rows = (
         await client.query(
-          "SELECT id, phone_enc, email_enc, birthday_enc, birth_date_enc, referred_by, parent_id, EXISTS (SELECT 1 FROM clients s WHERE s.parent_id = clients.id AND s.id <> ALL($2::uuid[])) AS students FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
+          "SELECT id, phone_enc, email_enc, birthday_enc, birth_date_enc, patch_test_enc, referred_by, parent_id, EXISTS (SELECT 1 FROM clients s WHERE s.parent_id = clients.id AND s.id <> ALL($2::uuid[])) AS students FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
           [m.businessId, [keepId, duplicateId]],
         )
       ).rows;
@@ -163,6 +165,9 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
            referred_by = COALESCE(referred_by, CASE WHEN $5::uuid = $1 THEN NULL ELSE $5::uuid END) WHERE id = $1`,
         [keepId, dup.phone_enc, dup.email_enc, dup.birthday_enc, dup.referred_by, dup.birth_date_enc],
       );
+      // The newer patch test counts.
+      const [mine, theirs] = [patchTestOf(crypto, keep.patch_test_enc), patchTestOf(crypto, dup.patch_test_enc)];
+      if (theirs && (!mine || theirs.date > mine.date || (theirs.date === mine.date && theirs.reacted))) await client.query("UPDATE clients SET patch_test_enc = $2 WHERE id = $1", [keepId, dup.patch_test_enc]);
       if (parentId) await client.query("UPDATE clients SET parent_id = $2 WHERE id = $1", [keepId, parentId]);
       await client.query("SELECT set_config('sas.merging_client', '', true)");
       await client.query("DELETE FROM clients WHERE id = $1", [duplicateId]);

@@ -1,4 +1,4 @@
-import { guessLessonServices } from "../lessons.js";
+import { guessServices } from "../beauty.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -70,7 +70,7 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
         added.push(id);
         created++;
       }
-      await guessLessonServices(c, m.businessId, added);
+      await guessServices(c, m.businessId, added);
     });
     await recordAudit(db, { action: "service.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", ip: req.ip, metadata: { created, filled, skipped } });
     return { created, filled, skipped };

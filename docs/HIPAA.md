@@ -225,6 +225,17 @@ Privacy Practices box when it's on; the business's wording is kept in `businesse
 client information) and copied into each signed form. It asks about sharing with every provider only if the client
 never answered that, so signing it can't undo an earlier answer.
 
+Beauty form and patch tests (2026-12-24). The beauty form is one more `intake_forms` kind (`beauty`; allergies, skin and
+health, medicines, reactions, signed consent), encrypted, locked and audited like the rest and seen by the same people
+(never the front desk). The last patch test (`clients.patch_test_enc`) is encrypted; `client.patch_test_view`, `_save`
+and `_remove` are audited with ids only. The front desk is told only that a patch test is needed; a reaction reads as
+out of date. Emails never mention the form's answers or the patch test.
+
+Lessons (2026-12-24). Lesson notes, practice and the private note (`lesson_visits`) are encrypted; only the student's own
+teachers and the owner read them. The parent sees what was covered and the practice in the portal, never the private
+note. Attendance and the missed choice are visible to the front desk. The parent link shares the parent's phone and email
+with the student's record. Levels (`client_levels`) hold a level and a date.
+
 Intake extras (2026-12-14). The owner's own questions are stored plainly on the business
 (`businesses.intake_questions`): they are the business's wording, not client information. A client's
 answers are stored inside the encrypted health history, with the question wording copied in, and are never

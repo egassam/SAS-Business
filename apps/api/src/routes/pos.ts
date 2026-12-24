@@ -204,12 +204,16 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         training: z.boolean().optional(),
         /** A lesson (attendance and a lesson note). Left out: unchanged. */
         lesson: z.boolean().optional(),
+        /** Lashes, brows, waxing or tanning (asks for the beauty form), and whether it needs a patch test. Left out: unchanged. */
+        beauty: z.boolean().optional(),
+        patchTest: z.boolean().optional(),
       })
       .parse(req.body);
     const r = await db.query(
       `UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7,
-         specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END, training = COALESCE($10, training), lesson = COALESCE($11, lesson) WHERE id = $2 AND business_id = $1`,
-      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null, b.lesson ?? null],
+         specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END, training = COALESCE($10, training), lesson = COALESCE($11, lesson),
+         beauty = COALESCE($12, beauty), patch_test = COALESCE($13, patch_test) WHERE id = $2 AND business_id = $1`,
+      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null, b.lesson ?? null, b.beauty ?? null, b.patchTest ?? null],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "service.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: req.params.serviceId, ip: req.ip });

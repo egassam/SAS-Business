@@ -86,7 +86,7 @@ export function LessonMark(props: {
             <legend className="legend">What about the missed lesson?</legend>
             {MISSED_CHOICES.map((c) => (
               <label key={c.id} className="choice">
-                <input type="radio" name="missed-choice" checked={choice === c.id} onChange={() => setChoice(c.id)} />
+                <input type="radio" name="missed-choice" checked={choice === c.id} onChange={() => { setChoice(c.id); setChoiceError(false); }} />
                 <span>
                   <strong>{c.label}</strong>
                   <span className="hint">{c.hint}</span>

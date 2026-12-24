@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { formatCents, looksLikeLesson, looksLikeTraining, parseDollars } from "@sas/core";
+import { formatCents, looksLikeBeauty, looksLikePatchTest, looksLikeLesson, looksLikeTraining, parseDollars } from "@sas/core";
 import { SERVICE_GROUPS, getSpecialty, suggestedServiceGroups, teamSpecialtyChoices, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -24,7 +24,12 @@ export function Services() {
   const [lessonPick, setLessonPick] = useState<boolean | null>(null);
   const lessonsOn = !!business && !business.menuOff.includes("lessons");
   const isLesson = lessonPick ?? (lessonsOn && trainingPick !== true && looksLikeLesson(name, who));
-  const isTraining = trainingPick ?? (!isLesson && looksLikeTraining(name, who));
+  const [beautyPick, setBeautyPick] = useState<boolean | null>(null);
+  const [patchPick, setPatchPick] = useState<boolean | null>(null);
+  const beautyOn = !!business && !business.menuOff.includes("beauty");
+  const isBeauty = beautyPick ?? (beautyOn && !isLesson && trainingPick !== true && looksLikeBeauty(name, who));
+  const needsPatch = isBeauty && (patchPick ?? looksLikePatchTest(name));
+  const isTraining = trainingPick ?? (!isLesson && !isBeauty && looksLikeTraining(name, who));
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(() => {
@@ -76,7 +81,7 @@ export function Services() {
       return setMessage({ kind: "error", text: `You already have a service called ${name.trim()}. Change the name to add another.` });
     }
     try {
-      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining, lesson: isLesson } });
+      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining, lesson: isLesson, beauty: isBeauty, patchTest: needsPatch } });
       setMessage({ kind: "success", text: `${name.trim()} was added.` });
       setPick(CUSTOM);
       setName("");
@@ -84,6 +89,8 @@ export function Services() {
       setWho("");
       setTrainingPick(null);
       setLessonPick(null);
+      setBeautyPick(null);
+      setPatchPick(null);
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
@@ -117,12 +124,13 @@ export function Services() {
                 {s.taxable ? " · taxable" : ""}
                 {s.training ? " · training forms" : ""}
                 {lessonsOn && s.lesson ? " · lesson" : ""}
+                {beautyOn && s.beauty ? ` · beauty form${s.patchTest ? " and patch test" : ""}` : ""}
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
             {canManage && (
               <div className="row">
-                <ServicePrice businessId={business.id} trainingOn={trainingOn} lessonsOn={lessonsOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
+                <ServicePrice businessId={business.id} trainingOn={trainingOn} lessonsOn={lessonsOn} beautyOn={beautyOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
                 <RemoveService
                   businessId={business.id}
                   service={s}
@@ -172,8 +180,9 @@ export function Services() {
               ))}
             </select>
           </div>
-          {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={(v) => { setTrainingPick(v); if (v) setLessonPick(false); }} />}
-          {lessonsOn && <LessonBox checked={isLesson} onChange={(v) => { setLessonPick(v); if (v) setTrainingPick(false); }} />}
+          {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={(v) => { setTrainingPick(v); if (v) { setLessonPick(false); setBeautyPick(false); } }} />}
+          {lessonsOn && <LessonBox checked={isLesson} onChange={(v) => { setLessonPick(v); if (v) { setTrainingPick(false); setBeautyPick(false); } }} />}
+          {beautyOn && <BeautyBoxes beauty={isBeauty} patchTest={needsPatch} onBeauty={(v) => { setBeautyPick(v); if (v) { setTrainingPick(false); setLessonPick(false); } }} onPatchTest={setPatchPick} />}
           <button className="btn" type="submit">
             Add service
           </button>
@@ -207,13 +216,38 @@ function LessonBox({ checked, onChange }: { checked: boolean; onChange: (v: bool
   );
 }
 
-function ServicePrice({ businessId, trainingOn, lessonsOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; lessonsOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
+function BeautyBoxes({ beauty, patchTest, onBeauty, onPatchTest }: { beauty: boolean; patchTest: boolean; onBeauty: (v: boolean) => void; onPatchTest: (v: boolean) => void }) {
+  return (
+    <>
+      <label className="choice">
+        <input type="checkbox" checked={beauty} onChange={(e) => onBeauty(e.target.checked)} />
+        <span>
+          This is a lash, brow, waxing or tanning service
+          <span className="hint">Clients fill in the beauty form and sign its consent, once a year.</span>
+        </span>
+      </label>
+      {beauty && (
+        <label className="choice">
+          <input type="checkbox" checked={patchTest} onChange={(e) => onPatchTest(e.target.checked)} />
+          <span>
+            It needs a patch test first
+            <span className="hint">You're warned when it's missing or old. You can still book and do the service.</span>
+          </span>
+        </label>
+      )}
+    </>
+  );
+}
+
+function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; lessonsOn: boolean; beautyOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
   const [specialty, setSpecialty] = useState(service.specialty ?? "");
   const [training, setTraining] = useState(!!service.training);
   const [lesson, setLesson] = useState(!!service.lesson);
+  const [beauty, setBeauty] = useState(!!service.beauty);
+  const [patchTest, setPatchTest] = useState(!!service.patchTest);
   const [error, setError] = useState<string | null>(null);
   if (!open) {
     return (
@@ -229,7 +263,7 @@ function ServicePrice({ businessId, trainingOn, lessonsOn, service, teamSpecialt
     try {
       await api(`/api/businesses/${businessId}/services/${service.id}`, {
         method: "PUT",
-        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training, lesson },
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training, lesson, beauty, patchTest: beauty && patchTest },
       });
       setOpen(false);
       onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
@@ -244,8 +278,9 @@ function ServicePrice({ businessId, trainingOn, lessonsOn, service, teamSpecialt
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
         <span>Charge sales tax on this service</span>
       </label>
-      {(trainingOn || service.training || training || looksLikeTraining(service.name, specialty)) && <TrainingBox checked={training} onChange={(v) => { setTraining(v); if (v) setLesson(false); }} />}
-      {lessonsOn && <LessonBox checked={lesson} onChange={(v) => { setLesson(v); if (v) setTraining(false); }} />}
+      {(trainingOn || service.training || training || looksLikeTraining(service.name, specialty)) && <TrainingBox checked={training} onChange={(v) => { setTraining(v); if (v) { setLesson(false); setBeauty(false); } }} />}
+      {lessonsOn && <LessonBox checked={lesson} onChange={(v) => { setLesson(v); if (v) { setTraining(false); setBeauty(false); } }} />}
+      {beautyOn && <BeautyBoxes beauty={beauty} patchTest={patchTest} onBeauty={(v) => { setBeauty(v); if (v) { setTraining(false); setLesson(false); } }} onPatchTest={setPatchTest} />}
       <div className="field">
         <label htmlFor={`who-${service.id}`}>Who does it</label>
         <span id={`who-${service.id}-hint`} className="hint">

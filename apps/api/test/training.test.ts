@@ -109,7 +109,7 @@ describe("the training intake form", () => {
     const past = await t.client("Eli");
     await t.visit(past, t.massage, dayAt(-20));
     await t.visit(past, t.training, dayAt(-5));
-    expect(await visitKinds(db, t.id, past, today())).toEqual({ training: true, other: false });
+    expect(await visitKinds(db, t.id, past, today())).toEqual({ training: true, beauty: false, other: false });
     // On the schedule, each visit by its own service.
     const visits = (await t.req("GET", `/appointments?from=${today()}&to=${dayAt(7)}`)).json().visits as Array<{ clientId: string; training: boolean; formsNeeded: boolean }>;
     expect(visits.filter((v) => v.clientId === both).map((v) => [v.training, v.formsNeeded])).toEqual([[true, true], [false, true]]);

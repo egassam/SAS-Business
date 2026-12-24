@@ -27,6 +27,7 @@ import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
 import { ClientFamily } from "../components/ClientFamily";
+import { ClientPatchTest } from "../components/ClientPatchTest";
 import { StudentLessons } from "../components/StudentLessons";
 import { ClientLevels } from "../components/ClientLevels";
 import { ClientSharing } from "../components/ClientSharing";
@@ -230,6 +231,9 @@ export function ClientDetail() {
       {business.permissions.includes("schedule:write") && !business.menuOff.includes("insurance") && <InsuranceCheck businessId={business.id} clientId={client.id} />}
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
+      )}
+      {business.permissions.includes("phi:read") && !business.menuOff.includes("beauty") && (
+        <ClientPatchTest businessId={business.id} clientId={client.id} clientName={client.name} canSet={business.permissions.includes("phi:write") && !client.limited} />
       )}
       {business.permissions.includes("phi:read") && !business.menuOff.includes("levels") && (
         <ClientLevels businessId={business.id} clientId={client.id} clientName={client.name} canSet={business.permissions.includes("phi:write")} />

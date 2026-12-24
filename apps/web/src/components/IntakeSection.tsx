@@ -8,9 +8,9 @@ import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
 import { Alert } from "./Alert";
 
 /** The forms this business uses. */
-const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" || k === "training_consent" ? s.trainingOn : s.healthForms));
-/** Asked for the health history and consent: not where Intake forms is off, nor someone who comes only for personal training. */
-const asksHealth = (s: IntakeSummary) => s.healthForms && !s.trainingOnly;
+const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" || k === "training_consent" ? s.trainingOn : k === "beauty" ? s.beautyOn : s.healthForms));
+/** Asked for the health history and consent: not where Intake forms is off, nor someone who comes only for training, beauty or lessons. */
+const asksHealth = (s: IntakeSummary) => s.healthForms && s.healthAsked;
 /** "Needed", "Out of date" or when it was signed. */
 function Status({ date, due, ask }: { date: string | null; due: boolean; ask: string }) {
   if (!date) return <span className="badge badge-warn">Needed</span>;
@@ -34,7 +34,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" || k === "training_consent" ? s.training : asksHealth(s))));
+        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" || k === "training_consent" ? s.training : k === "beauty" ? s.beauty : asksHealth(s))));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
@@ -106,6 +106,12 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
             <Status date={summary.trainingConsent.date} due={false} ask="" />
           </li>
         )}
+        {summary.beauty && (
+          <li>
+            <strong>{INTAKE_LABELS.beauty}: </strong>
+            <Status date={summary.beauty.date} due={summary.beauty.due} ask="ask for an update" />
+          </li>
+        )}
         {/* Someone who comes only for personal training isn't asked for these; signed ones still show. */}
         {(hh || asksHealth(summary)) && (
           <li>
@@ -136,6 +142,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           </ul>
           <span className="row" style={{ gap: "1rem" }}>
             {hh && <Link to={`/intake-forms/${hh.id}`}>Read the health history</Link>}
+            {summary.beauty?.id && <Link to={`/intake-forms/${summary.beauty.id}`}>Read the beauty form</Link>}
             {summary.training?.id && <Link to={`/intake-forms/${summary.training.id}`}>Read the personal training form</Link>}
           </span>
         </div>

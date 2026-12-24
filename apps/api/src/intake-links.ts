@@ -12,10 +12,10 @@ import { visitKinds } from "./training.js";
  */
 
 /**
- * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months, and its consent once. Any other
- * visit: consent once; health history, and insurance where it's billed, every 12 months. A client who comes for both gets
+ * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months, and its consent once. Lashes,
+ * brows, waxing and tanning: the beauty form with its consent, every 12 months (owner, 2026-12-24). Any other visit: consent once; health history, and insurance where it's billed, every 12 months. A client who comes for both gets
  * both (owner, 2026-12-23), whichever visit is being asked about, because only one emailed link works at a time.
- * With Intake forms off (More, Modules; off to begin with outside health care), only the training forms are asked for.
+ * With Intake forms off (More, Modules; off to begin with outside health care), only the training and beauty forms are asked for.
  */
 export async function formsNeeded(db: Pick<Db, "query">, businessId: string, clientId: string, visitDate: string): Promise<IntakeKind[]> {
   const rows = (
@@ -29,8 +29,9 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
   const kinds = await visitKinds(db, businessId, clientId, today < visitDate ? today : visitDate);
   const training = kinds.training && healthHistoryDue(latest("training"), visitDate) ? ["training" as const] : [];
   const trainingConsent = kinds.training && !latest("training_consent") ? ["training_consent" as const] : [];
-  if (!kinds.other || !health) return [...training, ...trainingConsent];
-  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...(latest("consent") ? [] : ["consent" as const]), ...trainingConsent, ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
+  const beauty = kinds.beauty && healthHistoryDue(latest("beauty"), visitDate) ? ["beauty" as const] : [];
+  if (!kinds.other || !health) return [...training, ...beauty, ...trainingConsent];
+  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...beauty, ...(latest("consent") ? [] : ["consent" as const]), ...trainingConsent, ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;

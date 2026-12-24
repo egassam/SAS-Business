@@ -1,6 +1,6 @@
 import { api } from "./api";
 
-import type { LessonAttendance, MissedChoice, Recurrence } from "@sas/core";
+import type { LessonAttendance, MissedChoice, PatchTestStatus, Recurrence } from "@sas/core";
 
 export interface Visit {
   appointmentId: string;
@@ -23,6 +23,10 @@ export interface Visit {
   visitForm?: { id: string; finished: boolean } | null;
   /** A lesson: attendance, a lesson note and make-ups (owner, 2026-12-24). */
   lesson?: boolean;
+  /** Lashes, brows, waxing or tanning. */
+  beauty?: boolean;
+  /** A patch test that's missing, old or went badly: a warning only. */
+  patchTest?: Exclude<PatchTestStatus, "ok"> | null;
   lessonMark?: { attendance: LessonAttendance | null; missedChoice: MissedChoice | null; note: boolean } | null;
   /** The missed lesson this visit makes up; `paid`: it was already paid for, so this costs nothing. */
   makeup?: { date: string; paid: boolean } | null;
@@ -97,6 +101,9 @@ export interface Service {
   training?: boolean;
   /** A lesson: its visits get attendance and a lesson note. */
   lesson?: boolean;
+  /** Lashes, brows, waxing or tanning: its visits ask for the beauty form; and whether it needs a patch test. */
+  beauty?: boolean;
+  patchTest?: boolean;
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];

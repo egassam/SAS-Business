@@ -76,6 +76,8 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerTraining } from "./routes/training.js";
+import { registerBeauty } from "./routes/beauty.js";
+import { beautyOn, guessBeautyServices, guessServices } from "./beauty.js";
 import { registerLevels } from "./routes/levels.js";
 import { registerFamily } from "./routes/family.js";
 import { registerLessons } from "./routes/lessons.js";
@@ -661,7 +663,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       for (const svc of DEFAULT_SERVICES[template.id] ?? []) {
         await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty) VALUES ($1,$2,$3,$4,$5)", [id, svc.name, svc.duration, svc.priceCents, ownerSpecialty]);
       }
-      await guessLessonServices(client, id, null);
+      await guessServices(client, id, null);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -723,9 +725,11 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const { modules, menuOff } = z.object({ modules: moduleList, menuOff: z.array(z.enum(MENU_EXTRA_IDS)).max(MENU_EXTRA_IDS.length).optional() }).parse(req.body);
     const hadLessons = await lessonsOn(db, m.businessId);
+    const hadBeauty = await beautyOn(db, m.businessId);
     await db.query("UPDATE businesses SET modules = $2, menu_off = COALESCE($3::text[], menu_off) WHERE id = $1", [m.businessId, modules, menuOff ?? null]);
-    // Lessons just turned on: services that look like lessons are marked, so it works right away.
+    // Lessons or beauty just turned on: services that look like them are marked, so it works right away.
     if (!hadLessons) await guessLessonServices(db, m.businessId, null);
+    if (!hadBeauty) await guessBeautyServices(db, m.businessId, null);
     await recordAudit(db, { action: "business.modules_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { modules: modules.join(","), ...(menuOff ? { menuOff: menuOff.join(",") } : {}) } });
     return { modules };
   });
@@ -851,7 +855,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     await rememberPublicBase(db, m[1]!, origin).catch(() => {});
   });
   await registerScheduling(app, { db, crypto, publicUrl: config.PUBLIC_URL, bookingLimit: config.BOOKING_RATE_LIMIT_PER_MINUTE, textingAvailable: config.SMS_PROVIDER !== "off", stripe });
-  await registerClientMerge(app, { db });
+  await registerClientMerge(app, { db, crypto });
   await registerOnlineGifts(app, { db, crypto, config, stripe });
   await registerSoftware(app, { db, crypto, stripe });
   await registerSubscriptions(app, { db, crypto, config, stripe });
@@ -862,6 +866,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerNotesToFinish(app, { db, crypto });
   await registerNotes(app, { db, crypto });
   await registerTraining(app, { db, crypto });
+  await registerBeauty(app, { db, crypto });
   await registerLevels(app, { db, portal: portalSessions({ db, crypto }) });
   await registerFamily(app, { db, crypto });
   await registerLessons(app, { db, crypto, stripe, portal: portalSessions({ db, crypto }) });

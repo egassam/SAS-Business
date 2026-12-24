@@ -1,4 +1,4 @@
-import type { ClaimPerson, InsuranceIntake, IntakePolicy, Consent, CustomAnswer, CustomQuestion, HealthHistory, IntakeKind, Signature, TrainingIntake } from "@sas/core";
+import type { BeautyIntake, ClaimPerson, InsuranceIntake, IntakePolicy, Consent, CustomAnswer, CustomQuestion, HealthHistory, IntakeKind, Signature, TrainingIntake } from "@sas/core";
 import { api, type BrandPalette } from "./api";
 
 export interface IntakeSummary {
@@ -13,6 +13,11 @@ export interface IntakeSummary {
   training: { id: string | null; date: string | null; due: boolean } | null;
   trainingOn: boolean;
   trainingOnly: boolean;
+  /** They come for something the health history and consent are for. */
+  healthAsked: boolean;
+  /** Only for clients who come for lashes, brows, waxing or tanning. */
+  beauty: { id: string | null; date: string | null; due: boolean } | null;
+  beautyOn: boolean;
   /** Clients here are asked for the health history and consent (More, Modules, Intake forms). */
   healthForms: boolean;
   needed: IntakeKind[];
@@ -31,7 +36,7 @@ export interface IntakeFormDetail {
   date: string;
   signedAt: string;
   mode: "link" | "in_person";
-  content: HealthHistory | TrainingIntake | Consent | InsuranceIntake;
+  content: HealthHistory | TrainingIntake | BeautyIntake | Consent | InsuranceIntake;
   signature: Signature;
   cards: InsuranceCard[];
 }
@@ -61,6 +66,7 @@ export interface IntakePageInfo {
   kinds: IntakeKind[];
   consentText: string;
   trainingConsentText: string;
+  beautyConsentText: string;
   privacyNotice: boolean;
   /** Ask whether every provider here may see the client's information (more than one provider here). */
   askSharing: boolean;
@@ -102,7 +108,7 @@ export const intake = {
   saveSettings: (businessId: string, body: { consentText: string; trainingConsentText?: string; privacyNotice: boolean; linkDays: number; linkInEmails: boolean; questions?: CustomQuestion[]; insuranceText?: string }) =>
     api(`${b(businessId)}/intake/settings`, { method: "PUT", body }),
   open: (token: string) => api<IntakePageInfo>("/api/intake/open", { body: { token } }),
-  submit: (body: { token: string; healthHistory?: HealthHistory; training?: TrainingIntake; consent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; trainingConsent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; insurance?: Omit<InsuranceIntake, "permission"> & { permissionAgreed: boolean; cards: Array<{ policy: 0 | 1; side: "front" | "back"; image: string }> }; signature: Signature; customAnswers?: Record<string, CustomAnswer> }) =>
+  submit: (body: { token: string; healthHistory?: HealthHistory; training?: TrainingIntake; beauty?: BeautyIntake; beautyConsent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; consent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; trainingConsent?: { agreed: boolean; privacyNoticeReceived: boolean; shareWithPractice?: boolean }; insurance?: Omit<InsuranceIntake, "permission"> & { permissionAgreed: boolean; cards: Array<{ policy: 0 | 1; side: "front" | "back"; image: string }> }; signature: Signature; customAnswers?: Record<string, CustomAnswer> }) =>
     api<{ ok: true; inPerson: boolean }>("/api/intake/submit", { body }),
   prefill: (token: string, dateOfBirth: string) => api<{ person: ClaimPerson; policies: IntakePolicy[] }>("/api/intake/prefill", { body: { token, dateOfBirth } }),
   toCheck: (businessId: string, clientId: string) => api<{ waiting: InsuranceToCheck | null }>(`${b(businessId)}/clients/${clientId}/insurance-check`),

@@ -2,7 +2,7 @@ import { AgreementPrompt } from "../components/AgreementPrompt";
 import { training } from "../lib/training";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { attendanceText, formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
+import { PATCH_TEST_WARNINGS, attendanceText, formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
@@ -360,6 +360,7 @@ export function Schedule() {
         {v.makeup && <> · Make-up</>}
         {v.lessonMark?.note && <> · <span aria-hidden="true">📝 </span>Lesson note</>}
         {v.formsNeeded && <> · <span aria-hidden="true">📋 </span>Forms needed</>}
+        {v.patchTest && <> · <span aria-hidden="true">⚠️ </span>Patch test</>}
         {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
         {!v.saleId && v.billing?.status === "paid" && <> · <span aria-hidden="true">✅ </span>Paid</>}
         {!v.saleId && v.billing?.status === "invoiced" && <> · <span aria-hidden="true">🧾 </span>Invoiced</>}
@@ -823,6 +824,11 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
         <p style={{ margin: 0 }}>
           <span className="badge badge-warn">Forms needed</span>{" "}
           <Link to={`/clients/${visit.clientId}#intake`}>Intake forms</Link>
+        </p>
+      )}
+      {visit.patchTest && canSeeClient && (
+        <p style={{ margin: 0 }}>
+          <span className="badge badge-warn">Patch test</span> {PATCH_TEST_WARNINGS[visit.patchTest]} <Link to={`/clients/${visit.clientId}#patch-test`}>Patch test</Link>
         </p>
       )}
       {visit.deposit && canSeeClient && (

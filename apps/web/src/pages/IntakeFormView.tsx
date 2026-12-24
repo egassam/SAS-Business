@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, ACTIVITY_LEVELS, SCREENING, TRAINING_EXPERIENCE, goalLabels, type TrainingIntake, type Consent, type HealthHistory, type InsuranceIntake } from "@sas/core";
+import { BEAUTY_ALLERGIES, BEAUTY_CONDITIONS, BEAUTY_MEDICINES, beautyFlags, type BeautyIntake, CONDITIONS, INTAKE_LABELS, PRESSURE_LABELS, customAnswerText, ACTIVITY_LEVELS, SCREENING, TRAINING_EXPERIENCE, goalLabels, type TrainingIntake, type Consent, type HealthHistory, type InsuranceIntake } from "@sas/core";
 import { InsuranceAnswers } from "../components/InsuranceCheck";
 import { Alert } from "../components/Alert";
 import { BodyMapView } from "../components/BodyMap";
@@ -43,6 +43,8 @@ export function IntakeFormView() {
         <HealthHistoryView h={form.content as HealthHistory} />
       ) : form.kind === "training" ? (
         <TrainingView t={form.content as TrainingIntake} />
+      ) : form.kind === "beauty" ? (
+        <BeautyView f={form.content as BeautyIntake} />
       ) : form.kind === "consent" || form.kind === "training_consent" ? (
         <ConsentView c={form.content as Consent} />
       ) : (
@@ -69,6 +71,48 @@ export function IntakeFormView() {
         </p>
       </section>
     </div>
+  );
+}
+
+function BeautyView({ f }: { f: BeautyIntake }) {
+  const flags = beautyFlags(f);
+  const list = (items: typeof BEAUTY_ALLERGIES, ids: string[], details: string) => {
+    const names = items.filter((x) => ids.includes(x.id)).map((x) => x.label.replace(" (please describe below)", ""));
+    return [names.length ? names.join("; ") : "None checked", details].filter(Boolean).join(". ");
+  };
+  return (
+    <>
+      <section className="card stack" aria-labelledby="flags-title">
+        <h2 id="flags-title">Check before the service</h2>
+        {flags.length === 0 ? (
+          <p style={{ margin: 0 }}>Nothing to check.</p>
+        ) : (
+          <ul className="condition-list">
+            {flags.map((x) => (
+              <li key={x} className="is-caution">{x}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className="card stack" aria-labelledby="answers-title">
+        <h2 id="answers-title">Answers</h2>
+        <dl className="answers">
+          <dt>Allergies</dt>
+          <dd>{list(BEAUTY_ALLERGIES, f.allergies, f.allergyDetails)}</dd>
+          <dt>Skin and health</dt>
+          <dd>{list(BEAUTY_CONDITIONS, f.conditions, f.conditionDetails)}</dd>
+          <dt>Medicines and products that affect skin</dt>
+          <dd>{list(BEAUTY_MEDICINES, f.medicines, f.medicineDetails)}</dd>
+          <dt>Bad reaction to a beauty service before</dt>
+          <dd>{f.reactedBefore ? `Yes. ${f.reactionDetails}` : "No"}</dd>
+          <dt>Patch test</dt>
+          <dd>{f.patchTest ? `${longDate(f.patchTestDate)}, ${f.patchTestReacted ? "they reacted" : "no reaction"}` : "None"}</dd>
+          <dt>Anything else</dt>
+          <dd>{shown(f.other)}</dd>
+        </dl>
+      </section>
+      {f.consent && <ConsentView c={f.consent} />}
+    </>
   );
 }
 

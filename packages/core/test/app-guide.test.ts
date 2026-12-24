@@ -29,6 +29,9 @@ describe("app guide for the coach", () => {
     expect(guideForPath("/memberships/join-link")?.id).toBe("memberships");
     expect(searchGuide("What is my MRR and churn for my software subscribers?", "/")[0]?.id).toBe("software");
     expect(guideForPath("/software")?.id).toBe("software");
+    expect(searchGuide("How do I mark a missed piano lesson as a make-up?", "/")[0]?.id).toBe("lessons");
+    expect(searchGuide("How long does a lash patch test last?", "/")[0]?.id).toBe("beauty");
+    expect(searchGuide("How do I set a karate student's belt?", "/")[0]?.id).toBe("levels");
   });
   it("puts every section into the text the AI gets", () => {
     const text = guideText();

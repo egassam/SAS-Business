@@ -48,6 +48,8 @@ interface PortalClient {
   email: string;
   emailReminders: boolean;
   marketingEmails: boolean;
+  /** A student whose parent is the contact. */
+  parentId?: string | null;
 }
 
 interface Me {
@@ -60,7 +62,7 @@ interface Me {
   owed: Owed;
 }
 
-const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent", training_consent: "Personal training consent", training: "Personal training form" };
+const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent", training_consent: "Personal training consent", training: "Personal training form", beauty: "Beauty form and consent" };
 
 /** Where the visit and forms pages offer a way back to. */
 export const PORTAL_RETURN_KEY = "sas-portal-return";
@@ -233,7 +235,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
   const [finishing, setFinishing] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const several = me.clients.length > 1;
-  const firstNames = me.clients.map((c) => c.name.split(" ")[0]).join(" and ");
+  const firstNames = new Intl.ListFormat("en-US").format(me.clients.map((c) => c.name.split(" ")[0]!));
   const contact = info.phone ? reachBy(info.phoneVia, info.phone) : "contact us";
 
   useEffect(() => {
@@ -442,7 +444,7 @@ function ContactCard(props: { slug: string; client: PortalClient; several: boole
     e.preventDefault();
     setMessage(null);
     try {
-      await api(`/api/portal/${props.slug}/contact`, { method: "PUT", body: { clientId: client.id, phone, emailReminders: reminders, marketingEmails: marketing } });
+      await api(`/api/portal/${props.slug}/contact`, { method: "PUT", body: { clientId: client.id, ...(client.parentId ? {} : { phone }), emailReminders: reminders, marketingEmails: marketing } });
       setMessage({ kind: "success", text: "Saved." });
       await props.onSaved();
     } catch (err) {
@@ -454,7 +456,8 @@ function ContactCard(props: { slug: string; client: PortalClient; several: boole
     <form className="card stack" onSubmit={save} noValidate aria-labelledby={titleId}>
       <h2 id={titleId}>{props.several ? `${client.name}: contact and emails` : "Your contact details and emails"}</h2>
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
-      <Field label={props.several ? `${client.name}'s phone` : "Phone"} type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      {/* A student uses their parent's phone and email: changed once, on the parent's own card. */}
+      {!client.parentId && <Field label={props.several ? `${client.name}'s phone` : "Phone"} type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />}
       <label className="choice">
         <input type="checkbox" checked={reminders} onChange={(e) => setReminders(e.target.checked)} />
         <span>

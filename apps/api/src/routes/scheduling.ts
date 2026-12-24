@@ -26,13 +26,14 @@ import {
   utcToZoned,
   healthHistoryDue,
   SPECIALTY_IDS,
-  looksLikeLesson,
+  looksLikeBeauty, looksLikeLesson, looksLikePatchTest, patchTestStatus, type PatchTestStatus,
   looksLikeTraining,
 } from "@sas/core";
 import { billsInsurance } from "../claim-start.js";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
 import { keepDeposit, moveDeposit, refundDeposit } from "../deposits.js";
+import { beautyOn, isBeautySql, patchTestOf } from "../beauty.js";
 import { isLessonSql, lessonsOn, moveMakeup, paidLessonSql } from "../lessons.js";
 import { markMissed, unmarkMissed, visitPrice } from "../visit-outcomes.js";
 import type { StripeApi } from "../stripe.js";
@@ -41,7 +42,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
-import { canSeeClient, grantProvider, requireClient, visibleClientIds, visibleSql } from "../client-access.js";
+import { fullSql, canSeeClient, grantProvider, requireClient, visibleClientIds, visibleSql } from "../client-access.js";
 import { assignRoom } from "../rooms.js";
 import { classBlocks, dayBefore } from "../class-times.js";
 import { owesFee } from "../owed-fees.js";
@@ -480,12 +481,15 @@ export async function registerScheduling(
     training: z.boolean().optional(),
     /** A lesson: its visits get attendance and a lesson note (owner, 2026-12-24). Left out: guessed from the name and who does it, where Lessons is on. */
     lesson: z.boolean().optional(),
+    /** Lashes, brows, waxing or tanning: asks for the beauty form; and whether it needs a patch test (owner, 2026-12-24). Left out: guessed, where that part is on. */
+    beauty: z.boolean().optional(),
+    patchTest: z.boolean().optional(),
   });
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
-      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, lesson, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
+      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, lesson, beauty, patch_test, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
       [m.businessId],
     );
     // What the people on the team do, so the Services screen can suggest their usual services.
@@ -494,7 +498,7 @@ export async function registerScheduling(
       [m.businessId],
     );
     return {
-      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, lesson: r.lesson, usesRoom: r.uses_room, roomIds: r.room_ids,
+      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, lesson: r.lesson, beauty: r.beauty, patchTest: r.patch_test, usesRoom: r.uses_room, roomIds: r.room_ids,
         deposit: r.deposit_kind ? { kind: r.deposit_kind, value: r.deposit_value } : null })),
       teamSpecialties: team.rows.map((r) => r.specialty),
     };
@@ -504,9 +508,10 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = serviceBody.parse(req.body);
     const lesson = b.lesson ?? (b.training !== true && looksLikeLesson(b.name, b.specialty) && (await lessonsOn(db, m.businessId)));
+    const beauty = b.beauty ?? (!lesson && b.training !== true && looksLikeBeauty(b.name, b.specialty) && (await beautyOn(db, m.businessId)));
     const { rows } = await db.query<{ id: string }>(
-      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training, lesson) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, !lesson && (b.training ?? looksLikeTraining(b.name, b.specialty)), lesson],
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training, lesson, beauty, patch_test) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, !lesson && !beauty && (b.training ?? looksLikeTraining(b.name, b.specialty)), lesson, beauty, beauty && (b.patchTest ?? looksLikePatchTest(b.name))],
     );
     await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
@@ -606,14 +611,25 @@ export async function registerScheduling(
     const fromN = toDay(from);
     const toN = toDay(to);
     if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
-    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; service_lesson: boolean; room_name: string | null }>(
+    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; service_lesson: boolean; service_beauty: boolean; service_patch_test: boolean | null; patch_test_enc: string | null; room_name: string | null }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
-              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, ${isLessonSql("s")} AS service_lesson, r.name AS room_name
+              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, ${isLessonSql("s")} AS service_lesson, ${isBeautySql("s")} AS service_beauty, s.patch_test AS service_patch_test, c.patch_test_enc, r.name AS room_name
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id LEFT JOIN rooms r ON r.id = a.room_id
         WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2 AND ${mayOccurOnOrAfter("a", 3)}`,
       [m.businessId, to, fromDay(fromN - 1)],
     );
     const canSeeNames = can(m.role, "phi:read");
+    const { timezone: tz, health, months } = (await db.query<{ timezone: string; health: boolean; months: number }>("SELECT timezone, NOT 'intake' = ANY(menu_off) AS health, patch_test_months AS months FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
+    const today = utcToZoned(Date.now(), tz).date;
+    // The front desk sees that a patch test is needed, never that the client reacted to one.
+    const whole = rows.some((r) => r.service_beauty && r.service_patch_test)
+      ? new Set((await db.query<{ id: string }>(`SELECT c.id FROM clients c WHERE c.business_id = $1 AND ${fullSql("c", 2)}`, [m.businessId, m.userId])).rows.map((r) => r.id))
+      : new Set<string>();
+    const patchFor = (clientId: string, enc: string | null, date: string): PatchTestStatus | null => {
+      if (date < today) return null;
+      const status = patchTestStatus(patchTestOf(crypto, enc), months, date);
+      return status === "ok" ? null : status === "reacted" && !whole.has(clientId) ? "old" : status;
+    };
     // Other providers' visits show as "Busy": the time only, no client or service.
     const visible = canSeeNames ? await visibleClientIds(db, m.businessId, m.userId) : new Set<string>();
     const visits = rows.flatMap((r) => {
@@ -639,6 +655,10 @@ export async function registerScheduling(
         training: mine ? (r.service_training ?? false) : false,
         /** A lesson: attendance and a lesson note instead of the visit forms (owner, 2026-12-24). */
         lesson: mine ? r.service_lesson : false,
+        /** Lashes, brows, waxing or tanning: the beauty form instead of the health history. */
+        beauty: mine ? r.service_beauty : false,
+        /** A patch test that's missing, old or went badly: a warning, never a block. Upcoming visits only. */
+        patchTest: mine && r.service_beauty && r.service_patch_test ? patchFor(r.client_id, r.patch_test_enc, fromDay(d)) : null,
         summary: mine ? describeSchedule(schedule) : "",
         /** Rooms are the business's own; a busy visit still shows its room is taken. */
         roomId: r.room_id ?? null,
@@ -752,8 +772,6 @@ export async function registerScheduling(
         )
       ).rows) latestForms.set(`${r.client_id}:${r.kind}`, r.signed_date);
     }
-    const { timezone: tz, health } = (await db.query<{ timezone: string; health: boolean }>("SELECT timezone, NOT 'intake' = ANY(menu_off) AS health FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
-    const today = utcToZoned(Date.now(), tz).date;
     const insured = clientIds.length > 0 && (await billsInsurance(db, m.businessId));
     for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; lessonMark?: { attendance: string | null; missedChoice: string | null; note: boolean } | null; makeup?: { date: string; paid: boolean } | null; saleId?: string | null; note?: { id: string; signed: boolean } | null; visitForm?: { id: string; finished: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
       v.formsNeeded =
@@ -761,6 +779,8 @@ export async function registerScheduling(
         !v.lesson &&
         (v.training
           ? !latestForms.has(`${v.clientId}:training_consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
+          : v.beauty
+            ? healthHistoryDue(latestForms.get(`${v.clientId}:beauty`) ?? null, v.date)
           : health &&
             (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date))));
       v.lessonMark = v.lesson ? (attended.get(`${v.appointmentId}:${v.date}`) ?? { attendance: null, missedChoice: null, note: false }) : null;

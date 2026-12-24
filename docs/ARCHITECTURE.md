@@ -19,7 +19,7 @@ apps/web  ──HTTPS (same origin, /api)──▶  apps/api  ──▶  Postgre
   behind `requireMembership`), screens and tests.
 - **Parts** (`packages/core/src/menu-extras.ts`) are the smaller pieces a business
   can turn off (memberships, intake forms, SOAP notes…). Every module and part
-  has a kind of business (every, health, fitness, software); the Modules screen
+  has a kind of business (every, health, fitness, lessons, beauty, software); the Modules screen
   and the More menu are grouped by it. A new screen for one kind of business
   gets a part there.
 

@@ -6,29 +6,30 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { planOf, setsOf, type LoggedSet } from "./fitness.js";
 
+import { isBeautySql } from "./beauty.js";
 import { isLessonSql } from "./lessons.js";
 /** Personal training forms (owner, 2026-12-23): which visits are training, and what the trainer's form starts with. */
 type Q = Pick<Db, "query">;
 
-export interface VisitKinds { training: boolean; other: boolean }
+export interface VisitKinds { training: boolean; beauty: boolean; other: boolean }
 /** How far ahead a client's visits decide which forms they need. */
 const DAYS_AHEAD = 365;
 
 /**
- * Whether a client comes for training, for something else, or both: by the services of their visits from `today` on, or
- * their latest visit when none is booked. With no visits at all: training only where every service here is training.
+ * Whether a client comes for training, for lashes, brows or waxing, for something else, or several: by the services of their visits from `today` on, or
+ * their latest visit when none is booked. With no visits at all: training (or beauty) only where every service here is.
  */
 export async function visitKinds(db: Q, businessId: string, clientId: string, today: string): Promise<VisitKinds> {
-  type Row = { start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[]; training: boolean; lesson: boolean };
+  type Row = { start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[]; training: boolean; lesson: boolean; beauty: boolean };
   const from = toDay(today);
-  const cols = `a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, COALESCE(s.training, false) AS training, ${isLessonSql("s")} AS lesson FROM appointments a LEFT JOIN services s ON s.id = a.service_id WHERE a.business_id = $1 AND a.client_id = $2 AND a.cancelled_at IS NULL`;
+  const cols = `a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, COALESCE(s.training, false) AS training, ${isLessonSql("s")} AS lesson, ${isBeautySql("s")} AS beauty FROM appointments a LEFT JOIN services s ON s.id = a.service_id WHERE a.business_id = $1 AND a.client_id = $2 AND a.cancelled_at IS NULL`;
   const coming = (await db.query<Row>(`SELECT ${cols} AND ${mayOccurOnOrAfter("a", 3)}`, [businessId, clientId, today])).rows.filter(
     (a) => occurrenceDays({ startDate: a.start_date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, recurrence: a.recurrence, skipDates: a.skip_dates }, from, from + DAYS_AHEAD).length,
   );
   const rows = coming.length ? coming : (await db.query<Row>(`SELECT ${cols} ORDER BY a.start_date DESC, a.created_at DESC LIMIT 1`, [businessId, clientId])).rows;
-  if (rows.length) return { training: rows.some((r) => r.training), other: rows.some((r) => !r.training && !r.lesson) };
-  const only = (await db.query<{ only: boolean | null }>("SELECT bool_and(training) AS only FROM services WHERE business_id = $1 AND active", [businessId])).rows[0]!.only === true;
-  return { training: only, other: !only };
+  if (rows.length) return { training: rows.some((r) => r.training), beauty: rows.some((r) => r.beauty), other: rows.some((r) => !r.training && !r.lesson && !r.beauty) };
+  const only = (await db.query<{ training: boolean | null; beauty: boolean | null }>(`SELECT bool_and(s.training) AS training, bool_and(${isBeautySql("s")}) AS beauty FROM services s WHERE s.business_id = $1 AND s.active`, [businessId])).rows[0]!;
+  return { training: only.training === true, beauty: only.beauty === true, other: !only.training && !only.beauty };
 }
 
 /** Whether body measurements may be written down: for people 18 or older only. */

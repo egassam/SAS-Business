@@ -1,4 +1,4 @@
-import { guessLessonServices } from "../lessons.js";
+import { guessServices } from "../beauty.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -24,13 +24,16 @@ const uuidParam = (v: string) => {
 
 /**
  * Turns on what someone new needs: a health-care provider makes the business follow the health-care rules (two-step
- * sign-in) and brings the health parts (intake forms, SOAP notes, statements); a personal trainer brings the training forms.
+ * sign-in) and brings the health parts (intake forms, SOAP notes, statements); a personal trainer brings the training forms, a
+ * teacher the lessons, and a lash, brow or waxing artist the beauty form.
  */
+const PARTS_FOR: Record<string, string[]> = { personal_training: ["training"], tutor: ["lessons"], music_teacher: ["lessons"], lash_brow: ["beauty"], waxing: ["beauty"] };
 async function turnOnParts(c: Pick<PoolClient, "query">, businessId: string, specialtyId: string): Promise<void> {
   const health = getSpecialty(specialtyId)?.healthcare === true;
-  const parts = health ? HEALTH_PARTS : specialtyId === "personal_training" ? ["training"] : [];
+  const parts = health ? HEALTH_PARTS : (PARTS_FOR[specialtyId] ?? []);
   if (!parts.length) return;
   await c.query("UPDATE businesses SET healthcare = healthcare OR $2, menu_off = ARRAY(SELECT x FROM unnest(menu_off) x WHERE x <> ALL($3::text[])) WHERE id = $1", [businessId, health, parts]);
+  await guessServices(c, businessId, (await c.query<{ id: string }>("SELECT id FROM services WHERE business_id = $1 AND specialty = $2", [businessId, specialtyId])).rows.map((r) => r.id));
 }
 
 /**
@@ -45,7 +48,7 @@ export async function addSpecialtyServices(c: Pick<PoolClient, "query">, busines
   for (const svc of s.services) {
     await c.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, bookable) VALUES ($1,$2,$3,0,$4,false)", [businessId, svc.name, svc.duration, s.id]);
   }
-  await guessLessonServices(c, businessId, (await c.query<{ id: string }>("SELECT id FROM services WHERE business_id = $1 AND specialty = $2", [businessId, s.id])).rows.map((r) => r.id));
+  await guessServices(c, businessId, (await c.query<{ id: string }>("SELECT id FROM services WHERE business_id = $1 AND specialty = $2", [businessId, s.id])).rows.map((r) => r.id));
   return s.services.length;
 }
 

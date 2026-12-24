@@ -4,7 +4,7 @@ import { Field } from "./Field";
 import { TextArea } from "./TextArea";
 
 /** One question with its choices as radio buttons. */
-function Pick({ id, legend, name, options, value, onPick, error }: { id: string; legend: string; name: string; options: ReadonlyArray<{ id: string; label: string }>; value: string; onPick: (v: string) => void; error?: string }) {
+export function Pick({ id, legend, name, options, value, onPick, error }: { id: string; legend: string; name: string; options: ReadonlyArray<{ id: string; label: string }>; value: string; onPick: (v: string) => void; error?: string }) {
   return (
     <fieldset id={id} tabIndex={-1} aria-describedby={error ? `${id}-error` : undefined}>
       <legend className="legend">{legend}</legend>

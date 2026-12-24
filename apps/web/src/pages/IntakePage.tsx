@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CONDITIONS,
   EMPTY_HEALTH_HISTORY,
+  EMPTY_BEAUTY_INTAKE, beautyIntakeProblems, type BeautyIntake,
   EMPTY_INSURANCE_INTAKE,
   EMPTY_TRAINING_INTAKE,
   trainingIntakeProblems,
@@ -23,6 +24,7 @@ import { BodyMap } from "../components/BodyMap";
 import { BrandTheme } from "../components/BrandTheme";
 import { InsuranceIntakeForm, type CardPhoto } from "../components/InsuranceIntakeForm";
 import { CustomQuestions } from "../components/CustomQuestions";
+import { BeautyIntakeForm } from "../components/BeautyIntakeForm";
 import { TrainingIntakeForm } from "../components/TrainingIntakeForm";
 import { SignaturePad } from "../components/SignaturePad";
 import { Field } from "../components/Field";
@@ -51,6 +53,8 @@ export function IntakePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hh, setHh] = useState<HealthHistory>(EMPTY_HEALTH_HISTORY);
   const [tr, setTr] = useState<TrainingIntake>(EMPTY_TRAINING_INTAKE);
+  const [beauty, setBeauty] = useState<BeautyIntake>(EMPTY_BEAUTY_INTAKE);
+  const [agreedBeauty, setAgreedBeauty] = useState(false);
   const [ins, setIns] = useState<InsuranceIntake>(EMPTY_INSURANCE_INTAKE);
   const [cards, setCards] = useState<CardPhoto[]>([]);
   const [agreed, setAgreed] = useState(false);
@@ -90,6 +94,7 @@ export function IntakePage() {
 
   // The date of birth is asked once: the health history's is used for the insurance part.
   const both = !!info?.kinds.includes("health_history");
+  const forBeauty = !!info?.kinds.includes("beauty");
   const forTraining = !!info?.kinds.includes("training");
   const dobAsked = both || forTraining;
   const insured: InsuranceIntake = dobAsked ? { ...ins, person: { ...ins.person, dob: both ? hh.dateOfBirth : tr.dateOfBirth } } : ins;
@@ -99,6 +104,7 @@ export function IntakePage() {
   const consents = [
     { kind: "consent" as const, key: "consent" as const, title: "Consent to treatment", text: info?.consentText ?? "", agreed, set: setAgreed },
     { kind: "training_consent" as const, key: "trainingConsent" as const, title: "Personal training consent", text: info?.trainingConsentText ?? "", agreed: agreedTraining, set: setAgreedTraining },
+    { kind: "beauty" as const, key: "beautyConsent" as const, title: "Beauty services consent", text: info?.beautyConsentText ?? "", agreed: agreedBeauty, set: setAgreedBeauty },
   ].filter((c) => info?.kinds.includes(c.kind));
 
   function check(): Record<string, string> {
@@ -107,6 +113,7 @@ export function IntakePage() {
       ...(info.kinds.includes("health_history") ? prefix("healthHistory", healthHistoryProblems(hh, info.today)) : {}),
       ...(info.kinds.includes("health_history") ? prefix("healthHistory.custom", customAnswerProblems(info.questions ?? [], answers)) : {}),
       ...(forTraining ? Object.fromEntries(Object.entries(prefix("training", trainingIntakeProblems(trained, info.today))).filter(([k]) => !both || !["training.dateOfBirth", "training.emergencyName", "training.emergencyPhone", "training.medications"].includes(k))) : {}),
+      ...(forBeauty ? prefix("beauty", beautyIntakeProblems(beauty, info.today)) : {}),
       ...(info.kinds.includes("insurance") ? Object.fromEntries(Object.entries(prefix("insurance", insuranceIntakeProblems(insured, info.today))).filter(([k]) => !dobAsked || k !== "insurance.person.dob")) : {}),
       ...Object.assign({}, ...consents.map((c) => (Object.keys(consentProblems({ text: c.text, agreed: c.agreed, privacyNoticeReceived: privacy })).length ? { [`${c.key}.agreed`]: consents.length > 1 ? `Check the box to agree to the ${c.title.toLowerCase()}.` : "Check the box to agree before signing." } : {}))),
       ...(consents.length && info.privacyNotice && !privacy ? { "consent.privacyNoticeReceived": "Check the box to confirm you received the Notice of Privacy Practices." } : {}),
@@ -130,6 +137,7 @@ export function IntakePage() {
         token,
         ...(info.kinds.includes("health_history") ? { healthHistory: hh } : {}),
         ...(forTraining ? { training: trained } : {}),
+        ...(forBeauty ? { beauty } : {}),
         ...(info.kinds.includes("insurance") ? { insurance: { using: insured.using, person: insured.person, policies: insured.policies, accident: insured.accident, permissionAgreed: insured.permission.agreed, cards } } : {}),
         ...Object.fromEntries(consents.map((c) => [c.key, { agreed: c.agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) }])),
         signature: sig.method === "drawn" ? sig : { name: sig.name, signer: sig.signer, relationship: sig.relationship },
@@ -305,6 +313,8 @@ export function IntakePage() {
           )}
 
           {forTraining && <TrainingIntakeForm v={tr} set={(part) => setTr((x) => ({ ...x, ...part }))} today={info.today} err={err} fid={fid} aboutAsked={both} dobHint={info.birthdayEmail ? BIRTHDAY_NOTE : undefined} />}
+
+          {forBeauty && <BeautyIntakeForm v={beauty} set={(part) => setBeauty((x) => ({ ...x, ...part }))} today={info.today} err={err} fid={fid} />}
 
           {info.kinds.includes("insurance") && (
             <InsuranceIntakeForm
