@@ -109,7 +109,7 @@ export async function shareClient(app: FastifyInstance, cookie: string, business
 }
 
 /** Turns every part on (More, Modules), for a test business whose type starts without the health or gym parts. */
-export const allPartsOn = (db: Db, businessId: string) => db.query("UPDATE businesses SET menu_off = '{insurance}' WHERE id = $1", [businessId]);
+export const allPartsOn = (db: Db, businessId: string) => db.query("UPDATE businesses SET menu_off = '{insurance,job_addresses}' WHERE id = $1", [businessId]);
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 /** A signed-up owner with a new business, ways to call it, add clients and team members, and sign a client in to the portal. Fake data only. */

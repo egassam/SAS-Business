@@ -10,6 +10,7 @@ import {
   utcToZoned,
   brandPalette,
   type HoursRange,
+  addressProblem,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -22,6 +23,7 @@ import { acceptsReplies, mailSettings, waitlistJoinedEmail, waitlistOfferEmail, 
 import { publicBase } from "../intake-links.js";
 import { owesFee } from "../owed-fees.js";
 import { roomCalendars } from "../rooms.js";
+import { addressesOn, findOrAddAddress, mainAddress, visitAddress } from "../addresses.js";
 import { businessAddress, visitUid } from "../visit-calendar.js";
 import { visitStartsAt } from "../visit-links.js";
 
@@ -70,7 +72,7 @@ export interface WaitlistDeps {
   ) => Promise<{ emailed: boolean; changeByLink: boolean }>;
   createAppointment: (
     m: { businessId: string; userId: string },
-    b: { staffUserId: string; clientId: string; serviceId?: string | null; date: string; startMinute: number; durationMinutes: number; recurrence?: null },
+    b: { staffUserId: string; clientId: string; serviceId?: string | null; date: string; startMinute: number; durationMinutes: number; recurrence?: null; addressId?: string | null },
     ip: string,
     source?: "staff" | "online",
   ) => Promise<{ id: string }>;
@@ -393,6 +395,9 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
 
   const needsShare = async (row: Awaited<ReturnType<typeof openOffer>>): Promise<boolean> => !!row.client_id && !(await canSeeClient(db, row.id, row.staff_user_id, row.client_id));
 
+  /** The address of the job is asked for unless the client on the list has a main one (never shown here: this page has no sign-in). */
+  const askAddress = async (row: { id: string; client_id: string | null }) => (await addressesOn(db, row.id)) && !(row.client_id && (await mainAddress(db, row.client_id)));
+
   app.post("/api/waitlist-offer/open", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const row = await openOffer(tokenBody.parse(req.body).token);
     return {
@@ -408,13 +413,19 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       available: await stillOpen(row),
       /** This provider can't see the client's record yet: the page asks for the client's OK. */
       shareNeeded: await needsShare(row),
+      askAddress: await askAddress(row),
+      /** The job is at the main address already on their record. */
+      addressOnFile: (await addressesOn(db, row.id)) && !(await askAddress(row)),
       cancelPolicy: await cancelPolicyFor(db, row.id),
     };
   });
 
   app.post("/api/waitlist-offer/book", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = tokenBody.extend({ agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }), shareOk: z.boolean().optional() }).parse(req.body);
+    const body = tokenBody.extend({ agreePolicy: z.literal(true, { error: "Please agree to the cancellation policy to book." }), shareOk: z.boolean().optional(), address: z.string().max(2000).optional() }).parse(req.body);
     const row = await openOffer(body.token);
+    const newAddress = await askAddress(row);
+    const wrong = newAddress ? addressProblem(body.address ?? "") : null;
+    if (wrong) throw new HttpError(400, "invalid_input", wrong);
     const taken = () => new HttpError(409, "slot_taken", "Sorry, someone else booked this opening first. You're still on the waitlist.");
     if (!(await stillOpen(row))) throw taken();
     const b = row as Business & { id: string };
@@ -453,10 +464,12 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
     if (!claimed.rowCount) throw gone();
     let appointmentId: string;
     try {
+      const at = newAddress ? await findOrAddAddress(db, crypto, { businessId: b.id, clientId, address: body.address!, label: "From online booking", userId: null }) : null;
+      if (at?.added) await recordAudit(db, { action: "client.address_add", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { addressId: at.id, source: "waitlist" } });
       appointmentId = (
         await createAppointment(
           { businessId: b.id, userId: row.staff_user_id },
-          { staffUserId: row.staff_user_id, clientId, serviceId: row.service_id, date: row.visit_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: null },
+          { staffUserId: row.staff_user_id, clientId, serviceId: row.service_id, date: row.visit_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: null, ...(at ? { addressId: at.id } : {}) },
           req.ip,
           "online",
         )
@@ -477,7 +490,7 @@ export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): Noti
       : { emailed: false, changeByLink: false };
     return reply.status(201).send({ ok: true, date: row.visit_date, startMinute: row.start_minute, emailed: sent.emailed, changeByLink: sent.changeByLink,
       // Add to calendar, as on the online booking screen.
-      calendar: { uid: visitUid(appointmentId, row.visit_date), timezone: row.timezone, address: await businessAddress(db, b.id) } });
+      calendar: { uid: visitUid(appointmentId, row.visit_date), timezone: row.timezone, address: newAddress ? await visitAddress(db, crypto, appointmentId) : (await addressesOn(db, b.id)) ? null : await businessAddress(db, b.id) } });
   });
 
   app.post("/api/waitlist-offer/leave", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {

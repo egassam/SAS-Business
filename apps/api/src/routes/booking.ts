@@ -1,4 +1,5 @@
 import { firstName, greeting, parentNameSql } from "../family.js";
+import { addressesOn, addressRows, findOrAddAddress, visitAddress } from "../addresses.js";
 import { lessonsOn, moveMakeup } from "../lessons.js";
 import { videoBlocks } from "../video-times.js";
 import { recordAdBooking } from "./ads.js";
@@ -17,6 +18,7 @@ import {
   type HoursRange,
   type Recurrence,
   type Schedule,
+  addressProblem,
   clientMayChange,
   occurrenceDays,
   timesWithARoom, reachBy } from "@sas/core";
@@ -48,7 +50,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 type CreateAppointment = (
   m: { businessId: string; userId: string },
-  b: { staffUserId: string; clientId: string; serviceId?: string | null; date: string; startMinute: number; durationMinutes: number; recurrence?: null; allowOutsideHours?: boolean },
+  b: { staffUserId: string; clientId: string; serviceId?: string | null; date: string; startMinute: number; durationMinutes: number; recurrence?: null; allowOutsideHours?: boolean; addressId?: string | null },
   ip: string,
   source?: "staff" | "online",
 ) => Promise<{ id: string; summary: string }>;
@@ -258,6 +260,7 @@ export function registerBooking(
     let emailed = false;
     let changeByLink = false;
     const mail = await mailSettings(db, crypto, b.id);
+    const where = await visitAddress(db, crypto, result.id);
     // The forms link when the client still needs forms. Its address never comes from this public request.
     // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
     const formsLink = !v.formsOk || (!mail && !v.showForms) ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
@@ -281,12 +284,12 @@ export function registerBooking(
         ])
       ).rows[0]!.id;
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, ...(v.forName ? { forName: v.forName } : {}), business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
+      const msg = appointmentEmail("confirmation", { where, clientName: body.name, ...(v.forName ? { forName: v.forName } : {}), business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
       try {
         // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
         const ics = emailCalendarFile({
           uid: visitUid(result.id, body.date), date: body.date, startMinute: body.startMinute, durationMinutes: v.durationMinutes, timezone: b.timezone,
-          business: b.display_name || b.name, staffName: v.staffName === "your team" ? null : v.staffName, address: await businessAddress(db, b.id), note: calendarNote(b.contact_phone),
+          business: b.display_name || b.name, staffName: v.staffName === "your team" ? null : v.staffName, address: where ?? (await businessAddress(db, b.id)), note: calendarNote(b.contact_phone),
         });
         await sendClientMail(mail, email, msg.subject, msg.text, msg.html, [ics]);
         await db.query("UPDATE email_log SET status = 'sent', sent_at = now() WHERE id = $1", [log]);
@@ -427,6 +430,8 @@ export function registerBooking(
       waitlist: b.waitlist_enabled,
       /** Lessons: a parent can book for their child. */
       students: await lessonsOn(db, b.id),
+      /** The business comes to the client: booking asks for the address of the job. */
+      askAddress: await addressesOn(db, b.id),
       /** The business page's address, for Directions after booking (owner, 2026-12-20), or null. */
       address: await businessAddress(db, b.id),
     };
@@ -512,6 +517,9 @@ export function registerBooking(
         phone: z.string().trim().min(7, "Enter a phone number.").max(40),
         /** A parent booking for their child (businesses that give lessons). */
         studentName: z.string().trim().max(120).optional(),
+        /** Where the job is (businesses that use job addresses): typed, or one of the signed-in client's own. */
+        address: z.string().max(2000).optional(),
+        addressId: z.uuid().optional(),
         /** Left empty by people; filled in by spam robots. */
         website: z.string().max(200).optional(),
         /** The code of the ad whose link brought them here (counted for that ad; never sent anywhere). */
@@ -533,6 +541,20 @@ export function registerBooking(
     const forStudent = body.studentName && normal(body.studentName) !== normal(body.name) && (await lessonsOn(db, b.id)) ? body.studentName : "";
     // A child already on file here is that child, not a second record.
     if (me && forStudent) me = (await portal.session(req, await portal.business(req.params.slug))).clients.find((c) => normal(c.name) === normal(forStudent)) ?? me;
+
+    // Where the job is: always asked, before anything is booked or charged.
+    let jobAddress: string | null = null;
+    if (await addressesOn(db, b.id)) {
+      if (me && body.addressId) {
+        const row = (await addressRows(db, me.id)).find((a) => a.id === body.addressId);
+        if (!row) throw new HttpError(400, "invalid_input", "Choose one of your addresses, or type a new one.");
+        jobAddress = crypto.decrypt(row.address_enc);
+      } else {
+        const problem = addressProblem(body.address ?? "");
+        if (problem) throw new HttpError(400, "invalid_input", problem);
+        jobAddress = body.address!.trim();
+      }
+    }
 
     // Recheck the time is still open (someone may have just taken it), then pick who is free
     // (only people of the service's specialty).
@@ -580,12 +602,19 @@ export function registerBooking(
     const names = me && !forStudent ? greeting(crypto, (await db.query(`SELECT c.name_enc, ${parentNameSql("c")} FROM clients c WHERE c.id = $1`, [clientId])).rows[0]) : { clientName: body.name, ...(forStudent ? { forName: firstName(forStudent) } : {}) };
     if (!names.forName) names.clientName = body.name;
 
+    let addressId: string | null = null;
+    if (jobAddress) {
+      const a = await findOrAddAddress(db, crypto, { businessId: b.id, clientId, address: jobAddress, label: "From online booking", userId: null });
+      addressId = a.id;
+      if (a.added) await recordAudit(db, { action: "client.address_add", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: req.ip, metadata: { addressId, source: "online" } });
+    }
+
     // Book with the normal checks: double-booking (all future dates) and working hours.
     let result: { id: string };
     try {
       result = await createAppointment(
         { businessId: b.id, userId: chosen },
-        { staffUserId: chosen, clientId, serviceId: svc.id, date: body.date, startMinute: body.startMinute, durationMinutes: svc.duration_minutes, recurrence: null },
+        { staffUserId: chosen, clientId, serviceId: svc.id, date: body.date, startMinute: body.startMinute, durationMinutes: svc.duration_minutes, recurrence: null, addressId },
         req.ip,
         "online",
       );
@@ -634,15 +663,17 @@ export function registerBooking(
     });
     return reply.status(201).send({
       status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0,
-      ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink }),
+      ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, result.id) }),
     });
   }
 
   /** What the "You're booked" screen needs beyond the time: who, the calendar file's id, and the forms link for a new client. */
-  function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null }) {
+  function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null; jobAddress: string | null }) {
     return {
       staffName: v.staffName === "your team" ? null : v.staffName,
       formsLink: v.formsLink,
+      /** Where the job is, for the screen and the calendar file. */
+      jobAddress: v.jobAddress,
       calendar: { uid: visitUid(v.appointmentId, v.date), timezone: v.timezone, durationMinutes: v.durationMinutes },
     };
   }
@@ -700,7 +731,7 @@ export function registerBooking(
     }
     return {
       status: "booked", ok: true, date: d.visit_date, startMinute: d.start_minute, emailed, changeByLink, depositCents: d.amount_cents,
-      ...bookedExtras({ appointmentId: d.appointment_id, date: d.visit_date, timezone: d.timezone, durationMinutes: d.duration_minutes, staffName, formsLink }),
+      ...bookedExtras({ appointmentId: d.appointment_id, date: d.visit_date, timezone: d.timezone, durationMinutes: d.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, d.appointment_id) }),
     };
   }
 
@@ -733,7 +764,7 @@ export function registerBooking(
   async function openVisit(token: string): Promise<OpenVisit> {
     const row = (
       await db.query(
-        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
+        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id, a.address_id,
                 b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
                 b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, b.phone_contact, u.name_enc AS staff_name_enc
            FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
@@ -744,7 +775,7 @@ export function registerBooking(
     if (!row) throw gone();
     const appointment: S.AppointmentRow = {
       id: row.id, staff_user_id: row.staff_user_id, client_id: row.client_id, service_id: row.service_id, start_date: row.start_date,
-      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates, room_id: row.room_id,
+      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates, room_id: row.room_id, address_id: row.address_id,
     };
     // The visit must still be on the schedule on that date (staff may have moved or cancelled it).
     const schedule: Schedule = { startDate: row.start_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: row.recurrence, skipDates: row.skip_dates };
@@ -795,6 +826,7 @@ export function registerBooking(
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
           : appointmentEmail("moved", {
               ...base,
+              where: await visitAddress(db, crypto, change.appointmentId),
               portalLink: await portalUrl(db, v.business.id, publicUrl).catch(() => null),
               policy: await cancelPolicyFor(db, v.business.id),
               date: change.date,
@@ -904,9 +936,9 @@ export function registerBooking(
         const roomId = await assignRoom(c, v.business.id, { serviceId: v.appointment.service_id, schedule: moved, prefer: v.appointment.room_id });
         const id = (
           await c.query<{ id: string }>(
-            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source, room_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online',$8) RETURNING id`,
-            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId],
+            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source, room_id, address_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online',$8,$9) RETURNING id`,
+            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId, v.appointment.address_id],
           )
         ).rows[0]!.id;
         await moveDeposit(c, { appointmentId: v.appointment.id, date: v.date }, { appointmentId: id, date: body.date });

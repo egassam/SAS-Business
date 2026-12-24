@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { formatCents, formatMinute, reachBy } from "@sas/core";
+import { addressProblem, formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
 import { BackToPortal, ClientDetailsFields, useClientDetails } from "../components/ClientDetails";
 import { Field } from "../components/Field";
+import { TextArea } from "../components/TextArea";
 import { PoweredBy } from "../components/SasLogo";
 import { WaitlistJoin } from "../components/WaitlistJoin";
 import { api, ApiError, type BrandPalette } from "../lib/api";
@@ -37,6 +38,8 @@ interface PageInfo {
   waitlist?: boolean;
   /** Lessons: a parent can book for their child. */
   students?: boolean;
+  /** The business comes to the client: the address of the job is asked. */
+  askAddress?: boolean;
   /** The business page's address, for Directions. */
   address?: string | null;
 }
@@ -56,6 +59,7 @@ interface BookedExtras {
   /** Only for a client the booking just added, when they still need forms. */
   formsLink?: string | null;
   calendar?: { uid: string; timezone: string; durationMinutes: number };
+  jobAddress?: string | null;
 }
 
 /** `share_needed`: only for a client signed in to the portal, before anything is booked or charged. */
@@ -68,7 +72,7 @@ type BookAnswer =
 
 const booked = (r: Extract<BookAnswer, { date: string }>) => ({
   date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0,
-  staffName: r.staffName ?? null, formsLink: r.formsLink ?? null, calendar: r.calendar,
+  staffName: r.staffName ?? null, formsLink: r.formsLink ?? null, calendar: r.calendar, jobAddress: r.jobAddress ?? null,
 });
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -88,6 +92,11 @@ export function BookingPage() {
   const details = useClientDetails(slug!);
   /** A signed-in client's OK for a provider who can't see their record yet. */
   const [share, setShare] = useState<{ staffId: string; staffName: string; ok: boolean } | null>(null);
+  /** Where the job is: one of the signed-in client's own, or typed. */
+  const [place, setPlace] = useState("new");
+  const [address, setAddress] = useState("");
+  const saved = details.client?.addresses ?? [];
+  useEffect(() => setPlace(details.client?.addresses?.[0]?.id ?? "new"), [details.client?.id]);
   const [website, setWebsite] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [textOk, setTextOk] = useState(false);
@@ -219,6 +228,7 @@ export function BookingPage() {
     e.preventDefault();
     setError(null);
     if (minute === null) return;
+    if (info?.askAddress && place === "new" && addressProblem(address)) return setError(addressProblem(address));
     setBusy(true);
     try {
       const confirmationTokenId = deposit > 0 ? await card.token() : undefined;
@@ -227,6 +237,7 @@ export function BookingPage() {
         ...(staffId ? { staffId } : {}),
         ...(share?.ok ? { shareWith: share.staffId } : {}),
         ...(info?.students && !details.client?.student && studentName.trim() ? { studentName: studentName.trim() } : {}),
+        ...(info?.askAddress ? (place === "new" ? { address: address.trim() } : { addressId: place }) : {}),
         ...(info?.textReminders && textOk ? { textOk: true } : {}),
         ...(confirmationTokenId ? { confirmationTokenId } : {}),
       });
@@ -439,6 +450,29 @@ export function BookingPage() {
               <ClientDetailsFields details={details} who="Who is this appointment for?" emailHint="Your confirmation is sent here." />
               {info.students && !details.client?.student && (
                 <Field label="Student's name (optional)" hint="If the lesson is for your child. Leave it empty if it's for you." maxLength={120} value={studentName} onChange={(e) => setStudentName(e.target.value)} />
+              )}
+              {info.askAddress && (
+                <>
+                  {saved.length > 0 && (
+                    <div role="radiogroup" aria-labelledby="place-title" className="stack" style={{ gap: "0.5rem" }}>
+                      <strong id="place-title">Where should we come?</strong>
+                      <div className="choice-list">
+                        {[...saved, { id: "new", label: "A new address", address: "" }].map((a) => (
+                          <label key={a.id} className="choice">
+                            <input type="radio" name="place" checked={place === a.id} onChange={() => setPlace(a.id)} />
+                            <span style={{ overflowWrap: "anywhere" }}>
+                              {a.label}
+                              {a.address && <span className="hint">{a.address}</span>}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {place === "new" && (
+                    <TextArea label="Address of the job" hint="Where we should come: street, city, state and ZIP code." rows={2} autoComplete="street-address" required value={address} onChange={(e) => setAddress(e.target.value)} />
+                  )}
+                </>
               )}
               {/* Hidden from people; spam robots fill it in. */}
               <div className="visually-hidden" aria-hidden="true">

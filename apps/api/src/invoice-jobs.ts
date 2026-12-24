@@ -43,10 +43,10 @@ export async function runSchedule(db: Db, crypto: FieldCrypto, s: { id: string; 
     if (!moved.rowCount) return null;
     const made = (
       await q.query<{ id: string }>(
-        `INSERT INTO invoices (business_id, client_id, invoice_date, terms_days, due_date, bill_to_enc, note_enc, subtotal_cents, taxable_cents, tax_cents, total_cents, copied_from, schedule_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,0,0,$8,$9,$10)
+        `INSERT INTO invoices (business_id, client_id, invoice_date, terms_days, due_date, bill_to_enc, note_enc, subtotal_cents, taxable_cents, tax_cents, total_cents, copied_from, schedule_id, created_by, work_address_enc)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,0,0,$8,$9,$10,$11)
          ON CONFLICT (schedule_id, invoice_date) WHERE schedule_id IS NOT NULL DO NOTHING RETURNING id`,
-        [s.business_id, from.client_id, s.next_date, from.terms_days, addDays(s.next_date, from.terms_days), from.bill_to_enc, from.note_enc, from.id, s.id, s.created_by],
+        [s.business_id, from.client_id, s.next_date, from.terms_days, addDays(s.next_date, from.terms_days), from.bill_to_enc, from.note_enc, from.id, s.id, s.created_by, from.work_address_enc],
       )
     ).rows[0];
     if (!made) return null;

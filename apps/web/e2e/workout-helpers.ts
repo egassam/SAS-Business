@@ -13,7 +13,8 @@ export async function check(page: Page, name: string) {
       const main = document.querySelector("main")!;
       return Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, main.scrollWidth - main.clientWidth);
     });
-    expect(overflow, `${name} ${zoom}`).toBeLessThanOrEqual(0);
+    const wide = overflow > 0 ? await page.evaluate(() => [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth).slice(-4).map((e) => `${e.tagName}.${e.className} "${(e.textContent ?? "").slice(0, 30)}"`).join(" | ")) : "";
+    expect(overflow, `${name} ${zoom} ${wide}`).toBeLessThanOrEqual(0);
   }
   await page.evaluate(() => (document.documentElement.style.fontSize = ""));
   await page.setViewportSize(size);
@@ -34,12 +35,46 @@ export async function gym(page: Page) {
   const base = `/api/businesses/${businessId}`;
   const business = await (await page.request.get(base)).json();
   const modules = (business.business ?? business).modules as string[];
-  expect((await page.request.put(`${base}/modules`, { headers: H, data: { modules, menuOff: ["insurance"] } })).ok()).toBe(true);
+  expect((await page.request.put(`${base}/modules`, { headers: H, data: { modules, menuOff: ["insurance", "job_addresses"] } })).ok()).toBe(true);
   // Online, the app's own address is always known; the test server has none.
   await sql("UPDATE businesses SET public_base_url = 'https://app.example.com' WHERE id = $1", [businessId]);
   const email = `member${uid()}@example.com`;
   const clientId = (await (await page.request.post(`${base}/clients`, { headers: H, data: { name: "Jamie Rivera", email } })).json()).id as string;
   return { base, email, clientId, businessId };
+}
+
+const everyDay = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 1020 }));
+/** A cleaning business taking bookings online, with the portal and email on, and a client. */
+export async function cleaning(page: Page) {
+  await page.goto("/register");
+  await page.getByLabel("Your name").fill("Casey Cleaner");
+  await page.getByLabel("Email").fill(`clean${uid()}@example.com`);
+  await page.getByLabel("Password").fill("a long test password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Business name").fill("Bright Fake Cleaning");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("radio", { name: "House or office cleaning" }).check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Welcome/ })).toBeVisible();
+  const me = await (await page.request.get("/api/auth/me")).json();
+  const businessId = me.businesses[0].id as string;
+  const base = `/api/businesses/${businessId}`;
+  const slug = `clean-${uid()}`;
+  const send = async (method: "POST" | "PUT", url: string, data: object) => {
+    const r = await page.request.fetch(`${base}${url}`, { method, headers: H, data });
+    expect(r.ok(), await r.text()).toBeTruthy();
+    return r.json();
+  };
+  const serviceId = (await send("POST", "/services", { name: "House cleaning", durationMinutes: 60, priceCents: 12000 })).id as string;
+  await send("PUT", `/staff/${me.user.id}/hours`, { hours: everyDay });
+  await send("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [serviceId], portalEnabled: true });
+  await send("PUT", "/email/settings", { host: "127.0.0.1", port: 2526, secure: false, user: "owner@example.com", password: "test-password", fromName: "Bright Fake Cleaning", fromAddress: "owner@example.com", contactPhone: "(555) 010-0000", remindersEnabled: false, reminderHours: 24 });
+  await sql("UPDATE businesses SET public_base_url = 'https://app.example.com' WHERE id = $1", [businessId]);
+  const email = `jamie${uid()}@example.com`;
+  const clientId = (await send("POST", "/clients", { name: "Jamie Rivera", email, phone: "555-010-0101" })).id as string;
+  const today = await page.evaluate(() => new Intl.DateTimeFormat("en-CA").format(new Date()));
+  return { base, businessId, slug, send, serviceId, email, clientId, today, ownerId: me.user.id as string };
 }
 
 /** Signs a phone in with the emailed code. */

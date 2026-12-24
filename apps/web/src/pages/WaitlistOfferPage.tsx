@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { formatMinute, reachBy } from "@sas/core";
+import { addressProblem, formatMinute, reachBy } from "@sas/core";
 import { AddToCalendar } from "../components/AddToCalendar";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
+import { TextArea } from "../components/TextArea";
 import { PoweredBy } from "../components/SasLogo";
 import { api, ApiError, type BrandPalette } from "../lib/api";
 import { longDate } from "../lib/dates";
@@ -21,6 +22,9 @@ interface OfferInfo {
   available: boolean;
   /** This provider can't see the client's record yet: booking needs the client's OK. */
   shareNeeded?: boolean;
+  /** The business comes to the client: asked here, or already on their record. */
+  askAddress?: boolean;
+  addressOnFile?: boolean;
   cancelPolicy?: string[];
 }
 
@@ -43,6 +47,7 @@ export function WaitlistOfferPage() {
   const [error, setError] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [shareOk, setShareOk] = useState(false);
+  const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -77,10 +82,11 @@ export function WaitlistOfferPage() {
   }
 
   async function book() {
-    setError(null);
+    setError(info?.askAddress ? addressProblem(address) : null);
+    if (info?.askAddress && addressProblem(address)) return;
     setBusy(true);
     try {
-      const r = await api<{ emailed: boolean; changeByLink: boolean; calendar: OfferCalendar }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed, ...(shareOk ? { shareOk: true } : {}) } });
+      const r = await api<{ emailed: boolean; changeByLink: boolean; calendar: OfferCalendar }>("/api/waitlist-offer/book", { body: { token, agreePolicy: agreed, ...(shareOk ? { shareOk: true } : {}), ...(info?.askAddress ? { address: address.trim() } : {}) } });
       finished({ kind: "booked", emailed: r.emailed, changeByLink: r.changeByLink, calendar: r.calendar });
     } catch (err) {
       if (err instanceof ApiError && err.code === "slot_taken" && info) setInfo({ ...info, available: false });
@@ -165,6 +171,10 @@ export function WaitlistOfferPage() {
           {info.available ? (
             <>
               <p className="hint">Other people on the waitlist were told too. The first to book gets it.</p>
+              {info.askAddress && (
+                <TextArea label="Address of the job" hint="Where we should come: street, city, state and ZIP code." rows={2} autoComplete="street-address" value={address} onChange={(e) => setAddress(e.target.value)} />
+              )}
+              {info.addressOnFile && <p>We'll come to the main address we have for you.</p>}
               <CancelPolicy lines={info.cancelPolicy} heading="h3" />
               <label className="choice">
                 <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />

@@ -45,6 +45,10 @@ export interface Visit {
   /** The room it's in (null: none, or booked before the business added rooms). */
   roomId?: string | null;
   roomName?: string | null;
+  /** Where the job is (businesses that use job addresses). */
+  address?: { id: string; label: string; address: string } | null;
+  /** Only for the owner and the staff on the job. */
+  accessNotes?: string | null;
   /** A busy time from someone's own calendar (calendar sync): its title only for its own person. */
   personal?: { title: string | null };
   /** Time set aside to answer form-check videos: yours, or someone else's. */

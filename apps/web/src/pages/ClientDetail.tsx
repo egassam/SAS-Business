@@ -26,6 +26,7 @@ import { training } from "../lib/training";
 import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
+import { ClientAddresses } from "../components/ClientAddresses";
 import { ClientFamily } from "../components/ClientFamily";
 import { ClientPatchTest } from "../components/ClientPatchTest";
 import { StudentLessons } from "../components/StudentLessons";
@@ -109,6 +110,9 @@ export function ClientDetail() {
         canEdit={business.permissions.includes("phi:write")}
         onSaved={(c) => setClient({ ...client, ...c })}
       />
+      {business.permissions.includes("phi:read") && !business.menuOff.includes("job_addresses") && (
+        <ClientAddresses key={`addresses-${client.id}`} businessId={business.id} clientId={client.id} canEdit={business.permissions.includes("phi:write")} />
+      )}
       {business.permissions.includes("phi:read") && (
         <ClientFamily
           key={`family-${client.id}`}

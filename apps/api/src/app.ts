@@ -76,6 +76,7 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerTraining } from "./routes/training.js";
+import { registerAddresses } from "./routes/addresses.js";
 import { registerBeauty } from "./routes/beauty.js";
 import { beautyOn, guessBeautyServices, guessServices } from "./beauty.js";
 import { registerLevels } from "./routes/levels.js";
@@ -867,6 +868,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerNotes(app, { db, crypto });
   await registerTraining(app, { db, crypto });
   await registerBeauty(app, { db, crypto });
+  await registerAddresses(app, { db, crypto });
   await registerLevels(app, { db, portal: portalSessions({ db, crypto }) });
   await registerFamily(app, { db, crypto });
   await registerLessons(app, { db, crypto, stripe, portal: portalSessions({ db, crypto }) });

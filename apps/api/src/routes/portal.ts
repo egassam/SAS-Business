@@ -3,7 +3,8 @@ import { PORTAL_COOKIE } from "../practice-view.js";
 import { portalSessions, type PortalBusiness, type PortalClient } from "../portal-session.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
+import { addressLine, brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
+import { addressesOn, addressesOnSql, addressRows } from "../addresses.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { systemMailSettings } from "../code-mail.js";
@@ -169,13 +170,14 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
 
     const appts = (
       await db.query(
-        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, sv.name AS service, u.name_enc AS staff_name_enc
-           FROM appointments a LEFT JOIN services sv ON sv.id = a.service_id JOIN users u ON u.id = a.staff_user_id
+        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, sv.name AS service, u.name_enc AS staff_name_enc, ca.address_enc AS job_address_enc
+           FROM appointments a LEFT JOIN services sv ON sv.id = a.service_id JOIN users u ON u.id = a.staff_user_id JOIN businesses ab ON ab.id = a.business_id
+           LEFT JOIN client_addresses ca ON ca.id = a.address_id AND ${addressesOnSql("ab")}
           WHERE a.business_id = $1 AND a.client_id = ANY($2) AND a.cancelled_at IS NULL`,
         [b.id, ids],
       )
     ).rows;
-    type Visit = { appointmentId: string; clientId: string; date: string; startMinute: number; durationMinutes: number; service: string; staffName: string; clientName: string; canChange: boolean };
+    type Visit = { appointmentId: string; clientId: string; date: string; startMinute: number; durationMinutes: number; service: string; staffName: string; clientName: string; canChange: boolean; /** Where the job is. */ address: string | null };
     const upcoming: Visit[] = [];
     const past: Visit[] = [];
     for (const a of appts) {
@@ -185,6 +187,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
         const date = fromDay(d);
         return {
           appointmentId: a.id, clientId: a.client_id, date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, service: a.service ?? "Appointment", staffName,
+          address: a.job_address_enc ? addressLine(crypto.decrypt(a.job_address_enc)) : null,
           clientName: names.get(a.client_id) ?? "", canChange: clientMayChange(visitStartsAt(date, a.start_minute, b.timezone), now),
         };
       };
@@ -247,6 +250,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
       const s = await session(req, b);
       await recordAudit(db, { action: "portal.booking_details", outcome: "success", businessId: b.id, resourceType: "client", resourceId: s.clients[0]!.id, ip: req.ip, metadata: { clients: s.clients.length } });
       const today = utcToZoned(Date.now(), b.timezone).date;
+      const withAddresses = await addressesOn(db, b.id);
       const clients = [];
       for (const c of s.clients) {
         // The membership page is for whoever pays; it opens from here only when that person is signed in.
@@ -255,7 +259,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
             WHERE mm.business_id = $1 AND mm.client_id = $2 AND mm.removed_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= $3) AND a.client_id = ANY($4) LIMIT 1`,
           [b.id, c.id, today, s.clients.map((x) => x.id)],
         );
-        clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, student: !!c.parentId, member: await onMembership(db, b.id, c.id, today), membershipId: paidHere.rows[0]?.id ?? null });
+        const addresses = withAddresses ? (await addressRows(db, c.id)).map((a) => ({ id: a.id, label: crypto.decrypt(a.label_enc), address: crypto.decrypt(a.address_enc) })) : undefined;
+        clients.push({ ...(addresses ? { addresses } : {}), id: c.id, name: c.name, email: c.email, phone: c.phone, student: !!c.parentId, member: await onMembership(db, b.id, c.id, today), membershipId: paidHere.rows[0]?.id ?? null });
       }
       return { clients };
     } catch (err) {

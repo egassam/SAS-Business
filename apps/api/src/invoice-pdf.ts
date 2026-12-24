@@ -82,7 +82,14 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
     doc.font("Helvetica-Bold").fontSize(9).fillColor(MUTED).text("BILL TO", left, y, { characterSpacing: 0.8 });
     doc.font("Helvetica-Bold").fontSize(11).fillColor(TEXT).text(t(v.clientName), left, doc.y + 3, { width: width / 2 });
     if (v.billTo) doc.font("Helvetica").fontSize(10).text(t(v.billTo), left, doc.y + 1, { width: width / 2 });
-    y = doc.y + 22;
+    let who = doc.y;
+    // ---- Where the work is done, beside it ----
+    if (v.workAddress) {
+      doc.font("Helvetica-Bold").fontSize(9).fillColor(MUTED).text("WHERE THE WORK IS DONE", metaX, y, { characterSpacing: 0.8 });
+      doc.font("Helvetica").fontSize(10).fillColor(TEXT).text(t(v.workAddress), metaX, doc.y + 3, { width: metaW });
+      who = Math.max(who, doc.y);
+    }
+    y = who + 22;
 
     // ---- Lines ----
     const col = { date: left, service: left + 78, qty: right - 190, rate: right - 135, amount: right - 70 };

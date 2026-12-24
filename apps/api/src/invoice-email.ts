@@ -19,6 +19,7 @@ export interface InvoiceEmailData {
   termsDays: number;
   clientName: string;
   billTo: string;
+  workAddress?: string;
   note: string;
   lines: Array<{ serviceDate?: string | null; description: string; quantityHundredths: number; unitCents: number; amountCents: number }>;
   subtotalCents: number;
@@ -57,6 +58,7 @@ export function invoiceEmail(v: InvoiceEmailData, reminder?: { daysPastDue: numb
     `The invoice is attached as a PDF (${no}.pdf).`,
     "",
     `Bill to: ${v.clientName}${v.billTo ? `\n${v.billTo}` : ""}`,
+    ...(v.workAddress ? [`Where the work is done: ${v.workAddress}`] : []),
     `Invoice date: ${longDate(v.invoiceDate)}`,
     due,
     "",
@@ -85,7 +87,8 @@ ${intro ? `<p style="margin:16px 0;padding:12px;border-left:4px solid #b45309;ba
 <h2 style="font-size:1.2rem;margin:16px 0 4px">Invoice ${esc(no)}</h2>
 <p style="margin:0 0 8px;color:#4b5563">The invoice is attached as a PDF (${esc(no)}.pdf).</p>
 <p style="margin:0">Invoice date: ${esc(longDate(v.invoiceDate))}<br><strong>${esc(due)}</strong></p>
-<p style="margin:16px 0"><strong>Bill to</strong><br>${esc(v.clientName)}${v.billTo ? `<br>${lines(v.billTo)}` : ""}</p>
+<p style="margin:16px 0"><strong>Bill to</strong><br>${esc(v.clientName)}${v.billTo ? `<br>${lines(v.billTo)}` : ""}</p>${v.workAddress ? `
+<p style="margin:16px 0"><strong>Where the work is done</strong><br>${lines(v.workAddress)}</p>` : ""}
 <table style="width:100%;border-collapse:collapse;font-size:0.95rem">
 <thead><tr><th style="${cell}">Date</th><th style="${cell}">Service</th><th style="${num}">Qty</th><th style="${num}">Rate</th><th style="${num}">Amount</th></tr></thead>
 <tbody>${v.lines

@@ -53,6 +53,8 @@ export interface Invoice {
   dueDate: string;
   daysOverdue: number;
   billTo: string;
+  /** Where the work is done, as printed. */
+  workAddress: string;
   note: string;
   taxRateBps: number;
   subtotalCents: number;
@@ -122,6 +124,7 @@ export interface InvoiceInput {
   invoiceDate: string;
   termsDays: number;
   billTo: string;
+  workAddress?: string;
   note: string;
   lines: InvoiceLine[];
 }

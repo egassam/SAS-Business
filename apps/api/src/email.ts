@@ -1,4 +1,5 @@
 import { greeting, parentNameSql } from "./family.js";
+import { visitAddress } from "./addresses.js";
 import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "./visit-calendar.js";
 import nodemailer from "nodemailer";
 import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
@@ -158,7 +159,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; /** The student, when the email goes to their parent. */ forName?: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null }> },
+  v: { clientName: string; /** The student, when the email goes to their parent. */ forName?: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Where the job is, when the business comes to the client. */ where?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null; where?: string | null }> },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -193,8 +194,11 @@ export function appointmentEmail(
       : `<p>${esc(contact)}</p>`;
   // Another visit the same day (one email for the day, review idea 5), each with its own link.
   const also = kind === "reminder" ? (v.also ?? []) : [];
-  const alsoText = also.map((x) => `You also have an appointment that day at ${formatMinute(x.minute)}.${x.changeLink ? ` To cancel or change that one:\n${x.changeLink}` : ""}\n\n`).join("");
-  const alsoHtml = also.map((x) => `<p>You also have an appointment that day at <strong>${esc(formatMinute(x.minute))}</strong>.${x.changeLink ? ` <a href="${esc(x.changeLink)}">Cancel or change the ${esc(formatMinute(x.minute))} appointment</a>` : ""}</p>`).join("");
+  const where = kind !== "cancelled" && v.where ? v.where : "";
+  const whereText = where ? `Where: ${where}\n\n` : "";
+  const whereHtml = where ? `<p><strong>Where:</strong> ${esc(where)}</p>` : "";
+  const alsoText = also.map((x) => `You also have an appointment that day at ${formatMinute(x.minute)}${x.where ? ` (${x.where})` : ""}.${x.changeLink ? ` To cancel or change that one:\n${x.changeLink}` : ""}\n\n`).join("");
+  const alsoHtml = also.map((x) => `<p>You also have an appointment that day at <strong>${esc(formatMinute(x.minute))}</strong>${x.where ? ` (${esc(x.where)})` : ""}.${x.changeLink ? ` <a href="${esc(x.changeLink)}">Cancel or change the ${esc(formatMinute(x.minute))} appointment</a>` : ""}</p>`).join("");
   // When the client still needs forms: a private link (works once). Wording stays general.
   const forms = v.formsLink ? `Before your visit, please fill in your forms (about 5 minutes):\n${v.formsLink}\n\n` : "";
   const formsHtml = v.formsLink ? `<p>Before your visit, please fill in your forms (about 5 minutes): <a href="${esc(v.formsLink)}">Fill in my forms</a></p>` : "";
@@ -209,8 +213,8 @@ export function appointmentEmail(
   // The business's client portal (owner, 2026-12-13), when it is on.
   const portal = v.portalLink ? `\n\n${portalText(v.portalLink)}` : "";
   const portalPart = v.portalLink ? portalHtml(v.portalLink, esc) : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${alsoText}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${alsoHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${whereText}${alsoText}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${whereHtml}${alsoHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 
@@ -386,14 +390,14 @@ export async function sendDueReminders(
           const formsLink = await emailFormsLink(db, { businessId: b.id, clientId: a.client_id, visitDate: date, source: "reminder", publicUrl: opts.publicUrl }).catch(() => null);
           // The client's other visits that day go in the same email, not one of their own (review idea 5).
           const rowIds = [emailRow.id];
-          const also: Array<{ minute: number; changeLink: string | null }> = [];
+          const also: Array<{ minute: number; changeLink: string | null; where: string | null }> = [];
           const files: ReturnType<typeof emailCalendarFile>[] = [];
           const address = await businessAddress(db, b.id);
-          const calendar = (x: typeof a) =>
+          const calendar = (x: typeof a, where: string | null) =>
             // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
             emailCalendarFile({
               uid: visitUid(x.id, date), date, startMinute: x.start_minute, durationMinutes: x.duration_minutes, timezone: b.timezone,
-              business: b.display_name || b.name, staffName: x.staff_name_enc ? crypto.decrypt(x.staff_name_enc) : null, address, note: calendarNote(b.contact_phone),
+              business: b.display_name || b.name, staffName: x.staff_name_enc ? crypto.decrypt(x.staff_name_enc) : null, address: where ?? address, note: calendarNote(b.contact_phone),
             });
           for (const o of appts) {
             if (o === a || o.client_id !== a.client_id || o.start_minute < a.start_minute) continue;
@@ -401,14 +405,18 @@ export async function sendDueReminders(
             const row = await claim(o);
             if (!row) continue;
             rowIds.push(row.id);
+            const there = await visitAddress(db, crypto, o.id);
             also.push({
               minute: o.start_minute,
+              where: there,
               changeLink: await emailChangeLink(db, { businessId: b.id, appointmentId: o.id, visitDate: date, startMinute: o.start_minute, timezone: b.timezone, publicUrl: opts.publicUrl, now }).catch(() => null),
             });
-            files.push(calendar(o));
+            files.push(calendar(o, there));
           }
+          const where = await visitAddress(db, crypto, a.id);
           try {
             const message = appointmentEmail("reminder", {
+              where,
               also,
               formsLink,
               changeLink,
@@ -422,7 +430,7 @@ export async function sendDueReminders(
               policy,
               portalLink,
             });
-            await sendClientMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [calendar(a), ...files]);
+            await sendClientMail(settings, crypto.decrypt(a.email_enc!), message.subject, message.text, message.html, [calendar(a, where), ...files]);
             await db.query("UPDATE email_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = ANY($1)", [rowIds]);
             sent++;
           } catch (err) {

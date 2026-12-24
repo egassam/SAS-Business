@@ -11,6 +11,8 @@ interface PortalClient {
   phone: string;
   /** A child whose parent is the contact. */
   student?: boolean;
+  /** Their saved job addresses, where the business comes to the client. */
+  addresses?: Array<{ id: string; label: string; address: string }>;
   /** Already on a membership here. */
   member: boolean;
   /** Their membership, when the person signed in is the one who pays for it: it opens from here. */

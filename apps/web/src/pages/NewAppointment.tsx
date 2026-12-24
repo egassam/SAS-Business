@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { describeSchedule, getSpecialty, validateSchedule, type Recurrence, type VisitEmailResult, type Weekday } from "@sas/core";
+import { addressProblem, describeSchedule, getSpecialty, validateSchedule, type Recurrence, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BookAnyway } from "../components/BookAnyway";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
+import { TextArea } from "../components/TextArea";
+import { addresses, type JobAddress } from "../lib/addresses";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
@@ -64,6 +66,11 @@ export function NewAppointment() {
   // Lessons: a parent books for their child, who gets their own page (owner, 2026-12-24).
   const [newStudent, setNewStudent] = useState("");
   const lessonsOn = !!business && !business.menuOff.includes("lessons");
+  // Where the job is (owner, 2026-12-24): their main address, another one, or a new one typed here.
+  const addressesOn = !!business && !business.menuOff.includes("job_addresses");
+  const [places, setPlaces] = useState<JobAddress[]>([]);
+  const [placeId, setPlaceId] = useState<string>("");
+  const [newPlace, setNewPlace] = useState("");
   // The client's confirmation email (owner, 2026-12-21: "make sure it never happens again"): on unless unchecked.
   const [emailClient, setEmailClient] = useState(true);
   const [serviceId, setServiceId] = useState("");
@@ -118,6 +125,24 @@ export function NewAppointment() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [business?.id]);
 
+  useEffect(() => {
+    setPlaces([]);
+    setPlaceId("");
+    if (!business || !addressesOn || !clientId || newClient) return;
+    let live = true;
+    addresses
+      .list(business.id, clientId)
+      .then((l) => {
+        if (!live) return;
+        setPlaces(l);
+        setPlaceId(l.find((a) => a.main)?.id ?? "");
+      })
+      .catch(() => live && setError("Their addresses didn't load. You can add one on the visit after booking."));
+    return () => {
+      live = false;
+    };
+  }, [business?.id, addressesOn, clientId, newClient]);
+
   // When repeating weekly, start with the chosen date's weekday.
   useEffect(() => {
     if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) setWeekdays([weekdayIndex(date) as Weekday]);
@@ -163,6 +188,12 @@ export function NewAppointment() {
     if (!staffId) next.staff = "Choose who the appointment is with.";
     const problem = schedule ? validateSchedule(schedule) : "Choose a date and time.";
     if (problem) next.schedule = problem;
+    // "New address" chosen, or none on file and something typed.
+    const typing = addressesOn && (placeId === "new" || (!placeId && !places.length));
+    if (typing && (placeId === "new" || newPlace.trim())) {
+      const wrong = addressProblem(newPlace);
+      if (wrong) next.address = wrong;
+    }
     setErrors(next);
     if (Object.keys(next).length) {
       setError("Please fix the highlighted fields.");
@@ -190,9 +221,17 @@ export function NewAppointment() {
           }
         }
       }
+      let addressId: string | null = placeId && placeId !== "new" ? placeId : null;
+      if (typing && newPlace.trim()) {
+        const added = await addresses.add(business!.id, cid, { label: places.length ? "Job address" : "Home", address: newPlace });
+        addressId = added.id;
+        setPlaces(added.addresses);
+        setPlaceId(added.id);
+        setNewPlace("");
+      }
       const r = await api<{ skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
         body: {
-          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient,
+          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient, ...(addressesOn ? { addressId } : {}),
           ...(skipDates.length ? { skipDates } : {}),
           ...(unpaidOk.current ? { allowUnpaidFee: true } : {}),
         },
@@ -334,6 +373,37 @@ export function NewAppointment() {
           )}
           {rooms.length > 0 && chosenService?.usesRoom === false && <p className="hint">This service doesn&rsquo;t use a room.</p>}
         </fieldset>
+
+        {addressesOn && (clientId || newClient) && (
+          <fieldset className="card stack">
+            <legend className="legend">Where</legend>
+            {places.length > 0 && (
+              <div className="field">
+                <label htmlFor="place">Job address</label>
+                <select id="place" value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
+                  {places.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label}: {a.address.replace(/\s+/g, " ")}
+                    </option>
+                  ))}
+                  <option value="new">Type a new address</option>
+                  <option value="">No address</option>
+                </select>
+              </div>
+            )}
+            {(placeId === "new" || !places.length) && (
+              <TextArea
+                label={places.length ? "New address" : "Job address (optional)"}
+                hint="Street, city, state and ZIP code. Saved on the client's page, where you can name it and add access notes."
+                rows={2}
+                value={newPlace}
+                onChange={(e) => setNewPlace(e.target.value)}
+                error={errors.address}
+                autoComplete="off"
+              />
+            )}
+          </fieldset>
+        )}
 
         <fieldset className="card stack">
           <legend className="legend">When</legend>

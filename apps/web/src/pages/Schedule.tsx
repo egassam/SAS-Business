@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { PATCH_TEST_WARNINGS, attendanceText, formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
+import { VisitAddress } from "../components/VisitAddress";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { ClientVisitSearch } from "../components/ClientVisitSearch";
@@ -819,6 +820,9 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
   return (
     <div className="stack">
       <p style={{ margin: 0 }}>{visit.summary}</p>
+      {canSeeClient && !currentBusiness?.menuOff.includes("job_addresses") && (
+        <VisitAddress businessId={businessId} visit={visit} canChange={canWrite} canAdd={currentBusiness?.permissions.includes("phi:write") ?? false} onDone={onDone} />
+      )}
       {canWrite && <VisitRoom businessId={businessId} visit={visit} onDone={onDone} />}
       {visit.formsNeeded && canSeeClient && (
         <p style={{ margin: 0 }}>

@@ -20,7 +20,7 @@ const studio = () => newBusiness(app, db, { templateId: "studio", kindId: "marti
 describe("kinds of business", () => {
   it("keeps the kind picked under its type, and refuses one that isn't", async () => {
     const t = await studio();
-    expect((await t.req("GET", "")).json()).toMatchObject({ templateId: "studio", kindId: "martial_arts", hipaa: false, menuOff: ["workouts", "training", "lessons", "beauty", "intake", "soap", "statements", "insurance"] });
+    expect((await t.req("GET", "")).json()).toMatchObject({ templateId: "studio", kindId: "martial_arts", hipaa: false, menuOff: ["workouts", "training", "lessons", "beauty", "job_addresses", "intake", "soap", "statements", "insurance"] });
     await expect(newBusiness(app, db, { templateId: "salon", kindId: "martial_arts" })).rejects.toThrow(/Choose a business type/);
     expect((await (await newBusiness(app, db, { templateId: "salon" })).req("GET", "")).json().kindId).toBeNull();
   });

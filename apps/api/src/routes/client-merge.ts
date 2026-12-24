@@ -14,6 +14,7 @@ import type { Db } from "../db.js";
  */
 export const MOVED_TABLES = [
   "appointments",
+  "client_addresses",
   "sales",
   "later_charges",
   "soap_notes",
@@ -125,6 +126,8 @@ export async function registerClientMerge(app: FastifyInstance, { db, crypto }: 
             AND EXISTS (SELECT 1 FROM class_bookings k WHERE k.client_id = $1 AND k.session_id = d.session_id AND k.status IN ('paying','booked','waitlist','attended'))`,
         [keepId, duplicateId, m.userId],
       );
+      // One main job address: the kept client's, when it has one.
+      await client.query("UPDATE client_addresses SET is_main = false WHERE client_id = $2 AND is_main AND EXISTS (SELECT 1 FROM client_addresses WHERE client_id = $1 AND is_main)", [keepId, duplicateId]);
       for (const table of MOVED_TABLES) {
         const r = await client.query(`UPDATE ${table} SET client_id = $1 WHERE client_id = $2`, [keepId, duplicateId]);
         if (r.rowCount) moved[table] = r.rowCount;

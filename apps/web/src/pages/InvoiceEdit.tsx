@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { TextArea } from "../components/TextArea";
+import { WorkAddress } from "../components/WorkAddress";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { longDate, todayIn } from "../lib/dates";
@@ -44,6 +45,7 @@ export function InvoiceEdit() {
   const [invoiceDate, setInvoiceDate] = useState(today);
   const [termsDays, setTermsDays] = useState(15);
   const [billTo, setBillTo] = useState("");
+  const [workAddress, setWorkAddress] = useState("");
   const [note, setNote] = useState("");
   const [lines, setLines] = useState<LineDraft[]>([blankLine(today)]);
   const [taxRateBps, setTaxRateBps] = useState(0);
@@ -69,6 +71,7 @@ export function InvoiceEdit() {
           setInvoiceDate(inv.invoiceDate);
           setTermsDays(inv.termsDays);
           setBillTo(inv.billTo);
+          setWorkAddress(inv.workAddress);
           setNote(inv.note);
           setNumber(inv.number);
           setLines(inv.lines.map((l) => ({ key: nextKey++, date: l.serviceDate ?? "", service: l.serviceId && sv.services.some((x) => x.id === l.serviceId) ? l.serviceId : "other", description: l.description, quantity: formatQuantity(l.quantityHundredths), rate: (l.unitCents / 100).toFixed(2), taxable: l.taxable, note: l.privateNote ?? "", link: { appointmentId: l.appointmentId ?? null, visitDate: l.visitDate ?? null, visitOutcomeId: l.visitOutcomeId ?? null } })));
@@ -102,6 +105,7 @@ export function InvoiceEdit() {
     );
   }
 
+  const addressesOn = !business.menuOff.includes("job_addresses");
   const serviceName = (id: string) => services.find((s) => s.id === id)?.name ?? "";
   const isService = (l: LineDraft) => l.service !== "" && l.service !== "other";
   const parsed = lines.map((l) => ({
@@ -141,7 +145,7 @@ export function InvoiceEdit() {
       return;
     }
     setBusy(true);
-    const body = { clientId, invoiceDate, termsDays, billTo, note, lines: parsed };
+    const body = { clientId, invoiceDate, termsDays, billTo, note, lines: parsed, ...(addressesOn ? { workAddress } : {}) };
     try {
       if (invoiceId) {
         await invoices.update(business!.id, invoiceId, body);
@@ -194,6 +198,7 @@ export function InvoiceEdit() {
               </select>
             </div>
             <TextArea label="Address or attention line (optional)" hint="For example: Attn: Accounts Payable, 100 Lake Rd, Springfield." rows={3} value={billTo} onChange={(e) => setBillTo(e.target.value)} />
+            {addressesOn && <WorkAddress businessId={business.id} clientId={clientId} value={workAddress} onChange={setWorkAddress} fill={!invoiceId} />}
           </section>
 
           <section className="card stack" aria-labelledby="inv-when">

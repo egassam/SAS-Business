@@ -5,13 +5,14 @@ import type { BusinessTemplate } from "./templates.js";
  * The kinds of business the app's parts belong to (owner, 2026-12-24: "organize everything into the correct business
  * type module"). More, Modules lists every tool and part under one of these, and the More menu uses the same names.
  */
-export type PartKind = "every" | "health" | "fitness" | "lessons" | "beauty" | "software";
+export type PartKind = "every" | "health" | "fitness" | "lessons" | "beauty" | "services" | "software";
 export const PART_KINDS: ReadonlyArray<{ id: PartKind; name: string; hint: string }> = [
   { id: "every", name: "Every business", hint: "Booking, selling, marketing and the books." },
   { id: "health", name: "Health care", hint: "Massage, chiropractic, physical therapy, acupuncture, medical and dental." },
   { id: "fitness", name: "Gyms and studios", hint: "Gyms, personal trainers, and yoga, dance and martial arts studios." },
   { id: "lessons", name: "Tutoring and lessons", hint: "Tutors, and music, language and art teachers." },
   { id: "beauty", name: "Lash, brow and waxing", hint: "Lashes, brows, waxing, sugaring and spray tans." },
+  { id: "services", name: "Home and professional services", hint: "Cleaners, lawn care, handypeople, consultants and photographers." },
   { id: "software", name: "Software company", hint: "Apps sold by subscription." },
 ];
 
@@ -24,7 +25,7 @@ export const MODULE_KIND: Record<ModuleId, PartKind> = { scheduling: "every", ma
  * health forms; saved data, signed forms, notes and links clients already have keep working. Kept as what's OFF, so a
  * part added later shows for everyone.
  */
-export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "lessons", "beauty", "intake", "soap", "statements", "insurance", "email"] as const;
+export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "lessons", "beauty", "job_addresses", "intake", "soap", "statements", "insurance", "email"] as const;
 export type MenuExtraId = (typeof MENU_EXTRA_IDS)[number];
 
 export interface MenuExtra {
@@ -46,6 +47,7 @@ export const MENU_EXTRAS: MenuExtra[] = [
   { id: "levels", kind: "fitness", name: "Levels or belts", summary: "Your own list of belts or levels, and which one each student has.", icon: "🥋", path: "/levels" },
   { id: "lessons", kind: "lessons", name: "Lessons", summary: "Parents and their students, attendance, a note and practice after each lesson, and make-up lessons owed.", icon: "🎓", path: "/lessons" },
   { id: "beauty", kind: "beauty", name: "Beauty form and patch tests", summary: "A yearly form about allergies, skin and medicines with a signed consent, and a warning when a patch test is missing or old.", icon: "👁️", path: "/beauty" },
+  { id: "job_addresses", kind: "services", name: "Job addresses", summary: "Where the work is done: each client's addresses, directions from the visit, and the address asked for when booking online.", icon: "📍" },
   { id: "intake", kind: "health", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Off: clients aren't asked for them. Forms already signed are kept.", icon: "📋", path: "/intake-settings" },
   { id: "soap", kind: "health", name: "SOAP notes", summary: "The provider's note after each visit, and Notes to finish. Notes already written always show.", icon: "📝" },
   { id: "statements", kind: "health", name: "Statements for insurance", summary: "Statements clients make in the client portal to send to their own insurance.", icon: "🗒️", path: "/statement-settings" },
@@ -56,9 +58,9 @@ export const MENU_EXTRAS: MenuExtra[] = [
 /** The health parts someone starts with when a health provider joins, or when HIPAA is set to Yes. */
 export const HEALTH_PARTS: readonly MenuExtraId[] = ["intake", "soap", "statements"];
 /** Parts for one kind of business, off unless its type uses them. */
-const OWN_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => ["fitness", "lessons", "beauty"].includes(e.kind)).map((e) => e.id);
+const OWN_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => ["fitness", "lessons", "beauty", "services"].includes(e.kind)).map((e) => e.id);
 const GYM: readonly MenuExtraId[] = ["memberships", "classes", "check_in", "workouts", "training"];
-const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"], lessons: ["lessons"], beauty: ["beauty"] };
+const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"], lessons: ["lessons"], beauty: ["beauty"], services: ["job_addresses"] };
 
 
 /** What starts off for a new business of this type. */

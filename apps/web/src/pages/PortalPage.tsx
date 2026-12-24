@@ -39,6 +39,8 @@ interface Visit {
   staffName: string;
   clientName: string;
   canChange: boolean;
+  /** Where the job is, when the business comes to the client. */
+  address?: string | null;
 }
 
 interface PortalClient {
@@ -314,6 +316,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
             {me.upcoming.map((v) => (
               <li key={`${v.appointmentId}:${v.date}`} className="stack">
                 <div>{visitLine(v)}</div>
+                {v.address && <div className="hint" style={{ overflowWrap: "anywhere" }}>At {v.address}</div>}
                 {v.canChange ? (
                   <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={() => go("visit-link", { appointmentId: v.appointmentId, date: v.date }, "visit")}>
                     Change or cancel<span className="visually-hidden">{` the appointment on ${longDate(v.date)} at ${formatMinute(v.startMinute)}`}</span>

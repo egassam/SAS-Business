@@ -145,6 +145,13 @@ export const APP_GUIDE: GuideSection[] = [
     text: `Turn it on in More, Modules (Lash, brow and waxing). In More, Services, mark each one This is a lash, brow, waxing or tanning service, and tick It needs a patch test first where it does (names that fit are ticked already; waxing usually isn't). Clients with those visits are asked for the beauty form once a year: allergies, skin and health, medicines and products that affect skin, reactions, their last patch test, and a consent they sign. It's sent and signed like the other intake forms, from the client's page. What to check shows on their page. The patch test warning shows on the visit and the client's page when it's missing, out of date or they reacted; it never stops a booking. Add a patch test you did on the client's page, Patch test, Add a patch test. More, Beauty form and patch tests: the owner sets how many months a patch test counts (6 to begin with) and the consent wording. The front desk sees that a patch test is needed, not the form or that someone reacted.`,
   },
   {
+    id: "addresses",
+    title: "Job addresses: where the work is done",
+    paths: [],
+    keywords: ["job address", "job addresses", "client address", "property", "rental", "directions", "gate code", "access notes", "where is the job", "travel to clients", "map"],
+    text: `For businesses that go to their clients. On from the start for home and professional services; any other business turns it on in More, Modules (Job addresses). On a client's page, Job addresses, Add an address: give it a name (Home, Rental, Office), the address, and private access notes (gate code, parking, a dog). A client can have several; the main one fills in when booking, or choose another or type a new one. The visit shows the address with Directions, which opens the phone's map app, and Change address. The access notes show only to the owner and the staff on that job, and are never emailed. The address is in the client's booking, change and reminder emails (not cancellations), and can print on invoices. Online booking asks for the address of the job; clients signed in to the portal pick one of theirs or type a new one. Changing the address on a visit doesn't email the client.`,
+  },
+  {
     id: "training-forms",
     title: "Personal training forms: the client's intake and the trainer's visit form",
     paths: ["/training-visits/:visitId"],

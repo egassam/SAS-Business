@@ -73,3 +73,4 @@ export * from "./business-kinds.js";
 export * from "./levels.js";
 export * from "./lessons.js";
 export * from "./beauty.js";
+export * from "./addresses.js";

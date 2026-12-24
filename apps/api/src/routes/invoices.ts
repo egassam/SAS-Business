@@ -4,6 +4,7 @@ import { loadSurcharge } from "../surcharge.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import {
+  ADDRESS_MAX,
   INVOICE_PAYMENT_METHODS,
   INVOICE_REMINDER_DAY_CHOICES,
   INVOICE_REPEATS,
@@ -82,6 +83,8 @@ const invoiceBody = z.object({
   invoiceDate: date,
   termsDays: terms,
   billTo: z.string().trim().max(400).default(""),
+  /** Where the work is done (businesses that use job addresses). Left out: stays as it was. */
+  workAddress: z.string().trim().max(ADDRESS_MAX).optional(),
   note: z.string().trim().max(1000).default(""),
   lines: z.array(lineBody).max(100),
 });
@@ -228,6 +231,8 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
       dueDate: i.due_date,
       daysOverdue: status === "overdue" ? daysOverdue(i.due_date, t) : 0,
       billTo: dec(i.bill_to_enc),
+      /** Where the work is done, as printed on the invoice. */
+      workAddress: dec(i.work_address_enc),
       note: dec(i.note_enc),
       taxRateBps: i.tax_rate_bps,
       subtotalCents: i.subtotal_cents,
@@ -273,7 +278,7 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
   function clientCopy(v: Awaited<ReturnType<typeof view>>): InvoiceEmailData {
     return {
       business: v.business.name, phone: v.business.phone, phoneVia: v.business.phoneVia, from: v.business.from, howToPay: v.business.howToPay, footer: v.business.footer,
-      number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, note: v.note,
+      number: v.number ?? 0, invoiceDate: v.invoiceDate, dueDate: v.dueDate, termsDays: v.termsDays, clientName: v.clientName, billTo: v.billTo, workAddress: v.workAddress, note: v.note,
       lines: v.lines.map((l) => ({ serviceDate: l.serviceDate, description: l.description, quantityHundredths: l.quantityHundredths, unitCents: l.unitCents, amountCents: l.amountCents })),
       subtotalCents: v.subtotalCents, taxCents: v.taxCents, taxRateBps: v.taxRateBps, totalCents: v.totalCents,
       payments: v.payments.filter((p) => !p.removed), balanceCents: v.balanceCents,
@@ -436,6 +441,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
           [m.businessId, b.clientId, b.invoiceDate, b.termsDays, addDays(b.invoiceDate, b.termsDays), enc(b.billTo), enc(b.note), m.userId],
         )
       ).rows[0]!.id;
+      if (b.workAddress) await q.query("UPDATE invoices SET work_address_enc = $2 WHERE id = $1", [id, enc(b.workAddress)]);
       const t = await writeLines(q, id, b.lines, rate);
       await recordAudit(db, { action: "invoice.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { clientId: b.clientId, totalCents: t.totalCents, lines: b.lines.length } });
       return id;
@@ -459,6 +465,7 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
       await q.query("UPDATE invoices SET client_id = $2, invoice_date = $3, terms_days = $4, due_date = $5, bill_to_enc = $6, note_enc = $7 WHERE id = $1", [
         id, b.clientId, b.invoiceDate, b.termsDays, addDays(b.invoiceDate, b.termsDays), enc(b.billTo), enc(b.note),
       ]);
+      if (b.workAddress !== undefined) await q.query("UPDATE invoices SET work_address_enc = $2 WHERE id = $1", [id, enc(b.workAddress)]);
       await syncInvoice(q, crypto, m.businessId, id, m.userId);
       const t = await writeLines(q, id, b.lines, rate);
       await recordAudit(db, { action: "invoice.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "invoice", resourceId: id, ip: req.ip, metadata: { clientId: b.clientId, totalCents: t.totalCents, lines: b.lines.length } });
@@ -498,9 +505,9 @@ export async function registerInvoices(app: FastifyInstance, { db, crypto, publi
     const id = await tx(async (q) => {
       const id = (
         await q.query<{ id: string }>(
-          `INSERT INTO invoices (business_id, client_id, invoice_date, terms_days, due_date, bill_to_enc, note_enc, subtotal_cents, taxable_cents, tax_cents, total_cents, copied_from, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,0,0,$8,$9) RETURNING id`,
-          [m.businessId, from.client_id, t, from.terms_days, addDays(t, from.terms_days), from.bill_to_enc, from.note_enc, from.id, m.userId],
+          `INSERT INTO invoices (business_id, client_id, invoice_date, terms_days, due_date, bill_to_enc, note_enc, subtotal_cents, taxable_cents, tax_cents, total_cents, copied_from, created_by, work_address_enc)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,0,0,$8,$9,$10) RETURNING id`,
+          [m.businessId, from.client_id, t, from.terms_days, addDays(t, from.terms_days), from.bill_to_enc, from.note_enc, from.id, m.userId, from.work_address_enc],
         )
       ).rows[0]!.id;
       await writeLines(q, id, lines, rate);

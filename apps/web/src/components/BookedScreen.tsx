@@ -25,6 +25,8 @@ export function BookedScreen({
     changeByLink: boolean;
     depositCents: number;
     formsLink?: string | null;
+    /** The business comes to the client, here. */
+    jobAddress?: string | null;
     calendar?: { uid: string; timezone: string; durationMinutes: number };
   };
   email: string;
@@ -43,7 +45,7 @@ export function BookedScreen({
         business: info.name,
         staffName,
         serviceName,
-        address: info.address ?? null,
+        address: done.jobAddress ?? info.address ?? null,
         note: `To change or cancel, use the link in your email${info.phone ? ` or call ${info.phone}` : ""}.`,
       }
     : null;
@@ -67,7 +69,12 @@ export function BookedScreen({
 
       {event && <AddToCalendar event={event} />}
 
-      {info.address && (
+      {done.jobAddress && (
+        <p style={{ overflowWrap: "anywhere" }}>
+          We'll come to <strong>{done.jobAddress}</strong>.
+        </p>
+      )}
+      {info.address && !done.jobAddress && (
         <div className="stack">
           <h3 style={{ margin: 0 }}>Where</h3>
           <p style={{ margin: 0, whiteSpace: "pre-line" }}>{info.address}</p>

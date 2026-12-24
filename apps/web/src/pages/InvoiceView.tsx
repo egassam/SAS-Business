@@ -398,6 +398,12 @@ function InvoicePage() {
             {inv.billTo && `\n${inv.billTo}`}
           </p>
         </div>
+        {inv.workAddress && (
+          <div>
+            <h2 className="invoice-label">Where the work is done</h2>
+            <p className="pre-line" style={{ margin: 0, overflowWrap: "anywhere" }}>{inv.workAddress}</p>
+          </div>
+        )}
         <table>
           <caption className="visually-hidden">What is being charged</caption>
           <thead>
