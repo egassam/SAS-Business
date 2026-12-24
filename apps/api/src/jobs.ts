@@ -23,6 +23,7 @@ import { checkWaitingInvoicePayments } from "./routes/invoice-pay.js";
 import { checkWaitingPortalFeePayments } from "./routes/portal-pay.js";
 import { checkWaitingCardRequests } from "./routes/card-requests.js";
 import { remindLaterCharges, sendLaterChargeLinks } from "./later-charges.js";
+import { checkEstimateDeposits, remindEstimates } from "./estimates.js";
 import { checkDepositHolds } from "./deposits.js";
 import { runMonthlyBilling } from "./routes/monthly-billing.js";
 import { checkWaitingMembershipPayments, runMembershipAutopay, sendMembershipRenewals } from "./routes/membership-billing.js";
@@ -153,6 +154,8 @@ export function startJobs(opts: {
       if (a.sent || a.failed) log.info({ sent: a.sent, failed: a.failed }, "automatic emails");
       const inv = await runInvoiceFollowUps(db, crypto, Date.now(), 40, { publicUrl });
       if (inv.made || inv.sent || inv.failed) log.info({ made: inv.made, sent: inv.sent, failed: inv.failed }, "repeating invoices and reminders");
+      const er = await remindEstimates(db, crypto, publicUrl);
+      if (er.sent || er.failed) log.info({ sent: er.sent, failed: er.failed }, "estimate reminders");
       // Bills (books part 4): repeating bills, then the owner's due-soon and past-due emails.
       const rb = await postAllBillRepeats(db, crypto);
       if (rb) log.info({ made: rb }, "repeating bills");
@@ -230,6 +233,8 @@ export function startJobs(opts: {
         if (pf.paid || pf.failed) log.info({ paid: pf.paid, closed: pf.failed }, "portal fee card payments checked");
         const dh = await checkDepositHolds(db, crypto, stripe);
         if (dh.paid || dh.released) log.info({ paid: dh.paid, released: dh.released }, "online booking deposits checked");
+        const ed = await checkEstimateDeposits(db, crypto, stripe, publicUrl);
+        if (ed.paid || ed.failed) log.info({ paid: ed.paid, closed: ed.failed }, "estimate deposits checked");
         const cr = await checkWaitingCardRequests(db, crypto, stripe);
         if (cr.paid || cr.failed) log.info({ paid: cr.paid, reopened: cr.failed }, "QR card payments checked");
         // Cards to charge later: the pay link emailed the next morning, once card payments work again.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatQuantity, onlineTypeLabel, parseDollars, type InvoicePaymentMethod, ReachBy } from "@sas/core";
+import { INVOICE_PAYMENT_METHODS, INVOICE_PAYMENT_METHOD_LABELS, formatCents, formatEstimateNumber, formatQuantity, onlineTypeLabel, parseDollars, type InvoicePaymentMethod, ReachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { InvoiceFollowUps } from "../components/InvoiceFollowUps";
@@ -194,6 +194,12 @@ function InvoicePage() {
           {inv.state === "sent" && (inv.bankPendingCents ?? 0) > 0 && <span className="badge">Bank payment pending: {formatCents(inv.bankPendingCents!)}</span>}
           {lastEmail && <span className="hint">{lastEmail.status === "sent" ? `Emailed ${shortDate(dayIn(lastEmail.at, business?.timezone))}` : lastEmail.status === "failed" ? "The last email did not go out" : ""}</span>}
         </p>
+        {inv.estimate && (
+          <p style={{ margin: 0 }}>
+            Made from estimate <Link to={`/estimates/${inv.estimate.id}`}>{formatEstimateNumber(inv.estimate.number ?? 0)}</Link>.
+            {inv.state === "draft" && inv.estimate.depositCents > 0 && ` Their ${formatCents(inv.estimate.depositCents)} deposit comes off when you send it.`}
+          </p>
+        )}
         <div ref={messageRef} tabIndex={-1}>
           {message && <Alert kind={message.kind}>{message.text}</Alert>}
         </div>

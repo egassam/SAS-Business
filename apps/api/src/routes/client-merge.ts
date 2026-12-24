@@ -15,6 +15,8 @@ import type { Db } from "../db.js";
 export const MOVED_TABLES = [
   "appointments",
   "client_addresses",
+  "estimates",
+  "estimate_deposits",
   "sales",
   "later_charges",
   "soap_notes",

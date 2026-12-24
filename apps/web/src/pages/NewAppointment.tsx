@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { addressProblem, describeSchedule, getSpecialty, validateSchedule, type Recurrence, type VisitEmailResult, type Weekday } from "@sas/core";
+import { addressProblem, sameAddress, describeSchedule, getSpecialty, validateSchedule, type Recurrence, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BookAnyway } from "../components/BookAnyway";
 import { ConflictAlert } from "../components/ConflictAlert";
@@ -11,6 +11,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
+import { estimates, type Estimate } from "../lib/estimates";
 import { family } from "../lib/lessons";
 import { scheduling, type Client, type ConflictInfo, type Service, type SkipPlan, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
 import { useSession } from "../lib/session";
@@ -65,6 +66,8 @@ export function NewAppointment() {
   const [newClientEmail, setNewClientEmail] = useState("");
   // Lessons: a parent books for their child, who gets their own page (owner, 2026-12-24).
   const [newStudent, setNewStudent] = useState("");
+  /** The approved estimate this job is booked from (owner, 2026-12-24). */
+  const estimate = useRef<Estimate | null>(null);
   const lessonsOn = !!business && !business.menuOff.includes("lessons");
   // Where the job is (owner, 2026-12-24): their main address, another one, or a new one typed here.
   const addressesOn = !!business && !business.menuOff.includes("job_addresses");
@@ -102,8 +105,10 @@ export function NewAppointment() {
   useEffect(() => {
     if (!business) return;
     if (!date) setDate(todayIn(business.timezone));
-    Promise.all([scheduling.clients(business.id), scheduling.services(business.id), scheduling.staff(business.id), roomsApi.list(business.id).catch(() => ({ rooms: [] as Room[] }))])
-      .then(([c, s, st, r]) => {
+    const from = params.get("estimate");
+    Promise.all([scheduling.clients(business.id), scheduling.services(business.id), scheduling.staff(business.id), roomsApi.list(business.id).catch(() => ({ rooms: [] as Room[] })), from ? estimates.get(business.id, from) : null])
+      .then(([c, s, st, r, est]) => {
+        estimate.current = est;
         setRooms(r.rooms.filter((x) => x.active));
         setClients(c.clients);
         setServices(s.services);
@@ -135,7 +140,11 @@ export function NewAppointment() {
       .then((l) => {
         if (!live) return;
         setPlaces(l);
-        setPlaceId(l.find((a) => a.main)?.id ?? "");
+        // Booked from an estimate: where that work is done, one of theirs or a new one.
+        const work = estimate.current?.clientId === clientId ? estimate.current.workAddress : "";
+        const known = work ? l.find((a) => sameAddress(a.address, work)) : l.find((a) => a.main);
+        setPlaceId(known?.id ?? (work && l.length ? "new" : ""));
+        if (work && !known) setNewPlace(work);
       })
       .catch(() => live && setError("Their addresses didn't load. You can add one on the visit after booking."));
     return () => {
@@ -229,13 +238,15 @@ export function NewAppointment() {
         setPlaceId(added.id);
         setNewPlace("");
       }
-      const r = await api<{ skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
+      const r = await api<{ id: string; skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
         body: {
           staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient, ...(addressesOn ? { addressId } : {}),
           ...(skipDates.length ? { skipDates } : {}),
           ...(unpaidOk.current ? { allowUnpaidFee: true } : {}),
         },
       });
+      // The visit is booked either way; the estimate just may not show it.
+      if (estimate.current?.clientId === cid) await estimates.booked(business!.id, estimate.current.id, r.id).catch(() => undefined);
       const skipped = r.skippedDates ?? [];
       // A skipped first date: open the calendar on the first date that was booked.
       navigate(`/schedule?date=${date}&saved=1`, { state: { ...(skipped.length ? { skipped } : {}), ...(r.clientEmail ? { clientEmail: r.clientEmail } : {}) } });

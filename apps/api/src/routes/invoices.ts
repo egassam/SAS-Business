@@ -30,6 +30,7 @@ import { returnCredit, useCredit } from "../credit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import { requireFullClient, visibleSql } from "../client-access.js";
 import type { FieldCrypto } from "../crypto.js";
+import { applyEstimateDeposit } from "../estimates.js";
 import { syncInvoice } from "../ledger.js";
 import type { Db } from "../db.js";
 import { mailErrorText, mailSettings, sendClientMail } from "../email.js";
@@ -218,7 +219,12 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     const sched = (await db.query("SELECT * FROM invoice_schedules WHERE invoice_id = $1", [i.id])).rows[0];
     const bankPending = (await db.query<{ cents: number }>("SELECT COALESCE(SUM(amount_cents), 0)::int AS cents FROM invoice_card_attempts WHERE invoice_id = $1 AND status = 'pending' AND processing_at IS NOT NULL", [i.id])).rows[0]!.cents;
     const status = invoiceStatus({ state: i.state, totalCents: i.total_cents, paidCents: i.paid_cents, dueDate: i.due_date }, t);
+    const est = i.estimate_id
+      ? (await db.query<{ number: number | null; deposit: number | null }>("SELECT number, (SELECT amount_cents FROM estimate_deposits d WHERE d.estimate_id = e.id AND d.status = 'paid') AS deposit FROM estimates e WHERE e.id = $1", [i.estimate_id])).rows[0]
+      : undefined;
     return {
+      /** The estimate it was made from, and the deposit paid on that (it comes off when the invoice is first sent). */
+      estimate: est ? { id: i.estimate_id as string, number: est.number, depositCents: est.deposit ?? 0 } : null,
       id: i.id,
       state: i.state as InvoiceState,
       status,
@@ -298,6 +304,8 @@ export function invoiceCore(db: Db, crypto: FieldCrypto) {
     const n = Math.max(next, used + 1);
     await q.query("UPDATE businesses SET invoice_next_number = $2 WHERE id = $1", [businessId, n + 1]);
     await q.query("UPDATE invoices SET state = 'sent', number = $2, sent_at = now(), updated_at = now() WHERE id = $1", [id, n]);
+    // Made from an estimate: its deposit comes off now.
+    await applyEstimateDeposit(q, businessId, id);
     await syncInvoice(q, crypto, businessId, id);
     return n;
   }

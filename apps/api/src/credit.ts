@@ -17,7 +17,7 @@ export async function lockCredit(q: Q, clientId: string): Promise<number> {
 /** Spends account credit (inside a transaction): refuses more than the client has. */
 export async function useCredit(
   q: Q,
-  v: { businessId: string; clientId: string; amountCents: number; date: string; userId: string; saleId?: string; invoicePaymentId?: string },
+  v: { businessId: string; clientId: string; amountCents: number; date: string; userId: string | null; saleId?: string; invoicePaymentId?: string },
 ): Promise<void> {
   const balance = await lockCredit(q, v.clientId);
   if (v.amountCents > balance) {

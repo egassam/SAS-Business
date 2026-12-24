@@ -29,6 +29,7 @@ import { registerQbImport } from "./routes/qb-import.js";
 import { registerEstimatedTax } from "./routes/estimated-tax.js";
 import { registerStatementSettings } from "./routes/statements.js";
 import { defaultAccountMailer, registerPasswordForgot, type AccountMailer } from "./routes/password-forgot.js";
+import { registerEstimates } from "./routes/estimates.js";
 import { registerInvoices } from "./routes/invoices.js";
 import { registerPaymentPhotos } from "./routes/payment-photos.js";
 import { registerMonthlyBilling } from "./routes/monthly-billing.js";
@@ -880,6 +881,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerInvoices(app, { db, crypto, publicUrl: config.PUBLIC_URL });
   await registerMonthlyBilling(app, { db, crypto });
   await registerPaymentPhotos(app, { db, crypto });
+  await registerEstimates(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   await registerInvoicePay(app, { db, crypto, config, stripe });
   await registerCardRequests(app, { db, crypto, config, stripe });
   await registerLaterCharges(app, { db, crypto, config });

@@ -42,6 +42,8 @@ export interface InvoiceLine {
 
 export interface Invoice {
   id: string;
+  /** The estimate it was made from, and the deposit paid on that. */
+  estimate: { id: string; number: number | null; depositCents: number } | null;
   state: "draft" | "sent" | "void";
   status: InvoiceStatus;
   number: number | null;

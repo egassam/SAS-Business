@@ -1,5 +1,6 @@
 import { AgreementPrompt } from "../components/AgreementPrompt";
 import { EstTaxDueCard } from "../components/EstTaxDueCard";
+import { EstimateAnswersCard } from "../components/EstimateAnswersCard";
 import { BillsDueCard } from "../components/BillsDueCard";
 import { CardsToChargeCard } from "../components/CardsToCharge";
 import { NotesToFinish } from "../components/NotesToFinish";
@@ -43,6 +44,7 @@ export function Dashboard() {
       {!business.mfaRequired && business.permissions.includes("business:manage") && !business.platform && business.plan?.status !== "practice" && <GettingStartedCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("notes:write") && business.permissions.includes("phi:read") && <NotesToFinish businessId={business.id} card />}
       {!business.mfaRequired && business.permissions.includes("sales:write") && <CardsToChargeCard businessId={business.id} />}
+      {!business.mfaRequired && !business.menuOff.includes("estimates") && business.permissions.includes("finance:write") && business.permissions.includes("phi:read") && <EstimateAnswersCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("retention") && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("schedule:read") && !business.menuOff.includes("workouts") && <WorkoutsCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("finance:write") && <BillsDueCard businessId={business.id} />}

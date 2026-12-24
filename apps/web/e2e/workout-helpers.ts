@@ -35,7 +35,7 @@ export async function gym(page: Page) {
   const base = `/api/businesses/${businessId}`;
   const business = await (await page.request.get(base)).json();
   const modules = (business.business ?? business).modules as string[];
-  expect((await page.request.put(`${base}/modules`, { headers: H, data: { modules, menuOff: ["insurance", "job_addresses"] } })).ok()).toBe(true);
+  expect((await page.request.put(`${base}/modules`, { headers: H, data: { modules, menuOff: ["insurance", "job_addresses", "estimates"] } })).ok()).toBe(true);
   // Online, the app's own address is always known; the test server has none.
   await sql("UPDATE businesses SET public_base_url = 'https://app.example.com' WHERE id = $1", [businessId]);
   const email = `member${uid()}@example.com`;

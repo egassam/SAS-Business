@@ -309,6 +309,21 @@ export function ClientDetail() {
         <ClientMonthlyBilling businessId={business.id} clientId={client.id} clientName={client.name} canChange={business.permissions.includes("finance:write")} />
       )}
       {canSeeMoney && <ClientPackages on={business.modules.includes("pos")} businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
+      {!client.limited && !business.menuOff.includes("estimates") && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
+        <section className="card stack" aria-labelledby="client-estimates-title">
+          <h2 id="client-estimates-title">Estimates</h2>
+          <div className="row">
+            <Link className="btn btn-secondary" to={`/estimates?client=${client.id}`}>
+              See estimates
+            </Link>
+            {business.permissions.includes("finance:write") && (
+              <Link className="btn btn-secondary" to={`/estimates/new?client=${client.id}`}>
+                New estimate
+              </Link>
+            )}
+          </div>
+        </section>
+      )}
       {!client.limited && business.modules.includes("accounting") && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
         <section className="card stack" aria-labelledby="client-invoices-title">
           <h2 id="client-invoices-title">Invoices</h2>

@@ -27,6 +27,10 @@ import { DesignEditor } from "./pages/DesignEditor";
 import { Invoices } from "./pages/Invoices";
 import { InvoiceEdit } from "./pages/InvoiceEdit";
 import { InvoiceView } from "./pages/InvoiceView";
+import { ClientEstimatePage } from "./pages/ClientEstimatePage";
+import { EstimateEdit } from "./pages/EstimateEdit";
+import { Estimates } from "./pages/Estimates";
+import { EstimateView } from "./pages/EstimateView";
 import { Expenses } from "./pages/Expenses";
 import { Report } from "./pages/Report";
 import { Navigate, Route, Routes, useLocation } from "react-router";
@@ -206,6 +210,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/waitlist" element={<WaitlistOfferPage />} />
+      </Routes>
+    );
+  }
+
+  // A client's estimate (from their email): no sign-in (the private link is the key), no app menus.
+  if (location.pathname === "/estimate") {
+    return (
+      <Routes>
+        <Route path="/estimate" element={<ClientEstimatePage />} />
       </Routes>
     );
   }
@@ -441,6 +454,10 @@ export function App() {
         <Route path="/marketing/campaigns/:campaignId" element={<CampaignEditor />} />
         <Route path="/marketing/designs/new" element={<DesignEditor />} />
         <Route path="/marketing/designs/:designId" element={<DesignEditor />} />
+        <Route path="/estimates" element={<Estimates />} />
+        <Route path="/estimates/new" element={<EstimateEdit />} />
+        <Route path="/estimates/:estimateId" element={<EstimateView />} />
+        <Route path="/estimates/:estimateId/edit" element={<EstimateEdit key="edit" />} />
         <Route path="/invoices/new" element={<InvoiceEdit />} />
         <Route path="/invoices/unpaid" element={<InvoiceAging />} />
         <Route path="/invoices/:invoiceId" element={<InvoiceView />} />

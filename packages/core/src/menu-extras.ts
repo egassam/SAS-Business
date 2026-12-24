@@ -25,7 +25,7 @@ export const MODULE_KIND: Record<ModuleId, PartKind> = { scheduling: "every", ma
  * health forms; saved data, signed forms, notes and links clients already have keep working. Kept as what's OFF, so a
  * part added later shows for everyone.
  */
-export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "lessons", "beauty", "job_addresses", "intake", "soap", "statements", "insurance", "email"] as const;
+export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "lessons", "beauty", "job_addresses", "estimates", "intake", "soap", "statements", "insurance", "email"] as const;
 export type MenuExtraId = (typeof MENU_EXTRA_IDS)[number];
 
 export interface MenuExtra {
@@ -48,6 +48,7 @@ export const MENU_EXTRAS: MenuExtra[] = [
   { id: "lessons", kind: "lessons", name: "Lessons", summary: "Parents and their students, attendance, a note and practice after each lesson, and make-up lessons owed.", icon: "🎓", path: "/lessons" },
   { id: "beauty", kind: "beauty", name: "Beauty form and patch tests", summary: "A yearly form about allergies, skin and medicines with a signed consent, and a warning when a patch test is missing or old.", icon: "👁️", path: "/beauty" },
   { id: "job_addresses", kind: "services", name: "Job addresses", summary: "Where the work is done: each client's addresses, directions from the visit, and the address asked for when booking online.", icon: "📍" },
+  { id: "estimates", kind: "services", name: "Estimates", summary: "Send a price for a job. The client approves it online, pays a deposit if you ask for one, and you book the job or make the invoice.", icon: "🧮", path: "/estimates" },
   { id: "intake", kind: "health", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Off: clients aren't asked for them. Forms already signed are kept.", icon: "📋", path: "/intake-settings" },
   { id: "soap", kind: "health", name: "SOAP notes", summary: "The provider's note after each visit, and Notes to finish. Notes already written always show.", icon: "📝" },
   { id: "statements", kind: "health", name: "Statements for insurance", summary: "Statements clients make in the client portal to send to their own insurance.", icon: "🗒️", path: "/statement-settings" },
@@ -60,7 +61,7 @@ export const HEALTH_PARTS: readonly MenuExtraId[] = ["intake", "soap", "statemen
 /** Parts for one kind of business, off unless its type uses them. */
 const OWN_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => ["fitness", "lessons", "beauty", "services"].includes(e.kind)).map((e) => e.id);
 const GYM: readonly MenuExtraId[] = ["memberships", "classes", "check_in", "workouts", "training"];
-const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"], lessons: ["lessons"], beauty: ["beauty"], services: ["job_addresses"] };
+const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"], lessons: ["lessons"], beauty: ["beauty"], services: ["job_addresses", "estimates"] };
 
 
 /** What starts off for a new business of this type. */

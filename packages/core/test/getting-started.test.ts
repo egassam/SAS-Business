@@ -8,16 +8,16 @@ describe("menu parts", () => {
     // Insurance billing starts off for everyone; the other health parts only outside health care, the gym parts outside gyms.
     const health = ["intake", "soap", "statements"];
     const gym = ["memberships", "classes", "check_in", "workouts", "training"];
-    const own = [...gym, "levels", "lessons", "beauty", "job_addresses"];
-    expect(off.wellness).toEqual(["levels", "lessons", "beauty", "job_addresses", "insurance"]);
+    const own = [...gym, "levels", "lessons", "beauty", "job_addresses", "estimates"];
+    expect(off.wellness).toEqual(["levels", "lessons", "beauty", "job_addresses", "estimates", "insurance"]);
     expect(off.massage).toEqual([...own, "insurance"]);
     expect(off.medical).toEqual([...own, "insurance"]);
-    expect(off.other).toEqual(["levels", "lessons", "beauty", "job_addresses", ...health, "insurance"]);
+    expect(off.other).toEqual(["levels", "lessons", "beauty", "job_addresses", "estimates", ...health, "insurance"]);
     for (const id of ["salon", "restaurant", "retail", "software"]) expect(off[id], id).toEqual([...own, ...health, "insurance"]);
-    expect(off.services).toEqual([...own.filter((p) => p !== "job_addresses"), ...health, "insurance"]);
-    expect(off.beauty).toEqual([...gym, "levels", "lessons", "job_addresses", ...health, "insurance"]);
-    expect(off.lessons).toEqual([...gym, "levels", "beauty", "job_addresses", ...health, "insurance"]);
-    expect(off.studio).toEqual(["workouts", "training", "lessons", "beauty", "job_addresses", ...health, "insurance"]);
+    expect(off.services).toEqual([...own.filter((p) => p !== "job_addresses" && p !== "estimates"), ...health, "insurance"]);
+    expect(off.beauty).toEqual([...gym, "levels", "lessons", "job_addresses", "estimates", ...health, "insurance"]);
+    expect(off.lessons).toEqual([...gym, "levels", "beauty", "job_addresses", "estimates", ...health, "insurance"]);
+    expect(off.studio).toEqual(["workouts", "training", "lessons", "beauty", "job_addresses", "estimates", ...health, "insurance"]);
     // Every tool and part has a kind of business, and every kind has something.
     expect(Object.keys(MODULE_KIND).sort()).toEqual([...MODULE_IDS].sort());
     const kinds = new Set([...Object.values(MODULE_KIND), ...MENU_EXTRAS.map((e) => e.kind)]);

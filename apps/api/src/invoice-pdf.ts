@@ -6,6 +6,8 @@ export interface InvoicePdfData extends InvoiceEmailData {
   /** Draft invoices have no number yet; void ones say VOID. */
   state: "draft" | "sent" | "void";
   logo?: { bytes: Buffer; mime: string } | null;
+  /** An estimate instead of an invoice: its number, the extras not chosen, the deposit, and who approved it. */
+  estimate?: { number: string; extras: InvoiceEmailData["lines"]; depositCents: number; approved: string | null };
 }
 
 const BLUE = "#1d4ed8";
@@ -28,8 +30,10 @@ const dayText = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC
 /** The invoice as a US Letter PDF: what the client sees (never private notes). */
 export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const no = v.state === "draft" ? "Draft" : formatInvoiceNumber(v.number);
-    const doc = new PDFDocument({ size: "LETTER", margin: 50, info: { Title: `Invoice ${no} from ${pdfSafe(v.business)}`, Author: pdfSafe(v.business) } });
+    const est = v.estimate;
+    const word = est ? "Estimate" : "Invoice";
+    const no = est ? est.number : v.state === "draft" ? "Draft" : formatInvoiceNumber(v.number);
+    const doc = new PDFDocument({ size: "LETTER", margin: 50, info: { Title: `${word} ${no} from ${pdfSafe(v.business)}`, Author: pdfSafe(v.business) } });
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
@@ -61,25 +65,25 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
 
     const metaX = left + width / 2 + 40;
     const metaW = right - metaX;
-    doc.font("Helvetica-Bold").fontSize(26).fillColor(v.state === "void" ? "#b91c1c" : BLUE).text(v.state === "void" ? "VOID" : "INVOICE", metaX, 50, { width: metaW, align: "right" });
+    doc.font("Helvetica-Bold").fontSize(26).fillColor(v.state === "void" ? "#b91c1c" : BLUE).text(v.state === "void" ? "VOID" : word.toUpperCase(), metaX, 50, { width: metaW, align: "right" });
     let my = doc.y + 6;
     const meta: Array<[string, string]> = [
-      ["Invoice", no],
+      [word, no],
       ["Date", dateText(v.invoiceDate)],
-      ["Due", v.termsDays === 0 ? "On receipt" : dateText(v.dueDate)],
+      [est ? "Good through" : "Due", v.termsDays === 0 ? "On receipt" : dateText(v.dueDate)],
     ];
     for (const [label, value] of meta) {
       doc.font("Helvetica").fontSize(10).fillColor(MUTED).text(label, metaX, my, { width: metaW / 2 });
       doc.font("Helvetica-Bold").fillColor(TEXT).text(value, metaX + metaW / 2, my, { width: metaW / 2, align: "right" });
       my += 16;
     }
-    doc.font("Helvetica").fontSize(10).fillColor(MUTED).text("Amount due", metaX, my, { width: metaW / 2 });
+    doc.font("Helvetica").fontSize(10).fillColor(MUTED).text(est ? "Total" : "Amount due", metaX, my, { width: metaW / 2 });
     doc.font("Helvetica-Bold").fontSize(12).fillColor(TEXT).text(formatCents(v.state === "draft" ? v.totalCents : v.balanceCents), metaX + metaW / 2, my - 1, { width: metaW / 2, align: "right" });
     my += 18;
 
     // ---- Bill to ----
     y = Math.max(leftBottom, my) + 22;
-    doc.font("Helvetica-Bold").fontSize(9).fillColor(MUTED).text("BILL TO", left, y, { characterSpacing: 0.8 });
+    doc.font("Helvetica-Bold").fontSize(9).fillColor(MUTED).text(est ? "FOR" : "BILL TO", left, y, { characterSpacing: 0.8 });
     doc.font("Helvetica-Bold").fontSize(11).fillColor(TEXT).text(t(v.clientName), left, doc.y + 3, { width: width / 2 });
     if (v.billTo) doc.font("Helvetica").fontSize(10).text(t(v.billTo), left, doc.y + 1, { width: width / 2 });
     let who = doc.y;
@@ -105,8 +109,7 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
       doc.moveTo(left, y).lineTo(right, y).lineWidth(1).strokeColor(TEXT).stroke();
       y += 8;
     };
-    header();
-    for (const l of v.lines) {
+    const row = (l: InvoicePdfData["lines"][number]) => {
       doc.font("Helvetica").fontSize(10);
       const h = Math.max(doc.heightOfString(t(l.description), { width: serviceW }), 12);
       if (y + h + 10 > bottom - 40) {
@@ -123,14 +126,16 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
       y += h + 8;
       doc.moveTo(left, y - 3).lineTo(right, y - 3).lineWidth(0.5).strokeColor(LINE).stroke();
       y += 4;
-    }
+    };
+    header();
+    v.lines.forEach(row);
 
     // ---- Totals ----
     const rows: Array<[string, string, boolean]> = [
       ...(v.taxCents ? ([["Subtotal", formatCents(v.subtotalCents), false], [`Sales tax (${(v.taxRateBps / 100).toFixed(2)}%)`, formatCents(v.taxCents), false]] as Array<[string, string, boolean]>) : []),
-      ["Total", formatCents(v.totalCents), false],
+      ["Total", formatCents(v.totalCents), !!est],
       ...v.payments.map((p): [string, string, boolean] => [`Paid ${dateText(p.date)} (${INVOICE_PAYMENT_METHOD_LABELS[p.method]})`, `-${formatCents(p.amountCents)}`, false]),
-      ["Amount due", formatCents(v.state === "draft" ? v.totalCents : v.balanceCents), true],
+      ...(est ? (est.depositCents ? ([["Deposit to start", formatCents(est.depositCents), false]] as Array<[string, string, boolean]>) : []) : ([["Amount due", formatCents(v.state === "draft" ? v.totalCents : v.balanceCents), true]] as Array<[string, string, boolean]>)),
     ];
     if (y + rows.length * 18 + 20 > bottom) {
       doc.addPage();
@@ -165,6 +170,18 @@ export function invoicePdf(v: InvoicePdfData): Promise<Buffer> {
       y = doc.y + 16;
     };
     y += 12;
+    if (est?.extras.length) {
+      if (y + 60 > bottom) {
+        doc.addPage();
+        y = 50;
+      }
+      doc.font("Helvetica-Bold").fontSize(11).fillColor(TEXT).text("Optional extras (not in the total)", left, y, { width });
+      y = doc.y + 8;
+      header();
+      est.extras.forEach(row);
+      y += 8;
+    }
+    if (est?.approved) block(null, est.approved);
     if (v.note) block(null, v.note);
     if (v.howToPay) block("HOW TO PAY", v.howToPay);
     const foot = [v.footer, v.phone ? `Questions? ${ReachBy(v.phoneVia, v.phone)}.` : ""].filter(Boolean).join("  ·  ");
