@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressLine, addressProblem, directionsLink, sameAddress } from "../src/index.js";
+import { addressLine, addressProblem, directionsLink, sameAddress, visitWhereText } from "../src/index.js";
 
 describe("job addresses", () => {
   it("needs a real address", () => {
@@ -10,6 +10,14 @@ describe("job addresses", () => {
   it("knows the same place typed two ways", () => {
     expect(sameAddress("12 Oak St., Manhattan, KS 66502", "12 oak st\nManhattan KS  66502")).toBe(true);
     expect(sameAddress("12 Oak St", "14 Oak St")).toBe(false);
+  });
+  it("says where a visit is, and an address on it always wins", () => {
+    const at = { address: null, business: "Bright Cleaning", businessAddress: "1 Main St\nManhattan, KS" };
+    expect(visitWhereText({ ...at, place: "client" })).toBeNull();
+    expect(visitWhereText({ ...at, place: "business" })).toBe("1 Main St, Manhattan, KS");
+    expect(visitWhereText({ ...at, place: "business", businessAddress: null })).toBe("Bright Cleaning");
+    expect(visitWhereText({ ...at, place: "remote" })).toBe("By phone or video");
+    expect(visitWhereText({ ...at, place: "remote", address: "12 Oak St" })).toBe("12 Oak St");
   });
   it("fits on one line and opens the phone's own map app", () => {
     expect(addressLine("12 Oak St,\n Manhattan, KS\n")).toBe("12 Oak St, Manhattan, KS");

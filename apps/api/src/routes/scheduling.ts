@@ -28,12 +28,12 @@ import {
   SPECIALTY_IDS,
   looksLikeBeauty, looksLikeLesson, looksLikePatchTest, patchTestStatus, type PatchTestStatus,
   looksLikeTraining,
-} from "@sas/core";
+  SERVICE_PLACES, type ServicePlace } from "@sas/core";
 import { billsInsurance } from "../claim-start.js";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
 import { keepDeposit, moveDeposit, refundDeposit } from "../deposits.js";
-import { addressesOn, addressesOnSql, mainAddress, requireAddress } from "../addresses.js";
+import { addressesOn, addressesOnSql, mainAddress, requireAddress, servicePlace } from "../addresses.js";
 import { beautyOn, isBeautySql, patchTestOf } from "../beauty.js";
 import { isLessonSql, lessonsOn, moveMakeup, paidLessonSql } from "../lessons.js";
 import { markMissed, unmarkMissed, visitPrice } from "../visit-outcomes.js";
@@ -76,6 +76,8 @@ export interface AppointmentRow {
   room_id?: string | null;
   /** Where the job is. */
   address_id?: string | null;
+  /** Where the visit happens, as it was booked. */
+  place?: ServicePlace;
 }
 
 export function toSchedule(r: AppointmentRow): Schedule {
@@ -487,12 +489,14 @@ export async function registerScheduling(
     /** Lashes, brows, waxing or tanning: asks for the beauty form; and whether it needs a patch test (owner, 2026-12-24). Left out: guessed, where that part is on. */
     beauty: z.boolean().optional(),
     patchTest: z.boolean().optional(),
+    /** Where it happens (owner, 2026-12-24); only "client" asks for an address. */
+    place: z.enum(SERVICE_PLACES).default("client"),
   });
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
-      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, lesson, beauty, patch_test, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
+      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, lesson, beauty, patch_test, uses_room, room_ids, deposit_kind, deposit_value, place FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
       [m.businessId],
     );
     // What the people on the team do, so the Services screen can suggest their usual services.
@@ -501,7 +505,7 @@ export async function registerScheduling(
       [m.businessId],
     );
     return {
-      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, lesson: r.lesson, beauty: r.beauty, patchTest: r.patch_test, usesRoom: r.uses_room, roomIds: r.room_ids,
+      services: rows.map((r) => ({ id: r.id, name: r.name, place: r.place, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, lesson: r.lesson, beauty: r.beauty, patchTest: r.patch_test, usesRoom: r.uses_room, roomIds: r.room_ids,
         deposit: r.deposit_kind ? { kind: r.deposit_kind, value: r.deposit_value } : null })),
       teamSpecialties: team.rows.map((r) => r.specialty),
     };
@@ -513,8 +517,8 @@ export async function registerScheduling(
     const lesson = b.lesson ?? (b.training !== true && looksLikeLesson(b.name, b.specialty) && (await lessonsOn(db, m.businessId)));
     const beauty = b.beauty ?? (!lesson && b.training !== true && looksLikeBeauty(b.name, b.specialty) && (await beautyOn(db, m.businessId)));
     const { rows } = await db.query<{ id: string }>(
-      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training, lesson, beauty, patch_test) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
-      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, !lesson && !beauty && (b.training ?? looksLikeTraining(b.name, b.specialty)), lesson, beauty, beauty && (b.patchTest ?? looksLikePatchTest(b.name))],
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training, lesson, beauty, patch_test, place) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, !lesson && !beauty && (b.training ?? looksLikeTraining(b.name, b.specialty)), lesson, beauty, beauty && (b.patchTest ?? looksLikePatchTest(b.name)), b.place],
     );
     await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
@@ -600,7 +604,7 @@ export async function registerScheduling(
     const id = uuid.safeParse(appointmentId);
     if (!id.success) throw new HttpError(404, "not_found");
     const { rows } = await db.query<AppointmentRow>(
-      `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, room_id, address_id
+      `SELECT id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, room_id, address_id, place
          FROM appointments WHERE id = $1 AND business_id = $2 AND cancelled_at IS NULL`,
       [id.data, businessId],
     );
@@ -618,7 +622,7 @@ export async function registerScheduling(
     if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
     const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; service_lesson: boolean; service_beauty: boolean; service_patch_test: boolean | null; patch_test_enc: string | null; room_name: string | null; address_label_enc: string | null; job_address_enc: string | null; access_notes_enc: string | null }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
-              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, ${isLessonSql("s")} AS service_lesson, ${isBeautySql("s")} AS service_beauty, s.patch_test AS service_patch_test, c.patch_test_enc, r.name AS room_name, a.address_id, ca.label_enc AS address_label_enc, ca.address_enc AS job_address_enc, ca.access_notes_enc
+              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, ${isLessonSql("s")} AS service_lesson, ${isBeautySql("s")} AS service_beauty, s.patch_test AS service_patch_test, c.patch_test_enc, r.name AS room_name, a.address_id, a.place, ca.label_enc AS address_label_enc, ca.address_enc AS job_address_enc, ca.access_notes_enc
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id LEFT JOIN rooms r ON r.id = a.room_id
               LEFT JOIN client_addresses ca ON ca.id = a.address_id AND EXISTS (SELECT 1 FROM businesses ab WHERE ab.id = a.business_id AND ${addressesOnSql("ab")})
         WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2 AND ${mayOccurOnOrAfter("a", 3)}`,
@@ -671,6 +675,8 @@ export async function registerScheduling(
         roomName: r.room_name,
         /** Where the job is. Its access notes: only for the owner and the staff on it. */
         address: mine && r.job_address_enc ? { id: r.address_id!, label: crypto.decrypt(r.address_label_enc!), address: crypto.decrypt(r.job_address_enc) } : null,
+        /** At the client's address, at the business, or by phone or video. */
+        place: r.place,
         accessNotes: mine && r.access_notes_enc && (m.role === "owner" || r.staff_user_id === m.userId) ? crypto.decrypt(r.access_notes_enc) : null,
       }));
     });
@@ -862,11 +868,12 @@ export async function registerScheduling(
         );
       }
     }
-    // Where the job is: the one chosen, else the client's main address.
+    // Where the job is: the one chosen, else the client's main address (none for a service at the business, or by phone or video).
+    const place = await servicePlace(db, b.serviceId);
     let addressId: string | null = null;
     if (await addressesOn(db, m.businessId)) {
       if (b.addressId) await requireAddress(db, b.clientId, b.addressId);
-      addressId = b.addressId === undefined ? await mainAddress(db, b.clientId) : b.addressId;
+      addressId = b.addressId === undefined ? (place === "client" ? await mainAddress(db, b.clientId) : null) : b.addressId;
     }
     const id = await inTransaction(db, async (c) => {
       const who = { online: source === "online" };
@@ -878,9 +885,9 @@ export async function registerScheduling(
       }
       const roomId = await assignRoom(c, m.businessId, { serviceId: b.serviceId ?? null, schedule, want: b.roomId, optional: opts.roomOptional });
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by, source, room_id, address_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, schedule.skipDates, m.userId, source, roomId, addressId],
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by, source, room_id, address_id, place)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+        [m.businessId, b.staffUserId, b.clientId, b.serviceId ?? null, b.date, b.startMinute, b.durationMinutes, schedule.recurrence, schedule.skipDates, m.userId, source, roomId, addressId, place],
       );
       return rows[0]!.id;
     });
@@ -1149,9 +1156,9 @@ export async function registerScheduling(
       }
       const roomId = await assignRoom(c, m.businessId, { serviceId: row.service_id, schedule: moved, want: b.roomId, prefer: row.room_id });
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, room_id, address_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [m.businessId, row.staff_user_id, row.client_id, row.service_id, b.newDate, b.newStartMinute, row.duration_minutes, m.userId, roomId, row.address_id],
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, room_id, address_id, place)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [m.businessId, row.staff_user_id, row.client_id, row.service_id, b.newDate, b.newStartMinute, row.duration_minutes, m.userId, roomId, row.address_id, row.place],
       );
       await moveDeposit(c, { appointmentId: row.id, date: b.date }, { appointmentId: rows[0]!.id, date: b.newDate });
       await moveMakeup(c, { appointmentId: row.id }, { appointmentId: rows[0]!.id, date: b.newDate });
@@ -1215,6 +1222,9 @@ export async function registerScheduling(
     };
     checkSchedule(next);
     await assertBelongs(m.businessId, staffUserId, row.client_id, serviceId);
+    // The same service stays where it was booked; a different one goes where that service happens.
+    const place = serviceId === row.service_id ? row.place : await servicePlace(db, serviceId);
+    const addressId = place === row.place ? row.address_id : place === "client" && (await addressesOn(db, m.businessId)) ? await mainAddress(db, row.client_id) : null;
 
     const id = await inTransaction(db, async (c) => {
       if (fromN === startN) {
@@ -1235,9 +1245,9 @@ export async function registerScheduling(
       }
       const roomId = await assignRoom(c, m.businessId, { serviceId, schedule: next, want: b.roomId, prefer: row.room_id });
       const { rows } = await c.query<{ id: string }>(
-        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by, room_id, address_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-        [m.businessId, staffUserId, row.client_id, serviceId, b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates, m.userId, roomId, row.address_id],
+        `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, recurrence, skip_dates, created_by, room_id, address_id, place)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+        [m.businessId, staffUserId, row.client_id, serviceId, b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates, m.userId, roomId, addressId, place],
       );
       return rows[0]!.id;
     });

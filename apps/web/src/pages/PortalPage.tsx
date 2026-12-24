@@ -41,6 +41,8 @@ interface Visit {
   canChange: boolean;
   /** Where the job is, when the business comes to the client. */
   address?: string | null;
+  /** By phone or video. */
+  remote?: boolean;
 }
 
 interface PortalClient {
@@ -317,6 +319,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
               <li key={`${v.appointmentId}:${v.date}`} className="stack">
                 <div>{visitLine(v)}</div>
                 {v.address && <div className="hint" style={{ overflowWrap: "anywhere" }}>At {v.address}</div>}
+                {v.remote && <div className="hint">By phone or video</div>}
                 {v.canChange ? (
                   <button className="btn btn-secondary" type="button" style={{ justifySelf: "start" }} onClick={() => go("visit-link", { appointmentId: v.appointmentId, date: v.date }, "visit")}>
                     Change or cancel<span className="visually-hidden">{` the appointment on ${longDate(v.date)} at ${formatMinute(v.startMinute)}`}</span>

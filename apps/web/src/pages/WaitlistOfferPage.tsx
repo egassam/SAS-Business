@@ -25,6 +25,8 @@ interface OfferInfo {
   /** The business comes to the client: asked here, or already on their record. */
   askAddress?: boolean;
   addressOnFile?: boolean;
+  /** By phone or video. */
+  remote?: boolean;
   cancelPolicy?: string[];
 }
 
@@ -174,6 +176,7 @@ export function WaitlistOfferPage() {
               {info.askAddress && (
                 <TextArea label="Address of the job" hint="Where we should come: street, city, state and ZIP code." rows={2} autoComplete="street-address" value={address} onChange={(e) => setAddress(e.target.value)} />
               )}
+              {info.remote && <p>This visit is by phone or video.</p>}
               {info.addressOnFile && <p>We'll come to the main address we have for you.</p>}
               <CancelPolicy lines={info.cancelPolicy} heading="h3" />
               <label className="choice">

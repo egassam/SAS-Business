@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SERVICE_PLACE_LABELS } from "@sas/core";
 import { addresses, type JobAddress } from "../lib/addresses";
 import { ApiError } from "../lib/api";
 import type { Visit } from "../lib/scheduling";
@@ -43,7 +44,7 @@ export function VisitAddress({ businessId, visit, canChange, canAdd, onDone }: {
           <strong>{visit.address.label}:</strong> {visit.address.address}
         </p>
       ) : (
-        <p className="muted" style={{ margin: 0 }}>No address for this visit.</p>
+        <p className="muted" style={{ margin: 0 }}>{visit.place && visit.place !== "client" ? `${SERVICE_PLACE_LABELS[visit.place]}.` : "No address for this visit."}</p>
       )}
       {visit.accessNotes && (
         <p style={{ margin: 0, overflowWrap: "anywhere", whiteSpace: "pre-line" }}>

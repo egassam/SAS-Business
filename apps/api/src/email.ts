@@ -1,5 +1,5 @@
 import { greeting, parentNameSql } from "./family.js";
-import { visitAddress } from "./addresses.js";
+import { visitWhere } from "./addresses.js";
 import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "./visit-calendar.js";
 import nodemailer from "nodemailer";
 import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
@@ -405,7 +405,7 @@ export async function sendDueReminders(
             const row = await claim(o);
             if (!row) continue;
             rowIds.push(row.id);
-            const there = await visitAddress(db, crypto, o.id);
+            const there = await visitWhere(db, crypto, o.id);
             also.push({
               minute: o.start_minute,
               where: there,
@@ -413,7 +413,7 @@ export async function sendDueReminders(
             });
             files.push(calendar(o, there));
           }
-          const where = await visitAddress(db, crypto, a.id);
+          const where = await visitWhere(db, crypto, a.id);
           try {
             const message = appointmentEmail("reminder", {
               where,

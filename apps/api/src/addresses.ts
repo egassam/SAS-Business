@@ -1,8 +1,9 @@
 import type { PoolClient } from "pg";
-import { addressLine, sameAddress } from "@sas/core";
+import { addressLine, sameAddress, visitWhereText, type ServicePlace } from "@sas/core";
 import { HttpError } from "./auth.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
+import { businessAddress } from "./visit-calendar.js";
 
 /** Job addresses (owner, 2026-12-24): each client's places, and which one a visit is at. */
 type Q = Pick<Db, "query"> | Pick<PoolClient, "query">;
@@ -39,12 +40,29 @@ export async function findOrAddAddress(q: Q, crypto: FieldCrypto, v: { businessI
   return { id, added: true };
 }
 
-/** Where a visit is, on one line for emails and calendars (never the access notes); null when it has none or the part is off. */
+/** The address of the job, on one line (never the access notes); null when the visit has none or the part is off. */
 export async function visitAddress(db: Q, crypto: FieldCrypto, appointmentId: string): Promise<string | null> {
   const r = (
     await db.query<{ address_enc: string }>(`SELECT ca.address_enc FROM appointments a JOIN client_addresses ca ON ca.id = a.address_id JOIN businesses b ON b.id = a.business_id WHERE a.id = $1 AND ${addressesOnSql("b")}`, [appointmentId])
   ).rows[0];
   return r ? addressLine(crypto.decrypt(r.address_enc)) : null;
+}
+
+/** Where a service happens; the client's address when there's no service. Only means something where the part is on. */
+export const servicePlace = async (db: Q, serviceId: string | null | undefined): Promise<ServicePlace> =>
+  (serviceId && (await db.query<{ place: ServicePlace }>("SELECT place FROM services WHERE id = $1", [serviceId])).rows[0]?.place) || "client";
+
+/** Where a visit is, for the client's emails and calendars: the job's address, the business's, or "By phone or video". Null when there's nothing to say or the part is off. */
+export async function visitWhere(db: Q, crypto: FieldCrypto, appointmentId: string): Promise<string | null> {
+  const r = (
+    await db.query<{ place: ServicePlace; business_id: string; business: string; address_enc: string | null }>(
+      `SELECT a.place, a.business_id, COALESCE(NULLIF(b.display_name, ''), b.name) AS business, ca.address_enc FROM appointments a JOIN businesses b ON b.id = a.business_id LEFT JOIN client_addresses ca ON ca.id = a.address_id
+        WHERE a.id = $1 AND ${addressesOnSql("b")}`,
+      [appointmentId],
+    )
+  ).rows[0];
+  if (!r) return null;
+  return visitWhereText({ place: r.place, address: r.address_enc ? crypto.decrypt(r.address_enc) : null, business: r.business, businessAddress: r.place === "business" ? await businessAddress(db, r.business_id) : null });
 }
 
 /** Checks that the address is this client's and still on their list. */

@@ -34,7 +34,7 @@ import {
   type PaymentMethod,
   type Recurrence,
   type SaleLine,
-} from "@sas/core";
+  SERVICE_PLACES } from "@sas/core";
 import QRCode from "qrcode";
 import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
@@ -207,13 +207,15 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         /** Lashes, brows, waxing or tanning (asks for the beauty form), and whether it needs a patch test. Left out: unchanged. */
         beauty: z.boolean().optional(),
         patchTest: z.boolean().optional(),
+        /** Where it happens. Left out: unchanged. Visits already booked keep theirs. */
+        place: z.enum(SERVICE_PLACES).optional(),
       })
       .parse(req.body);
     const r = await db.query(
       `UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7,
          specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END, training = COALESCE($10, training), lesson = COALESCE($11, lesson),
-         beauty = COALESCE($12, beauty), patch_test = COALESCE($13, patch_test) WHERE id = $2 AND business_id = $1`,
-      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null, b.lesson ?? null, b.beauty ?? null, b.patchTest ?? null],
+         beauty = COALESCE($12, beauty), patch_test = COALESCE($13, patch_test), place = COALESCE($14, place) WHERE id = $2 AND business_id = $1`,
+      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null, b.lesson ?? null, b.beauty ?? null, b.patchTest ?? null, b.place ?? null],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "service.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: req.params.serviceId, ip: req.ip });

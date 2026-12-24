@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { formatCents, looksLikeBeauty, looksLikePatchTest, looksLikeLesson, looksLikeTraining, parseDollars } from "@sas/core";
+import { formatCents, looksLikeBeauty, looksLikePatchTest, looksLikeLesson, looksLikeTraining, parseDollars, SERVICE_PLACES, SERVICE_PLACE_LABELS, type ServicePlace } from "@sas/core";
 import { SERVICE_GROUPS, getSpecialty, suggestedServiceGroups, teamSpecialtyChoices, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -26,6 +26,9 @@ export function Services() {
   const isLesson = lessonPick ?? (lessonsOn && trainingPick !== true && looksLikeLesson(name, who));
   const [beautyPick, setBeautyPick] = useState<boolean | null>(null);
   const [patchPick, setPatchPick] = useState<boolean | null>(null);
+  const [place, setPlace] = useState<ServicePlace>("client");
+  /** Job addresses is on: each service says where it happens. */
+  const placesOn = !!business && !business.menuOff.includes("job_addresses");
   const beautyOn = !!business && !business.menuOff.includes("beauty");
   const isBeauty = beautyPick ?? (beautyOn && !isLesson && trainingPick !== true && looksLikeBeauty(name, who));
   const needsPatch = isBeauty && (patchPick ?? looksLikePatchTest(name));
@@ -81,7 +84,7 @@ export function Services() {
       return setMessage({ kind: "error", text: `You already have a service called ${name.trim()}. Change the name to add another.` });
     }
     try {
-      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining, lesson: isLesson, beauty: isBeauty, patchTest: needsPatch } });
+      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining, lesson: isLesson, beauty: isBeauty, patchTest: needsPatch, ...(placesOn ? { place } : {}) } });
       setMessage({ kind: "success", text: `${name.trim()} was added.` });
       setPick(CUSTOM);
       setName("");
@@ -91,6 +94,7 @@ export function Services() {
       setLessonPick(null);
       setBeautyPick(null);
       setPatchPick(null);
+      setPlace("client");
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
@@ -125,12 +129,13 @@ export function Services() {
                 {s.training ? " · training forms" : ""}
                 {lessonsOn && s.lesson ? " · lesson" : ""}
                 {beautyOn && s.beauty ? ` · beauty form${s.patchTest ? " and patch test" : ""}` : ""}
+                {placesOn && s.place && s.place !== "client" ? ` · ${SERVICE_PLACE_LABELS[s.place].toLowerCase()}` : ""}
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
             {canManage && (
               <div className="row">
-                <ServicePrice businessId={business.id} trainingOn={trainingOn} lessonsOn={lessonsOn} beautyOn={beautyOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
+                <ServicePrice businessId={business.id} trainingOn={trainingOn} lessonsOn={lessonsOn} beautyOn={beautyOn} placesOn={placesOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
                 <RemoveService
                   businessId={business.id}
                   service={s}
@@ -183,11 +188,30 @@ export function Services() {
           {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={(v) => { setTrainingPick(v); if (v) { setLessonPick(false); setBeautyPick(false); } }} />}
           {lessonsOn && <LessonBox checked={isLesson} onChange={(v) => { setLessonPick(v); if (v) { setTrainingPick(false); setBeautyPick(false); } }} />}
           {beautyOn && <BeautyBoxes beauty={isBeauty} patchTest={needsPatch} onBeauty={(v) => { setBeautyPick(v); if (v) { setTrainingPick(false); setLessonPick(false); } }} onPatchTest={setPatchPick} />}
+          {placesOn && <PlaceSelect id="new-place" value={place} onChange={setPlace} />}
           <button className="btn" type="submit">
             Add service
           </button>
         </form>
       )}
+    </div>
+  );
+}
+
+function PlaceSelect({ id, value, booked, onChange }: { id: string; value: ServicePlace; booked?: boolean; onChange: (v: ServicePlace) => void }) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>Where it happens</label>
+      <span id={`${id}-hint`} className="hint">
+        Only a service at the client's address asks for one when booking.{booked ? " Visits already booked stay as they are." : ""}
+      </span>
+      <select id={id} aria-describedby={`${id}-hint`} value={value} onChange={(e) => onChange(e.target.value as ServicePlace)}>
+        {SERVICE_PLACES.map((p) => (
+          <option key={p} value={p}>
+            {SERVICE_PLACE_LABELS[p]}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -239,7 +263,7 @@ function BeautyBoxes({ beauty, patchTest, onBeauty, onPatchTest }: { beauty: boo
   );
 }
 
-function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; lessonsOn: boolean; beautyOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
+function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, placesOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; lessonsOn: boolean; beautyOn: boolean; placesOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
@@ -248,11 +272,12 @@ function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, service, te
   const [lesson, setLesson] = useState(!!service.lesson);
   const [beauty, setBeauty] = useState(!!service.beauty);
   const [patchTest, setPatchTest] = useState(!!service.patchTest);
+  const [place, setPlace] = useState<ServicePlace>(service.place ?? "client");
   const [error, setError] = useState<string | null>(null);
   if (!open) {
     return (
       <button className="btn btn-secondary" onClick={() => setOpen(true)}>
-        Change price, who does it or forms<span className="visually-hidden"> for {service.name}</span>
+        Change price, {placesOn ? "place, " : ""}who does it or forms<span className="visually-hidden"> for {service.name}</span>
       </button>
     );
   }
@@ -263,10 +288,12 @@ function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, service, te
     try {
       await api(`/api/businesses/${businessId}/services/${service.id}`, {
         method: "PUT",
-        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training, lesson, beauty, patchTest: beauty && patchTest },
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training, lesson, beauty, patchTest: beauty && patchTest, ...(placesOn ? { place } : {}) },
       });
       setOpen(false);
-      onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
+      const moved = placesOn && place !== (service.place ?? "client");
+      const priced = priceCents !== service.priceCents;
+      onSaved(moved ? `${service.name} is now ${SERVICE_PLACE_LABELS[place].toLowerCase()}${priced ? ` and costs ${formatCents(priceCents)}` : ""}. Visits already booked stay as they are.` : `${service.name} now costs ${formatCents(priceCents)}.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
     }
@@ -295,6 +322,7 @@ function ServicePrice({ businessId, trainingOn, lessonsOn, beautyOn, service, te
           ))}
         </select>
       </div>
+      {placesOn && <PlaceSelect id={`place-${service.id}`} value={place} booked onChange={setPlace} />}
       <div className="row">
         <button className="btn" type="submit">
           Save

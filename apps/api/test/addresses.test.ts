@@ -238,3 +238,101 @@ describe("booking online", () => {
     expect(t.mails(waiting).at(-1)).toContain(`Where: ${HOME}`);
   });
 });
+
+describe("where each service happens", () => {
+  const OFFICE = "1 Main St\nManhattan, KS 66502";
+  async function places() {
+    const t = await cleaners();
+    await db.query("UPDATE businesses SET page = jsonb_build_object('address', $2::text) WHERE id = $1", [t.id, OFFICE]);
+    const make = async (name: string, place: string) => (await t.req("POST", "/services", { name, durationMinutes: 30, place })).json().id as string;
+    const [call, studio] = [await make("Phone estimate", "remote"), await make("Color consult", "business")];
+    await t.req("PUT", "/booking/settings", { enabled: true, slug: t.slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [t.service, call, studio], portalEnabled: true });
+    const ics = (raw: string) => Buffer.from(/filename=appointment\.ics[\s\S]*?\r?\n\r?\n([A-Za-z0-9+/=\r\n]+)/.exec(raw)?.[1] ?? "", "base64").toString().replace(/\r?\n /g, "");
+    return { ...t, call, studio, ics };
+  }
+  const servicePut = { name: "House cleaning", durationMinutes: 60, priceCents: 9000, taxable: false };
+
+  it("starts at the client's address, and an older screen's save leaves it", async () => {
+    const t = await cleaners();
+    const place = async () => (await t.req("GET", "/services")).json().services.find((s: { id: string }) => s.id === t.service).place;
+    expect(await place()).toBe("client");
+    expect((await t.req("PUT", `/services/${t.service}`, { ...servicePut, place: "remote" })).statusCode).toBe(200);
+    await t.req("PUT", `/services/${t.service}`, servicePut);
+    expect(await place()).toBe("remote");
+    expect((await t.req("PUT", `/services/${t.service}`, { ...servicePut, place: "moon" })).statusCode).toBe(400);
+  });
+
+  it("puts no address on a visit by phone or at the business, and the emails say where", async () => {
+    const t = await places();
+    const home = await t.add({ label: "Home", address: HOME });
+    const call = (await t.book({ serviceId: t.call, durationMinutes: 30 })).json();
+    expect((await t.visits())[0]).toMatchObject({ address: null, place: "remote" });
+    expect(t.mails()[0]).toContain("Where: By phone or video");
+    expect(t.ics(t.mails()[0]!)).toContain("LOCATION:By phone or video");
+    await t.book({ serviceId: t.studio, durationMinutes: 30, startMinute: 720 });
+    expect(t.mails()[1]).toContain("Where: 1 Main St, Manhattan, KS 66502");
+    // Moved: still by phone. An address added afterward wins.
+    const moved = (await t.req("POST", `/appointments/${call.id}/move`, { date: day(5), newDate: day(7), newStartMinute: 660, allowOutsideHours: true })).json();
+    expect(t.mails()[2]).toContain("Where: By phone or video");
+    await t.req("PUT", `/appointments/${moved.id}/address`, { addressId: home.id });
+    await t.req("POST", `/appointments/${moved.id}/move`, { date: day(7), newDate: day(9), newStartMinute: 660, allowOutsideHours: true });
+    expect(t.mails()[3]).toContain(`Where: ${HOME}`);
+    // With the part off, nothing is said.
+    await db.query("UPDATE businesses SET menu_off = array_append(menu_off, 'job_addresses') WHERE id = $1", [t.id]);
+    await t.book({ serviceId: t.call, durationMinutes: 30, date: day(10) });
+    expect(t.mails()[4]).not.toContain("Where:");
+  });
+
+  it("leaves booked visits alone when the service changes; new ones and a series given another service follow", async () => {
+    const t = await places();
+    const home = await t.add({ label: "Home", address: HOME });
+    const weekday = new Date(`${day(1)}T00:00:00Z`).getUTCDay();
+    const r = (await t.book({ date: day(1), startMinute: 5, recurrence: { freq: "weekly", interval: 1, weekdays: [weekday], end: { type: "never" } } })).json();
+    const later = (await t.book({ serviceId: t.call, durationMinutes: 30, date: day(1), startMinute: 180 })).json();
+    await t.req("PUT", `/services/${t.service}`, { ...servicePut, place: "remote" });
+    await t.req("PUT", `/services/${t.call}`, { ...servicePut, name: "Phone estimate", durationMinutes: 30, place: "client" });
+    inbox.length = 0;
+    // One reminder with both visits that day, each as it was booked.
+    await sendDueReminders(db, crypto, Date.now(), { businessId: t.id });
+    expect(t.mails()).toHaveLength(1);
+    expect(t.mails()[0]).toContain(`Where: ${HOME}`);
+    expect(t.mails()[0]).toContain("(By phone or video)");
+    const same = (await t.req("POST", `/appointments/${r.id}/change-from`, { fromDate: day(8), startMinute: 660, durationMinutes: 60, allowOutsideHours: true })).json();
+    expect((await t.visits(day(8), day(8)))[0]).toMatchObject({ place: "client", address: { id: home.id } });
+    const studio = (await t.req("POST", `/appointments/${same.id}/change-from`, { fromDate: day(15), serviceId: t.studio, startMinute: 660, durationMinutes: 60, allowOutsideHours: true })).json();
+    expect((await t.visits(day(15), day(15)))[0]).toMatchObject({ appointmentId: studio.id, place: "business", address: null });
+    await t.req("POST", `/appointments/${studio.id}/change-from`, { fromDate: day(22), serviceId: t.call, startMinute: 660, durationMinutes: 60, allowOutsideHours: true });
+    expect((await t.visits(day(22), day(22)))[0]).toMatchObject({ place: "client", address: { id: home.id } });
+    expect((await t.visits(day(1), day(1))).find((v: { appointmentId: string }) => v.appointmentId === later.id)).toMatchObject({ place: "remote", address: null });
+    await t.book({ date: day(3), startMinute: 900 });
+    expect((await t.visits(day(3), day(3)))[0]).toMatchObject({ place: "remote", address: null });
+  });
+
+  it("asks nothing online for those services, on the page, the portal and the waitlist", async () => {
+    const t = await places();
+    await t.req("PUT", "/waitlist/settings", { enabled: true, cutoffHours: 2 });
+    const page = (await app.inject({ url: `/api/book/${t.slug}` })).json();
+    expect(Object.fromEntries(page.services.map((s: { id: string; place: string }) => [s.id, s.place]))).toEqual({ [t.service]: "client", [t.call]: "remote", [t.studio]: "business" });
+    const ok = await t.online({ serviceId: t.call, email: t.email, name: "Jamie Rivera" });
+    expect(ok.json()).toMatchObject({ status: "booked", jobAddress: null, remote: true });
+    expect(t.mails()[0]).toContain("Where: By phone or video");
+    // Moved from the email link.
+    const token = /\/visit#([A-Za-z0-9_-]+)/.exec(t.mails()[0]!)![1];
+    expect((await app.inject({ method: "POST", url: "/api/visit/move", headers: { ...H, "x-forwarded-for": ip() }, payload: { token, date: day(9), startMinute: 600 } })).statusCode).toBe(200);
+    expect(t.mails().at(-1)).toContain("Where: By phone or video");
+    expect((await t.online({ serviceId: t.studio, email: t.email, name: "Jamie Rivera", startMinute: 720 })).json()).toMatchObject({ jobAddress: null, remote: false });
+    expect((await t.online({ startMinute: 900 })).statusCode).toBe(400);
+    const up = (await (await t.portal(t.email))("GET", "/me")).json().upcoming;
+    expect(up).toMatchObject([{ address: "1 Main St, Manhattan, KS 66502", remote: false }, { address: null, remote: true }]);
+
+    const visit = (await t.book({ date: day(6), startMinute: 540, durationMinutes: 180, emailClient: false, clientId: await t.client("Sam Ortiz") })).json();
+    const waiting = uniqueEmail();
+    await app.inject({ method: "POST", url: `/api/book/${t.slug}/waitlist`, headers: { ...H, "x-forwarded-for": ip() }, payload: { serviceId: t.call, fromDate: day(6), toDate: day(6), times: [], name: "Wanda Waiting", email: waiting, phone: "(555) 010-2222" } });
+    await t.req("POST", `/appointments/${visit.id}/cancel`, { date: day(6), emailClient: false });
+    const key = /\/waitlist#([A-Za-z0-9_-]+)/.exec(t.mails(waiting).at(-1)!)![1];
+    const offer = (url: string, body: object = {}) => app.inject({ method: "POST", url: `/api/waitlist-offer/${url}`, headers: { ...H, "x-forwarded-for": ip() }, payload: { token: key, ...body } });
+    expect((await offer("open")).json()).toMatchObject({ askAddress: false, addressOnFile: false, remote: true });
+    expect((await offer("book", { agreePolicy: true })).json()).toMatchObject({ ok: true, emailed: true, calendar: { address: "By phone or video" } });
+    expect(t.mails(waiting).at(-1)).toContain("Where: By phone or video");
+  });
+});

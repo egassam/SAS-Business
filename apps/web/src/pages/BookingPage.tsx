@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { addressProblem, formatCents, formatMinute, reachBy } from "@sas/core";
+import { addressLine, addressProblem, formatCents, formatMinute, reachBy } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { BrandTheme } from "../components/BrandTheme";
 import { CancelPolicy } from "../components/CancelPolicy";
@@ -22,7 +22,7 @@ interface PageInfo {
   phoneVia?: string;
   today: string;
   daysAhead: number;
-  services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number; depositCents?: number; /** Who offers it. */ staffIds?: string[] }>;
+  services: Array<{ id: string; name: string; durationMinutes: number; priceCents: number; depositCents?: number; /** Where it happens; null where the business doesn't use job addresses. */ place?: "client" | "business" | "remote" | null; /** Who offers it. */ staffIds?: string[] }>;
   /** Stripe's public key for the card form, when a service takes a deposit. */
   publishableKey?: string | null;
   staff: Array<{ id: string; name: string }>;
@@ -60,6 +60,7 @@ interface BookedExtras {
   formsLink?: string | null;
   calendar?: { uid: string; timezone: string; durationMinutes: number };
   jobAddress?: string | null;
+  remote?: boolean;
 }
 
 /** `share_needed`: only for a client signed in to the portal, before anything is booked or charged. */
@@ -72,7 +73,7 @@ type BookAnswer =
 
 const booked = (r: Extract<BookAnswer, { date: string }>) => ({
   date: r.date, minute: r.startMinute, emailed: r.emailed, changeByLink: r.changeByLink === true, depositCents: r.depositCents ?? 0,
-  staffName: r.staffName ?? null, formsLink: r.formsLink ?? null, calendar: r.calendar, jobAddress: r.jobAddress ?? null,
+  staffName: r.staffName ?? null, formsLink: r.formsLink ?? null, calendar: r.calendar, jobAddress: r.jobAddress ?? null, remote: r.remote === true,
 });
 
 const shortDay = (d: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(new Date(`${d}T00:00:00Z`));
@@ -177,6 +178,8 @@ export function BookingPage() {
   }, [done, notBooked]);
 
   const deposit = info?.services.find((s) => s.id === serviceId)?.depositCents ?? 0;
+  // Only a service at the client's address asks where.
+  const asksAddress = !!info?.askAddress && (info.services.find((s) => s.id === serviceId)?.place ?? "client") === "client";
   // The card form shows with "Your details", once a time is picked.
   const card = useStripeCard(deposit > 0 && minute !== null ? info?.publishableKey : null, deposit > 0 ? deposit : null, false);
 
@@ -228,7 +231,7 @@ export function BookingPage() {
     e.preventDefault();
     setError(null);
     if (minute === null) return;
-    if (info?.askAddress && place === "new" && addressProblem(address)) return setError(addressProblem(address));
+    if (asksAddress && place === "new" && addressProblem(address)) return setError(addressProblem(address));
     setBusy(true);
     try {
       const confirmationTokenId = deposit > 0 ? await card.token() : undefined;
@@ -237,7 +240,7 @@ export function BookingPage() {
         ...(staffId ? { staffId } : {}),
         ...(share?.ok ? { shareWith: share.staffId } : {}),
         ...(info?.students && !details.client?.student && studentName.trim() ? { studentName: studentName.trim() } : {}),
-        ...(info?.askAddress ? (place === "new" ? { address: address.trim() } : { addressId: place }) : {}),
+        ...(asksAddress ? (place === "new" ? { address: address.trim() } : { addressId: place }) : {}),
         ...(info?.textReminders && textOk ? { textOk: true } : {}),
         ...(confirmationTokenId ? { confirmationTokenId } : {}),
       });
@@ -451,7 +454,9 @@ export function BookingPage() {
               {info.students && !details.client?.student && (
                 <Field label="Student's name (optional)" hint="If the lesson is for your child. Leave it empty if it's for you." maxLength={120} value={studentName} onChange={(e) => setStudentName(e.target.value)} />
               )}
-              {info.askAddress && (
+              {service?.place === "remote" && <p>This visit is by phone or video.</p>}
+              {service?.place === "business" && <p style={{ overflowWrap: "anywhere" }}>This visit is at {info.address ? addressLine(info.address) : info.name}.</p>}
+              {asksAddress && (
                 <>
                   {saved.length > 0 && (
                     <div role="radiogroup" aria-labelledby="place-title" className="stack" style={{ gap: "0.5rem" }}>

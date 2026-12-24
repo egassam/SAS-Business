@@ -158,6 +158,8 @@ export function NewAppointment() {
   }, [date]);
 
   const chosenService = services.find((s) => s.id === serviceId);
+  // At your place, or by phone or video: no address (one can be added on the visit).
+  const asksPlace = addressesOn && (chosenService?.place ?? "client") === "client";
   // Rooms this visit can use: none to choose when the business has no rooms or the service needs none.
   const roomChoices =
     rooms.length === 0 || chosenService?.usesRoom === false ? null : rooms.filter((r) => !chosenService?.roomIds?.length || chosenService.roomIds.includes(r.id));
@@ -198,7 +200,7 @@ export function NewAppointment() {
     const problem = schedule ? validateSchedule(schedule) : "Choose a date and time.";
     if (problem) next.schedule = problem;
     // "New address" chosen, or none on file and something typed.
-    const typing = addressesOn && (placeId === "new" || (!placeId && !places.length));
+    const typing = asksPlace && (placeId === "new" || (!placeId && !places.length));
     if (typing && (placeId === "new" || newPlace.trim())) {
       const wrong = addressProblem(newPlace);
       if (wrong) next.address = wrong;
@@ -240,7 +242,7 @@ export function NewAppointment() {
       }
       const r = await api<{ id: string; skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
         body: {
-          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient, ...(addressesOn ? { addressId } : {}),
+          staffUserId: staffId, clientId: cid, serviceId: serviceId || null, date, startMinute, durationMinutes: duration, recurrence, allowOutsideHours, roomId: roomId || null, emailClient, ...(asksPlace ? { addressId } : {}),
           ...(skipDates.length ? { skipDates } : {}),
           ...(unpaidOk.current ? { allowUnpaidFee: true } : {}),
         },
@@ -382,10 +384,11 @@ export function NewAppointment() {
               </span>
             </div>
           )}
+          {addressesOn && !asksPlace && <p className="hint">{chosenService?.place === "remote" ? "This service is by phone or video." : "This service is at your place."} No address is needed.</p>}
           {rooms.length > 0 && chosenService?.usesRoom === false && <p className="hint">This service doesn&rsquo;t use a room.</p>}
         </fieldset>
 
-        {addressesOn && (clientId || newClient) && (
+        {asksPlace && (clientId || newClient) && (
           <fieldset className="card stack">
             <legend className="legend">Where</legend>
             {places.length > 0 && (

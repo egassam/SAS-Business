@@ -169,3 +169,85 @@ test("an opening from the waitlist asks for the address too", async ({ page, bro
   await expect.poll(() => mailTo(wanda).filter((x) => x.includes("Where: 9 Birch Ln")).length).toBe(1);
   await m.context().close();
 });
+
+test("each service says where it happens: a phone call asks for no address, in the app or online, and the emails say so", async ({ page, browser }, info) => {
+  test.setTimeout(150_000);
+  page.setDefaultTimeout(15_000);
+  const t = await cleaning(page);
+  await t.send("POST", `/clients/${t.clientId}/addresses`, { label: "Home", address: HOME });
+  const day = plusDays(t.today, 4);
+  const early = await t.send("POST", "/appointments", { staffUserId: t.ownerId, clientId: t.clientId, serviceId: t.serviceId, date: day, startMinute: 540, durationMinutes: 60, emailClient: false });
+  expect(early.id).toBeTruthy();
+
+  // Switched for one service.
+  await page.goto("/services");
+  const card = page.getByRole("listitem").filter({ hasText: "House cleaning" });
+  await card.getByRole("button", { name: /^Change price, place, who does it or forms/ }).click();
+  await expect(card.getByLabel("Where it happens")).toHaveValue("client");
+  await card.getByLabel("Where it happens").selectOption({ label: "By phone or video" });
+  await check(page, "choosing where a service happens");
+  await snap(page, info, "service-place");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "House cleaning is now by phone or video. Visits already booked stay as they are." })).toBeVisible();
+  await expect(card.getByText(/· by phone or video/)).toBeVisible();
+  // A new one, at the business.
+  await page.getByLabel("Service name", { exact: true }).fill("Color consult");
+  await page.locator("#new-place").selectOption({ label: "At your place" });
+  await page.getByRole("button", { name: "Add service" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Color consult" }).getByText(/· at your place/)).toBeVisible();
+  await check(page, "services with their places");
+
+  // Booking in the app: the address box is gone.
+  await page.goto("/schedule/new");
+  await page.getByLabel("Client", { exact: true }).selectOption({ label: "Jamie Rivera" });
+  await expect(page.getByLabel("Job address")).toBeVisible();
+  await page.getByLabel("Service", { exact: true }).selectOption(t.serviceId);
+  await expect(page.getByLabel("Job address")).toHaveCount(0);
+  await expect(page.getByText("This service is by phone or video. No address is needed.")).toBeVisible();
+  await page.getByLabel("Date", { exact: true }).fill(day);
+  await page.getByLabel("Start time").fill("10:00");
+  await check(page, "booking a phone call");
+  await page.getByRole("button", { name: "Book appointment" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Appointment booked. The client was emailed." })).toBeVisible();
+  await expect.poll(() => mailTo(t.email).filter((m) => m.includes("Where: By phone or video")).length).toBe(1);
+
+  // The visit says so, and an address can still be added; the one booked before keeps its address.
+  await page.goto(`/schedule?date=${day}&view=day`);
+  await page.getByRole("button", { name: /10:00 AM – .*Jamie Rivera/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Jamie Rivera" });
+  await expect(dialog.getByText("By phone or video.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add an address" })).toBeVisible();
+  await check(page, "a visit by phone");
+  await page.goto(`/schedule?date=${day}&view=day`);
+  await page.getByRole("button", { name: /9:00 AM – .*Jamie Rivera/ }).click();
+  await expect(dialog.getByText(`Home: ${HOME}`)).toBeVisible();
+
+  // Online: nothing to type.
+  const nina = `nina${uid()}@example.com`;
+  const m = await clientPhone(browser, info);
+  await m.goto(`/book/${t.slug}`);
+  await m.getByRole("radio", { name: /House cleaning/ }).check();
+  await m.getByLabel("Or pick another date").fill(day);
+  await m.getByRole("radio", { name: "1:00 PM", exact: true }).check();
+  await expect(m.getByText("This visit is by phone or video.")).toBeVisible();
+  await expect(m.getByLabel("Address of the job")).toHaveCount(0);
+  await m.getByLabel("Your name").fill("Nina New");
+  await m.getByLabel("Email").fill(nina);
+  await m.getByLabel("Phone", { exact: true }).fill("555-010-0303");
+  const agree = m.getByRole("checkbox", { name: /cancel/i });
+  if (await agree.count()) await agree.first().check();
+  await check(m, "booking a phone call online");
+  await snap(m, info, "online-phone");
+  await m.getByRole("button", { name: /^(Book|Confirm|Request)/ }).click();
+  await expect(m.getByRole("heading", { name: "You're booked!" })).toBeVisible();
+  await expect(m.getByText("This visit is by phone or video.")).toBeVisible();
+  await check(m, "booked a phone call online");
+  await expect.poll(() => mailTo(nina).filter((x) => x.includes("Where: By phone or video")).length).toBe(1);
+  // The client's portal.
+  await m.goto(`/portal/${t.slug}`);
+  await signIn(m, t.email);
+  await expect(m.getByText("By phone or video", { exact: true })).toBeVisible();
+  await expect(m.getByText(`At ${HOME}`)).toBeVisible();
+  await check(m, "the portal with a phone call");
+  await m.context().close();
+});

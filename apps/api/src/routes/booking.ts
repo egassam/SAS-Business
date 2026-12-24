@@ -1,5 +1,5 @@
 import { firstName, greeting, parentNameSql } from "../family.js";
-import { addressesOn, addressRows, findOrAddAddress, visitAddress } from "../addresses.js";
+import { addressesOn, addressRows, findOrAddAddress, visitAddress, visitWhere } from "../addresses.js";
 import { lessonsOn, moveMakeup } from "../lessons.js";
 import { videoBlocks } from "../video-times.js";
 import { recordAdBooking } from "./ads.js";
@@ -260,7 +260,7 @@ export function registerBooking(
     let emailed = false;
     let changeByLink = false;
     const mail = await mailSettings(db, crypto, b.id);
-    const where = await visitAddress(db, crypto, result.id);
+    const where = await visitWhere(db, crypto, result.id);
     // The forms link when the client still needs forms. Its address never comes from this public request.
     // Not for a phone-only match: that record's forms would go to an address it doesn't have on file.
     const formsLink = !v.formsOk || (!mail && !v.showForms) ? null : await emailFormsLink(db, { businessId: b.id, clientId, visitDate: body.date, source: "booking", publicUrl }).catch(() => null);
@@ -393,10 +393,11 @@ export function registerBooking(
 
   app.get<{ Params: { slug: string } }>("/api/book/:slug", async (req) => {
     const b = await bookingBusiness(req.params.slug);
-    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_kind, deposit_value, specialty FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
+    const services = (await db.query("SELECT id, name, duration_minutes, price_cents, deposit_kind, deposit_value, specialty, place FROM services WHERE business_id = $1 AND active AND bookable ORDER BY duration_minutes, name", [b.id])).rows;
     // Deposits only when the business takes cards online (Stripe connected).
     const deposit = (s: { price_cents: number; deposit_kind: string | null; deposit_value: number | null }) => (b.takes_cards ? depositCents(s) : 0);
     const staff = await bookableStaff(b.id);
+    const withPlaces = await addressesOn(db, b.id);
     // Who offers each service (people of its specialty), for "Who would you like?".
     const bySpecialty = new Map<string, string[]>();
     for (const s of services) {
@@ -411,7 +412,7 @@ export function registerBooking(
       phoneVia: b.phone_contact,
       today: utcToZoned(Date.now(), b.timezone).date,
       daysAhead: b.booking_days_ahead,
-      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: deposit(s), staffIds: bySpecialty.get(s.specialty ?? "") ?? [] })),
+      services: services.map((s) => ({ id: s.id, name: s.name, durationMinutes: s.duration_minutes, priceCents: s.price_cents, depositCents: deposit(s), /** Where it happens; null where the business doesn't use job addresses. */ place: withPlaces ? s.place : null, staffIds: bySpecialty.get(s.specialty ?? "") ?? [] })),
       /** Stripe's public key, for the card form, when a service takes a deposit. */
       publishableKey: services.some((s) => deposit(s) > 0) ? b.stripe_publishable_key : null,
       staff: staff.map((s) => ({ id: s.id, name: s.name })),
@@ -430,8 +431,8 @@ export function registerBooking(
       waitlist: b.waitlist_enabled,
       /** Lessons: a parent can book for their child. */
       students: await lessonsOn(db, b.id),
-      /** The business comes to the client: booking asks for the address of the job. */
-      askAddress: await addressesOn(db, b.id),
+      /** The business comes to the client: booking asks for the address of the job (for services with place "client"). */
+      askAddress: withPlaces,
       /** The business page's address, for Directions after booking (owner, 2026-12-20), or null. */
       address: await businessAddress(db, b.id),
     };
@@ -533,7 +534,7 @@ export function registerBooking(
       })
       .parse(req.body);
     if (body.website) throw new HttpError(400, "invalid_input", "This booking could not be accepted.");
-    const svc = (await db.query("SELECT id, duration_minutes, specialty, price_cents, deposit_kind, deposit_value FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
+    const svc = (await db.query("SELECT id, duration_minutes, specialty, price_cents, deposit_kind, deposit_value, place FROM services WHERE id = $1 AND business_id = $2 AND active AND bookable", [body.serviceId, b.id])).rows[0];
     if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
     const depositDue = b.takes_cards ? depositCents(svc) : 0;
     if (depositDue > 0 && !body.confirmationTokenId) throw new HttpError(400, "invalid_input", "Enter your card to pay the deposit.");
@@ -542,9 +543,9 @@ export function registerBooking(
     // A child already on file here is that child, not a second record.
     if (me && forStudent) me = (await portal.session(req, await portal.business(req.params.slug))).clients.find((c) => normal(c.name) === normal(forStudent)) ?? me;
 
-    // Where the job is: always asked, before anything is booked or charged.
+    // Where the job is: always asked when the business goes to the client, before anything is booked or charged.
     let jobAddress: string | null = null;
-    if (await addressesOn(db, b.id)) {
+    if (svc.place === "client" && (await addressesOn(db, b.id))) {
       if (me && body.addressId) {
         const row = (await addressRows(db, me.id)).find((a) => a.id === body.addressId);
         if (!row) throw new HttpError(400, "invalid_input", "Choose one of your addresses, or type a new one.");
@@ -663,17 +664,18 @@ export function registerBooking(
     });
     return reply.status(201).send({
       status: "booked", ok: true, date: body.date, startMinute: body.startMinute, emailed, changeByLink, depositCents: 0,
-      ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, result.id) }),
+      ...bookedExtras({ appointmentId: result.id, date: body.date, timezone: b.timezone, durationMinutes: svc.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, result.id), remote: svc.place === "remote" && (await addressesOn(db, b.id)) }),
     });
   }
 
   /** What the "You're booked" screen needs beyond the time: who, the calendar file's id, and the forms link for a new client. */
-  function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null; jobAddress: string | null }) {
+  function bookedExtras(v: { appointmentId: string; date: string; timezone: string; durationMinutes: number; staffName: string; formsLink: string | null; jobAddress: string | null; remote: boolean }) {
     return {
       staffName: v.staffName === "your team" ? null : v.staffName,
       formsLink: v.formsLink,
       /** Where the job is, for the screen and the calendar file. */
       jobAddress: v.jobAddress,
+      remote: v.remote,
       calendar: { uid: visitUid(v.appointmentId, v.date), timezone: v.timezone, durationMinutes: v.durationMinutes },
     };
   }
@@ -698,7 +700,7 @@ export function registerBooking(
     }
     const d = (
       await db.query(
-        `SELECT d.id, d.business_id, d.client_id, d.appointment_id, d.visit_date, d.amount_cents, d.forms_ok, a.start_minute, a.staff_user_id, a.duration_minutes, b.timezone
+        `SELECT d.id, d.business_id, d.client_id, d.appointment_id, d.visit_date, d.amount_cents, d.forms_ok, a.start_minute, a.staff_user_id, a.duration_minutes, a.place, b.timezone
            FROM booking_deposits d JOIN appointments a ON a.id = d.appointment_id JOIN businesses b ON b.id = d.business_id WHERE d.id = $1`,
         [depositId],
       )
@@ -731,7 +733,7 @@ export function registerBooking(
     }
     return {
       status: "booked", ok: true, date: d.visit_date, startMinute: d.start_minute, emailed, changeByLink, depositCents: d.amount_cents,
-      ...bookedExtras({ appointmentId: d.appointment_id, date: d.visit_date, timezone: d.timezone, durationMinutes: d.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, d.appointment_id) }),
+      ...bookedExtras({ appointmentId: d.appointment_id, date: d.visit_date, timezone: d.timezone, durationMinutes: d.duration_minutes, staffName, formsLink, jobAddress: await visitAddress(db, crypto, d.appointment_id), remote: d.place === "remote" && (await addressesOn(db, d.business_id)) }),
     };
   }
 
@@ -764,7 +766,7 @@ export function registerBooking(
   async function openVisit(token: string): Promise<OpenVisit> {
     const row = (
       await db.query(
-        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id, a.address_id,
+        `SELECT l.id AS link_id, l.visit_date, a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id, a.address_id, a.place,
                 b.id AS business_id, b.name, b.display_name, b.brand_color, b.logo_mime, b.logo_version, b.booking_slug, b.booking_enabled, b.timezone,
                 b.booking_days_ahead, b.booking_notice_hours, b.booking_buffer_minutes, b.contact_phone, b.phone_contact, u.name_enc AS staff_name_enc
            FROM visit_links l JOIN appointments a ON a.id = l.appointment_id JOIN businesses b ON b.id = l.business_id JOIN users u ON u.id = a.staff_user_id
@@ -775,7 +777,7 @@ export function registerBooking(
     if (!row) throw gone();
     const appointment: S.AppointmentRow = {
       id: row.id, staff_user_id: row.staff_user_id, client_id: row.client_id, service_id: row.service_id, start_date: row.start_date,
-      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates, room_id: row.room_id, address_id: row.address_id,
+      start_minute: row.start_minute, duration_minutes: row.duration_minutes, recurrence: row.recurrence, skip_dates: row.skip_dates, room_id: row.room_id, address_id: row.address_id, place: row.place,
     };
     // The visit must still be on the schedule on that date (staff may have moved or cancelled it).
     const schedule: Schedule = { startDate: row.start_date, startMinute: row.start_minute, durationMinutes: row.duration_minutes, recurrence: row.recurrence, skipDates: row.skip_dates };
@@ -826,7 +828,7 @@ export function registerBooking(
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
           : appointmentEmail("moved", {
               ...base,
-              where: await visitAddress(db, crypto, change.appointmentId),
+              where: await visitWhere(db, crypto, change.appointmentId),
               portalLink: await portalUrl(db, v.business.id, publicUrl).catch(() => null),
               policy: await cancelPolicyFor(db, v.business.id),
               date: change.date,
@@ -936,9 +938,9 @@ export function registerBooking(
         const roomId = await assignRoom(c, v.business.id, { serviceId: v.appointment.service_id, schedule: moved, prefer: v.appointment.room_id });
         const id = (
           await c.query<{ id: string }>(
-            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source, room_id, address_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online',$8,$9) RETURNING id`,
-            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId, v.appointment.address_id],
+            `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, source, room_id, address_id, place)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$2,'online',$8,$9,$10) RETURNING id`,
+            [v.business.id, v.staff.id, v.appointment.client_id, v.appointment.service_id, body.date, body.startMinute, v.appointment.duration_minutes, roomId, v.appointment.address_id, v.appointment.place],
           )
         ).rows[0]!.id;
         await moveDeposit(c, { appointmentId: v.appointment.id, date: v.date }, { appointmentId: id, date: body.date });

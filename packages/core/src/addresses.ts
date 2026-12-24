@@ -2,6 +2,18 @@
 export const ADDRESS_MAX = 300;
 export const ADDRESS_LABEL_MAX = 60;
 export const ACCESS_NOTES_MAX = 500;
+/** Where a service happens (owner, 2026-12-24). Only "client" asks for an address. */
+export const SERVICE_PLACES = ["client", "business", "remote"] as const;
+export type ServicePlace = (typeof SERVICE_PLACES)[number];
+export const SERVICE_PLACE_LABELS: Record<ServicePlace, string> = { client: "At the client's address", business: "At your place", remote: "By phone or video" };
+
+/** Where a visit is, in the client's emails, calendar and portal: an address on the visit always wins. Null when there's nothing to say. */
+export function visitWhereText(v: { place: ServicePlace; address: string | null; business: string; businessAddress: string | null }): string | null {
+  if (v.address) return addressLine(v.address);
+  if (v.place === "remote") return SERVICE_PLACE_LABELS.remote;
+  return v.place === "business" ? addressLine(v.businessAddress?.trim() || v.business) : null;
+}
+
 /** Names offered when adding one. */
 export const ADDRESS_LABELS = ["Home", "Rental", "Office", "Other"] as const;
 

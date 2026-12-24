@@ -3,8 +3,9 @@ import { PORTAL_COOKIE } from "../practice-view.js";
 import { portalSessions, type PortalBusiness, type PortalClient } from "../portal-session.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { addressLine, brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
+import { visitWhereText, brandPalette, clientMayChange, fromDay, occurrenceDays, toDay, utcToZoned, type Schedule, reachBy } from "@sas/core";
 import { addressesOn, addressesOnSql, addressRows } from "../addresses.js";
+import { businessAddress } from "../visit-calendar.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, maskEmail } from "../auth.js";
 import { systemMailSettings } from "../code-mail.js";
@@ -170,14 +171,15 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
 
     const appts = (
       await db.query(
-        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, sv.name AS service, u.name_enc AS staff_name_enc, ca.address_enc AS job_address_enc
+        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, sv.name AS service, u.name_enc AS staff_name_enc, ca.address_enc AS job_address_enc, a.place, ${addressesOnSql("ab")} AS places_on
            FROM appointments a LEFT JOIN services sv ON sv.id = a.service_id JOIN users u ON u.id = a.staff_user_id JOIN businesses ab ON ab.id = a.business_id
            LEFT JOIN client_addresses ca ON ca.id = a.address_id AND ${addressesOnSql("ab")}
           WHERE a.business_id = $1 AND a.client_id = ANY($2) AND a.cancelled_at IS NULL`,
         [b.id, ids],
       )
     ).rows;
-    type Visit = { appointmentId: string; clientId: string; date: string; startMinute: number; durationMinutes: number; service: string; staffName: string; clientName: string; canChange: boolean; /** Where the job is. */ address: string | null };
+    const ourAddress = await businessAddress(db, b.id);
+    type Visit = { appointmentId: string; clientId: string; date: string; startMinute: number; durationMinutes: number; service: string; staffName: string; clientName: string; canChange: boolean; /** Where it is: the job's address or the business's. */ address: string | null; /** By phone or video. */ remote: boolean };
     const upcoming: Visit[] = [];
     const past: Visit[] = [];
     for (const a of appts) {
@@ -187,7 +189,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
         const date = fromDay(d);
         return {
           appointmentId: a.id, clientId: a.client_id, date, startMinute: a.start_minute, durationMinutes: a.duration_minutes, service: a.service ?? "Appointment", staffName,
-          address: a.job_address_enc ? addressLine(crypto.decrypt(a.job_address_enc)) : null,
+          address: a.places_on && (a.job_address_enc || a.place !== "remote") ? visitWhereText({ place: a.place, address: a.job_address_enc ? crypto.decrypt(a.job_address_enc) : null, business: b.name, businessAddress: ourAddress }) : null,
+          remote: a.places_on && !a.job_address_enc && a.place === "remote",
           clientName: names.get(a.client_id) ?? "", canChange: clientMayChange(visitStartsAt(date, a.start_minute, b.timezone), now),
         };
       };

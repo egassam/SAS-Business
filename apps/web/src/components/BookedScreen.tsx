@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { formatCents, formatMinute, mapLink, reachBy, type ClientVisitEvent } from "@sas/core";
+import { SERVICE_PLACE_LABELS, formatCents, formatMinute, mapLink, reachBy, type ClientVisitEvent } from "@sas/core";
 import { longDate } from "../lib/dates";
 import { AddToCalendar } from "./AddToCalendar";
 
@@ -27,6 +27,8 @@ export function BookedScreen({
     formsLink?: string | null;
     /** The business comes to the client, here. */
     jobAddress?: string | null;
+    /** By phone or video. */
+    remote?: boolean;
     calendar?: { uid: string; timezone: string; durationMinutes: number };
   };
   email: string;
@@ -45,7 +47,7 @@ export function BookedScreen({
         business: info.name,
         staffName,
         serviceName,
-        address: done.jobAddress ?? info.address ?? null,
+        address: done.jobAddress ?? (done.remote ? SERVICE_PLACE_LABELS.remote : (info.address ?? null)),
         note: `To change or cancel, use the link in your email${info.phone ? ` or call ${info.phone}` : ""}.`,
       }
     : null;
@@ -74,7 +76,8 @@ export function BookedScreen({
           We'll come to <strong>{done.jobAddress}</strong>.
         </p>
       )}
-      {info.address && !done.jobAddress && (
+      {done.remote && <p>This visit is by phone or video.</p>}
+      {info.address && !done.jobAddress && !done.remote && (
         <div className="stack">
           <h3 style={{ margin: 0 }}>Where</h3>
           <p style={{ margin: 0, whiteSpace: "pre-line" }}>{info.address}</p>

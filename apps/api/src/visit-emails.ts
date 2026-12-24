@@ -1,5 +1,5 @@
 import { occurrenceDays, toDay, fromDay, utcToZoned, visitEmailNote, type Recurrence, type VisitEmailResult } from "@sas/core";
-import { visitAddress } from "./addresses.js";
+import { visitWhere } from "./addresses.js";
 import { cancelPolicyFor } from "./cancel-policy.js";
 import { greeting, parentNameSql } from "./family.js";
 import type { FieldCrypto } from "./crypto.js";
@@ -69,7 +69,7 @@ export async function emailClientAboutVisit(
     const upcoming = v.kind !== "cancelled";
     const changeLink = upcoming ? await emailChangeLink(db, { businessId: v.businessId, appointmentId: v.appointmentId, visitDate: v.date, startMinute: v.minute, timezone: b.timezone, publicUrl: v.publicUrl }).catch(() => null) : null;
     const formsLink = v.kind === "confirmation" ? await emailFormsLink(db, { businessId: v.businessId, clientId: v.clientId, visitDate: v.date, source: "booking", publicUrl: v.publicUrl }).catch(() => null) : null;
-    const where = upcoming ? await visitAddress(db, crypto, v.appointmentId) : null;
+    const where = upcoming ? await visitWhere(db, crypto, v.appointmentId) : null;
     const msg = appointmentEmail(v.kind, {
       where,
       ...greeting(crypto, client),

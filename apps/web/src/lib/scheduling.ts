@@ -1,6 +1,6 @@
 import { api } from "./api";
 
-import type { LessonAttendance, MissedChoice, PatchTestStatus, Recurrence } from "@sas/core";
+import type { LessonAttendance, MissedChoice, PatchTestStatus, Recurrence, ServicePlace } from "@sas/core";
 
 export interface Visit {
   appointmentId: string;
@@ -47,6 +47,8 @@ export interface Visit {
   roomName?: string | null;
   /** Where the job is (businesses that use job addresses). */
   address?: { id: string; label: string; address: string } | null;
+  /** At the client's address, at the business, or by phone or video. */
+  place?: ServicePlace;
   /** Only for the owner and the staff on the job. */
   accessNotes?: string | null;
   /** A busy time from someone's own calendar (calendar sync): its title only for its own person. */
@@ -108,6 +110,8 @@ export interface Service {
   /** Lashes, brows, waxing or tanning: its visits ask for the beauty form; and whether it needs a patch test. */
   beauty?: boolean;
   patchTest?: boolean;
+  /** Where it happens (businesses that use job addresses); only "client" asks for an address. */
+  place?: ServicePlace;
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];
