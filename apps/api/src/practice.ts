@@ -1,6 +1,7 @@
+import { guessLessonServices } from "./lessons.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { HEALTH_PARTS, SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, fromDay, getTemplate, looksLikeTraining, toDay, weekdayOf } from "@sas/core";
+import { HEALTH_PARTS, defaultMenuOff, SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, fromDay, getTemplate, looksLikeTraining, toDay, weekdayOf } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import { HttpError, requireAuth, requireMembership } from "./auth.js";
 import { deleteBusiness } from "./closing.js";
@@ -69,7 +70,7 @@ async function createShell(db: Db, from: { template_id: string; modules: string[
         `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at, menu_off)
          VALUES ($1,$2,$3,false,$4,$5,$6,'practice', now() + $7 * interval '1 day', $8) RETURNING id`,
         // Everything on, to practice with; outside health care, not the health forms.
-        [PRACTICE_NAME, template.id, template.healthcare, from.modules, from.timezone, from.state, SUBSCRIPTION_PRICES.trialDays, template.healthcare ? [] : HEALTH_PARTS],
+        [PRACTICE_NAME, template.id, template.healthcare, from.modules, from.timezone, from.state, SUBSCRIPTION_PRICES.trialDays, [...(template.healthcare ? [] : HEALTH_PARTS), ...defaultMenuOff(template).filter((x) => x === "lessons")]],
       )
     ).rows[0]!.id;
     for (const m of ownerIds) {
@@ -78,6 +79,7 @@ async function createShell(db: Db, from: { template_id: string; modules: string[
     for (const svc of DEFAULT_SERVICES[template.id] ?? []) {
       await client.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training) VALUES ($1,$2,$3,$4,$5,$6)", [id, svc.name, svc.duration, svc.priceCents, specialty, looksLikeTraining(svc.name, specialty)]);
     }
+    await guessLessonServices(client, id, null);
     await client.query("COMMIT");
     return id;
   } catch (err) {

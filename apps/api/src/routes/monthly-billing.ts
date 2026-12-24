@@ -1,3 +1,4 @@
+import { paidLessonSql } from "../lessons.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -58,6 +59,8 @@ export function monthlyBilling(db: Db, crypto: FieldCrypto) {
     if (ids.length) {
       const key = (r: { appointment_id: string; visit_date: string }) => `${r.appointment_id}:${r.visit_date}`;
       for (const r of (await q.query("SELECT appointment_id, visit_date FROM sales WHERE business_id = $1 AND appointment_id = ANY($2) AND visit_date BETWEEN $3 AND $4", [businessId, ids, since, until])).rows) taken.add(key(r));
+      // A make-up for a lesson that was already paid for or billed costs nothing.
+      for (const r of (await q.query(`SELECT l.made_up_appointment_id AS appointment_id, l.made_up_on AS visit_date FROM lesson_visits l WHERE l.business_id = $1 AND l.made_up_appointment_id = ANY($2) AND ${paidLessonSql("l")}`, [businessId, ids])).rows) taken.add(key(r));
       for (const r of (await q.query("SELECT appointment_id, visit_date FROM visit_outcomes WHERE business_id = $1 AND appointment_id = ANY($2) AND visit_date BETWEEN $3 AND $4", [businessId, ids, since, until])).rows) taken.add(key(r));
       for (const r of (
         await q.query(
@@ -78,15 +81,15 @@ export function monthlyBilling(db: Db, crypto: FieldCrypto) {
       }
     }
     const fees = (
-      await q.query<{ id: string; kind: string; visit_date: string; fee_cents: number }>(
-        "SELECT id, kind, visit_date, fee_cents FROM visit_outcomes WHERE business_id = $1 AND client_id = $2 AND fee_status = 'owed' AND visit_date BETWEEN $3 AND $4",
+      await q.query<{ id: string; kind: string; visit_date: string; fee_cents: number; lesson: boolean }>(
+        "SELECT id, kind, visit_date, fee_cents, EXISTS (SELECT 1 FROM lesson_visits l WHERE l.appointment_id = o.appointment_id AND l.visit_date = o.visit_date) AS lesson FROM visit_outcomes o WHERE business_id = $1 AND client_id = $2 AND fee_status = 'owed' AND visit_date BETWEEN $3 AND $4",
         [businessId, clientId, since, until],
       )
     ).rows;
     for (const f of fees) {
       items.push({
         date: f.visit_date, startMinute: 1440, appointmentId: null, visitOutcomeId: f.id, serviceId: null,
-        description: f.kind === "no_show" ? "No-show fee" : "Late cancellation fee", cents: f.fee_cents, taxable: false,
+        description: f.kind === "no_show" ? (f.lesson ? "Missed lesson" : "No-show fee") : "Late cancellation fee", cents: f.fee_cents, taxable: false,
       });
     }
     return items.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);

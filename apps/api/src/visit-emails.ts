@@ -1,5 +1,6 @@
 import { occurrenceDays, toDay, fromDay, utcToZoned, visitEmailNote, type Recurrence, type VisitEmailResult } from "@sas/core";
 import { cancelPolicyFor } from "./cancel-policy.js";
+import { greeting, parentNameSql } from "./family.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { acceptsReplies, appointmentEmail, mailSettings, sendClientMail } from "./email.js";
@@ -52,7 +53,7 @@ export async function emailClientAboutVisit(
   ).rows[0]!;
   // A visit entered after the fact (an earlier day) isn't emailed.
   if (v.date < utcToZoned(Date.now(), b.timezone).date) return { emailed: false, reason: "past" };
-  const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1 AND business_id = $2", [v.clientId, v.businessId])).rows[0];
+  const client = (await db.query<{ name_enc: string; parent_name_enc: string | null; email_enc: string | null }>(`SELECT c.name_enc, ${parentNameSql("c")}, c.email_enc FROM clients c WHERE c.id = $1 AND c.business_id = $2`, [v.clientId, v.businessId])).rows[0];
   const to = client?.email_enc ? crypto.decrypt(client.email_enc).trim() : "";
   if (!client || !to) return { emailed: false, reason: "no_email" };
   const mail = await mailSettings(db, crypto, v.businessId);
@@ -68,7 +69,7 @@ export async function emailClientAboutVisit(
     const changeLink = upcoming ? await emailChangeLink(db, { businessId: v.businessId, appointmentId: v.appointmentId, visitDate: v.date, startMinute: v.minute, timezone: b.timezone, publicUrl: v.publicUrl }).catch(() => null) : null;
     const formsLink = v.kind === "confirmation" ? await emailFormsLink(db, { businessId: v.businessId, clientId: v.clientId, visitDate: v.date, source: "booking", publicUrl: v.publicUrl }).catch(() => null) : null;
     const msg = appointmentEmail(v.kind, {
-      clientName: crypto.decrypt(client.name_enc),
+      ...greeting(crypto, client),
       business,
       date: v.date,
       minute: v.minute,

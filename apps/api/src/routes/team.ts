@@ -1,3 +1,4 @@
+import { guessLessonServices } from "../lessons.js";
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -44,6 +45,7 @@ export async function addSpecialtyServices(c: Pick<PoolClient, "query">, busines
   for (const svc of s.services) {
     await c.query("INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, bookable) VALUES ($1,$2,$3,0,$4,false)", [businessId, svc.name, svc.duration, s.id]);
   }
+  await guessLessonServices(c, businessId, (await c.query<{ id: string }>("SELECT id FROM services WHERE business_id = $1 AND specialty = $2", [businessId, s.id])).rows.map((r) => r.id));
   return s.services.length;
 }
 

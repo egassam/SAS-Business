@@ -2,13 +2,16 @@ import { AgreementPrompt } from "../components/AgreementPrompt";
 import { training } from "../lib/training";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
+import { attendanceText, formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { ClientVisitSearch } from "../components/ClientVisitSearch";
 import { PageTitle } from "../components/PageTitle";
+import { LessonMark } from "../components/LessonMark";
+import { makeupText } from "../components/MakeupLesson";
 import { ViewAsClient } from "../components/ViewAsClient";
+import { lessons } from "../lib/lessons";
 import { VideoWaiting } from "../components/VideoWaiting";
 import { fitness } from "../lib/workouts";
 import { useSession } from "../lib/session";
@@ -353,7 +356,9 @@ export function Schedule() {
         {v.roomName && <> · {v.roomName}</>}
         {v.repeating && <> · <span aria-hidden="true">🔁 </span>Repeats</>}
         {v.duringTimeOff && <> · <strong>During time off</strong></>}
-        {v.noShow && <> · <strong>No-show</strong></>}
+        {v.lesson && v.lessonMark?.attendance ? <> · {v.noShow ? <strong>Missed</strong> : attendanceText(v.lessonMark.attendance, null, false)}</> : v.noShow && <> · <strong>No-show</strong></>}
+        {v.makeup && <> · Make-up</>}
+        {v.lessonMark?.note && <> · <span aria-hidden="true">📝 </span>Lesson note</>}
         {v.formsNeeded && <> · <span aria-hidden="true">📋 </span>Forms needed</>}
         {v.saleId && <> · <span aria-hidden="true">✅ </span>Paid</>}
         {!v.saleId && v.billing?.status === "paid" && <> · <span aria-hidden="true">✅ </span>Paid</>}
@@ -832,7 +837,8 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
                 : "refunded to the client's card."}
         </p>
       )}
-      {visit.noShow && (
+      {visit.makeup && <p style={{ margin: 0 }}>{makeupText(visit.makeup)}</p>}
+      {visit.noShow && !visit.lessonMark?.attendance && (
         <p style={{ margin: 0 }}>
           <strong>No-show</strong> on {shortDate(visit.date)}.
           {visit.noShowFee?.feeStatus === "paid" && <> {formatCents(visit.noShowFee.feeCents)} fee paid.</>}
@@ -843,7 +849,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
       {visit.noShowFee?.feeStatus === "owed" && (
         <div className="alert alert-caution stack">
           <span>
-            <strong>No-show fee owed:</strong> {formatCents(visit.noShowFee.feeCents)}
+            <strong>{visit.lesson ? "Missed lesson owed:" : "No-show fee owed:"}</strong> {formatCents(visit.noShowFee.feeCents)}
           </span>
           <div className="row">
             <Link className="btn btn-secondary" to={`/checkout?clientId=${visit.clientId}&fee=${visit.noShowFee.id}`}>
@@ -900,7 +906,21 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
           )}
         </section>
       )}
+      {visit.lesson && canWrite && visit.date <= today && (
+        <LessonMark
+          businessId={businessId}
+          visit={visit}
+          attendance={visit.lessonMark?.attendance ?? null}
+          missedChoice={visit.lessonMark?.missedChoice ?? null}
+          onMarked={(_, text) => onDone(text)}
+        />
+      )}
       <div className="row">
+        {visit.lesson && canSeeClient && (
+          <Link className="btn btn-secondary" to={lessons.path(visit)}>
+            {!canWriteNotes || visit.date > today ? "Open lesson" : visit.lessonMark?.note ? "Open lesson note" : "Write lesson note"}
+          </Link>
+        )}
         {visit.visitForm ? (
           <Link className="btn btn-secondary" to={`/training-visits/${visit.visitForm.id}`}>
             {visit.visitForm.finished ? "View visit form" : "Continue visit form"}
@@ -920,6 +940,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
           </Link>
         ) : (
           !visit.training &&
+          !visit.lesson &&
           !visit.visitForm &&
           canWriteNotes &&
           soapOn && (
@@ -955,7 +976,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
             )}
           </div>
         </div>
-      ) : (
+      ) : visit.makeup?.paid ? null : (
         <Link className="btn" to={`/checkout?appointmentId=${visit.appointmentId}&date=${visit.date}`}>
           Check out
         </Link>
@@ -968,7 +989,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
           <button className="btn btn-secondary" aria-pressed={action === "cancel"} onClick={() => setAction("cancel")}>
             Cancel this visit
           </button>
-          {visit.noShow ? (
+          {visit.lesson && (visit.lessonMark?.attendance || !visit.noShow) ? null : visit.noShow ? (
             <button className="btn btn-secondary" onClick={() => setNoShow(false)}>
               Undo no-show
             </button>

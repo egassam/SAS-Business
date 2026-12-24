@@ -1,6 +1,6 @@
 import { api } from "./api";
 
-import type { Recurrence } from "@sas/core";
+import type { LessonAttendance, MissedChoice, Recurrence } from "@sas/core";
 
 export interface Visit {
   appointmentId: string;
@@ -21,6 +21,11 @@ export interface Visit {
   /** Personal training: the trainer's visit form instead of a SOAP note. */
   training?: boolean;
   visitForm?: { id: string; finished: boolean } | null;
+  /** A lesson: attendance, a lesson note and make-ups (owner, 2026-12-24). */
+  lesson?: boolean;
+  lessonMark?: { attendance: LessonAttendance | null; missedChoice: MissedChoice | null; note: boolean } | null;
+  /** The missed lesson this visit makes up; `paid`: it was already paid for, so this costs nothing. */
+  makeup?: { date: string; paid: boolean } | null;
   noShow?: boolean;
   formsNeeded?: boolean;
   /** Another provider's visit: time only, no client details. */
@@ -76,6 +81,8 @@ export interface Client {
   name: string;
   phone: string;
   email: string;
+  /** A student whose parent is the contact. */
+  parentName?: string;
 }
 
 export interface Service {
@@ -88,6 +95,8 @@ export interface Service {
   specialty?: string | null;
   /** Personal training: its visits get the training forms. */
   training?: boolean;
+  /** A lesson: its visits get attendance and a lesson note. */
+  lesson?: boolean;
   /** Whether it needs a room, and which rooms it can use (empty: any room). */
   usesRoom?: boolean;
   roomIds?: string[];

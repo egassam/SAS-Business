@@ -255,7 +255,7 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
             WHERE mm.business_id = $1 AND mm.client_id = $2 AND mm.removed_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= $3) AND a.client_id = ANY($4) LIMIT 1`,
           [b.id, c.id, today, s.clients.map((x) => x.id)],
         );
-        clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, member: await onMembership(db, b.id, c.id, today), membershipId: paidHere.rows[0]?.id ?? null });
+        clients.push({ id: c.id, name: c.name, email: c.email, phone: c.phone, student: !!c.parentId, member: await onMembership(db, b.id, c.id, today), membershipId: paidHere.rows[0]?.id ?? null });
       }
       return { clients };
     } catch (err) {

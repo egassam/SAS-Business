@@ -1,3 +1,5 @@
+import { firstName, greeting, parentNameSql } from "../family.js";
+import { lessonsOn, moveMakeup } from "../lessons.js";
 import { videoBlocks } from "../video-times.js";
 import { recordAdBooking } from "./ads.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -183,7 +185,7 @@ export function registerBooking(
     // Only among the chosen provider's own clients (and those shared with them): another provider's client record
     // is not handed over without the client's OK, so a new record is made for this provider instead.
     const existingRows = (
-      await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [b.id, chosen])
+      await db.query(`SELECT c.id, c.email_enc, c.phone_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)} ORDER BY c.parent_id IS NOT NULL, c.created_at`, [b.id, chosen])
     ).rows;
     // A match by email is the person on file (the confirmation goes to that address). A match by phone alone is
     // not proof: anyone can type a phone number, so it books on that record but never writes the typed email onto
@@ -216,6 +218,25 @@ export function registerBooking(
     return { clientId, existing: !!existing, byEmail: !!byEmail };
   }
 
+  const normal = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
+  /**
+   * The parent's student with this name (owner, 2026-12-24: the parent books, each student has their own record), or a new
+   * one under them. Only among the chosen provider's own clients, as for the parent.
+   */
+  async function studentOf(b: { id: string }, clientId: string, chosen: string, name: string, ip: string): Promise<{ id: string; existing: boolean; email: string }> {
+    const c = (await db.query<{ parent_id: string | null; name_enc: string }>("SELECT parent_id, name_enc FROM clients WHERE id = $1", [clientId])).rows[0]!;
+    if (normal(crypto.decrypt(c.name_enc)) === normal(name)) return { id: clientId, existing: true, email: "" };
+    const parentId = c.parent_id ?? clientId;
+    const students = (await db.query<{ id: string; name_enc: string; email_enc: string | null }>(`SELECT c.id, c.name_enc, c.email_enc FROM clients c WHERE c.parent_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`, [parentId, chosen])).rows;
+    const have = students.find((s) => normal(crypto.decrypt(s.name_enc)) === normal(name));
+    if (have) return { id: have.id, existing: true, email: have.email_enc ? crypto.decrypt(have.email_enc) : "" };
+    if (students.length >= 20) throw new HttpError(409, "too_many", "Please contact the business to add another student.");
+    const id = (await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, parent_id) VALUES ($1,$2,$3) RETURNING id", [b.id, crypto.encrypt(name), parentId])).rows[0]!.id;
+    await grantProvider(db, b.id, id, chosen, "booking", null);
+    await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: id, ip, metadata: { source: "online", parentId } });
+    return { id, existing: false, email: "" };
+  }
+
   /**
    * After a booking (online, or an opening from the waitlist): the notice to the business's own mailbox and the
    * client's confirmation. Best effort; the booking stands either way.
@@ -224,6 +245,8 @@ export function registerBooking(
     b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string },
     v: {
       kind: "booked" | "waitlist"; clientId: string; appointmentId: string; date: string; startMinute: number; durationMinutes: number; name: string; email: string; staffName: string; formsOk: boolean;
+      /** The student, when a parent books for them. */
+      forName?: string;
       /** The forms link is also shown on the booking screen: only for a client record made by this booking. */
       showForms?: boolean;
     },
@@ -258,7 +281,7 @@ export function registerBooking(
         ])
       ).rows[0]!.id;
       const changeLink = await emailChangeLink(db, { businessId: b.id, appointmentId: result.id, visitDate: body.date, startMinute: body.startMinute, timezone: b.timezone, publicUrl }).catch(() => null);
-      const msg = appointmentEmail("confirmation", { clientName: body.name, business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
+      const msg = appointmentEmail("confirmation", { clientName: body.name, ...(v.forName ? { forName: v.forName } : {}), business: b.display_name || b.name, date: body.date, minute: body.startMinute, phone: b.contact_phone, phoneVia: b.phone_contact, formsLink, changeLink, canReply: acceptsReplies(mail), policy: await cancelPolicyFor(db, b.id), surcharge: (await loadSurcharge(db, b.id)).notice, portalLink: await portalUrl(db, b.id, publicUrl).catch(() => null) });
       try {
         // Add to calendar (owner, 2026-12-20): the provider and time, never the service.
         const ics = emailCalendarFile({
@@ -402,6 +425,8 @@ export function registerBooking(
       surchargeNotice: (await loadSurcharge(db, b.id)).notice,
       /** "Join the waitlist" when no time fits. */
       waitlist: b.waitlist_enabled,
+      /** Lessons: a parent can book for their child. */
+      students: await lessonsOn(db, b.id),
       /** The business page's address, for Directions after booking (owner, 2026-12-20), or null. */
       address: await businessAddress(db, b.id),
     };
@@ -475,7 +500,7 @@ export function registerBooking(
     const own = signedIn
       ? z.object({ clientId: z.uuid(), /** The provider the client agreed may see their record. */ shareWith: z.uuid().optional(), savePhone: z.boolean().optional() }).parse(req.body)
       : null;
-    const me: PortalClient | null = own ? await portal.bookingClient(req, req.params.slug, b.id, own.clientId) : null;
+    let me: PortalClient | null = own ? await portal.bookingClient(req, req.params.slug, b.id, own.clientId) : null;
     const body = z
       .object({
         serviceId: z.uuid(),
@@ -485,6 +510,8 @@ export function registerBooking(
         name: z.string().trim().min(2, "Enter your name.").max(120),
         email: z.email("Enter a valid email.").max(254),
         phone: z.string().trim().min(7, "Enter a phone number.").max(40),
+        /** A parent booking for their child (businesses that give lessons). */
+        studentName: z.string().trim().max(120).optional(),
         /** Left empty by people; filled in by spam robots. */
         website: z.string().max(200).optional(),
         /** The code of the ad whose link brought them here (counted for that ad; never sent anywhere). */
@@ -502,6 +529,10 @@ export function registerBooking(
     if (!svc) throw new HttpError(404, "not_found", "That service cannot be booked online.");
     const depositDue = b.takes_cards ? depositCents(svc) : 0;
     if (depositDue > 0 && !body.confirmationTokenId) throw new HttpError(400, "invalid_input", "Enter your card to pay the deposit.");
+
+    const forStudent = body.studentName && normal(body.studentName) !== normal(body.name) && (await lessonsOn(db, b.id)) ? body.studentName : "";
+    // A child already on file here is that child, not a second record.
+    if (me && forStudent) me = (await portal.session(req, await portal.business(req.params.slug))).clients.find((c) => normal(c.name) === normal(forStudent)) ?? me;
 
     // Recheck the time is still open (someone may have just taken it), then pick who is free
     // (only people of the service's specialty).
@@ -536,7 +567,18 @@ export function registerBooking(
       matched = await matchClient(b, chosen, body, req.ip, body.date, body.startMinute);
     }
     if (matched.refused) return reply.status(200).send(matched.refused);
-    const { clientId, existing, byEmail } = matched;
+    const { byEmail } = matched;
+    let { clientId, existing } = matched;
+    if (forStudent) {
+      const student = await studentOf(b, clientId, chosen, forStudent, req.ip);
+      if (student.id !== clientId) {
+        if (student.existing && (await refusedForFee(b, student.id, student.email, body.date, body.startMinute, req.ip))) return reply.status(200).send({ status: "not_booked", ok: false });
+        ({ id: clientId, existing } = student);
+      }
+    }
+    // Who the emails greet, and whose lesson it is. Someone not signed in only ever sees the names they typed.
+    const names = me && !forStudent ? greeting(crypto, (await db.query(`SELECT c.name_enc, ${parentNameSql("c")} FROM clients c WHERE c.id = $1`, [clientId])).rows[0]) : { clientName: body.name, ...(forStudent ? { forName: firstName(forStudent) } : {}) };
+    if (!names.forName) names.clientName = body.name;
 
     // Book with the normal checks: double-booking (all future dates) and working hours.
     let result: { id: string };
@@ -583,11 +625,11 @@ export function registerBooking(
         throw new HttpError(502, "stripe_unavailable", "Couldn't reach the card processor. Nothing was charged. Please try again.");
       }
       await db.query("UPDATE booking_deposits SET payment_intent_id = $2 WHERE id = $1", [depositId, intent.id]);
-      return reply.status(201).send(await settleDeposit(depositId, intent, { name: body.name, email, isNew: !existing }));
+      return reply.status(201).send(await settleDeposit(depositId, intent, { name: names.clientName, forName: names.forName, email, isNew: !existing }));
     }
     const staffName = staff.find((s) => s.id === chosen)?.name ?? "your team";
     const { emailed, changeByLink, formsLink } = await sendBookedEmails(b, {
-      kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, durationMinutes: svc.duration_minutes, name: body.name, email,
+      kind: "booked", clientId, appointmentId: result.id, date: body.date, startMinute: body.startMinute, durationMinutes: svc.duration_minutes, name: names.clientName, ...(names.forName ? { forName: names.forName } : {}), email,
       staffName, formsOk, showForms: !existing,
     });
     return reply.status(201).send({
@@ -617,7 +659,7 @@ export function registerBooking(
     | { status: "failed"; message: string };
 
   /** Finishes a booking from Stripe's answer for its deposit: on the client's account, then the emails. */
-  async function settleDeposit(depositId: string, intent: StripeIntent, contact?: { name: string; email: string; isNew: boolean }): Promise<Booked> {
+  async function settleDeposit(depositId: string, intent: StripeIntent, contact?: { name: string; forName?: string; email: string; isNew: boolean }): Promise<Booked> {
     if (intent.status === "requires_action" || intent.status === "processing") return { status: "action", depositId, clientSecret: intent.client_secret ?? "" };
     if (intent.status !== "succeeded") {
       await letGo(depositId);
@@ -644,14 +686,15 @@ export function registerBooking(
     let staffName = "your team";
     if (r === "paid") {
       const biz = (await db.query("SELECT id, name, display_name, timezone, contact_phone, phone_contact FROM businesses WHERE id = $1", [d.business_id])).rows[0];
-      const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [d.client_id])).rows[0]!;
+      const client = (await db.query<{ name_enc: string; parent_name_enc: string | null; email_enc: string | null }>(`SELECT c.name_enc, ${parentNameSql("c")}, c.email_enc FROM clients c WHERE c.id = $1`, [d.client_id])).rows[0]!;
+      const known = greeting(crypto, client);
       staffName = (await bookableStaff(d.business_id)).find((s) => s.id === d.staff_user_id)?.name ?? "your team";
       // The address typed on the page; after the bank's check, the one on file.
-      const to = contact ?? (client.email_enc ? { name: crypto.decrypt(client.name_enc), email: crypto.decrypt(client.email_enc) } : null);
+      const to = contact ?? (client.email_enc ? { name: known.clientName, forName: known.forName, email: crypto.decrypt(client.email_enc) } : null);
       if (to) {
         ({ emailed, changeByLink, formsLink } = await sendBookedEmails(biz, {
           kind: "booked", clientId: d.client_id, appointmentId: d.appointment_id, date: d.visit_date, startMinute: d.start_minute, durationMinutes: d.duration_minutes,
-          name: to.name, email: to.email, staffName, formsOk: d.forms_ok, showForms: !!contact?.isNew,
+          name: to.name, ...(to.forName ? { forName: to.forName } : {}), email: to.email, staffName, formsOk: d.forms_ok, showForms: !!contact?.isNew,
         }));
       }
     }
@@ -731,7 +774,7 @@ export function registerBooking(
     const mail = await mailSettings(db, crypto, v.business.id);
     if (!mail) return;
     const business = v.business.display_name || v.business.name;
-    const client = (await db.query<{ name_enc: string; email_enc: string | null }>("SELECT name_enc, email_enc FROM clients WHERE id = $1", [v.appointment.client_id])).rows[0];
+    const client = (await db.query<{ name_enc: string; parent_name_enc: string | null; email_enc: string | null }>(`SELECT c.name_enc, ${parentNameSql("c")}, c.email_enc FROM clients c WHERE c.id = $1`, [v.appointment.client_id])).rows[0];
     const send = async (kind: "client_change" | "business_notice", to: string, msg: { subject: string; text: string; html: string }, visitDate: string, appointmentId: string) => {
       const log = (
         await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, client_id, appointment_id, visit_date, status, attempts) VALUES ($1,$2,$3,$4,$5,'sending',1) RETURNING id", [
@@ -746,7 +789,7 @@ export function registerBooking(
       }
     };
     if (client?.email_enc) {
-      const base = { clientName: crypto.decrypt(client.name_enc), business, phone: v.business.contact_phone, phoneVia: v.business.phone_contact, canReply: acceptsReplies(mail as MailSettings) };
+      const base = { ...greeting(crypto, client), business, phone: v.business.contact_phone, phoneVia: v.business.phone_contact, canReply: acceptsReplies(mail as MailSettings) };
       const msg =
         change.kind === "cancelled"
           ? appointmentEmail("cancelled", { ...base, date: v.date, minute: v.appointment.start_minute })
@@ -867,6 +910,7 @@ export function registerBooking(
           )
         ).rows[0]!.id;
         await moveDeposit(c, { appointmentId: v.appointment.id, date: v.date }, { appointmentId: id, date: body.date });
+        await moveMakeup(c, { appointmentId: v.appointment.id }, { appointmentId: id, date: body.date });
         return id;
       });
     } catch (err) {

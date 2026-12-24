@@ -35,6 +35,8 @@ interface PageInfo {
   textReminders?: boolean;
   /** "Join the waitlist" when no time fits. */
   waitlist?: boolean;
+  /** Lessons: a parent can book for their child. */
+  students?: boolean;
   /** The business page's address, for Directions. */
   address?: string | null;
 }
@@ -98,6 +100,8 @@ export function BookingPage() {
   /** A soonest opening tapped: picked once that day's times have loaded. */
   const [pending, setPending] = useState<number | null>(null);
   const [done, setDone] = useState<({ date: string; minute: number; emailed: boolean; changeByLink: boolean; depositCents: number } & BookedExtras) | null>(null);
+  /** The child, when a parent books a lesson for them. */
+  const [studentName, setStudentName] = useState("");
   /** Not booked online (an unpaid charge): the page says so, and why goes by email to the address on file. */
   const [notBooked, setNotBooked] = useState(false);
   const doneRef = useRef<HTMLHeadingElement>(null);
@@ -222,6 +226,7 @@ export function BookingPage() {
         serviceId, date, startMinute: minute, website, ad, agreePolicy: agreed,
         ...(staffId ? { staffId } : {}),
         ...(share?.ok ? { shareWith: share.staffId } : {}),
+        ...(info?.students && !details.client?.student && studentName.trim() ? { studentName: studentName.trim() } : {}),
         ...(info?.textReminders && textOk ? { textOk: true } : {}),
         ...(confirmationTokenId ? { confirmationTokenId } : {}),
       });
@@ -432,6 +437,9 @@ export function BookingPage() {
             <fieldset className="card stack">
               <legend className="legend">{step(6)}. Your details</legend>
               <ClientDetailsFields details={details} who="Who is this appointment for?" emailHint="Your confirmation is sent here." />
+              {info.students && !details.client?.student && (
+                <Field label="Student's name (optional)" hint="If the lesson is for your child. Leave it empty if it's for you." maxLength={120} value={studentName} onChange={(e) => setStudentName(e.target.value)} />
+              )}
               {/* Hidden from people; spam robots fill it in. */}
               <div className="visually-hidden" aria-hidden="true">
                 <label>

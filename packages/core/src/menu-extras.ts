@@ -10,6 +10,7 @@ export const PART_KINDS: ReadonlyArray<{ id: PartKind; name: string; hint: strin
   { id: "every", name: "Every business", hint: "Booking, selling, marketing and the books." },
   { id: "health", name: "Health care", hint: "Massage, chiropractic, physical therapy, acupuncture, medical and dental." },
   { id: "fitness", name: "Gyms and studios", hint: "Gyms, personal trainers, and yoga, dance and martial arts studios." },
+  { id: "lessons", name: "Tutoring and lessons", hint: "Tutors, and music, language and art teachers." },
   { id: "software", name: "Software company", hint: "Apps sold by subscription." },
 ];
 
@@ -22,7 +23,7 @@ export const MODULE_KIND: Record<ModuleId, PartKind> = { scheduling: "every", ma
  * health forms; saved data, signed forms, notes and links clients already have keep working. Kept as what's OFF, so a
  * part added later shows for everyone.
  */
-export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "intake", "soap", "statements", "insurance", "email"] as const;
+export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "lessons", "intake", "soap", "statements", "insurance", "email"] as const;
 export type MenuExtraId = (typeof MENU_EXTRA_IDS)[number];
 
 export interface MenuExtra {
@@ -42,6 +43,7 @@ export const MENU_EXTRAS: MenuExtra[] = [
   { id: "workouts", kind: "fitness", name: "Workouts", summary: "QR codes on your machines, members logging sets on their phones, and trainers' clients.", icon: "🏋️", path: "/workouts" },
   { id: "training", kind: "fitness", name: "Personal training forms", summary: "Mark a service as personal training: the client's training form and consent, and the trainer's form after each visit. Services already marked keep them.", icon: "💪" },
   { id: "levels", kind: "fitness", name: "Levels or belts", summary: "Your own list of belts or levels, and which one each student has.", icon: "🥋", path: "/levels" },
+  { id: "lessons", kind: "lessons", name: "Lessons", summary: "Parents and their students, attendance, a note and practice after each lesson, and make-up lessons owed.", icon: "🎓", path: "/lessons" },
   { id: "intake", kind: "health", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Off: clients aren't asked for them. Forms already signed are kept.", icon: "📋", path: "/intake-settings" },
   { id: "soap", kind: "health", name: "SOAP notes", summary: "The provider's note after each visit, and Notes to finish. Notes already written always show.", icon: "📝" },
   { id: "statements", kind: "health", name: "Statements for insurance", summary: "Statements clients make in the client portal to send to their own insurance.", icon: "🗒️", path: "/statement-settings" },
@@ -54,7 +56,7 @@ export const HEALTH_PARTS: readonly MenuExtraId[] = ["intake", "soap", "statemen
 /** Parts for one kind of business, off unless its type uses them. */
 const OWN_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => ["fitness", "lessons", "beauty"].includes(e.kind)).map((e) => e.id);
 const GYM: readonly MenuExtraId[] = ["memberships", "classes", "check_in", "workouts", "training"];
-const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"] };
+const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"], lessons: ["lessons"] };
 
 
 /** What starts off for a new business of this type. */

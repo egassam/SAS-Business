@@ -37,6 +37,8 @@ export interface PortalClient {
   email: string;
   emailReminders: boolean;
   marketingEmails: boolean;
+  /** Their parent's record, for a student whose parent is the contact. */
+  parentId?: string | null;
 }
 
 /** Keys to the membership page opened from the portal start like this; the ones in emails and QR codes don't. */
@@ -63,7 +65,7 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
   async function clientsFor(businessId: string, hash: string): Promise<PortalClient[]> {
     const rows = (
       await db.query(
-        "SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails FROM clients WHERE business_id = $1 AND email_enc IS NOT NULL AND archived_at IS NULL ORDER BY created_at",
+        "SELECT id, name_enc, phone_enc, email_enc, email_reminders, marketing_emails, parent_id FROM clients WHERE business_id = $1 AND email_enc IS NOT NULL AND archived_at IS NULL ORDER BY parent_id IS NOT NULL, created_at",
         [businessId],
       )
     ).rows;
@@ -71,7 +73,7 @@ export function portalSessions({ db, crypto }: { db: Db; crypto: FieldCrypto }) 
     for (const r of rows) {
       const email = crypto.decrypt(r.email_enc);
       if (emailHash(businessId, email) !== hash) continue;
-      out.push({ id: r.id, name: crypto.decrypt(r.name_enc), phone: r.phone_enc ? crypto.decrypt(r.phone_enc) : "", email, emailReminders: r.email_reminders, marketingEmails: r.marketing_emails });
+      out.push({ id: r.id, name: crypto.decrypt(r.name_enc), phone: r.phone_enc ? crypto.decrypt(r.phone_enc) : "", email, emailReminders: r.email_reminders, marketingEmails: r.marketing_emails, parentId: r.parent_id });
     }
     return out;
   }

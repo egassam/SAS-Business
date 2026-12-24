@@ -9,6 +9,7 @@ import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
+import { family } from "../lib/lessons";
 import { scheduling, type Client, type ConflictInfo, type Service, type SkipPlan, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
@@ -60,6 +61,9 @@ export function NewAppointment() {
   const [newClientName, setNewClientName] = useState("");
   const [newClientPhone, setNewClientPhone] = useState("");
   const [newClientEmail, setNewClientEmail] = useState("");
+  // Lessons: a parent books for their child, who gets their own page (owner, 2026-12-24).
+  const [newStudent, setNewStudent] = useState("");
+  const lessonsOn = !!business && !business.menuOff.includes("lessons");
   // The client's confirmation email (owner, 2026-12-21: "make sure it never happens again"): on unless unchecked.
   const [emailClient, setEmailClient] = useState(true);
   const [serviceId, setServiceId] = useState("");
@@ -174,6 +178,17 @@ export function NewAppointment() {
         setClients((cs) => [...cs, { id: cid, name: newClientName, phone: newClientPhone, email: newClientEmail.trim() }]);
         setClientId(cid);
         setNewClient(false);
+        if (lessonsOn && newStudent.trim()) {
+          try {
+            const student = await family.addStudent(business!.id, cid, { name: newStudent.trim() });
+            cid = student.id;
+            setClients((cs) => [...cs, { id: cid, name: newStudent.trim(), phone: newClientPhone, email: newClientEmail.trim(), parentName: newClientName }]);
+            setClientId(cid);
+            setNewStudent("");
+          } catch {
+            return setError(`${newClientName} was added, but ${newStudent.trim()} wasn't, so nothing is booked. Add the student on ${newClientName}'s page, then book again.`);
+          }
+        }
       }
       const r = await api<{ skippedDates?: string[]; clientEmail?: VisitEmailResult }>(`/api/businesses/${business!.id}/appointments`, {
         body: {
@@ -239,6 +254,7 @@ export function NewAppointment() {
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
+                    {c.parentName ? ` (parent: ${c.parentName})` : ""}
                   </option>
                 ))}
               </select>
@@ -249,6 +265,7 @@ export function NewAppointment() {
               <Field label="New client's name" value={newClientName} onChange={(e) => setNewClientName(e.target.value)} error={errors.client} autoComplete="off" />
               <Field label="Phone (optional)" type="tel" value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} autoComplete="off" />
               <Field label="Email (optional)" type="email" inputMode="email" value={newClientEmail} onChange={(e) => setNewClientEmail(e.target.value)} autoComplete="off" />
+              {lessonsOn && <Field label="Student's name (optional)" hint="If the lesson is for their child. The client above is the parent, who gets the emails." value={newStudent} maxLength={120} onChange={(e) => setNewStudent(e.target.value)} autoComplete="off" />}
             </>
           )}
           {clients.length > 0 && (

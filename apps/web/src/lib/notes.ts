@@ -58,6 +58,8 @@ export interface NoteToFinish {
   noteId: string | null;
   /** Personal training: the visit form instead of a SOAP note. */
   training: boolean;
+  /** A lesson: attendance and a lesson note instead of a SOAP note. */
+  lesson?: boolean;
 }
 
 export const notes = {

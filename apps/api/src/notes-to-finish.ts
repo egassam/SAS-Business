@@ -4,6 +4,7 @@ import { can, fromDay, occurrenceDays, toDay, utcToZoned } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import { HttpError, requireMembership } from "./auth.js";
 import { fullSql } from "./client-access.js";
+import { isLessonSql } from "./lessons.js";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { mayOccurOnOrAfter } from "./appointment-range.js";
@@ -31,6 +32,8 @@ export interface NoteToFinish {
   noteId: string | null;
   /** Personal training: the trainer's visit form instead of a SOAP note (owner, 2026-12-23). */
   training: boolean;
+  /** A lesson without its attendance marked (owner, 2026-12-24). */
+  lesson: boolean;
 }
 
 /** Whether this person writes SOAP notes here: a health business, or they've written one before; and SOAP notes are on (More, Modules). */
@@ -53,12 +56,12 @@ export async function notesToFinish(db: Q, businessId: string, userId: string, n
   if (fromN > todayN) return [];
   const from = fromDay(fromN);
   const rows = (
-    await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; training: boolean }>(
+    await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; training: boolean; lesson: boolean }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates,
-              c.name_enc AS client_name_enc, s.name AS service_name, COALESCE(s.training, false) AS training
+              c.name_enc AS client_name_enc, s.name AS service_name, COALESCE(s.training, false) AS training, ${isLessonSql("s")} AS lesson
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id
         WHERE a.business_id = $1 AND a.staff_user_id = $2 AND a.cancelled_at IS NULL AND c.archived_at IS NULL
-          AND ($5 OR s.training) AND a.start_date <= $3 AND ${mayOccurOnOrAfter("a", 4)} AND ${fullSql("c", 2)}`,
+          AND ($5 OR s.training OR s.lesson) AND a.start_date <= $3 AND ${mayOccurOnOrAfter("a", 4)} AND ${fullSql("c", 2)}`,
       [businessId, userId, now.date, from, soap],
     )
   ).rows;
@@ -71,6 +74,9 @@ export async function notesToFinish(db: Q, businessId: string, userId: string, n
     ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, r]),
   );
   const [notes, forms] = await Promise.all([doneIn("soap_notes", "signed_at"), doneIn("training_visits", "finished_at")]);
+  const marked = new Set(
+    (await db.query<{ appointment_id: string; visit_date: string }>("SELECT appointment_id, visit_date FROM lesson_visits WHERE business_id = $1 AND attendance IS NOT NULL AND visit_date BETWEEN $2 AND $3", [businessId, from, now.date])).rows.map((r) => `${r.appointment_id}:${r.visit_date}`),
+  );
   const noShows = new Set(
     (
       await db.query<{ appointment_id: string; visit_date: string }>(
@@ -87,12 +93,16 @@ export async function notesToFinish(db: Q, businessId: string, userId: string, n
       if (d === todayN && r.start_minute > now.minute) continue;
       const key = `${r.id}:${date}`;
       if (noShows.has(key)) continue;
+      if (r.lesson) {
+        if (!marked.has(key)) out.push({ appointmentId: r.id, date, startMinute: r.start_minute, clientId: r.client_id, clientNameEnc: r.client_name_enc, serviceName: r.service_name, noteId: null, training: false, lesson: true });
+        continue;
+      }
       // A SOAP note already started for a training visit (before the form existed) still counts as its note.
       const form = forms.get(key);
       const note = form ?? notes.get(key);
       const training = form !== undefined || (r.training && !note);
       if (note?.locked || (!training && !soap && !note)) continue;
-      out.push({ appointmentId: r.id, date, startMinute: r.start_minute, clientId: r.client_id, clientNameEnc: r.client_name_enc, serviceName: r.service_name, noteId: note?.id ?? null, training });
+      out.push({ appointmentId: r.id, date, startMinute: r.start_minute, clientId: r.client_id, clientNameEnc: r.client_name_enc, serviceName: r.service_name, noteId: note?.id ?? null, training, lesson: false });
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute);
@@ -113,7 +123,7 @@ export async function registerNotesToFinish(app: FastifyInstance, { db, crypto }
     const list = await notesToFinish(db, m.businessId, m.userId);
     if (list.length) await recordAudit(db, { action: "note.to_finish_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { count: list.length } });
     return {
-      visits: list.map((v) => ({ appointmentId: v.appointmentId, date: v.date, startMinute: v.startMinute, clientId: v.clientId, clientName: crypto.decrypt(v.clientNameEnc), serviceName: v.serviceName, noteId: v.noteId, training: v.training })),
+      visits: list.map((v) => ({ appointmentId: v.appointmentId, date: v.date, startMinute: v.startMinute, clientId: v.clientId, clientName: crypto.decrypt(v.clientNameEnc), serviceName: v.serviceName, noteId: v.noteId, training: v.training, lesson: v.lesson })),
     };
   });
 

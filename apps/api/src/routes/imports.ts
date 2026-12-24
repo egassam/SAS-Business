@@ -1,3 +1,4 @@
+import { guessLessonServices } from "../lessons.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -50,6 +51,7 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
           .max(2000),
       })
       .parse(req.body);
+    const added: string[] = [];
     let created = 0, filled = 0, skipped = 0;
     await inTransaction(db, async (c) => {
       const existing = new Map((await c.query<{ id: string; name: string; price_cents: number }>("SELECT id, name, price_cents FROM services WHERE business_id = $1 AND active", [m.businessId])).rows.map((r) => [key(r.name), r]));
@@ -65,8 +67,10 @@ export async function registerImports(app: FastifyInstance, { db, crypto }: { db
         }
         const id = (await c.query<{ id: string }>("INSERT INTO services (business_id, name, duration_minutes, price_cents) VALUES ($1,$2,$3,$4) RETURNING id", [m.businessId, s.name, s.durationMinutes, s.priceCents])).rows[0]!.id;
         existing.set(key(s.name), { id, name: s.name, price_cents: s.priceCents });
+        added.push(id);
         created++;
       }
+      await guessLessonServices(c, m.businessId, added);
     });
     await recordAudit(db, { action: "service.import", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", ip: req.ip, metadata: { created, filled, skipped } });
     return { created, filled, skipped };

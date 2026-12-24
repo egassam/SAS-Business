@@ -202,12 +202,14 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
         /** Personal training (its visits get the training forms). Left out: unchanged. */
         training: z.boolean().optional(),
+        /** A lesson (attendance and a lesson note). Left out: unchanged. */
+        lesson: z.boolean().optional(),
       })
       .parse(req.body);
     const r = await db.query(
       `UPDATE services SET name = $3, duration_minutes = $4, price_cents = $5, taxable = $6, active = $7,
-         specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END, training = COALESCE($10, training) WHERE id = $2 AND business_id = $1`,
-      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null],
+         specialty = CASE WHEN $8::boolean THEN $9 ELSE specialty END, training = COALESCE($10, training), lesson = COALESCE($11, lesson) WHERE id = $2 AND business_id = $1`,
+      [m.businessId, z.uuid().parse(req.params.serviceId), b.name, b.durationMinutes, b.priceCents, b.taxable, b.active, b.specialty !== undefined, b.specialty ?? null, b.training ?? null, b.lesson ?? null],
     );
     if (!r.rowCount) throw new HttpError(404, "not_found");
     await recordAudit(db, { action: "service.update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: req.params.serviceId, ip: req.ip });

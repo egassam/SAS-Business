@@ -4,6 +4,7 @@ import { formatMinute } from "@sas/core";
 import { ApiError } from "../lib/api";
 import { shortDate } from "../lib/dates";
 import { notes, type NoteToFinish } from "../lib/notes";
+import { lessons } from "../lib/lessons";
 import { training } from "../lib/training";
 import { Alert } from "./Alert";
 
@@ -12,7 +13,7 @@ import { Alert } from "./Alert";
  * with Write note (or Continue note for a draft). On the home screen it shows the first three and hides
  * itself when there are none. Personal training visits get the trainer's visit form instead (owner, 2026-12-23).
  */
-export function NotesToFinish({ businessId, card = false }: { businessId: string; card?: boolean }) {
+export function NotesToFinish({ businessId, card = false, lessonsOnly = false }: { businessId: string; card?: boolean; /** On the Lessons page: only lessons not marked yet. */ lessonsOnly?: boolean }) {
   const [visits, setVisits] = useState<NoteToFinish[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
@@ -20,14 +21,16 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
   useEffect(() => {
     notes
       .toFinish(businessId)
-      .then((r) => setVisits(r.visits))
+      .then((r) => setVisits(lessonsOnly ? r.visits.filter((v) => v.lesson) : r.visits))
       .catch(() => setVisits(card ? [] : null));
-  }, [businessId, card]);
+  }, [businessId, card, lessonsOnly]);
+  const onlyLessons = !!visits?.length && visits.every((v) => v.lesson);
 
   if (card && !visits?.length) return null;
   if (!visits) return <p role="status">Loading…</p>;
 
   async function open(v: NoteToFinish) {
+    if (v.lesson) return navigate(lessons.path(v));
     const page = v.training ? "/training-visits" : "/notes";
     if (v.noteId) return navigate(`${page}/${v.noteId}`);
     setOpening(`${v.appointmentId}:${v.date}`);
@@ -45,7 +48,7 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
     <>
       {error && <Alert kind="error">{error}</Alert>}
       {visits.length === 0 ? (
-        <p>All caught up: every visit of the last two weeks has its note or visit form.</p>
+        <p>All caught up: every visit of the last two weeks has its note, visit form or attendance.</p>
       ) : (
         <ul className="visit-list">
           {shown.map((v) => (
@@ -60,7 +63,7 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
                 </span>
               </span>
               <button type="button" className="btn" disabled={opening === `${v.appointmentId}:${v.date}`} onClick={() => void open(v)}>
-                {v.training ? (v.noteId ? "Continue visit form" : "Fill in visit form") : v.noteId ? "Continue note" : "Write note"}
+                {v.lesson ? "Mark lesson" : v.training ? (v.noteId ? "Continue visit form" : "Fill in visit form") : v.noteId ? "Continue note" : "Write note"}
                 <span className="visually-hidden"> for {v.clientName}, {shortDate(v.date)}</span>
               </button>
             </li>
@@ -74,7 +77,7 @@ export function NotesToFinish({ businessId, card = false }: { businessId: string
   return (
     <section className="card stack" aria-labelledby="notes-to-finish-title">
       <h2 id="notes-to-finish-title" style={{ margin: 0 }}>
-        Notes to finish ({visits.length})
+        {onlyLessons ? "Lessons to mark" : "Notes to finish"} ({visits.length})
       </h2>
       {list}
       {visits.length > 3 && (

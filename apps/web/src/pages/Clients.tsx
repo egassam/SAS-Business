@@ -75,7 +75,7 @@ export function Clients() {
   };
   const filtering = search.trim() !== "" || show !== "all";
   const shown = (clients ?? [])
-    .filter((c) => `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter((c) => `${c.name} ${c.phone} ${c.email} ${c.parentName ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     .filter((c) => show === "all" || (show === "owes" ? (balances?.get(c.id)?.owedCents ?? 0) > 0 : (balances?.get(c.id)?.creditCents ?? 0) > 0));
   const shownTotal = show === "all" ? 0 : shown.reduce((t, c) => t + ((show === "owes" ? balances?.get(c.id)?.owedCents : balances?.get(c.id)?.creditCents) ?? 0), 0);
 
@@ -146,7 +146,7 @@ export function Clients() {
                 <li key={c.id}>
                   <Link className="card more-link" to={`/clients/${c.id}`}>
                     <strong>{c.name}</strong>
-                    {(c.phone || c.email) && <span className="hint">{[c.phone, c.email].filter(Boolean).join(" · ")}</span>}
+                    {(c.phone || c.email || c.parentName) && <span className="hint">{[c.parentName ? `Parent: ${c.parentName}` : "", c.phone, c.email].filter(Boolean).join(" · ")}</span>}
                     <BalanceBadges b={balances?.get(c.id)} />
                   </Link>
                 </li>

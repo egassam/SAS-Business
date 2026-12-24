@@ -17,6 +17,7 @@ export const MOVED_TABLES = [
   "soap_notes",
   "training_visits",
   "client_levels",
+  "lesson_visits",
   "email_log",
   "text_log",
   "client_packages",
@@ -91,13 +92,18 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       await client.query("BEGIN");
       const rows = (
         await client.query(
-          "SELECT id, phone_enc, email_enc, birthday_enc, birth_date_enc, referred_by FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
+          "SELECT id, phone_enc, email_enc, birthday_enc, birth_date_enc, referred_by, parent_id, EXISTS (SELECT 1 FROM clients s WHERE s.parent_id = clients.id AND s.id <> ALL($2::uuid[])) AS students FROM clients WHERE business_id = $1 AND id = ANY($2::uuid[]) AND archived_at IS NULL FOR UPDATE",
           [m.businessId, [keepId, duplicateId]],
         )
       ).rows;
       const keep = rows.find((r) => r.id === keepId);
       const dup = rows.find((r) => r.id === duplicateId);
       if (!keep || !dup) throw new HttpError(404, "not_found");
+
+      // Parents and students stay one level deep: a student can't take over a parent's students, or the other way round.
+      const other = (v: string | null) => (v && v !== keepId && v !== duplicateId ? v : null);
+      const parentId = other(keep.parent_id) ?? other(dup.parent_id);
+      if (parentId && (keep.students || dup.students)) throw new HttpError(409, "conflict", "One of them has a parent and the other has students. Take the parent link off first, then merge.");
 
       // Only one open "opening balance" invoice per client is allowed.
       const openings = await client.query(
@@ -147,12 +153,17 @@ export async function registerClientMerge(app: FastifyInstance, { db }: { db: Db
       await client.query("UPDATE clients SET referred_by = $1 WHERE referred_by = $2 AND id <> $1", [keepId, duplicateId]);
       await client.query("UPDATE clients SET referred_by = NULL WHERE id = $1 AND referred_by = $1", [keepId]);
 
+      // The family: students of the duplicate are the kept client's now, and it takes the duplicate's parent if it has none.
+      await client.query("UPDATE clients SET parent_id = NULL WHERE id = ANY($1::uuid[]) AND parent_id IS NOT NULL", [[keepId, duplicateId]]);
+      await client.query("UPDATE clients SET parent_id = $1 WHERE parent_id = $2", [keepId, duplicateId]);
+
       // Contact details the kept client doesn't have yet. Its name, and its email choices, stay.
       await client.query(
         `UPDATE clients SET phone_enc = COALESCE(phone_enc, $2), email_enc = COALESCE(email_enc, $3), birthday_enc = COALESCE(birthday_enc, $4), birth_date_enc = COALESCE(birth_date_enc, $6),
            referred_by = COALESCE(referred_by, CASE WHEN $5::uuid = $1 THEN NULL ELSE $5::uuid END) WHERE id = $1`,
         [keepId, dup.phone_enc, dup.email_enc, dup.birthday_enc, dup.referred_by, dup.birth_date_enc],
       );
+      if (parentId) await client.query("UPDATE clients SET parent_id = $2 WHERE id = $1", [keepId, parentId]);
       await client.query("SELECT set_config('sas.merging_client', '', true)");
       await client.query("DELETE FROM clients WHERE id = $1", [duplicateId]);
       await client.query("COMMIT");

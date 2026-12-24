@@ -26,6 +26,8 @@ import { training } from "../lib/training";
 import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
+import { ClientFamily } from "../components/ClientFamily";
+import { StudentLessons } from "../components/StudentLessons";
 import { ClientLevels } from "../components/ClientLevels";
 import { ClientSharing } from "../components/ClientSharing";
 import { emergency } from "../lib/emergency";
@@ -44,6 +46,9 @@ export function ClientDetail() {
   useEffect(() => {
     if (business && clientId) notes.client(business.id, clientId).then(setClient).catch((e) => setError(e instanceof ApiError ? e.message : "Could not load."));
   }, [business, clientId, version]);
+
+  /** Contact details can change with the family; the sections and their messages stay. */
+  const reload = () => void (business && clientId && notes.client(business.id, clientId).then(setClient).catch(() => {}));
 
   if (error) return <Alert kind="error">{error}</Alert>;
   if (!business || !client) return <p role="status">Loading…</p>;
@@ -103,6 +108,17 @@ export function ClientDetail() {
         canEdit={business.permissions.includes("phi:write")}
         onSaved={(c) => setClient({ ...client, ...c })}
       />
+      {business.permissions.includes("phi:read") && (
+        <ClientFamily
+          key={`family-${client.id}`}
+          businessId={business.id}
+          clientId={client.id}
+          clientName={client.name}
+          canEdit={business.permissions.includes("phi:write")}
+          offer={!business.menuOff.includes("lessons") || !business.menuOff.includes("levels")}
+          onChanged={reload}
+        />
+      )}
       {canSeeMoney && (
         <ClientBalance
           businessId={business.id}
@@ -217,6 +233,9 @@ export function ClientDetail() {
       )}
       {business.permissions.includes("phi:read") && !business.menuOff.includes("levels") && (
         <ClientLevels businessId={business.id} clientId={client.id} clientName={client.name} canSet={business.permissions.includes("phi:write")} />
+      )}
+      {business.permissions.includes("phi:read") && !business.menuOff.includes("lessons") && (
+        <StudentLessons key={`lessons-${client.id}`} businessId={business.id} clientId={client.id} canMark={business.permissions.includes("schedule:write")} hideEmpty />
       )}
       <ClientSharing businessId={business.id} clientId={client.id} clientName={client.name} />
       {business.permissions.includes("notes:write") && !business.menuOff.includes("workouts") && <ClientTrainers businessId={business.id} clientId={client.id} clientName={client.name} />}

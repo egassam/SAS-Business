@@ -28,6 +28,7 @@ const ITEMS: Item[] = [
   { to: "/classes", label: "Group classes", hint: "A weekly class schedule with instructors and rooms, member and drop-in booking, waitlists and check-in." },
   { to: "/check-in", label: "Check in members", hint: "Scan a member's card or search their name. Shows if they can come in and counts the visit." },
   { to: "/levels", label: "Levels or belts", hint: "Your own list of belts or levels. Set each student's on their page." },
+  { to: "/lessons", label: "Lessons", hint: "Your students, attendance, notes and practice after each lesson, and make-ups owed." },
   { to: "/workouts", label: "Workouts", hint: "QR codes on machines, members' logged sets, broken machines and sore spots, and trainers' clients." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },
   { to: "/online-gifts", label: "Sell gift certificates online", hint: "Your own page where anyone can buy one and pay by card (Stripe)." },
@@ -115,6 +116,7 @@ const GROUPS: Array<{ title: string; items: string[] }> = [
   { title: "Selling", items: ["/surcharge", "/gift-certificates", "/invoices", "/packages", "/payments", "/online-gifts"] },
   { title: "Software company", items: ["/software"] },
   { title: "Team and HR", items: ["/hr", "/team", "/time-clock"] },
+  { title: "Tutoring and lessons", items: ["/lessons"] },
   { title: "You", items: ["/account", "/install", "/appearance", "/report-problem"] },
 ];
 const OTHER_GROUP = "Your business";

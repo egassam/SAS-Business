@@ -26,12 +26,15 @@ import {
   utcToZoned,
   healthHistoryDue,
   SPECIALTY_IDS,
+  looksLikeLesson,
   looksLikeTraining,
 } from "@sas/core";
 import { billsInsurance } from "../claim-start.js";
 import { recordAudit } from "../audit.js";
 import { registerBooking } from "./booking.js";
 import { keepDeposit, moveDeposit, refundDeposit } from "../deposits.js";
+import { isLessonSql, lessonsOn, moveMakeup, paidLessonSql } from "../lessons.js";
+import { markMissed, unmarkMissed, visitPrice } from "../visit-outcomes.js";
 import type { StripeApi } from "../stripe.js";
 import type { NotifyOpening } from "./waitlist.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -323,11 +326,11 @@ export async function registerScheduling(
     const m = await requireMembership(db, req, req.params.id, "phi:read");
     // Only the clients this person may see: their own, and those who agreed to share with them.
     const { rows } = await db.query(
-      `SELECT c.id, c.name_enc, c.phone_enc, c.email_enc FROM clients c WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`,
+      `SELECT c.id, c.name_enc, c.phone_enc, c.email_enc, c.parent_id, p.name_enc AS parent_enc FROM clients c LEFT JOIN clients p ON p.id = c.parent_id WHERE c.business_id = $1 AND c.archived_at IS NULL AND ${visibleSql("c", 2)}`,
       [m.businessId, m.userId],
     );
     await recordAudit(db, { action: "client.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "client", ip: req.ip, metadata: { count: rows.length } });
-    const clients = rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: dec(r.phone_enc) ?? "", email: dec(r.email_enc) ?? "" }));
+    const clients = rows.map((r) => ({ id: r.id, name: crypto.decrypt(r.name_enc), phone: dec(r.phone_enc) ?? "", email: dec(r.email_enc) ?? "", ...(r.parent_id ? { parentName: crypto.decrypt(r.parent_enc) } : {}) }));
     return { clients: clients.sort((a, b) => a.name.localeCompare(b.name)) };
   });
 
@@ -475,12 +478,14 @@ export async function registerScheduling(
     specialty: z.enum(SPECIALTY_IDS as [string, ...string[]]).nullable().optional(),
     /** Personal training: its visits get the training forms (owner, 2026-12-23). Left out: guessed from the name and who does it. */
     training: z.boolean().optional(),
+    /** A lesson: its visits get attendance and a lesson note (owner, 2026-12-24). Left out: guessed from the name and who does it, where Lessons is on. */
+    lesson: z.boolean().optional(),
   });
 
   app.get<{ Params: { id: string } }>("/api/businesses/:id/services", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:read");
     const { rows } = await db.query(
-      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
+      "SELECT id, name, duration_minutes, price_cents, taxable, bookable, specialty, training, lesson, uses_room, room_ids, deposit_kind, deposit_value FROM services WHERE business_id = $1 AND active ORDER BY specialty NULLS FIRST, duration_minutes, name",
       [m.businessId],
     );
     // What the people on the team do, so the Services screen can suggest their usual services.
@@ -489,7 +494,7 @@ export async function registerScheduling(
       [m.businessId],
     );
     return {
-      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, usesRoom: r.uses_room, roomIds: r.room_ids,
+      services: rows.map((r) => ({ id: r.id, name: r.name, durationMinutes: r.duration_minutes, priceCents: r.price_cents, taxable: r.taxable, bookable: r.bookable, specialty: r.specialty, training: r.training, lesson: r.lesson, usesRoom: r.uses_room, roomIds: r.room_ids,
         deposit: r.deposit_kind ? { kind: r.deposit_kind, value: r.deposit_value } : null })),
       teamSpecialties: team.rows.map((r) => r.specialty),
     };
@@ -498,9 +503,10 @@ export async function registerScheduling(
   app.post<{ Params: { id: string } }>("/api/businesses/:id/services", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const b = serviceBody.parse(req.body);
+    const lesson = b.lesson ?? (b.training !== true && looksLikeLesson(b.name, b.specialty) && (await lessonsOn(db, m.businessId)));
     const { rows } = await db.query<{ id: string }>(
-      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, b.training ?? looksLikeTraining(b.name, b.specialty)],
+      "INSERT INTO services (business_id, name, duration_minutes, price_cents, specialty, training, lesson) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      [m.businessId, b.name, b.durationMinutes, b.priceCents, b.specialty ?? null, !lesson && (b.training ?? looksLikeTraining(b.name, b.specialty)), lesson],
     );
     await recordAudit(db, { action: "service.create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "service", resourceId: rows[0]!.id, ip: req.ip });
     return reply.status(201).send({ id: rows[0]!.id });
@@ -600,9 +606,9 @@ export async function registerScheduling(
     const fromN = toDay(from);
     const toN = toDay(to);
     if (toN < fromN || toN - fromN > 62) throw new HttpError(400, "invalid_input", "Show at most about two months at a time.");
-    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; room_name: string | null }>(
+    const { rows } = await db.query<AppointmentRow & { client_name_enc: string; service_name: string | null; service_price_cents: number | null; service_taxable: boolean | null; service_training: boolean | null; service_lesson: boolean; room_name: string | null }>(
       `SELECT a.id, a.staff_user_id, a.client_id, a.service_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, a.room_id,
-              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, r.name AS room_name
+              c.name_enc AS client_name_enc, s.name AS service_name, s.price_cents AS service_price_cents, s.taxable AS service_taxable, s.training AS service_training, ${isLessonSql("s")} AS service_lesson, r.name AS room_name
          FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN services s ON s.id = a.service_id LEFT JOIN rooms r ON r.id = a.room_id
         WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2 AND ${mayOccurOnOrAfter("a", 3)}`,
       [m.businessId, to, fromDay(fromN - 1)],
@@ -631,6 +637,8 @@ export async function registerScheduling(
         serviceTaxable: mine ? (r.service_taxable ?? false) : false,
         /** Personal training: the training forms instead of the massage forms and SOAP note. */
         training: mine ? (r.service_training ?? false) : false,
+        /** A lesson: attendance and a lesson note instead of the visit forms (owner, 2026-12-24). */
+        lesson: mine ? r.service_lesson : false,
         summary: mine ? describeSchedule(schedule) : "",
         /** Rooms are the business's own; a busy visit still shows its room is taken. */
         roomId: r.room_id ?? null,
@@ -677,6 +685,23 @@ export async function registerScheduling(
         )
       ).rows.map((r) => [`${r.appointment_id}:${r.visit_date}`, { id: r.id, finished: r.finished_at !== null }]),
     );
+    // Attendance of lessons, and which visits make up a missed one (by their appointment: a make-up is a single visit).
+    const attended = new Map<string, { attendance: string | null; missedChoice: string | null; note: boolean }>();
+    const makeups = new Map<string, { date: string; paid: boolean }>();
+    if (visits.some((v) => v.lesson)) {
+      for (const r of (
+        await db.query<{ appointment_id: string; visit_date: string; attendance: string | null; missed_choice: string | null; note: boolean }>(
+          "SELECT appointment_id, visit_date, attendance, missed_choice, content_enc IS NOT NULL AS note FROM lesson_visits WHERE business_id = $1 AND visit_date BETWEEN $2 AND $3",
+          [m.businessId, from, to],
+        )
+      ).rows) attended.set(`${r.appointment_id}:${r.visit_date}`, { attendance: r.attendance, missedChoice: r.missed_choice, note: r.note });
+      for (const r of (
+        await db.query<{ id: string; date: string; paid: boolean }>(
+          `SELECT l.made_up_appointment_id AS id, l.visit_date AS date, ${paidLessonSql("l")} AS paid FROM lesson_visits l WHERE l.business_id = $1 AND l.made_up_appointment_id = ANY($2)`,
+          [m.businessId, visits.filter((v) => v.lesson).map((v) => v.appointmentId)],
+        )
+      ).rows) makeups.set(r.id, { date: r.date, paid: r.paid });
+    }
     const noShows = new Map(
       (
         await db.query<{ id: string; appointment_id: string; visit_date: string; fee_cents: number; fee_status: string }>(
@@ -730,13 +755,16 @@ export async function registerScheduling(
     const { timezone: tz, health } = (await db.query<{ timezone: string; health: boolean }>("SELECT timezone, NOT 'intake' = ANY(menu_off) AS health FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
     const today = utcToZoned(Date.now(), tz).date;
     const insured = clientIds.length > 0 && (await billsInsurance(db, m.businessId));
-    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; visitForm?: { id: string; finished: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
+    for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; lessonMark?: { attendance: string | null; missedChoice: string | null; note: boolean } | null; makeup?: { date: string; paid: boolean } | null; saleId?: string | null; note?: { id: string; signed: boolean } | null; visitForm?: { id: string; finished: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
       v.formsNeeded =
         v.date >= today &&
+        !v.lesson &&
         (v.training
           ? !latestForms.has(`${v.clientId}:training_consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
           : health &&
             (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date))));
+      v.lessonMark = v.lesson ? (attended.get(`${v.appointmentId}:${v.date}`) ?? { attendance: null, missedChoice: null, note: false }) : null;
+      v.makeup = (v.lesson && makeups.get(v.appointmentId)) || null;
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       const ns = noShows.get(`${v.appointmentId}:${v.date}`);
       v.noShowFee = ns && ns.feeStatus !== "none" ? ns : null;
@@ -749,7 +777,7 @@ export async function registerScheduling(
       const since = monthly.get(v.clientId);
       v.billing = onInvoice
         ? { status: onInvoice.paid ? "paid" : "invoiced", invoiceId: onInvoice.invoiceId }
-        : !v.saleId && !v.noShow && since !== undefined && v.date >= since
+        : !v.saleId && !v.noShow && !v.makeup?.paid && since !== undefined && v.date >= since
           ? { status: "monthly", invoiceId: null }
           : null;
       if (v.busy) {
@@ -757,6 +785,8 @@ export async function registerScheduling(
         v.formsNeeded = false;
         v.noShow = false;
         v.noShowFee = null;
+        v.lessonMark = null;
+        v.makeup = null;
         v.note = null;
         v.visitForm = null;
         v.saleId = null;
@@ -972,18 +1002,6 @@ export async function registerScheduling(
     return { summary: describeSchedule(schedule), skippedDates: skipped };
   });
 
-  /** A visit's full price: the client's own price for the service, else the service's price (0 without a service). */
-  async function visitPrice(businessId: string, row: { service_id: string | null; client_id: string }): Promise<number> {
-    if (!row.service_id) return 0;
-    const r = await db.query<{ p: number | null }>(
-      `SELECT COALESCE(cp.price_cents, s.price_cents) AS p FROM services s
-         LEFT JOIN client_prices cp ON cp.client_id = $2 AND cp.item_kind = 'service' AND cp.item_id = s.id
-        WHERE s.id = $1 AND s.business_id = $3`,
-      [row.service_id, row.client_id, businessId],
-    );
-    return r.rows[0]?.p ?? 0;
-  }
-
   /** Cancels one visit of a series (or a one-time appointment). The rest of the series keeps going. */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/cancel", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
@@ -992,7 +1010,7 @@ export async function registerScheduling(
     let lateFee = 0;
     if (late && chargeFee !== false) {
       const fees = (await db.query<{ c: number; full: boolean }>("SELECT late_cancel_fee_cents AS c, late_cancel_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
-      lateFee = fees.full ? await visitPrice(m.businessId, row) : fees.c;
+      lateFee = fees.full ? await visitPrice(db, m.businessId, row) : fees.c;
     }
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(day), toDay(day) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
@@ -1042,33 +1060,11 @@ export async function registerScheduling(
       if (day > utcToZoned(Date.now(), tz).date) throw new HttpError(400, "invalid_input", "A visit can be marked as a no-show on its day or later.");
       if (chargeFee !== false) {
         const fees = (await db.query<{ c: number; full: boolean }>("SELECT no_show_fee_cents AS c, no_show_full_price AS full FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
-        fee = fees.full ? await visitPrice(m.businessId, row) : fees.c;
+        fee = fees.full ? await visitPrice(db, m.businessId, row) : fees.c;
       }
-      const today = utcToZoned(Date.now(), tz).date;
-      kept = await inTransaction(db, async (c) => {
-        await c.query(
-          `INSERT INTO visit_outcomes (business_id, appointment_id, client_id, visit_date, kind, created_by, fee_cents, fee_status)
-           VALUES ($1,$2,$3,$4,'no_show',$5,$6,CASE WHEN $6 > 0 THEN 'owed' ELSE 'none' END)
-           ON CONFLICT (appointment_id, visit_date) DO UPDATE SET kind = 'no_show', created_by = EXCLUDED.created_by, created_at = now()`,
-          [m.businessId, row.id, row.client_id, day, m.userId, fee],
-        );
-        // An online deposit is kept for a no-show that's charged (and goes back to the card when it isn't).
-        return chargeFee !== false ? keepDeposit(c, crypto, { businessId: m.businessId, appointmentId: row.id, visitDate: day, userId: m.userId, today, reason: "no_show" }) : 0;
-      });
-      if (chargeFee === false) refunded = await refundDeposit(db, crypto, stripe, { appointmentId: row.id, visitDate: day, userId: m.userId, today });
+      ({ kept, refunded } = await markMissed({ db, crypto, stripe }, { businessId: m.businessId, userId: m.userId, row, day, today: utcToZoned(Date.now(), tz).date, feeCents: fee, charge: chargeFee !== false }));
     } else {
-      const keptSale = (
-        await db.query<{ receipt_number: number }>(
-          "SELECT s.receipt_number FROM booking_deposits d JOIN sales s ON s.id = d.sale_id WHERE d.appointment_id = $1 AND d.visit_date = $2 AND d.status = 'kept'",
-          [row.id, day],
-        )
-      ).rows[0];
-      if (keptSale) throw new HttpError(409, "deposit_kept", `The online deposit was kept for this no-show (receipt #${keptSale.receipt_number}). Refund that receipt first, then take the mark off.`);
-      // A paid fee stays on record: refund the sale first if the client should not have paid.
-      const o = (await db.query<{ fee_status: string }>("SELECT fee_status FROM visit_outcomes WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'no_show'", [row.id, day])).rows[0];
-      if (o?.fee_status === "paid") throw new HttpError(409, "fee_paid", "The no-show fee was already paid. Refund it at checkout first, then take the mark off.");
-      if (o?.fee_status === "invoiced") throw new HttpError(409, "fee_invoiced", "The no-show fee is on an invoice. Take it off the invoice (or void the invoice) first, then take the mark off.");
-      await db.query("DELETE FROM visit_outcomes WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'no_show'", [row.id, day]);
+      await unmarkMissed(db, row.id, day);
     }
     await recordAudit(db, {
       action: noShow ? "appointment.no_show" : "appointment.no_show_undo", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip,
@@ -1123,6 +1119,7 @@ export async function registerScheduling(
         [m.businessId, row.staff_user_id, row.client_id, row.service_id, b.newDate, b.newStartMinute, row.duration_minutes, m.userId, roomId],
       );
       await moveDeposit(c, { appointmentId: row.id, date: b.date }, { appointmentId: rows[0]!.id, date: b.newDate });
+      await moveMakeup(c, { appointmentId: row.id }, { appointmentId: rows[0]!.id, date: b.newDate });
       return rows[0]!.id;
     });
     await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });

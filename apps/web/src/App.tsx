@@ -42,6 +42,8 @@ import { Availability } from "./pages/Availability";
 import { CalendarSync } from "./pages/CalendarSync";
 import { Rooms } from "./pages/Rooms";
 import { Levels } from "./pages/Levels";
+import { Lessons, StudentLessonsPage } from "./pages/Lessons";
+import { LessonVisit } from "./pages/LessonVisit";
 import { Payroll } from "./pages/Payroll";
 import { Hr } from "./pages/Hr";
 import { HrDocuments } from "./pages/HrDocuments";
@@ -388,6 +390,9 @@ export function App() {
         <Route path="/calendar-sync" element={<CalendarSync />} />
         <Route path="/rooms" element={<Rooms />} />
         <Route path="/levels" element={<Levels />} />
+        <Route path="/lessons" element={<Lessons />} />
+        <Route path="/lessons/students/:clientId" element={<StudentLessonsPage />} />
+        <Route path="/lessons/:appointmentId/:date" element={<LessonVisit />} />
         <Route path="/hr" element={<Hr />} />
         <Route path="/hr/new" element={<HrNew />} />
         <Route path="/hr/documents" element={<HrDocuments />} />

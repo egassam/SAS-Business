@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { formatCents, looksLikeTraining, parseDollars } from "@sas/core";
+import { formatCents, looksLikeLesson, looksLikeTraining, parseDollars } from "@sas/core";
 import { SERVICE_GROUPS, getSpecialty, suggestedServiceGroups, teamSpecialtyChoices, type ServiceGroup } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -21,7 +21,10 @@ export function Services() {
   const [who, setWho] = useState("");
   /** Ticked by the name and who does it, until the owner chooses. */
   const [trainingPick, setTrainingPick] = useState<boolean | null>(null);
-  const isTraining = trainingPick ?? looksLikeTraining(name, who);
+  const [lessonPick, setLessonPick] = useState<boolean | null>(null);
+  const lessonsOn = !!business && !business.menuOff.includes("lessons");
+  const isLesson = lessonPick ?? (lessonsOn && trainingPick !== true && looksLikeLesson(name, who));
+  const isTraining = trainingPick ?? (!isLesson && looksLikeTraining(name, who));
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(() => {
@@ -73,13 +76,14 @@ export function Services() {
       return setMessage({ kind: "error", text: `You already have a service called ${name.trim()}. Change the name to add another.` });
     }
     try {
-      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining } });
+      await api(`/api/businesses/${business!.id}/services`, { body: { name: name.trim(), durationMinutes, priceCents, specialty: who || null, training: isTraining, lesson: isLesson } });
       setMessage({ kind: "success", text: `${name.trim()} was added.` });
       setPick(CUSTOM);
       setName("");
       setPrice("");
       setWho("");
       setTrainingPick(null);
+      setLessonPick(null);
       load();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not add." });
@@ -112,12 +116,13 @@ export function Services() {
                 {s.durationMinutes} minutes · {s.priceCents ? formatCents(s.priceCents) : "no price set"}
                 {s.taxable ? " · taxable" : ""}
                 {s.training ? " · training forms" : ""}
+                {lessonsOn && s.lesson ? " · lesson" : ""}
                 {s.specialty ? ` · ${getSpecialty(s.specialty)?.field ?? ""}` : ""}
               </p>
             </div>
             {canManage && (
               <div className="row">
-                <ServicePrice businessId={business.id} trainingOn={trainingOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
+                <ServicePrice businessId={business.id} trainingOn={trainingOn} lessonsOn={lessonsOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
                 <RemoveService
                   businessId={business.id}
                   service={s}
@@ -167,7 +172,8 @@ export function Services() {
               ))}
             </select>
           </div>
-          {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={setTrainingPick} />}
+          {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={(v) => { setTrainingPick(v); if (v) setLessonPick(false); }} />}
+          {lessonsOn && <LessonBox checked={isLesson} onChange={(v) => { setLessonPick(v); if (v) setTrainingPick(false); }} />}
           <button className="btn" type="submit">
             Add service
           </button>
@@ -189,12 +195,25 @@ function TrainingBox({ checked, onChange }: { checked: boolean; onChange: (v: bo
   );
 }
 
-function ServicePrice({ businessId, trainingOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
+function LessonBox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="choice">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        This is a lesson
+        <span className="hint">Its visits get attendance, a note with what to practice, and make-up lessons.</span>
+      </span>
+    </label>
+  );
+}
+
+function ServicePrice({ businessId, trainingOn, lessonsOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; lessonsOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
   const [specialty, setSpecialty] = useState(service.specialty ?? "");
   const [training, setTraining] = useState(!!service.training);
+  const [lesson, setLesson] = useState(!!service.lesson);
   const [error, setError] = useState<string | null>(null);
   if (!open) {
     return (
@@ -210,7 +229,7 @@ function ServicePrice({ businessId, trainingOn, service, teamSpecialties, onSave
     try {
       await api(`/api/businesses/${businessId}/services/${service.id}`, {
         method: "PUT",
-        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training },
+        body: { name: service.name, durationMinutes: service.durationMinutes, priceCents, taxable, specialty: specialty || null, training, lesson },
       });
       setOpen(false);
       onSaved(`${service.name} now costs ${formatCents(priceCents)}.`);
@@ -225,7 +244,8 @@ function ServicePrice({ businessId, trainingOn, service, teamSpecialties, onSave
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
         <span>Charge sales tax on this service</span>
       </label>
-      {(trainingOn || service.training || training || looksLikeTraining(service.name, specialty)) && <TrainingBox checked={training} onChange={setTraining} />}
+      {(trainingOn || service.training || training || looksLikeTraining(service.name, specialty)) && <TrainingBox checked={training} onChange={(v) => { setTraining(v); if (v) setLesson(false); }} />}
+      {lessonsOn && <LessonBox checked={lesson} onChange={(v) => { setLesson(v); if (v) setTraining(false); }} />}
       <div className="field">
         <label htmlFor={`who-${service.id}`}>Who does it</label>
         <span id={`who-${service.id}-hint`} className="hint">

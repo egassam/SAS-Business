@@ -1,3 +1,4 @@
+import { greeting, parentNameSql } from "./family.js";
 import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "./visit-calendar.js";
 import nodemailer from "nodemailer";
 import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
@@ -157,10 +158,11 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null }> },
+  v: { clientName: string; /** The student, when the email goes to their parent. */ forName?: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null }> },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
+  const [whose, Whose] = v.forName ? [`${v.forName}'s`, `${v.forName}'s`] : ["your", "Your"];
   const subject = {
     reminder: `Reminder: your ${v.also?.length ? "appointments" : "appointment"} on ${longDate(v.date)}`,
     confirmation: `Your appointment is booked for ${longDate(v.date)}`,
@@ -168,10 +170,10 @@ export function appointmentEmail(
     cancelled: `Your appointment on ${longDate(v.date)} is cancelled`,
   }[kind];
   const [lead, tail] = {
-    reminder: ["This is a reminder of your appointment with", "on"],
-    confirmation: ["Thank you for booking. Your appointment with", "is confirmed for"],
-    moved: ["Your appointment with", "is now on"],
-    cancelled: ["Your appointment with", "is cancelled. It was on"],
+    reminder: [`This is a reminder of ${whose} appointment with`, "on"],
+    confirmation: [`Thank you for booking. ${Whose} appointment with`, "is confirmed for"],
+    moved: [`${Whose} appointment with`, "is now on"],
+    cancelled: [`${Whose} appointment with`, "is cancelled. It was on"],
   }[kind] as [string, string];
   // The private link to cancel or change the visit (until 24 hours before); after that, call or reply.
   // "Reply to this email" only when replies reach the business (not from a no-reply address).
@@ -320,9 +322,9 @@ export async function sendDueReminders(
     const appts = (
       await db.query<{
         id: string; client_id: string; start_date: string; start_minute: number; duration_minutes: number; recurrence: Recurrence | null; skip_dates: string[];
-        name_enc: string; email_enc: string | null; email_reminders: boolean; phone_enc: string | null; text_ok: boolean; staff_name_enc: string | null;
+        name_enc: string; parent_name_enc: string | null; email_enc: string | null; email_reminders: boolean; phone_enc: string | null; text_ok: boolean; staff_name_enc: string | null;
       }>(
-        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, c.email_enc, c.email_reminders, c.phone_enc, c.text_ok,
+        `SELECT a.id, a.client_id, a.start_date, a.start_minute, a.duration_minutes, a.recurrence, a.skip_dates, c.name_enc, ${parentNameSql("c")}, c.email_enc, c.email_reminders, c.phone_enc, c.text_ok,
                 u.name_enc AS staff_name_enc
            FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN users u ON u.id = a.staff_user_id
           WHERE a.business_id = $1 AND a.cancelled_at IS NULL AND a.start_date <= $2
@@ -410,7 +412,7 @@ export async function sendDueReminders(
               also,
               formsLink,
               changeLink,
-              clientName: crypto.decrypt(a.name_enc),
+              ...greeting(crypto, a),
               business: b.display_name || b.name,
               date,
               minute: a.start_minute,

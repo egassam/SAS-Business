@@ -9,6 +9,8 @@ interface PortalClient {
   name: string;
   email: string;
   phone: string;
+  /** A child whose parent is the contact. */
+  student?: boolean;
   /** Already on a membership here. */
   member: boolean;
   /** Their membership, when the person signed in is the one who pays for it: it opens from here. */
