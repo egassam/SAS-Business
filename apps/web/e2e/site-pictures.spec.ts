@@ -14,8 +14,9 @@ test.use({ deviceScaleFactor: 2, viewport: { width: 412, height: 760 } });
 
 const snap = async (page: Page, name: string, find?: string) => {
   mkdirSync(DIR!, { recursive: true });
-  if (find) await page.getByText(find, { exact: true }).first().evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 90));
+  if (find) await page.getByText(find, { exact: true }).first().evaluate((e) => ((e as HTMLElement).style.scrollMarginTop = "10px", e.scrollIntoView({ block: "start", behavior: "instant" })));
   else await page.evaluate(() => window.scrollTo(0, 0));
+  await page.mouse.move(0, 0);
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${DIR}/${name}.png` });
 };
@@ -72,36 +73,58 @@ async function business(page: Page, kind: RegExp, name: string, health = false) 
   const sell = async (clientId: string | null, lines: Array<[string, number]>, method = "cash") =>
     api("POST", "/sales", { clientId, lines: lines.map(([n, cents]) => ({ kind: "product", name: n, unitCents: cents, quantity: 1, taxable: false })), payments: [{ method, amountCents: lines.reduce((a, [, c]) => a + c, 0) }] });
   const invoice = async (who: string, what: string, dollars: number, daysAgo: number, paid = 0) => {
-    const id = (await api("POST", "/invoices", { clientId: await client(who), invoiceDate: plusDays(today, -daysAgo), termsDays: 14, lines: [{ description: what, quantityHundredths: 100, unitCents: dollars * 100 }] })).id as string;
+    const id = (await api("POST", "/invoices", { clientId: await client(who), invoiceDate: plusDays(today, -daysAgo), termsDays: 15, lines: [{ description: what, quantityHundredths: 100, unitCents: dollars * 100 }] })).id as string;
     await api("POST", `/invoices/${id}/send`, { how: "mark" });
-    if (paid) await api("POST", `/invoices/${id}/payments`, { method: "check", amountCents: paid * 100, paidOn: today });
+    if (paid) await api("POST", `/invoices/${id}/payments`, { method: "check", amountCents: paid * 100, paidDate: today });
   };
-  return { api, client, service, book, day, dayView, products, sell, invoice, today, tuesday, staff };
+  /** Some people booked in next week's classes. */
+  const fillClasses = async (ids: string[]) => {
+    const { classes } = (await api("GET", "/classes")) as { classes: Array<{ id: string; weekdays: number[] }> };
+    for (const [i, c] of classes.entries())
+      for (const d of [7, 8]) {
+        const date = plusDays(today, d);
+        if (!c.weekdays.includes(new Date(`${date}T12:00:00Z`).getUTCDay())) continue;
+        for (const clientId of ids.slice(0, 6 - ((i + d) % 4))) await api("POST", `/class-sessions/${c.id}/${date}/bookings`, { clientId, asDropin: true, emailClient: false });
+      }
+  };
+  return { api, fillClasses, client, service, book, day, dayView, products, sell, invoice, today, tuesday, staff };
 }
 
 test("medical", async ({ page }) => {
-  const b = await business(page, /^Physical therapy/, "Fairview Physical Therapy", true);
+  const b = await business(page, /^Physical therapy/, "Fairview PT", true);
   await b.day([["New patient evaluation", 60, 150], ["Follow-up visit", 45, 95], ["Therapeutic exercise", 45, 90], ["Follow-up visit, long", 60, 110], ["Re-evaluation", 45, 120]]);
   await b.dayView();
-  await snap(page, "medical-schedule");
+  await snap(page, "medical-schedule", "Go to date");
   await page.goto("/clients");
   await page.getByRole("link", { name: /Jordan Lee/ }).click();
   await page.getByRole("button", { name: /new note|Write a note|New SOAP/i }).or(page.getByRole("link", { name: /new note|Write a note|New SOAP/i })).first().click();
   await expect(page.getByRole("button", { name: "One part at a time" })).toBeVisible();
-  await snap(page, "medical-note");
+  const got = page.getByRole("button", { name: "Got it" });
+  if (await got.isVisible()) await got.click();
+  const boxes = page.getByRole("main").getByRole("textbox");
+  await boxes.nth(0).fill("Knee pain going down stairs, 4 out of 10. Better since the last visit.");
+  await boxes.nth(0).evaluate((e) => (e as HTMLElement).blur());
+  await boxes.nth(0).evaluate((e) => ((e as HTMLElement).style.scrollMarginTop = "150px", e.scrollIntoView({ block: "start", behavior: "instant" })));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${DIR}/medical-note.png` });
 });
 
 test("massage", async ({ page, browser }, info) => {
-  const b = await business(page, /^Massage therapy/, "Willow Street Massage", true);
+  const b = await business(page, /^Massage therapy/, "Willow Massage", true);
   await b.day([["60-minute massage", 60, 90], ["90-minute deep tissue", 90, 130], ["Sports massage", 60, 100], ["Prenatal massage", 60, 95]]);
   await b.dayView();
-  await snap(page, "massage-schedule");
+  await snap(page, "massage-schedule", "Go to date");
   const id = await b.client("Riley Chen");
   const token = (await b.api("POST", `/clients/${id}/intake/requests`, { kinds: ["health_history"], mode: "link" })).token as string;
   const m = await clientPhone(browser, info);
+  await m.setViewportSize({ width: 412, height: 760 });
   await m.goto(`/intake#${token}`);
-  const map = m.getByRole("group", { name: /body map|front/i }).or(m.locator(".body-map, svg.body")).first();
-  await map.scrollIntoViewIfNeeded();
+  const map = m.getByRole("group", { name: "Show us where (optional)" });
+  await map.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 20));
+  await m.waitForTimeout(400);
+  // Two sore spots: the shoulder on the front, the low back on the back.
+  await m.touchscreen.tap(66, 340);
+  await m.touchscreen.tap(285, 380);
   await m.waitForTimeout(400);
   await m.screenshot({ path: `${DIR}/massage-form.png` });
   await m.context().close();
@@ -111,24 +134,35 @@ test("wellness", async ({ page }) => {
   const b = await business(page, /^Gym or fitness center/, "Iron Oak Gym", true);
   const plan = async (name: string, dollars: number, extra = {}) => (await b.api("POST", "/membership-plans", { name, access: "unlimited", period: "month", priceCents: dollars * 100, classes: "free", ...extra })).id as string;
   const plans = [await plan("Monthly unlimited", 49), await plan("Twice a week", 35, { access: "visits", visitsPerMonth: 8, classes: "visit" }), await plan("Student", 29)];
-  for (const [i, n] of PEOPLE.entries()) await b.api("POST", "/memberships", { planId: plans[i % 3], clientId: await b.client(n), agreed: true, signedName: n });
+  const members: string[] = [];
+  for (const [i, n] of PEOPLE.entries()) {
+    const clientId = await b.client(n);
+    members.push(clientId);
+    await b.api("POST", "/memberships", { planId: plans[i % 3], clientId, agreed: true, signedName: n });
+    const { dues } = (await b.api("GET", `/clients/${clientId}/membership`)) as { dues: Array<{ id: string; cents: number; taxable: boolean }> };
+    await b.api("POST", "/sales", { clientId, lines: dues.map((d) => ({ kind: "membership", name: "Membership", unitCents: d.cents, quantity: 1, taxable: d.taxable, membershipChargeId: d.id })), payments: [{ method: "check", amountCents: dues.reduce((a, d) => a + d.cents, 0) }] });
+  }
   await page.goto("/memberships");
   await expect(page.getByText("Jordan Lee").first()).toBeVisible();
   await snap(page, "fitness-members", "Jordan Lee");
   for (const [name, startMinute, weekdays] of [["Spin", 390, [1, 3, 5]], ["Strength basics", 540, [2, 4]], ["Lunch HIIT", 725, [1, 2, 3, 4, 5]], ["Evening yoga", 1080, [2, 4]]] as const)
     await b.api("POST", "/classes", { name, instructorUserId: b.staff, weekdays, startMinute, durationMinutes: 45, capacity: 16, dropinCents: 1500, startsOn: b.today });
+  await b.fillClasses(members);
   await page.goto("/classes");
+  await page.getByRole("button", { name: "Next week" }).click();
   await expect(page.getByText("Lunch HIIT").first()).toBeVisible();
-  await snap(page, "fitness-classes");
+  await snap(page, "fitness-classes", "Next week");
 });
 
 test("studio", async ({ page }) => {
   const b = await business(page, /^Martial arts studio/, "River City Karate");
   for (const [name, startMinute, weekdays] of [["Little Dragons", 960, [1, 2, 3, 4, 5]], ["Kids karate", 1020, [1, 2, 3, 4, 5]], ["Adult beginners", 1080, [1, 2, 3, 4, 5]], ["Sparring", 1150, [2, 4]]] as const)
     await b.api("POST", "/classes", { name, instructorUserId: b.staff, weekdays, startMinute, durationMinutes: 45, capacity: 18, dropinCents: 1500, startsOn: b.today });
+  await b.fillClasses(await Promise.all(PEOPLE.map((n) => b.client(n))));
   await page.goto("/classes");
+  await page.getByRole("button", { name: "Next week" }).click();
   await expect(page.getByText("Kids karate").first()).toBeVisible();
-  await snap(page, "studio-classes");
+  await snap(page, "studio-classes", "Next week");
   await b.api("POST", "/levels", { starter: "belts" });
   await page.goto("/levels");
   await expect(page.getByText("White belt").first()).toBeVisible();
@@ -152,7 +186,8 @@ test("lessons", async ({ page }) => {
   await page.goto(`/lessons/${a}/${plusDays(b.today, -2)}`);
   await page.getByLabel("What we covered").fill("C major scale, hands together. First half of the spring recital piece.");
   await page.getByLabel("Homework or practice").fill("Play the scale 5 times a day, slowly. Bars 1 to 8 with the metronome at 60.");
-  await snap(page, "lessons-note");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await snap(page, "lessons-note", "Lesson note");
 });
 
 test("beauty", async ({ page, browser }, info) => {
@@ -165,6 +200,7 @@ test("beauty", async ({ page, browser }, info) => {
   await snap(page, "beauty-visit");
   const token = (await b.api("POST", `/clients/${id}/intake/requests`, { kinds: ["beauty"], mode: "link" })).token as string;
   const m = await clientPhone(browser, info);
+  await m.setViewportSize({ width: 412, height: 760 });
   await m.goto(`/intake#${token}`);
   await m.getByRole("checkbox", { name: "Lash glue or other adhesives" }).check();
   await m.evaluate(() => (document.activeElement as HTMLElement).blur());
@@ -178,12 +214,13 @@ test("salon", async ({ page, browser }, info) => {
   const b = await business(page, /^Hair salon/, "Marlow Hair Co.");
   await b.day([["Haircut and style", 60, 55], ["Full color", 120, 140], ["Kids cut", 30, 25], ["Balayage", 120, 185]]);
   await b.dayView();
-  await snap(page, "salon-schedule");
+  await snap(page, "salon-schedule", "Go to date");
   const hours = Array.from({ length: 7 }, (_, weekday) => ({ weekday, startMinute: 540, endMinute: 1080 }));
   await b.api("PUT", `/staff/${b.staff}/hours`, { hours }).catch(() => undefined);
   const slug = `marlow-${uid()}`;
   await b.api("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 60, noticeHours: 0, bufferMinutes: 0 });
   const m = await clientPhone(browser, info);
+  await m.setViewportSize({ width: 412, height: 760 });
   await m.goto(`/book/${slug}`);
   await expect(m.getByText("Full color").first()).toBeVisible();
   await m.waitForTimeout(400);
@@ -215,21 +252,22 @@ test("retail", async ({ page }) => {
   await page.goto("/accounting");
   await page.getByRole("link", { name: /Sales by service and product/ }).click();
   await expect(page.getByText("Soy candle").first()).toBeVisible();
-  await snap(page, "retail-report");
+  await snap(page, "retail-report", "Items sold");
 });
 
 test("services", async ({ page }) => {
-  const b = await business(page, /^House or office cleaning/, "Bright Side Cleaning");
+  const b = await business(page, /^House or office cleaning/, "Bright Cleaning");
   await b.day([["Weekly house cleaning", 120, 140], ["Office cleaning", 90, 180], ["Move-out cleaning", 180, 320]], 480);
   await b.dayView();
-  await snap(page, "services-schedule");
+  await snap(page, "services-schedule", "Go to date");
   await b.invoice("Lakeside Dental", "Office cleaning, November", 720, 30, 720);
   await b.invoice("Harper Family", "Weekly house cleaning, 4 visits", 560, 20);
   await b.invoice("Oak and Main Realty", "Move-out cleaning, 2 homes", 640, 6);
   await b.invoice("Riverside Yoga", "Studio cleaning, December", 380, 3, 380);
   await page.goto("/invoices");
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "All", exact: true }).click();
   await expect(page.getByText("Lakeside Dental").first()).toBeVisible();
-  await snap(page, "services-invoices");
+  await snap(page, "services-invoices", "All");
 });
 
 test("software", async ({ page }) => {
@@ -238,8 +276,9 @@ test("software", async ({ page }) => {
   await b.invoice("Harbor Coaching", "Setup and training", 450, 12, 450);
   await b.invoice("Summit Outfitters", "Custom report", 800, 5);
   await page.goto("/invoices");
+  await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "All", exact: true }).click();
   await expect(page.getByText("Northwind Studio").first()).toBeVisible();
-  await snap(page, "software-invoices");
+  await snap(page, "software-invoices", "All");
   await page.goto("/accounting");
   await page.getByRole("link", { name: /Profit and loss/ }).first().click();
   await expect(page.getByText(/Profit|profit/).first()).toBeVisible();

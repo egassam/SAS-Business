@@ -77,10 +77,7 @@ export function page(p: BusinessPage): string {
           <h1>${esc(p.title)}</h1>
           <p class="lead">${esc(p.lead)}</p>
           <p>${esc(p.intro)}</p>
-          <ul class="kinds" aria-label="Who it's for">
-${kindsOf(p).map((k) => `            <li>${esc(k)}</li>`).join("\n")}
-          </ul>
-          <div class="hero-actions">
+${kindsOf(p).length > 1 ? `          <ul class="kinds" aria-label="Who it's for">\n${kindsOf(p).map((k) => `            <li>${esc(k)}</li>`).join("\n")}\n          </ul>\n` : ""}          <div class="hero-actions">
             <a class="btn btn-big" href="#early-list">Join the early list</a>
           </div>
         </div>
@@ -99,7 +96,7 @@ ${p.features.map((f) => `          <li><h3>${esc(f.name)}</h3><p>${esc(f.text)}<
     </section>
     <section class="alt" aria-labelledby="every-h">
       <div class="wrap">
-        <h2 id="every-h">And what every business gets</h2>
+        <h2 id="every-h">And the rest of the app</h2>
         <p class="intro">Turn on what you use and hide the rest. The app starts with the usual tools for your kind of business, and you can mix in any of the others.</p>
         <ul class="kinds">
           <li><a href="/#features">Everything it does</a></li>

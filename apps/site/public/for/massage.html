@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- Made by apps/site/scripts/build-pages.ts from src/business-pages.ts. Change it there. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>App for massage therapists: No SAS Business</title>
+  <meta name="description" content="Booking, intake forms, notes and payments, solo or with a team. For the work between the sessions as much as the sessions themselves.">
+  <meta name="theme-color" content="#0b1530">
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="No SAS Business">
+  <meta property="og:title" content="App for massage therapists: No SAS Business">
+  <meta property="og:description" content="Booking, intake forms, notes and payments, solo or with a team.">
+  <meta property="og:image" content="https://nosasbusiness.com/share.jpg">
+  <meta property="og:image:alt" content="No SAS Business. All business. No SAS.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://nosasbusiness.com/for/massage">
+  <meta property="og:url" content="https://nosasbusiness.com/for/massage">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <header class="top">
+    <div class="wrap bar">
+      <a class="brand" href="/"><img src="/mark.svg" alt="" width="36" height="36"><span class="wordmark"><span class="wm-no">No</span> <span class="wm-sas">SAS</span> Business</span></a>
+      <a class="btn" href="/#early-list">Join the early list</a>
+    </div>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <div class="wrap type-hero">
+        <div>
+          <p class="crumb"><a href="/#types">All business types</a></p>
+          <h1>For massage therapists</h1>
+          <p class="lead">Booking, intake forms, notes and payments, solo or with a team.</p>
+          <p>For the work between the sessions as much as the sessions themselves.</p>
+          <div class="hero-actions">
+            <a class="btn btn-big" href="#early-list">Join the early list</a>
+          </div>
+        </div>
+        <div class="shots">
+          <figure>
+            <img src="/screens/massage-schedule.webp" width="412" height="760" alt="The day's schedule on a phone, with massage visits and their times.">
+            <figcaption>Your day, with who's next</figcaption>
+          </figure>
+          <figure>
+            <img src="/screens/massage-form.webp" width="412" height="760" alt="A client's health history form on a phone, with a body map to tap where it hurts." loading="lazy">
+            <figcaption>Clients tap where it hurts</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+    <section aria-labelledby="does-h">
+      <div class="wrap">
+        <h2 id="does-h">What it does for you</h2>
+        <ul class="features">
+          <li><h3>Online booking</h3><p>Clients pick a service, a person and an open time from your own booking page. They get an email when an appointment is booked, moved or cancelled, and a reminder before it.</p></li>
+          <li><h3>Intake forms on their phone</h3><p>Health history and consent, signed before they arrive. Clients tap where it hurts on a body map.</p></li>
+          <li><h3>SOAP notes that start themselves</h3><p>The spots and words from the client's form are already in the note. Add areas, pressure and techniques, then sign.</p></li>
+          <li><h3>Packages and gift certificates</h3><p>Sell a package of sessions and see what's left on each. Sell gift certificates at the desk or online, printed or emailed.</p></li>
+          <li><h3>Checkout in a few taps</h3><p>Card, cash, check, Venmo, Cash App, a package, a gift certificate or account credit, with a tip.</p></li>
+          <li><h3>Fill the empty times</h3><p>A waitlist emails everyone who fits when someone cancels, and one tap makes a post of today's open times.</p></li>
+          <li><h3>Bring clients back</h3><p>See who is past their usual time. Send &quot;we miss you&quot;, thank-you and birthday emails on their own.</p></li>
+          <li><h3>Rooms and team</h3><p>Two visits never share a room. Each therapist sees their own clients, and a client can be shared when they say yes.</p></li>
+        </ul>
+      </div>
+    </section>
+    <section class="alt" aria-labelledby="every-h">
+      <div class="wrap">
+        <h2 id="every-h">And the rest of the app</h2>
+        <p class="intro">Turn on what you use and hide the rest. The app starts with the usual tools for your kind of business, and you can mix in any of the others.</p>
+        <ul class="kinds">
+          <li><a href="/#features">Everything it does</a></li>
+          <li><a href="/#types">All business types</a></li>
+          <li><a href="/#privacy-h">How it keeps things private</a></li>
+        </ul>
+      </div>
+    </section>
+    <section id="early-list" aria-labelledby="join-h">
+      <div class="wrap join">
+        <div>
+          <h2 id="join-h">Be first in line</h2>
+          <p class="intro">No SAS Business is opening to more businesses soon. Join the early list and we'll email you when it's your turn. Pricing is on the way too, and the early list hears first.</p>
+          <p class="small">We'll only use your email to tell you about No SAS Business. Read our <a href="/privacy">privacy page</a>.</p>
+        </div>
+        <div id="join-box">
+          <form id="join-form" action="/api/early-list" method="post" novalidate>
+            <div class="field">
+              <label for="name">Your name</label>
+              <input id="name" name="name" autocomplete="name" maxlength="100" required>
+            </div>
+            <div class="field">
+              <label for="email">Email</label>
+              <input id="email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required>
+            </div>
+            <div class="field">
+              <label for="businessType">Kind of business</label>
+              <select id="businessType" name="businessType" required>
+              <option value="">Choose one</option>
+              <option>Medical or dental practice</option>
+              <option selected>Massage therapy</option>
+              <option>Gym, fitness or wellness</option>
+              <option>Yoga, dance or martial arts studio</option>
+              <option>Tutoring and music lessons</option>
+              <option>Lash, brow and waxing</option>
+              <option>Salon, spa or barber</option>
+              <option>Restaurant or café</option>
+              <option>Retail store</option>
+              <option>Home or professional services</option>
+              <option>Software company</option>
+              <option>Something else</option>
+              </select>
+            </div>
+            <div class="hp" aria-hidden="true">
+              <label for="website">Leave this empty</label>
+              <input id="website" name="website" tabindex="-1" autocomplete="off">
+            </div>
+            <p id="join-error" class="error" role="alert"></p>
+            <button class="btn btn-big btn-block" type="submit">Join the early list</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <p class="foot-brand"><img src="/mark.svg" alt="" width="32" height="32"><span class="wordmark"><span class="wm-no">No</span> <span class="wm-sas">SAS</span> Business</span></p>
+      <p>All business. No SAS.</p>
+      <p class="foot-links"><a href="mailto:nosasbusiness@gmail.com">nosasbusiness@gmail.com</a><a href="/#types">Business types</a><a href="/privacy">Privacy</a></p>
+      <p>© 2026 No SAS Business</p>
+    </div>
+  </footer>
+  <script src="/site.js" defer></script>
+</body>
+</html>

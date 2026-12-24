@@ -17,7 +17,7 @@ export interface BusinessPage {
   note?: string;
 }
 
-const booking = (who: string, what = "appointment") => ({ name: "Online booking", text: `${who} pick a service, a person and an open time from your own booking page. They get an email when an ${what} is booked, moved or cancelled, and a reminder before it.` });
+const booking = (who: string, what = "an appointment") => ({ name: "Online booking", text: `${who} pick a service, a person and an open time from your own booking page. They get an email when ${what} is booked, moved or cancelled, and a reminder before it.` });
 
 export const BUSINESS_PAGES: readonly BusinessPage[] = [
   {
@@ -43,7 +43,7 @@ export const BUSINESS_PAGES: readonly BusinessPage[] = [
   {
     template: "massage", slug: "massage", title: "For massage therapists",
     lead: "Booking, intake forms, notes and payments, solo or with a team.",
-    intro: "No SAS Business was started by a massage therapist, for the work between the sessions as much as the sessions.",
+    intro: "For the work between the sessions as much as the sessions themselves.",
     features: [
       booking("Clients"),
       { name: "Intake forms on their phone", text: "Health history and consent, signed before they arrive. Clients tap where it hurts on a body map." },
@@ -83,7 +83,7 @@ export const BUSINESS_PAGES: readonly BusinessPage[] = [
     lead: "Classes, memberships and every student's level in one app.",
     intro: "For yoga, Pilates and barre, dance, martial arts, gymnastics and cheer.",
     features: [
-      { name: "Class schedule", text: "Classes that repeat each week, with the instructor, room and most people. Swap in a substitute or cancel one date, and everyone booked is emailed." },
+      { name: "Class schedule", text: "Classes that repeat each week, with the instructor, room and most people. Swap in a substitute, or cancel one date and everyone booked is emailed." },
       { name: "Students book themselves", text: "From their phone, with a waitlist when a class is full. Drop-ins pay online." },
       { name: "Memberships and family plans", text: "Unlimited or a set number of classes, monthly or yearly, one person or the whole family, charged to their card." },
       { name: "Belts and levels", text: "Start from a ready list or name your own. Each student's level and the dates they earned them are on their page, and they see it too." },
@@ -106,7 +106,7 @@ export const BUSINESS_PAGES: readonly BusinessPage[] = [
       { name: "A note after each lesson", text: "Write what you covered and what to practice. The parent sees both online. A private note stays with you." },
       { name: "Attendance", text: "Mark came, late or missed in one tap, right from the schedule." },
       { name: "Missed lessons, your way", text: "Charge it, don't charge it, or owe a make-up. You choose each time, and the app counts the make-ups owed." },
-      booking("Parents", "hour"),
+      booking("Parents", "a lesson"),
       { name: "Same time every week", text: "Set a lesson to repeat, and skip only the dates that don't work." },
       { name: "Packages and monthly bills", text: "Sell a set of lessons up front, or send one bill at the end of the month." },
       { name: "More than one teacher", text: "Each teacher has their own schedule and sees notes only for their own students." },

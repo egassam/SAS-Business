@@ -5,9 +5,12 @@
   "description": "nosasbusiness.com: the public website (Cloudflare Pages, with a function for the early list).",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "pages": "node --import tsx scripts/build-pages.ts write",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   }

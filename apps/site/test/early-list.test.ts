@@ -3,7 +3,7 @@ import { onRequestPost, type KV } from "../functions/api/early-list.js";
 import { BUSINESS_TYPES, checkSignup, signupKey } from "../src/early-list.js";
 
 const now = new Date("2026-12-02T15:00:00Z");
-const good = { name: "Jamie Rivera", email: "Jamie@Example.com", businessType: "Massage or bodywork" };
+const good = { name: "Jamie Rivera", email: "Jamie@Example.com", businessType: "Massage therapy" };
 
 class MemoryKV implements KV {
   data = new Map<string, string>();
@@ -26,7 +26,7 @@ describe("checkSignup", () => {
   it("accepts a sign-up and tidies the email", () => {
     expect(checkSignup({ ...good, name: "  Jamie Rivera " }, now)).toEqual({
       ok: true,
-      signup: { name: "Jamie Rivera", email: "jamie@example.com", businessType: "Massage or bodywork", joinedAt: "2026-12-02T15:00:00.000Z" },
+      signup: { name: "Jamie Rivera", email: "jamie@example.com", businessType: "Massage therapy", joinedAt: "2026-12-02T15:00:00.000Z" },
     });
   });
   it("says what's missing in plain words", () => {
@@ -52,7 +52,7 @@ describe("POST /api/early-list", () => {
     await onRequestPost({ request: postJson({ ...good, name: "Someone Else" }), env: { EARLY_LIST: kv } });
     expect(kv.data.size).toBe(1);
     expect(kv.data.get(signupKey("jamie@example.com"))).toBe(first);
-    expect(JSON.parse(first!)).toMatchObject({ name: "Jamie Rivera", businessType: "Massage or bodywork" });
+    expect(JSON.parse(first!)).toMatchObject({ name: "Jamie Rivera", businessType: "Massage therapy" });
   });
   it("returns the problem for the page to show", async () => {
     const res = await onRequestPost({ request: postJson({ ...good, email: "nope" }), env: { EARLY_LIST: new MemoryKV() } });

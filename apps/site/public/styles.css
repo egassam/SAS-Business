@@ -148,3 +148,18 @@ footer p { margin: 0; }
 .screen { overflow: hidden; }
 .screen-top, .paid-card { flex-wrap: wrap; }
 .appt .who, .appt .what { overflow-wrap: anywhere; }
+
+/* Business types: the list on the home page, and each type's own page. */
+.after { margin-top: 20px; }
+.types h3 a { display: inline-flex; align-items: center; min-height: 24px; }
+.kinds a { display: inline-flex; align-items: center; min-height: 24px; }
+.type-hero { display: grid; gap: 32px; }
+.type-hero h1 { font-size: clamp(2rem, 7vw, 3.2rem); }
+.hero .kinds li { border-color: #64748b; color: #f1f5f9; font-size: 0.95rem; padding: 4px 12px; }
+.hero .crumb a { color: #bfdbfe; display: inline-flex; align-items: center; min-height: 24px; }
+.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; max-width: 620px; }
+.shots figure { margin: 0; }
+.shots img { display: block; width: 100%; height: auto; border-radius: 20px; border: 6px solid #020617; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); }
+.shots figcaption { margin-top: 10px; font-size: 0.95rem; color: #e2e8f0; overflow-wrap: anywhere; }
+.note { margin: 24px 0 0; padding: 14px 18px; border-left: 4px solid var(--primary); background: var(--surface); border-radius: 0 12px 12px 0; }
+@media (min-width: 860px) { .type-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; } }

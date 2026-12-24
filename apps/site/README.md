@@ -1,10 +1,16 @@
 # nosasbusiness.com
 
 The public website for No SAS Business: a home page, a privacy page and a thank-you
-page, plus the early list. No build step. It runs as a Cloudflare Worker with static assets
+page, a page for each business type, plus the early list. The pages are committed as plain files. It runs as a Cloudflare Worker with static assets
 (`wrangler.jsonc` at the repository root); `functions/` also works as a Pages Function.
 
 - `public/`: the pages, styles, script and images (served as they are).
+- `src/business-pages.ts`: the words for each business type's page. After a change run
+  `pnpm --filter @sas/site pages`, which makes `public/for/*.html`, the lists on the home page and the sitemap
+  (`scripts/build-pages.ts`); a test fails if they're out of date or the app has a type without a page.
+- `public/screens/`: pictures of the app with made-up people. To retake them, in `apps/web`:
+  `SITE_PICTURES=/tmp/pics npx playwright test site-pictures --project=phone --workers=1`, then
+  `python3 apps/site/scripts/pictures.py /tmp/pics`.
 - `functions/api/early-list.ts`: `POST /api/early-list`, saves to the `EARLY_LIST` KV namespace.
 - `src/early-list.ts`: the checks for a sign-up (tested in `test/`).
 - Browser and accessibility tests: `apps/web/e2e/site.spec.ts`.
