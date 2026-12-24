@@ -31,7 +31,7 @@ export const OWNER_TODOS: OwnerTodo[] = [
   },
   {
     id: "texting", auto: true, title: "Get the texting number approved",
-    steps: "AWS sent the application back on December 14, 2026. The new one is for BCS Wellness only, and Claude sends it in after you say OK. When it's approved, ask Claude to finish turning on texts (AWS setup, step 16c).",
+    steps: "AWS sent the application back on December 14, 2026. A new one, for BCS Wellness only, was sent in on December 24, 2026. Keep Send reminder texts and online booking on while they review it. When it's approved, ask Claude to finish turning on texts (AWS setup, step 16c).",
     links: [{ label: "AWS phone numbers", url: "https://console.aws.amazon.com/sms-voice/home" }],
   },
   {
