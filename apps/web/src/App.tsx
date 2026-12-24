@@ -292,10 +292,10 @@ export function App() {
   }
 
   // The privacy policy and texting terms: public (linked from the booking page and the texting number's carrier registration).
-  if (location.pathname === "/privacy" || location.pathname === "/sms-terms") {
+  if (location.pathname === "/privacy" || /^\/sms-terms(\/|$)/.test(location.pathname)) {
     return (
       <Layout showNav={false}>
-        {location.pathname === "/privacy" ? <Privacy /> : <SmsTerms />}
+        {location.pathname === "/privacy" ? <Privacy /> : <SmsTerms slug={location.pathname.split("/")[2]} />}
       </Layout>
     );
   }

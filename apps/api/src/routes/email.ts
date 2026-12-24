@@ -13,7 +13,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto, textingA
     const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
-        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours, text_reminders
+        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours, text_reminders, text_number_id
            FROM businesses WHERE id = $1`,
         [m.businessId],
       )
@@ -34,7 +34,9 @@ export async function registerEmail(app: FastifyInstance, { db, crypto, textingA
       reminderHours: b.reminder_hours,
       /** Text reminders for clients who agreed to texts (owner, 2026-12-10). */
       textReminders: b.text_reminders,
-      /** Whether the app's texting number is set up yet. */
+      /** Whether this business has its own texting number (one number, one business). */
+      hasTextNumber: !!b.text_number_id,
+      /** Whether texts are being sent yet (the carriers approve the number first). */
       textingAvailable,
     };
   });

@@ -307,11 +307,11 @@ export async function sendDueReminders(
   const texts = { sent: 0, failed: 0 };
   const sms = opts.sms ?? null;
   const businesses = (
-    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string; email_on: boolean; text_on: boolean }>(
+    await db.query<{ id: string; timezone: string; reminder_hours: number; name: string; display_name: string | null; contact_phone: string | null; phone_contact: string; email_on: boolean; text_on: boolean; text_number_id: string | null }>(
       `SELECT id, timezone, reminder_hours, name, display_name, contact_phone, phone_contact,
-              (reminders_enabled AND smtp_host IS NOT NULL) AS email_on, text_reminders AS text_on
+              (reminders_enabled AND smtp_host IS NOT NULL) AS email_on, (text_reminders AND text_number_id IS NOT NULL) AS text_on, text_number_id
          FROM businesses
-        WHERE closed_at IS NULL AND plan_status <> 'practice' AND ((reminders_enabled AND smtp_host IS NOT NULL)${sms ? " OR text_reminders" : ""})${opts.businessId ? " AND id = $1" : ""}`,
+        WHERE closed_at IS NULL AND plan_status <> 'practice' AND ((reminders_enabled AND smtp_host IS NOT NULL)${sms ? " OR (text_reminders AND text_number_id IS NOT NULL)" : ""})${opts.businessId ? " AND id = $1" : ""}`,
       opts.businessId ? [opts.businessId] : [],
     )
   ).rows;
@@ -447,7 +447,7 @@ export async function sendDueReminders(
             continue;
           }
           try {
-            await sms.send(to, reminderText({ business: b.display_name || b.name, date, minute: a.start_minute, changeLink, phone: b.contact_phone, phoneVia: b.phone_contact }));
+            await sms.send(to, reminderText({ business: b.display_name || b.name, date, minute: a.start_minute, changeLink, phone: b.contact_phone, phoneVia: b.phone_contact }), b.text_number_id!);
             await db.query("UPDATE text_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [textRow.id]);
             texts.sent++;
           } catch (err) {

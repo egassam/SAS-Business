@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import pg from "pg";
 import { expectAccessible, massagePractice, uid } from "./helpers";
 
 const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -23,6 +24,17 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   await massagePractice(page);
   const me = (await call(page, "GET", "/api/auth/me")).json;
   const b = `/api/businesses/${me.businesses[0].id}`;
+
+  // Without its own texting number the business can't turn texts on.
+  await page.goto("/email");
+  await expect(page.getByRole("checkbox", { name: /Send reminder texts/ })).toBeDisabled();
+  await expect(page.getByText(/phone carriers want each business to have its own approved texting number/)).toBeVisible();
+  await expectAccessible(page, "email and reminders without a texting number");
+  const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
+  await db.connect();
+  await db.query("UPDATE businesses SET text_number_id = $2 WHERE id = $1", [me.businesses[0].id, `phone-${me.businesses[0].id}`]);
+  await db.end();
+  await page.goto("/");
 
   // Email and reminders: turn on reminder texts (no email account needed for texts).
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
@@ -64,10 +76,30 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   const tick = client.getByRole("checkbox", { name: /Text me appointment reminders/ });
   await expect(tick).not.toBeChecked();
   await expect(tick).toHaveAccessibleDescription(/Reply STOP to stop/);
-  await expect(client.getByRole("link", { name: "Texting terms" })).toHaveAttribute("href", "/sms-terms");
+  await expect(client.getByRole("link", { name: "Texting terms" })).toHaveAttribute("href", `/sms-terms/${slug}`);
   await expect(client.getByRole("link", { name: "privacy policy" })).toHaveAttribute("href", "/privacy");
   await expectAccessible(client, "booking page with text tick box");
   await tick.check();
+  // The texting terms name this business.
+  const terms = await ctx.newPage();
+  await terms.goto(`/sms-terms/${slug}`);
+  const businessName = me.businesses[0].name as string;
+  await expect(terms.getByRole("heading", { level: 1, name: `${businessName} appointment reminder texts: terms` })).toBeVisible();
+  await expect(terms.getByRole("main")).toContainText(`Each text starts with "${businessName}"`);
+  await expectAccessible(terms, "a business's texting terms");
+  await noHorizontalScroll(terms);
+  // While the carriers approve the number, the box says texts aren't being sent yet.
+  await terms.route(`**/api/book/${slug}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), textsSoon: true } });
+  });
+  await terms.goto(`/book/${slug}`);
+  await terms.getByRole("radio", { name: /60-minute massage/ }).check();
+  await terms.getByLabel("Or pick another date").fill(plusDays(today, 2));
+  await terms.getByRole("radio", { name: "10:00 AM", exact: true }).check();
+  await expect(terms.getByRole("checkbox", { name: /Text me appointment reminders/ })).toHaveAccessibleDescription(/Texts are starting soon: until then, none are sent/);
+  await expectAccessible(terms, "booking page before texts start");
+  await terms.close();
   await client.getByRole("checkbox", { name: "I agree to the cancellation policy." }).check();
   await client.getByRole("button", { name: /^Book 60-minute massage/ }).click();
   await expect(client.getByRole("heading", { name: "You're booked!" })).toBeFocused();

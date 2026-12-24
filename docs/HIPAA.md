@@ -507,7 +507,7 @@ Better designs (2026-12-18):
 - Look only: the app only reads from Stripe (GET requests). Sync errors are kept in plain words chosen by the app, never Stripe's raw message (which can carry ids or keys).
 
 ## Text reminders (2026-12-10)
-- Vendor: AWS End User Messaging SMS, under the AWS BAA. One shared toll-free number for the app.
+- Vendor: AWS End User Messaging SMS, under the AWS BAA. Each business texts from its own registered number (`businesses.text_number_id`, 2026-12-24).
 - What a text says: the business's name, the date and time, a change link or the business's phone, and the opt-out words. No client name, service or health details (`reminderText` in `packages/core/src/text-reminders.ts`).
 - Consent: off until the client agrees (tick box on online booking, or staff tick it on the client page after the client says yes). When and how is kept (`text_ok_at`, `text_ok_source`); audit `client.text_consent` (ids only). A changed phone number turns it off; a STOP reply turns it off (audit `client.text_opt_out`).
 - `text_log` keeps no phone numbers or message text; Recent texts (owner) is audited `text_log.list`. Errors keep the AWS reason code only.

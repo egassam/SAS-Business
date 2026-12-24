@@ -433,30 +433,37 @@ If Claude can't answer (form not done, an AWS problem), the coach falls back to 
 "AI coach fell back to the built-in guide: <error name>" (`journalctl`/CloudWatch `/sas/app`). To use Claude Haiku 5.5
 later, put `us.anthropic.claude-haiku-5-5` in place of the model id in the same file (the policy already allows it).
 
-## 16c. Text reminders (owner, 2026-12-10)
-Reminder texts go out through **AWS End User Messaging SMS** (covered by the AWS BAA) from one shared **toll-free
-number** for the whole app; each text starts with the business's name. Cost: about $2 a month for the number plus
-about 1 cent a text (US carriers add a small fee). Steps (each needs the owner's OK; nothing is created before):
-Done 2026-12-10: number +1 833-750-6791 (`phone-5146cac2e0554d8cb0d2f3b5dcd810f5`) and draft registration
-`registration-99577f691e4a4be19357eba27eb2b849`, waiting for the owner's business details. Public pages for the
-registration: `https://app.nosasbusiness.com/privacy` and `/sms-terms`; opt-in screenshot `docs/screenshots/sms-opt-in.png`.
-The account starts in texting test mode ($1 a month, verified numbers only): after approval, open an AWS Support
-request to move to production and raise the monthly limit.
-1. **Request the number and register it** (End User Messaging SMS console, US East (Ohio): Phone numbers → Request
-   originator → United States, Toll-free, SMS, Transactional). The toll-free registration asks for the company's
-   details, how clients agree to texts (the "Text me appointment reminders" tick box on the booking page and the
-   client page; a screenshot of the booking page tick box), and a sample text:
-   `BCS Wellness: Reminder of your appointment Fri, Dec 11 at 10:00 AM. To change it, call (785) 555-0100. Reply STOP to opt out.`
-   The registration's privacy policy and terms URLs must match what clients see at the tick box (both are linked there).
-   Approval usually takes a couple of weeks. Keep HELP and STOP keyword answers on (AWS's defaults).
-2. **Permission:** the role policy `sas-texts` (in the template) lets the server send texts only.
-3. **Switch the server on**, once the number is approved, in Session Manager (put in the number's id, `phone-...`):
+## 16c. Text reminders (owner, 2026-12-10; one number per business since 2026-12-24)
+Reminder texts go out through **AWS End User Messaging SMS** (covered by the AWS BAA). A toll-free number can belong to
+only one business (AWS's rule: "Invalid Multi Numbers"), so **each business that texts needs its own number and
+registration**; the number's id is saved in `businesses.text_number_id` and only that business sends from it. Cost: about
+$2 a month a number plus about 1 cent a text (US carriers add a small fee). Each step needs the owner's OK.
+
+**BCS Wellness:** +1 833-750-6791 (`phone-5146cac2e0554d8cb0d2f3b5dcd810f5`), registration
+`registration-99577f691e4a4be19357eba27eb2b849`. Version 1 (for No SAS Business, shared) was sent in 2026-12-10 and sent
+back 2026-12-14. To send it again: `CreateRegistrationVersion`, fill **every** field (a new version starts empty), show the
+owner, then `SubmitRegistrationVersion` on their OK. Then check with `DescribeRegistrations` every few days: AWS doesn't
+email the app when it's answered.
+
+What the reviewers compare, so it must all say the same business: the legal name and DBA, the website (its address too), the
+contact, the use case, the samples (exactly what `reminderText` sends), the opt-in description, the opt-in screenshot (the
+real booking page, never sample data under another business's name), and the texting terms (`/sms-terms/<booking address>`).
+The box "Text me appointment reminders" must show on the public booking page while they review: it does once the business
+has a number and Send reminder texts is ticked (More → Email and reminders), saying that texts are starting soon.
+
+After approval:
+1. **Permission:** the role policy `sas-texts` (in the template) lets the server send texts only.
+2. **Leave texting test mode** ($1 a month, verified numbers only): an AWS Support request for production and a higher limit.
+3. **HELP and STOP** keyword answers stay on; set the HELP reply to name the business and its contact.
+4. **Switch the server on** in Session Manager. This turns texting on for every business with a number, so check that each
+   number is approved first:
    ```
-   sudo sed -i 's|^SMS_PROVIDER=off$|SMS_PROVIDER=aws\nSMS_ORIGINATION_ID=phone-XXXXXXXX|' /opt/sas-config/start.sh
+   sudo sed -i 's|^SMS_PROVIDER=off$|SMS_PROVIDER=aws|' /opt/sas-config/start.sh
    sudo /opt/sas-config/start.sh
    ```
-   (On a server set up before 2026-12-10, `SMS_PROVIDER=off` isn't in the file yet: add the two lines after
-   `BEDROCK_MODEL_ID=...` instead.) Until then, owners can turn texts on and clients can agree; texts start when it's on.
+   (On a server set up before 2026-12-10, `SMS_PROVIDER=off` isn't in the file yet: add `SMS_PROVIDER=aws` after
+   `BEDROCK_MODEL_ID=...` instead.)
+For a second business's number: give it its own opt-out list, so a STOP to one business doesn't stop another's texts.
 
 ## 16d. Workout videos (owner approved, 2026-12-23)
 One private bucket, `sas-<account>-videos`, in US East (Ohio), in a stack of its own (`sas-videos`, template

@@ -2,7 +2,7 @@ import { reachBy } from "./phone-contact.js";
 import { formatMinute } from "./recurrence.js";
 
 /**
- * Text message reminders (owner, 2026-12-10). One shared toll-free number sends for every business, so each
+ * Text message reminders (owner, 2026-12-10). Each business texts from its own number (2026-12-24), and each
  * text starts with the business's name. No client name, service or health details: the date, time and how to
  * change it only. Carriers require the opt-out words.
  */

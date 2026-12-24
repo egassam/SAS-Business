@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { FieldCrypto } from "../src/crypto.js";
@@ -6,25 +7,34 @@ import { sendDueReminders } from "../src/email.js";
 import { MockSmsSender } from "../src/sms.js";
 import { H, setupApp, signUp } from "./helpers.js";
 
+const DATA_KEY = randomBytes(32).toString("base64");
 let app: FastifyInstance;
 let db: Db;
 let crypto: FieldCrypto;
 
 beforeAll(async () => {
-  ({ app, db, crypto } = await setupApp({ SMS_PROVIDER: "mock" }));
+  ({ app, db, crypto } = await setupApp({ SMS_PROVIDER: "mock", DATA_KEY }));
 });
 afterAll(async () => {
   await app.close();
   await db.end();
 });
 
-async function setup() {
+/** The business's own texting number (one number, one business). */
+const giveNumber = async (businessId: string) => {
+  const id = `phone-${businessId}`;
+  await db.query("UPDATE businesses SET text_number_id = $2 WHERE id = $1", [businessId, id]);
+  return id;
+};
+
+async function setup({ number = true } = {}) {
   const { cookie } = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
   const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
   const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
     app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });
   const settings = { host: "", port: 465, secure: true, user: "", fromName: "", fromAddress: "", contactPhone: "(785) 555-0100", remindersEnabled: false, reminderHours: 24 };
+  if (number) await giveNumber(businessId);
   return { businessId, ownerId, req, settings };
 }
 // Monday 2026-12-07 at 12:00 UTC; a visit Tuesday at 10:00 is 22 hours away.
@@ -36,7 +46,7 @@ describe("text reminders", () => {
     const sms = new MockSmsSender();
     // Turned on by the owner (no email account needed).
     expect((await t.req("PUT", "/email/settings", { ...t.settings, textReminders: true })).statusCode).toBe(200);
-    expect((await t.req("GET", "/email/settings")).json()).toMatchObject({ textReminders: true, textingAvailable: true });
+    expect((await t.req("GET", "/email/settings")).json()).toMatchObject({ textReminders: true, hasTextNumber: true, textingAvailable: true });
     const yes = (await t.req("POST", "/clients", { name: "Jamie Rivera", phone: "(785) 555-0142" })).json().id;
     const no = (await t.req("POST", "/clients", { name: "Morgan Lee", phone: "(785) 555-0143" })).json().id;
     const bad = (await t.req("POST", "/clients", { name: "Avery Stone", phone: "555-0144" })).json().id;
@@ -48,7 +58,7 @@ describe("text reminders", () => {
     }
     expect(await sendDueReminders(db, crypto, NOW, { businessId: t.businessId, sms })).toEqual({ sent: 0, failed: 0, texts: { sent: 1, failed: 1 } });
     expect(sms.sent).toEqual([
-      { to: "+17855550142", text: "Healing Hands: Reminder of your appointment Tue, Dec 8 at 10:00 AM. To change it, call (785) 555-0100. Reply STOP to opt out." },
+      { to: "+17855550142", text: "Healing Hands: Reminder of your appointment Tue, Dec 8 at 10:00 AM. To change it, call (785) 555-0100. Reply STOP to opt out.", from: `phone-${t.businessId}` },
     ]);
     // Again: nothing more (the bad number isn't retried).
     expect((await sendDueReminders(db, crypto, NOW + 60_000, { businessId: t.businessId, sms })).texts).toEqual({ sent: 0, failed: 0 });
@@ -80,6 +90,45 @@ describe("text reminders", () => {
     expect((await t.req("GET", `/clients/${c}`)).json().textOk).toBe(true);
     await t.req("PUT", `/clients/${c}`, { name: "Jamie Rivera", phone: "785-555-0199" });
     expect((await t.req("GET", `/clients/${c}`)).json().textOk).toBe(false);
+  });
+
+  it("a business without its own number can't text, and clients aren't offered it", async () => {
+    const t = await setup({ number: false });
+    const other = await setup();
+    const sms = new MockSmsSender();
+    await t.req("PUT", "/email/settings", { ...t.settings, textReminders: true });
+    expect((await t.req("GET", "/email/settings")).json()).toMatchObject({ textReminders: true, hasTextNumber: false });
+    const c = (await t.req("POST", "/clients", { name: "Jamie Rivera", phone: "785-555-0161" })).json().id;
+    await t.req("PUT", `/clients/${c}/texts`, { ok: true });
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: c, date: "2026-12-08", startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
+    expect((await sendDueReminders(db, crypto, NOW, { businessId: t.businessId, sms })).texts).toEqual({ sent: 0, failed: 0 });
+    expect(sms.sent).toHaveLength(0);
+    const slug = `hh-nonum-${Date.now() % 1000000}`;
+    await t.req("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0 });
+    expect((await app.inject({ method: "GET", url: `/api/book/${slug}` })).json().textReminders).toBe(false);
+    // Two businesses can't share one number.
+    await expect(db.query("UPDATE businesses SET text_number_id = $2 WHERE id = $1", [t.businessId, `phone-${other.businessId}`])).rejects.toThrow(/businesses_text_number/);
+  });
+
+  it("while the carriers approve the number, clients can agree and the page says texts start soon", async () => {
+    const t = await setup();
+    await t.req("PUT", "/email/settings", { ...t.settings, textReminders: true });
+    const svc = (await t.req("POST", "/services", { name: "60-minute massage", durationMinutes: 60 })).json().id;
+    await t.req("PUT", `/staff/${t.ownerId}/hours`, { hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, startMinute: 540, endMinute: 720 })) });
+    const slug = `hh-soon-${Date.now() % 1000000}`;
+    await t.req("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0, bookableServiceIds: [svc] });
+    expect((await app.inject({ method: "GET", url: `/api/book/${slug}` })).json()).toMatchObject({ textReminders: true, textsSoon: false });
+    const off = await setupApp({ SMS_PROVIDER: "off", DATA_KEY });
+    try {
+      expect((await off.app.inject({ method: "GET", url: `/api/book/${slug}` })).json()).toMatchObject({ textReminders: true, textsSoon: true });
+      const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+      const booked = await off.app.inject({ method: "POST", url: `/api/book/${slug}`, headers: H, payload: { serviceId: svc, date, startMinute: 600, agreePolicy: true, name: "Jamie Rivera", email: "jamie.soon@example.com", phone: "(785) 555-0172", textOk: true } });
+      expect(booked.statusCode).toBe(201);
+      expect((await db.query("SELECT text_ok, text_ok_source FROM clients WHERE business_id = $1", [t.businessId])).rows[0]).toEqual({ text_ok: true, text_ok_source: "booking" });
+    } finally {
+      await off.app.close();
+      await off.db.end();
+    }
   });
 
   it("sends nothing when the business hasn't turned texts on", async () => {

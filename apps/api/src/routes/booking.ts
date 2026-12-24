@@ -69,7 +69,7 @@ export function registerBooking(
     inTransaction: typeof S.inTransaction;
     publicUrl?: string;
     bookingLimit?: number;
-    /** Text reminders are set up for the app (SMS_PROVIDER). */
+    /** Texts are being sent (SMS_PROVIDER). */
     textingAvailable?: boolean;
   },
 ): NotifyOpening {
@@ -174,7 +174,7 @@ export function registerBooking(
    * never the reason (the match may come from a phone number anyone can type).
    */
   async function matchClient(
-    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean },
+    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean; text_number_id?: string | null },
     chosen: string,
     who: { name: string; email: string; phone: string; textOk?: boolean },
     ip: string,
@@ -206,14 +206,14 @@ export function registerBooking(
       clientId = existing.id;
       // Consent counts for the number on file only when it's the number they typed, on a record matched by email.
       const onFilePhone = existing.phone_enc ? crypto.decrypt(existing.phone_enc).replace(/\D/g, "").slice(-10) : "";
-      if (body.textOk && textingAvailable && !!b.text_reminders && byEmail && digits.length >= 10 && onFilePhone === digits.slice(-10)) await recordTextConsent(b.id, clientId, ip);
+      if (body.textOk && offersTexts(b) && byEmail && digits.length >= 10 && onFilePhone === digits.slice(-10)) await recordTextConsent(b.id, clientId, ip);
     } else {
       clientId = (
         await db.query<{ id: string }>("INSERT INTO clients (business_id, name_enc, phone_enc, email_enc) VALUES ($1,$2,$3,$4) RETURNING id", [
           b.id, crypto.encrypt(body.name), crypto.encrypt(body.phone), crypto.encrypt(email),
         ])
       ).rows[0]!.id;
-      if (body.textOk && textingAvailable && !!b.text_reminders) await recordTextConsent(b.id, clientId, ip);
+      if (body.textOk && offersTexts(b)) await recordTextConsent(b.id, clientId, ip);
       await grantProvider(db, b.id, clientId, chosen, "booking", null);
       await recordAudit(db, { action: "client.create", outcome: "success", actorUserId: null, businessId: b.id, resourceType: "client", resourceId: clientId, ip: ip, metadata: { source: "online" } });
     }
@@ -306,11 +306,14 @@ export function registerBooking(
   /** How many openings "Soonest openings" shows. */
   const SOONEST_COUNT = 5;
 
+  /** Clients can agree to reminder texts: the owner turned them on and the business has its own number. */
+  const offersTexts = (b: { text_reminders?: boolean; text_number_id?: string | null }) => !!b.text_reminders && !!b.text_number_id;
+
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders, text_number_id,
                 stripe_secret_enc, stripe_publishable_key, (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL) AS takes_cards,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled,
                 (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
@@ -424,7 +427,9 @@ export function registerBooking(
       /** The membership Join page, when plans are offered online. */
       joinPath: b.join_online ? `/join/${req.params.slug}` : null,
       /** The page offers "Text me reminders" (the client agrees by ticking it). */
-      textReminders: textingAvailable && b.text_reminders,
+      textReminders: offersTexts(b),
+      /** Clients can agree now; texts start once the carriers approve the number. */
+      textsSoon: !textingAvailable,
       /** Shown before booking; the client agrees to it to book. */
       cancelPolicy: await cancelPolicyFor(db, b.id),
       /** The credit card surcharge notice (told in advance), or null when there is none. */
@@ -630,7 +635,7 @@ export function registerBooking(
     if (me) {
       if (share) await portal.shareWithProvider(b.id, me.id, chosen, req.ip);
       if (own?.savePhone) await portal.savePhone(b.id, me, body.phone, req.ip);
-      if (body.textOk && textingAvailable && !!b.text_reminders && body.phone.replace(/\D/g, "").length >= 10 && (own?.savePhone || sameDigits(body.phone, me.phone))) await recordTextConsent(b.id, me.id, req.ip);
+      if (body.textOk && offersTexts(b) && body.phone.replace(/\D/g, "").length >= 10 && (own?.savePhone || sameDigits(body.phone, me.phone))) await recordTextConsent(b.id, me.id, req.ip);
     }
     await recordAdBooking(db, b.id, body.ad, result.id, !existing).catch(() => undefined);
     // Kept as proof the client agreed to the cancellation policy (ids only).

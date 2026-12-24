@@ -76,7 +76,9 @@ interface Settings {
   reminderHours: number;
   /** Text reminders to clients who agreed (owner, 2026-12-10). */
   textReminders: boolean;
-  /** Whether the app's texting number is ready. */
+  /** Whether the business has its own texting number. */
+  hasTextNumber: boolean;
+  /** Whether texts are being sent yet. */
   textingAvailable: boolean;
 }
 
@@ -298,18 +300,23 @@ export function EmailSettings() {
           </select>
         </div>
         <label className="choice">
-          <input type="checkbox" checked={s.textReminders} onChange={(e) => setS({ ...s, textReminders: e.target.checked })} aria-describedby="texts-hint" />
+          <input type="checkbox" checked={s.textReminders} disabled={!s.hasTextNumber && !s.textReminders} onChange={(e) => setS({ ...s, textReminders: e.target.checked })} aria-describedby="texts-hint" />
           <span>
             <strong>Send reminder texts</strong>
             <span className="hint" id="texts-hint">
               To clients who agreed to texts: they tick "Text me reminders" when booking online, or you tick it on their client page after they say yes. Texts come from
-              No SAS Business's number and start with your business name. Included in your plan.
+              your business's own texting number and start with your business name. Included in your plan.
             </span>
           </span>
         </label>
-        {s.textReminders && !s.textingAvailable && (
+        {!s.hasTextNumber && (
+          <p className="hint">
+            Not available for your business yet: phone carriers want each business to have its own approved texting number. To ask for one, email info@bcswellnessmhk.com.
+          </p>
+        )}
+        {s.hasTextNumber && s.textReminders && !s.textingAvailable && (
           <p className="hint" role="status">
-            Texting is still being set up for the app (the phone carriers are approving its number). Your choice is saved, and texts start once it's ready.
+            The phone carriers are still approving your texting number. Clients can already agree to texts when they book, and texts start once it's approved.
           </p>
         )}
         <Alert kind="info">

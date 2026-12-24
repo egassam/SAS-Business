@@ -34,6 +34,8 @@ interface PageInfo {
   surchargeNotice?: string | null;
   /** The business sends reminder texts to clients who tick the box. */
   textReminders?: boolean;
+  /** Clients can agree now, but texts aren't being sent yet. */
+  textsSoon?: boolean;
   /** "Join the waitlist" when no time fits. */
   waitlist?: boolean;
   /** Lessons: a parent can book for their child. */
@@ -492,8 +494,9 @@ export function BookingPage() {
                   <span>
                     Text me appointment reminders at this number
                     <span className="hint" id="text-ok-terms">
-                      From {info.name}, about one text per appointment. Message and data rates may apply. Reply STOP to stop, HELP for help. Optional: you can book without it.{" "}
-                      <a href="/sms-terms" target="_blank" rel="noopener">Texting terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a> (open in a new tab).
+                      From {info.name}, about one text per appointment. Message and data rates may apply. Reply STOP to stop, HELP for help{info.phone ? `, or ${reachBy(info.phoneVia, info.phone)}` : ""}. Optional: you can book without it.{" "}
+                      {info.textsSoon && "Texts are starting soon: until then, none are sent. "}
+                      <a href={`/sms-terms/${slug}`} target="_blank" rel="noopener">Texting terms</a> and <a href="/privacy" target="_blank" rel="noopener">privacy policy</a> (open in a new tab).
                     </span>
                   </span>
                 </label>
