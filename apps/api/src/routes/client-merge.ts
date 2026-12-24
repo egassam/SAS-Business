@@ -16,6 +16,7 @@ export const MOVED_TABLES = [
   "later_charges",
   "soap_notes",
   "training_visits",
+  "client_levels",
   "email_log",
   "text_log",
   "client_packages",

@@ -5,11 +5,11 @@ import type { BusinessTemplate } from "./templates.js";
  * The kinds of business the app's parts belong to (owner, 2026-12-24: "organize everything into the correct business
  * type module"). More, Modules lists every tool and part under one of these, and the More menu uses the same names.
  */
-export type PartKind = "every" | "health" | "fitness" | "software";
+export type PartKind = "every" | "health" | "fitness" | "lessons" | "beauty" | "software";
 export const PART_KINDS: ReadonlyArray<{ id: PartKind; name: string; hint: string }> = [
   { id: "every", name: "Every business", hint: "Booking, selling, marketing and the books." },
   { id: "health", name: "Health care", hint: "Massage, chiropractic, physical therapy, acupuncture, medical and dental." },
-  { id: "fitness", name: "Gym and fitness", hint: "Gyms, studios and personal trainers." },
+  { id: "fitness", name: "Gyms and studios", hint: "Gyms, personal trainers, and yoga, dance and martial arts studios." },
   { id: "software", name: "Software company", hint: "Apps sold by subscription." },
 ];
 
@@ -22,7 +22,7 @@ export const MODULE_KIND: Record<ModuleId, PartKind> = { scheduling: "every", ma
  * health forms; saved data, signed forms, notes and links clients already have keep working. Kept as what's OFF, so a
  * part added later shows for everyone.
  */
-export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "intake", "soap", "statements", "insurance", "email"] as const;
+export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "levels", "intake", "soap", "statements", "insurance", "email"] as const;
 export type MenuExtraId = (typeof MENU_EXTRA_IDS)[number];
 
 export interface MenuExtra {
@@ -41,6 +41,7 @@ export const MENU_EXTRAS: MenuExtra[] = [
   { id: "check_in", kind: "fitness", name: "Check in members", summary: "Scan a member's card at the front desk and count the visit.", icon: "✅", path: "/check-in" },
   { id: "workouts", kind: "fitness", name: "Workouts", summary: "QR codes on your machines, members logging sets on their phones, and trainers' clients.", icon: "🏋️", path: "/workouts" },
   { id: "training", kind: "fitness", name: "Personal training forms", summary: "Mark a service as personal training: the client's training form and consent, and the trainer's form after each visit. Services already marked keep them.", icon: "💪" },
+  { id: "levels", kind: "fitness", name: "Levels or belts", summary: "Your own list of belts or levels, and which one each student has.", icon: "🥋", path: "/levels" },
   { id: "intake", kind: "health", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Off: clients aren't asked for them. Forms already signed are kept.", icon: "📋", path: "/intake-settings" },
   { id: "soap", kind: "health", name: "SOAP notes", summary: "The provider's note after each visit, and Notes to finish. Notes already written always show.", icon: "📝" },
   { id: "statements", kind: "health", name: "Statements for insurance", summary: "Statements clients make in the client portal to send to their own insurance.", icon: "🗒️", path: "/statement-settings" },
@@ -50,14 +51,16 @@ export const MENU_EXTRAS: MenuExtra[] = [
 
 /** The health parts someone starts with when a health provider joins, or when HIPAA is set to Yes. */
 export const HEALTH_PARTS: readonly MenuExtraId[] = ["intake", "soap", "statements"];
-const FITNESS_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => e.kind === "fitness").map((e) => e.id);
+/** Parts for one kind of business, off unless its type uses them. */
+const OWN_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => ["fitness", "lessons", "beauty"].includes(e.kind)).map((e) => e.id);
+const GYM: readonly MenuExtraId[] = ["memberships", "classes", "check_in", "workouts", "training"];
+const USES: Record<string, readonly MenuExtraId[]> = { wellness: GYM, other: GYM, studio: ["memberships", "classes", "check_in", "levels"] };
 
-/** Business types that often sell memberships or hold classes, so those start on. */
-const FITNESS = new Set(["wellness", "other"]);
 
 /** What starts off for a new business of this type. */
 export function defaultMenuOff(template: Pick<BusinessTemplate, "id" | "healthcare">): MenuExtraId[] {
-  return [...(FITNESS.has(template.id) ? [] : FITNESS_PARTS), ...(template.healthcare ? [] : HEALTH_PARTS), "insurance"];
+  const uses = USES[template.id] ?? [];
+  return [...OWN_PARTS.filter((p) => !uses.includes(p)), ...(template.healthcare ? [] : HEALTH_PARTS), "insurance"];
 }
 
 /** Whether a screen is hidden from the menu because its part is off. */

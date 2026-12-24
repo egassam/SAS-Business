@@ -79,7 +79,7 @@ test("Modules: parts a business doesn't use are off to begin with, and turning o
   for (const name of [/^Memberships/, /^Group classes/, /^Check in members/]) await expect(main.getByRole("link", { name })).toHaveCount(0);
 
   await main.getByRole("link", { name: /^Modules/ }).click();
-  const gym = page.getByRole("group", { name: "Gym and fitness" });
+  const gym = page.getByRole("group", { name: "Gyms and studios" });
   const health = page.getByRole("group", { name: "Health care" });
   await expect(gym.getByRole("checkbox", { name: /Memberships/ })).not.toBeChecked();
   for (const name of [/Intake forms/, /SOAP notes/, /Statements for insurance/]) await expect(health.getByRole("checkbox", { name })).toBeChecked();

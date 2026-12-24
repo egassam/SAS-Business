@@ -69,3 +69,5 @@ export * from "./fitness-progress.js";
 export * from "./fitness-video.js";
 export * from "./fitness-checkin.js";
 export * from "./training.js";
+export * from "./business-kinds.js";
+export * from "./levels.js";

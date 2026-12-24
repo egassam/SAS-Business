@@ -48,11 +48,11 @@ async function check(page: Page, name: string) {
 }
 
 test("a salon sees no health, gym or software parts; turning one on in Modules brings it in", async ({ page }) => {
-  const { base, softwareOffered } = await signUpAs(page, /^Salon/);
+  const { base, softwareOffered } = await signUpAs(page, /^Hair salon/);
   expect(softwareOffered).toBe(0);
   await openMore(page);
   const seen = await headings(page);
-  for (const title of ["Gym and fitness", "Health care", "Software company"]) expect(seen).not.toContain(title);
+  for (const title of ["Gyms and studios", "Health care", "Software company"]) expect(seen).not.toContain(title);
   expect(seen).toContain("Selling");
 
   const clientId = (await (await page.request.post(`${base}/clients`, { headers: H, data: { name: "Fake Person" } })).json()).id as string;
@@ -89,15 +89,15 @@ test("a salon sees no health, gym or software parts; turning one on in Modules b
   // Modules: sorted by kind of business; a health part turned on shows up.
   await page.goto("/modules");
   await expect(page.getByText("Your business type:")).toBeVisible();
-  for (const name of ["Every business", "Health care", "Gym and fitness", "Software company"]) await expect(page.getByRole("group", { name, exact: true })).toBeVisible();
+  for (const name of ["Every business", "Health care", "Gyms and studios", "Software company"]) await expect(page.getByRole("group", { name, exact: true })).toBeVisible();
   await page.getByRole("group", { name: "Health care" }).getByRole("checkbox", { name: /Intake forms/ }).check();
-  await page.getByRole("group", { name: "Gym and fitness" }).getByRole("checkbox", { name: /Memberships/ }).check();
+  await page.getByRole("group", { name: "Gyms and studios" }).getByRole("checkbox", { name: /Memberships/ }).check();
   await check(page, "modules by kind of business");
   await page.getByRole("button", { name: "Save tools" }).click();
   await expect(page.getByText("Your tools were saved.")).toBeVisible();
   await openMore(page);
   await expect(page.getByRole("region", { name: "Health care" }).getByRole("link", { name: /^Intake forms/ })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Gym and fitness" }).getByRole("link", { name: /^Memberships/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Gyms and studios" }).getByRole("link", { name: /^Memberships/ })).toBeVisible();
   await page.goto(`/clients/${clientId}`);
   await expect(page.getByRole("heading", { name: "Intake forms" })).toBeVisible();
 
@@ -121,19 +121,19 @@ test("a salon sees no health, gym or software parts; turning one on in Modules b
 });
 
 test("a gym starts with its own parts, a software company with the subscriptions", async ({ page, browser }) => {
-  await signUpAs(page, /^Gym, fitness or wellness/, true);
+  await signUpAs(page, /^Gym or fitness center/, true);
   await openMore(page);
-  const gym = page.getByRole("region", { name: "Gym and fitness" });
+  const gym = page.getByRole("region", { name: "Gyms and studios" });
   for (const name of [/^Check in members/, /^Group classes/, /^Memberships/, /^Workouts/]) await expect(gym.getByRole("link", { name })).toBeVisible();
   expect(await headings(page)).not.toContain("Software company");
 
   const other = await (await browser.newContext({ baseURL: new URL(page.url()).origin })).newPage();
-  const { softwareOffered } = await signUpAs(other, /^Software/);
+  const { softwareOffered } = await signUpAs(other, /^Software company/);
   expect(softwareOffered).toBe(1);
   await openMore(other);
   await expect(other.getByRole("region", { name: "Software company" }).getByRole("link", { name: /^Software subscriptions/ })).toBeVisible();
   const seen = await headings(other);
-  for (const title of ["Gym and fitness", "Health care"]) expect(seen).not.toContain(title);
+  for (const title of ["Gyms and studios", "Health care"]) expect(seen).not.toContain(title);
   await expectAccessible(other, "more menu for a software company");
   await other.context().close();
 });

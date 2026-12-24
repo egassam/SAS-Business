@@ -27,6 +27,7 @@ const ITEMS: Item[] = [
   { to: "/memberships", label: "Memberships", hint: "Gym and studio memberships: plans, sign-ups with a waiver, dues, freezing, and checking members in." },
   { to: "/classes", label: "Group classes", hint: "A weekly class schedule with instructors and rooms, member and drop-in booking, waitlists and check-in." },
   { to: "/check-in", label: "Check in members", hint: "Scan a member's card or search their name. Shows if they can come in and counts the visit." },
+  { to: "/levels", label: "Levels or belts", hint: "Your own list of belts or levels. Set each student's on their page." },
   { to: "/workouts", label: "Workouts", hint: "QR codes on machines, members' logged sets, broken machines and sore spots, and trainers' clients." },
   { to: "/gift-certificates", label: "Gift certificates", hint: "Sell, print, email and look up gift certificates." },
   { to: "/online-gifts", label: "Sell gift certificates online", hint: "Your own page where anyone can buy one and pay by card (Stripe)." },
@@ -107,7 +108,7 @@ const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who j
 const GROUPS: Array<{ title: string; items: string[] }> = [
   { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/schedule/waitlist", "/availability"] },
   { title: "Clients", items: ["/bring-back", "/retention"] },
-  { title: "Gym and fitness", items: ["/check-in", "/classes", "/memberships", "/workouts"] },
+  { title: "Gyms and studios", items: ["/check-in", "/classes", "/levels", "/memberships", "/workouts"] },
   { title: "Health care", items: ["/emergency-access", "/insurance", "/intake-settings", "/statement-settings"] },
   { title: "Marketing", items: ["/early-list", "/marketing"] },
   { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables"] },

@@ -315,4 +315,4 @@ export function rewardProblem(r: RewardSettings): string | null {
 }
 
 /** What one visit is called for each kind of business, for ready-written wording. */
-export const VISIT_WORD: Record<string, string> = { massage: "massage", medical: "visit", wellness: "session", salon: "appointment", restaurant: "meal" };
+export const VISIT_WORD: Record<string, string> = { massage: "massage", medical: "visit", wellness: "session", salon: "appointment", studio: "lesson", lessons: "lesson", beauty: "appointment", restaurant: "meal" };

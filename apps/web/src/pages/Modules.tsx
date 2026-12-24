@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
-import { MENU_EXTRAS, MODULE_KIND, PART_KINDS, defaultMenuOff, type PartKind } from "@sas/core";
+import { getBusinessKind, MENU_EXTRAS, MODULE_KIND, PART_KINDS, defaultMenuOff, type PartKind } from "@sas/core";
 import { useCurrentBusiness } from "../lib/business";
 import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 
@@ -68,6 +68,7 @@ export function Modules() {
         <div className="card stack">
           <p style={{ margin: 0 }}>
             Your business type: <strong>{template.name}</strong>
+            {business.kindId && getBusinessKind(business.kindId)?.name !== template.name && ` (${getBusinessKind(business.kindId)?.name})`}
           </p>
           {canManage && (
             <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={usual}>

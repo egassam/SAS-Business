@@ -110,3 +110,36 @@ export async function shareClient(app: FastifyInstance, cookie: string, business
 
 /** Turns every part on (More, Modules), for a test business whose type starts without the health or gym parts. */
 export const allPartsOn = (db: Db, businessId: string) => db.query("UPDATE businesses SET menu_off = '{insurance}' WHERE id = $1", [businessId]);
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+/** A signed-up owner with a new business, ways to call it, add clients and team members, and sign a client in to the portal. Fake data only. */
+export async function newBusiness(app: FastifyInstance, db: Db, payload: Record<string, unknown>) {
+  const { cookie } = await signUp(app);
+  const made = await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Fake Studio", timezone: "UTC", ...payload } });
+  if (made.statusCode !== 201) throw new Error(`business failed: ${made.body}`);
+  const id = made.json().id as string;
+  const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id as string;
+  const req = (method: Method, url: string, body?: object, c = cookie) => app.inject({ method, url: `/api/businesses/${id}${url}`, headers: { ...H, cookie: c }, ...(body ? { payload: body } : {}) });
+  const client = async (name = "Jamie Rivera", extra: object = {}) => {
+    const r = await req("POST", "/clients", { name, email: uniqueEmail(), ...extra });
+    if (r.statusCode !== 201) throw new Error(`client failed: ${r.body}`);
+    return r.json().id as string;
+  };
+  const member = async (role: string) => {
+    const u = await signUp(app);
+    const userId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: u.cookie } })).json().user.id as string;
+    await db.query("INSERT INTO memberships (business_id, user_id, role, agreement_signed_at) VALUES ($1,$2,$3,now())", [id, userId, role]);
+    return { cookie: u.cookie as string, userId };
+  };
+  const slug = `fake-${randomBytes(6).toString("hex")}`;
+  await db.query("UPDATE businesses SET booking_slug = $2, portal_enabled = true WHERE id = $1", [id, slug]);
+  const portal = async (email: string) => {
+    const call = (method: Method, url: string, body?: object, c = "") => app.inject({ method, url: `/api/portal/${slug}${url}`, headers: { ...H, cookie: c }, ...(body ? { payload: body } : {}) });
+    await call("POST", "/code", { email });
+    const login = await call("POST", "/login", { email, code: lastPortalCode(email) });
+    const signedIn = `sas_portal=${login.cookies.find((c) => c.name === "sas_portal")!.value}`;
+    return (method: Method, url: string, body?: object) => call(method, url, body, signedIn);
+  };
+  const audits = async (action: string) => (await db.query("SELECT metadata FROM audit_events WHERE business_id = $1 AND action = $2", [id, action])).rows;
+  return { id, cookie, ownerId, slug, req, client, member, portal, audits };
+}

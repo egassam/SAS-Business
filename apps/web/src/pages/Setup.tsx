@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
-import { MODULE_KIND, SUBSCRIPTION_PRICES, US_STATES, formatCents } from "@sas/core";
+import { BUSINESS_KINDS, MODULE_KIND, SUBSCRIPTION_PRICES, US_STATES, formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { rememberBusiness } from "../lib/business";
-import { MODULES, MODULE_ICONS, TEMPLATES, getTemplate, type ModuleId } from "../lib/meta";
+import { BusinessKindPicker } from "../components/BusinessKindPicker";
+import { MODULES, MODULE_ICONS, getTemplate, type ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 
 const STEPS = ["Your business", "Business type", "Tools"];
@@ -18,7 +19,9 @@ export function Setup() {
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [state, setState] = useState("");
-  const [templateId, setTemplateId] = useState("");
+  const [kindId, setKindId] = useState("");
+  const kind = BUSINESS_KINDS.find((k) => k.id === kindId);
+  const templateId = kind?.template ?? "";
   const [modules, setModules] = useState<ModuleId[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +33,7 @@ export function Setup() {
     if (step === 0 && !name.trim()) return setError("Enter your business name.");
     if (step === 1) {
       const t = getTemplate(templateId);
-      if (!t) return setError("Choose the type that fits best. You can pick “Other business”.");
+      if (!t) return setError("Choose the type that fits best. You can pick “Something else”.");
       setModules(t.defaultModules);
     }
     if (step < 2) return setStep(step + 1);
@@ -40,7 +43,7 @@ export function Setup() {
   async function finish() {
     setBusy(true);
     try {
-      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, state: state || null } });
+      const res = await api<{ id: string; healthcare: boolean }>("/api/businesses", { body: { name, templateId, kindId, modules, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, state: state || null } });
       rememberBusiness(res.id);
       // Navigate first: refreshing swaps this wizard out for the full app.
       navigate(res.healthcare ? `/account/two-step?setup=1${importNext ? "&next=import" : ""}` : importNext ? "/import" : "/");
@@ -93,27 +96,14 @@ export function Setup() {
         )}
 
         {step === 1 && (
-          <fieldset>
-            <legend className="legend">What kind of business is {name}?</legend>
-            <div className="choice-list">
-              {TEMPLATES.map((t) => (
-                <label key={t.id} className="choice">
-                  <input type="radio" name="template" value={t.id} checked={templateId === t.id} onChange={() => setTemplateId(t.id)} />
-                  <span>
-                    <strong>{t.name}</strong>
-                    <span className="hint">{t.description}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <BusinessKindPicker name={name} value={kindId} onChange={setKindId} />
         )}
 
         {step === 2 && (
           <fieldset>
             <legend className="legend">Which tools do you want to start with?</legend>
             <p className="hint">
-              We picked the usual ones for this type: {template?.name}. Turn any on or off. The parts for one kind of business, like memberships or intake forms, are sorted for you too: see More, Modules later.
+              We picked the usual ones for this type: {kind?.id === "other" ? template?.name : kind?.name}. Turn any on or off. The parts for one kind of business, like memberships or intake forms, are sorted for you too: see More, Modules later.
             </p>
             <div className="choice-list">
               {Object.values(MODULES).filter((m) => MODULE_KIND[m.id] === "every" || template?.defaultModules.includes(m.id)).map((m) => (

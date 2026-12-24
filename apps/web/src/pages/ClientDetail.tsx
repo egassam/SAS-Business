@@ -26,6 +26,7 @@ import { training } from "../lib/training";
 import { ViewAsClient } from "../components/ViewAsClient";
 import { TeamNotes } from "../components/TeamNotes";
 import { ClientTrainers } from "../components/ClientTrainers";
+import { ClientLevels } from "../components/ClientLevels";
 import { ClientSharing } from "../components/ClientSharing";
 import { emergency } from "../lib/emergency";
 import { scheduling, type Service } from "../lib/scheduling";
@@ -213,6 +214,9 @@ export function ClientDetail() {
       {business.permissions.includes("schedule:write") && !business.menuOff.includes("insurance") && <InsuranceCheck businessId={business.id} clientId={client.id} />}
       {business.permissions.includes("phi:read") && (
         <IntakeSection businessId={business.id} clientId={client.id} hasEmail={Boolean(client.email)} canTake={business.permissions.includes("schedule:write")} />
+      )}
+      {business.permissions.includes("phi:read") && !business.menuOff.includes("levels") && (
+        <ClientLevels businessId={business.id} clientId={client.id} clientName={client.name} canSet={business.permissions.includes("phi:write")} />
       )}
       <ClientSharing businessId={business.id} clientId={client.id} clientName={client.name} />
       {business.permissions.includes("notes:write") && !business.menuOff.includes("workouts") && <ClientTrainers businessId={business.id} clientId={client.id} clientName={client.name} />}

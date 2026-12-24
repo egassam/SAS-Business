@@ -1,5 +1,5 @@
-import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
-import { mailTo, uid } from "./helpers";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { clientPhone, mailTo, uid } from "./helpers";
 import { H, check, gym, signIn, sql } from "./workout-helpers";
 
 /** Personal training forms (owner, 2026-12-23): the client's intake form and the trainer's form after each visit. Fake data only. */
@@ -11,16 +11,6 @@ async function ok(page: Page, method: "post" | "put", url: string, data: object)
   const r = await page.request[method](url, { headers: H, data });
   expect(r.ok(), await r.text()).toBeTruthy();
   return r.json();
-}
-/** The client's own phone. */
-async function phone(browser: Browser, info: TestInfo) {
-  const context = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });
-  const part = () => 1 + Math.floor(Math.random() * 250);
-  const address = `10.${part()}.${part()}.${part()}`;
-  await context.route("**/api/**", (r) => r.continue({ headers: { ...r.request().headers(), "x-forwarded-for": address } }));
-  const m = await context.newPage();
-  m.setDefaultTimeout(15_000);
-  return m;
 }
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
 
@@ -64,7 +54,7 @@ test("the client fills in the personal training form, and a yes warns the traine
   await section.getByRole("button", { name: "Get a link" }).click();
   const link = await section.getByLabel(/^Link for the client/).inputValue();
 
-  const m = await phone(browser, info);
+  const m = await clientPhone(browser, info);
   await m.goto(new URL(link).pathname + new URL(link).hash);
   await expect(m.getByRole("heading", { name: "Personal training", exact: true })).toBeVisible();
   await expect(m.getByRole("heading", { name: "Health history" })).toHaveCount(0);
@@ -208,7 +198,7 @@ test("the trainer fills in the visit form, and the client sees the exercises and
   await expect(page).toHaveURL(new RegExp(`/clients/${clientId}$`));
 
   // The client: exercises, plan and homework in the portal and in Workouts, and nothing else.
-  const m = await phone(browser, info);
+  const m = await clientPhone(browser, info);
   await m.goto(`/portal/${slug}`);
   await signIn(m, email);
   expect(mailTo(email).join("")).not.toContain("leg press");

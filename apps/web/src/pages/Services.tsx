@@ -36,7 +36,7 @@ export function Services() {
   }, [business]);
   useEffect(load, [load]);
 
-  const groups = useMemo(() => (business ? suggestedServiceGroups(business.templateId, teamSpecialties) : []), [business, teamSpecialties]);
+  const groups = useMemo(() => (business ? suggestedServiceGroups(business.templateId, teamSpecialties, business.kindId) : []), [business, teamSpecialties]);
   const have = useMemo(() => new Set((services ?? []).map((s) => s.name.trim().toLowerCase())), [services]);
 
   if (!business) return <p role="status">Loading…</p>;

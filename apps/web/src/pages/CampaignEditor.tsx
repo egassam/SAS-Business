@@ -12,7 +12,7 @@ import { dayIn, longDate, shortDate, timeIn } from "../lib/dates";
 import { useSession } from "../lib/session";
 import { STATE_LABELS } from "./Campaigns";
 
-const THING: Record<string, string> = { massage: "massage", medical: "visit", wellness: "session", salon: "appointment", restaurant: "meal" };
+const THING: Record<string, string> = { massage: "massage", medical: "visit", wellness: "session", salon: "appointment", studio: "lesson", lessons: "lesson", beauty: "appointment", restaurant: "meal" };
 
 const SKIPPED: Record<string, string> = {
   said_no: "they said no to these emails, or have no email address now",

@@ -69,7 +69,7 @@ test("a healthcare owner signs up, sets up the business, turns on two-step sign-
   await expectAccessible(page, "setup step 1");
   await page.getByLabel("Business name").fill("Sunrise Family Clinic");
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("radio", { name: /Medical or dental practice/ }).check();
+  await page.getByRole("radio", { name: "Medical office" }).check();
   await expectAccessible(page, "setup step 2");
   await snap(page, info, "1-business-type");
   await expectNoHorizontalScroll(page);

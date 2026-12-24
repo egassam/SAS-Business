@@ -308,6 +308,36 @@ const WORDS: Record<string, Words> = {
       ["Consistency beats intensity", "Two steady sessions a week do more than one hard one a month."],
     ],
   },
+  studio: {
+    thing: "lesson",
+    customer: "student",
+    appointment: "lesson",
+    benefit: "Learn, move and have fun.",
+    tip: [
+      ["Come ten minutes early", "Time to settle in and warm up makes the whole class better."],
+      ["Little and often", "Ten minutes of practice at home most days beats one long day."],
+    ],
+  },
+  lessons: {
+    thing: "lesson",
+    customer: "student",
+    appointment: "lesson",
+    benefit: "Patient teaching, one step at a time.",
+    tip: [
+      ["Practice in short bursts", "Fifteen minutes a day does more than two hours on Sunday."],
+      ["Bring your questions", "Write down what was hard this week, so the next lesson starts there."],
+    ],
+  },
+  beauty: {
+    thing: "appointment",
+    customer: "client",
+    appointment: "appointment",
+    benefit: "Wake up ready.",
+    tip: [
+      ["Make your lashes last", "Brush them gently each morning and keep oil-based products away."],
+      ["Before a wax", "Skip lotions and oils that day, and tell us about any new skin products."],
+    ],
+  },
   salon: {
     thing: "appointment",
     customer: "client",

@@ -92,6 +92,8 @@ export interface Branding {
 
 export interface BusinessDetail extends BusinessSummary {
   permissions: string[];
+  /** The individual kind picked at sign-up, or null. */
+  kindId: string | null;
   mfaRequired: boolean;
   requireMfa: boolean;
   timezone: string;

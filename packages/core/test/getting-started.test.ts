@@ -8,11 +8,13 @@ describe("menu parts", () => {
     // Insurance billing starts off for everyone; the other health parts only outside health care, the gym parts outside gyms.
     const health = ["intake", "soap", "statements"];
     const gym = ["memberships", "classes", "check_in", "workouts", "training"];
-    expect(off.wellness).toEqual(["insurance"]);
-    expect(off.massage).toEqual([...gym, "insurance"]);
-    expect(off.medical).toEqual([...gym, "insurance"]);
-    expect(off.other).toEqual([...health, "insurance"]);
-    for (const id of ["salon", "restaurant", "retail", "services", "software"]) expect(off[id], id).toEqual([...gym, ...health, "insurance"]);
+    const own = [...gym, "levels"];
+    expect(off.wellness).toEqual(["levels", "insurance"]);
+    expect(off.massage).toEqual([...own, "insurance"]);
+    expect(off.medical).toEqual([...own, "insurance"]);
+    expect(off.other).toEqual(["levels", ...health, "insurance"]);
+    for (const id of ["salon", "restaurant", "retail", "services", "software"]) expect(off[id], id).toEqual([...own, ...health, "insurance"]);
+    expect(off.studio).toEqual(["workouts", "training", ...health, "insurance"]);
     // Every tool and part has a kind of business, and every kind has something.
     expect(Object.keys(MODULE_KIND).sort()).toEqual([...MODULE_IDS].sort());
     const kinds = new Set([...Object.values(MODULE_KIND), ...MENU_EXTRAS.map((e) => e.kind)]);

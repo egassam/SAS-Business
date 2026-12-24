@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { ACCOUNTING_BASES, HEALTH_PARTS, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
+import { getBusinessKind, ACCOUNTING_BASES, HEALTH_PARTS, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
 import { requireAiLeft } from "./ai/limit.js";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
@@ -76,6 +76,8 @@ import { registerSharing } from "./routes/sharing.js";
 import { rememberPublicBase } from "./intake-links.js";
 import { registerNotes } from "./routes/notes.js";
 import { registerTraining } from "./routes/training.js";
+import { registerLevels } from "./routes/levels.js";
+import { portalSessions } from "./portal-session.js";
 import { registerNotesToFinish } from "./notes-to-finish.js";
 import { registerTimeClock } from "./routes/time-clock.js";
 import { registerInsurance } from "./routes/insurance.js";
@@ -621,6 +623,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       .object({
         name: z.string().trim().min(1).max(160),
         templateId: z.string(),
+        /** The individual kind picked under the type ("Pilates studio"). */
+        kindId: z.string().max(40).nullable().optional(),
         modules: moduleList.optional(),
         timezone: z.string().max(64).refine(isTimeZone, "Unknown time zone.").optional(),
         /** The state it is in (its rules, such as gift certificate expiration); can be chosen later. */
@@ -629,6 +633,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       .parse(req.body);
     const template = getTemplate(body.templateId);
     if (!template) throw new HttpError(400, "invalid_input", "Choose a business type.");
+    if (body.kindId && getBusinessKind(body.kindId)?.template !== template.id) throw new HttpError(400, "invalid_input", "Choose a business type.");
     const modules = body.modules ?? template.defaultModules;
     const client = await db.connect();
     let id: string;
@@ -636,8 +641,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
       await client.query("BEGIN");
       id = (
         await client.query<{ id: string }>(
-          "INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, menu_off) VALUES ($1,$2,$3,$3,$4,$5,$6,$7) RETURNING id",
-          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null, defaultMenuOff(template)],
+          "INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, menu_off, kind_id) VALUES ($1,$2,$3,$3,$4,$5,$6,$7,$8) RETURNING id",
+          [body.name, template.id, template.healthcare, modules, body.timezone ?? "UTC", body.state ?? null, defaultMenuOff(template), body.kindId ?? null],
         )
       ).rows[0]!.id;
       // A massage practice's owner is a massage therapist; its built-in services are massage services.
@@ -668,12 +673,12 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
     const m = await requireMembership(db, req, req.params.id, null, { allowWithoutMfa: true });
     const b = (
       await db.query(
-        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis, is_platform, menu_off FROM businesses WHERE id = $1",
+        "SELECT id, name, template_id, healthcare, hipaa, require_mfa, modules, display_name, brand_color, logo_mime, logo_version, timezone, state, accounting_basis, is_platform, menu_off, kind_id FROM businesses WHERE id = $1",
         [m.businessId],
       )
     ).rows[0];
     return {
-      id: b.id, name: b.name, templateId: b.template_id, healthcare: b.healthcare, modules: b.modules,
+      id: b.id, name: b.name, templateId: b.template_id, kindId: b.kind_id as string | null, healthcare: b.healthcare, modules: b.modules,
       /** Parts of the More menu that are turned off (More, Modules). */
       menuOff: b.menu_off as string[],
       role: m.role, permissions: ROLE_PERMISSIONS[m.role], mfaRequired: b.healthcare && b.require_mfa && !m.mfaEnabled,
@@ -850,6 +855,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerNotesToFinish(app, { db, crypto });
   await registerNotes(app, { db, crypto });
   await registerTraining(app, { db, crypto });
+  await registerLevels(app, { db, portal: portalSessions({ db, crypto }) });
   await registerSaleDrafts(app, { db, crypto });
   await registerEmail(app, { db, crypto, textingAvailable: config.SMS_PROVIDER !== "off" });
   await registerGifts(app, { db, crypto });

@@ -23,7 +23,7 @@ test("sells a scheduled gift certificate, emails it, and uses part of it for a m
   // Email set up against the local test mail server.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "More", exact: true }).click();
   await page.getByRole("link", { name: /Email and reminders/ }).click();
-  await page.getByRole("radio", { name: /Other/ }).check();
+  await page.getByRole("radio", { name: "Something else" }).check();
   await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
   await page.getByLabel("Email password").fill("x");
   await page.getByLabel("Outgoing mail server (SMTP)").fill("127.0.0.1");

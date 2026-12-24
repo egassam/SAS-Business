@@ -994,3 +994,7 @@ h1 { overflow-wrap: break-word; }
 
 /* Practice business: whose pages are being viewed, above a client's page. */
 .viewing-bar { margin: 0.5rem; justify-content: space-between; }
+
+/* Sign-up: kinds of business under their headings. */
+.kind-group { margin-top: 1.1rem; }
+.kind-group h2 { font-size: 1.05rem; margin: 0; }

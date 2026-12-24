@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
@@ -128,4 +128,15 @@ export async function wholeNote(page: Page) {
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
+}
+
+/** A client's own phone, with its own address (sign-in tries are limited per address). */
+export async function clientPhone(browser: Browser, info: TestInfo): Promise<Page> {
+  const context = await browser.newContext({ ...info.project.use, timezoneId: "America/Chicago" });
+  const part = () => 1 + Math.floor(Math.random() * 250);
+  const address = `10.${part()}.${part()}.${part()}`;
+  await context.route("**/api/**", (r) => r.continue({ headers: { ...r.request().headers(), "x-forwarded-for": address } }));
+  const m = await context.newPage();
+  m.setDefaultTimeout(15_000);
+  return m;
 }

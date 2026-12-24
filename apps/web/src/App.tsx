@@ -41,6 +41,7 @@ import { currentBusinessSummary } from "./lib/business";
 import { Availability } from "./pages/Availability";
 import { CalendarSync } from "./pages/CalendarSync";
 import { Rooms } from "./pages/Rooms";
+import { Levels } from "./pages/Levels";
 import { Payroll } from "./pages/Payroll";
 import { Hr } from "./pages/Hr";
 import { HrDocuments } from "./pages/HrDocuments";
@@ -386,6 +387,7 @@ export function App() {
         <Route path="/availability" element={<Availability />} />
         <Route path="/calendar-sync" element={<CalendarSync />} />
         <Route path="/rooms" element={<Rooms />} />
+        <Route path="/levels" element={<Levels />} />
         <Route path="/hr" element={<Hr />} />
         <Route path="/hr/new" element={<HrNew />} />
         <Route path="/hr/documents" element={<HrDocuments />} />

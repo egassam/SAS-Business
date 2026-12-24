@@ -26,8 +26,8 @@ async function make(templateId: string) {
 describe("menu parts on and off", () => {
   it("starts by business type, saves with the tools, and leaves them alone when not sent", async () => {
     const massage = await make("massage");
-    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in", "workouts", "training", "insurance"]);
-    expect((await (await make("wellness")).req("GET", "")).json().menuOff).toEqual(["insurance"]);
+    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in", "workouts", "training", "levels", "insurance"]);
+    expect((await (await make("wellness")).req("GET", "")).json().menuOff).toEqual(["levels", "insurance"]);
     expect((await (await make("salon")).req("GET", "")).json().menuOff).toContain("intake");
 
     expect((await massage.req("PUT", "/modules", { modules: ["scheduling"], menuOff: ["email"] })).statusCode).toBe(200);
@@ -69,7 +69,7 @@ describe("parts by kind of business (owner, 2026-12-24)", () => {
     const salon = await make("salon");
     expect(await off(salon)).toEqual(expect.arrayContaining(["intake", "soap", "statements"]));
     expect((await salon.req("PUT", "/hipaa", { hipaa: true })).statusCode).toBe(200);
-    expect(await off(salon)).toEqual(["memberships", "classes", "check_in", "workouts", "training", "insurance"]);
+    expect(await off(salon)).toEqual(["memberships", "classes", "check_in", "workouts", "training", "levels", "insurance"]);
     await salon.req("PUT", "/modules", { modules: ["scheduling"], menuOff: ["soap"] });
     await salon.req("PUT", "/hipaa", { hipaa: true });
     expect(await off(salon)).toEqual(["soap"]);

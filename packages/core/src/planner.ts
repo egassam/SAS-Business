@@ -102,6 +102,21 @@ const WORDS: Record<string, { thing: string; tag: string; tips: string[] }> = {
     tag: "#wellness #fitness",
     tips: ["Warm up for five minutes before you work out. Your body will thank you.", "Two steady sessions a week do more than one hard one a month."],
   },
+  studio: {
+    thing: "lesson",
+    tag: "#studio #classes #community",
+    tips: ["Come ten minutes early. Time to settle in and warm up makes the whole class better.", "Little and often wins: ten minutes of practice at home most days beats one long day."],
+  },
+  lessons: {
+    thing: "lesson",
+    tag: "#learning #lessons",
+    tips: ["Practice in short bursts. Fifteen minutes a day does more than two hours on Sunday.", "Write down what was hard this week, so the next lesson starts there."],
+  },
+  beauty: {
+    thing: "appointment",
+    tag: "#lashes #brows #waxing",
+    tips: ["Make your lashes last: brush them gently each morning and keep oil-based products away.", "Before a wax, skip lotions and oils that day."],
+  },
   salon: {
     thing: "appointment",
     tag: "#salon #hair #beauty",
