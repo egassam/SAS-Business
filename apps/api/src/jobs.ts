@@ -8,6 +8,7 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { sendDueReminders, type MailSettings } from "./email.js";
 import type { SmsSender } from "./sms.js";
+import { billExtraTexts, sendTextLimitNotices } from "./texting.js";
 import { sendDueGifts } from "./gifts.js";
 import { sendCampaignBatch } from "./campaigns.js";
 import { sendPortalInviteBatch } from "./routes/portal-invite.js";
@@ -104,6 +105,7 @@ export function startJobs(opts: {
   let running = false;
   let lastUpkeep = 0;
   let lastMembershipRun = 0;
+  let lastTextBillRun = 0;
   let lastMonthlyBillingRun = 0;
   let lastRenewalRun = 0;
   let lastAssetRun = 0;
@@ -253,6 +255,10 @@ export function startJobs(opts: {
         // No SAS Business subscriptions, read again from Stripe once a day each.
         const sp = await syncAllPlans(db, crypto, stripe);
         if (sp.synced || sp.failed) log.info({ synced: sp.synced, failed: sp.failed }, "subscriptions checked");
+        // Texts past a month's included ones, charged after the month ends.
+        const xt = Date.now() - lastTextBillRun > 60 * 60 * 1000 ? await billExtraTexts(db, crypto, stripe) : { billed: 0, failed: 0 };
+        if (Date.now() - lastTextBillRun > 60 * 60 * 1000) lastTextBillRun = Date.now();
+        if (xt.billed || xt.failed) log.info({ billed: xt.billed, failed: xt.failed }, "extra texts billed");
         // Software companies' own Stripe accounts, read again every 6 hours each.
         const sw = await syncAllSoftware(db, crypto, stripe);
         if (sw.synced || sw.failed) log.info({ synced: sw.synced, failed: sw.failed }, "software subscriptions read from Stripe");
@@ -271,6 +277,8 @@ export function startJobs(opts: {
       }
       const cal = await refreshDueCalendars(db, crypto);
       if (cal.ok || cal.failed) log.info({ ok: cal.ok, failed: cal.failed }, "calendars read for busy times");
+      const tl = await sendTextLimitNotices(db, crypto, opts.systemMail ?? null);
+      if (tl) log.info({ sent: tl }, "text limit notices");
       const tn = await sendTaxNotices(db, crypto, opts.systemMail ?? null, PLATFORM_CONTACT);
       if (tn.sent || tn.failed) log.info({ sent: tn.sent, failed: tn.failed }, "sales tax notices");
     } catch (err) {

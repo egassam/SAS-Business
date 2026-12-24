@@ -16,7 +16,7 @@ type Q = { query: Db["query"] };
  * up front). Stripe needs every part of one subscription on the same interval, so each part has both.
  */
 type PriceName = `${PlanLine["kind"]}_${PlanTerm}`;
-const KINDS: PlanLine["kind"][] = ["solo", "team", "user_tiers", "extra_locations", "bank_link_extra"];
+const KINDS: PlanLine["kind"][] = ["solo", "team", "user_tiers", "extra_locations", "bank_link_extra", "texting"];
 const TERMS: PlanTerm[] = ["monthly", "yearly"];
 const KEY_STEM: Record<PlanLine["kind"], string> = {
   solo: "sas_solo",
@@ -24,6 +24,7 @@ const KEY_STEM: Record<PlanLine["kind"], string> = {
   user_tiers: "sas_user_tier",
   extra_locations: "sas_extra_location",
   bank_link_extra: "sas_bank_link_extra",
+  texting: "sas_texting",
 };
 const KIND_NAMES: Record<PlanLine["kind"], string> = {
   solo: "No SAS Business Solo",
@@ -31,6 +32,7 @@ const KIND_NAMES: Record<PlanLine["kind"], string> = {
   user_tiers: "No SAS Business, each 5 more people",
   extra_locations: "No SAS Business, each more location",
   bank_link_extra: "No SAS Business, each more connected bank account",
+  texting: `No SAS Business texting, ${SUBSCRIPTION_PRICES.textingIncluded} texts a month`,
 };
 const MONTHLY_UNIT: Record<PlanLine["kind"], number> = {
   solo: SUBSCRIPTION_PRICES.soloCents,
@@ -38,6 +40,7 @@ const MONTHLY_UNIT: Record<PlanLine["kind"], number> = {
   user_tiers: SUBSCRIPTION_PRICES.userTierCents,
   extra_locations: SUBSCRIPTION_PRICES.extraLocationCents,
   bank_link_extra: SUBSCRIPTION_PRICES.bankLinkExtraCents,
+  texting: SUBSCRIPTION_PRICES.textingCents,
 };
 const priceNameOf = (kind: PlanLine["kind"], term: PlanTerm): PriceName => `${kind}_${term}`;
 export const PRICE_KEYS = Object.fromEntries(
@@ -94,7 +97,7 @@ export async function isPlatformHome(db: Q, businessId: string, userId: string):
  * People and locations counted for the price. Accountants join free (owner, 2026-12-20); everyone else on the
  * team counts. Locations: one each until the app has locations.
  */
-export async function planCounts(db: Q, businessId: string): Promise<{ users: number; locations: number; bankAccounts: number }> {
+export async function planCounts(db: Q, businessId: string): Promise<{ users: number; locations: number; bankAccounts: number; texting: boolean }> {
   const u = (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM memberships WHERE business_id = $1 AND role <> 'accountant'", [businessId])).rows[0]!.n;
   // Live bank connection: accounts brought into the books from a connection that's still on.
   const b = (
@@ -104,7 +107,9 @@ export async function planCounts(db: Q, businessId: string): Promise<{ users: nu
       [businessId],
     )
   ).rows[0]!.n;
-  return { users: Math.max(1, u), locations: 1, bankAccounts: b };
+  // Texting, once the business's number is approved (owner, 2026-12-24).
+  const t = await db.query("SELECT 1 FROM texting_addons WHERE business_id = $1 AND status = 'on'", [businessId]);
+  return { users: Math.max(1, u), locations: 1, bankAccounts: b, texting: (t.rowCount ?? 0) > 0 };
 }
 
 export interface PlanView {
@@ -152,8 +157,8 @@ export async function planOf(db: Q, businessId: string, now = Date.now()): Promi
 }
 
 /** The price this business pays now (month to month until it subscribes). */
-export function currentPrice(plan: Pick<PlanView, "term">, users: number, locations: number, bankAccounts = 0) {
-  return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term ?? "monthly", bankAccounts);
+export function currentPrice(plan: Pick<PlanView, "term">, users: number, locations: number, bankAccounts = 0, texting = false) {
+  return planPrice(users, locations, SUBSCRIPTION_PRICES, plan.term ?? "monthly", bankAccounts, texting);
 }
 
 interface StripePrice { id: string; unit_amount: number; lookup_key: string | null; recurring?: { interval: string } | null; active: boolean; tax_behavior?: string | null; product?: string | null }
@@ -241,7 +246,7 @@ export async function startCheckout(
   const prices = await ensurePrices(stripe, secret);
   const tax = await salesTaxOn(db, stripe, secret);
   const counts = await planCounts(db, p.businessId);
-  const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term, counts.bankAccounts);
+  const plan = planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, p.term, counts.bankAccounts, counts.texting);
   const form: Record<string, string> = {
     mode: "subscription",
     client_reference_id: p.businessId,
@@ -324,7 +329,7 @@ export async function sendSubscribedEmail(db: Q, crypto: FieldCrypto, system: Ma
   const email = subscribedEmail({
     business: b.display_name || b.name,
     term: plan.term ?? "monthly",
-    totalCents: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts).totalCents,
+    totalCents: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts, counts.texting).totalCents,
     firstPaymentOn: trialLeft ? plan.trialEndsAt : (plan.periodEnd ?? new Date().toISOString()),
     termsUrl: `${base}/terms`,
     contact,
@@ -414,7 +419,7 @@ async function changeTerm(db: Q, stripe: StripeApi, secret: string, businessId: 
     form[`items[${i}][id]`] = it.id;
     form[`items[${i++}][deleted]`] = "true";
   }
-  for (const l of planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts).lines) {
+  for (const l of planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts, counts.texting).lines) {
     form[`items[${i}][price]`] = prices[priceNameOf(l.kind, term)];
     form[`items[${i++}][quantity]`] = String(l.quantity);
   }
@@ -487,7 +492,7 @@ export async function syncPlan(db: Q, crypto: FieldCrypto, stripe: StripeApi, bu
   if (status === "active" || status === "past_due") {
     const counts = await planCounts(db, businessId);
     // By part of the plan: a part it already has keeps its price (only the count changes); a new part gets today's price.
-    const want = new Map(planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts).lines.map((l) => [priceNameOf(l.kind, term), l.quantity]));
+    const want = new Map(planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, term, counts.bankAccounts, counts.texting).lines.map((l) => [priceNameOf(l.kind, term), l.quantity]));
     const form: Record<string, string> = {};
     let i = 0;
     for (const it of sub.items.data) {

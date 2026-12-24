@@ -6,6 +6,7 @@ import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
 import { mailErrorText, mailSettings, sendMail } from "../email.js";
+import { OFFERS_TEXTS } from "../texting.js";
 import { HIDDEN_CLIENT, requireClient, visibleClientIds } from "../client-access.js";
 
 export async function registerEmail(app: FastifyInstance, { db, crypto, textingAvailable = false }: { db: Db; crypto: FieldCrypto; textingAvailable?: boolean }): Promise<void> {
@@ -13,7 +14,7 @@ export async function registerEmail(app: FastifyInstance, { db, crypto, textingA
     const m = await requireMembership(db, req, req.params.id, "business:manage", { allowWithoutMfa: true });
     const b = (
       await db.query(
-        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours, text_reminders, text_number_id
+        `SELECT smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass_enc, email_from_name, email_from_address, email_replies_read, contact_phone, phone_contact, reminders_enabled, reminder_hours, text_reminders, text_number_id, (SELECT t.status FROM texting_addons t WHERE t.business_id = businesses.id) AS texting_status
            FROM businesses WHERE id = $1`,
         [m.businessId],
       )
@@ -35,9 +36,9 @@ export async function registerEmail(app: FastifyInstance, { db, crypto, textingA
       /** Text reminders for clients who agreed to texts (owner, 2026-12-10). */
       textReminders: b.text_reminders,
       /** Whether this business has its own texting number (one number, one business). */
-      hasTextNumber: !!b.text_number_id,
+      hasTextNumber: !!b.text_number_id && OFFERS_TEXTS.includes(b.texting_status),
       /** Whether texts are being sent yet (the carriers approve the number first). */
-      textingAvailable,
+      textingAvailable: textingAvailable && b.texting_status === "on",
     };
   });
 

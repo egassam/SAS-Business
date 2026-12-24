@@ -18,6 +18,7 @@ import { StripeError, type StripeApi } from "../stripe.js";
 const ALLOWED_WHEN_READ_ONLY = [
   /^\/api\/businesses\/:id\/hipaa-agreement\/sign$/,
   /^\/api\/businesses\/:id\/subscription(\/|$)/,
+  /^\/api\/businesses\/:id\/texting\/cancel$/,
   /^\/api\/businesses\/:id\/(export|close|reopen)$/,
   /^\/api\/businesses\/:id\/emergency-access/,
   /^\/api\/businesses\/:id\/team\/invites\/:inviteId\/(cancel|remove-unfinished)$/,
@@ -58,11 +59,11 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     return {
       ...plan,
       ...counts,
-      price: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts),
+      price: currentPrice(plan, counts.users, counts.locations, counts.bankAccounts, counts.texting),
       // The two ways to pay, for choosing when subscribing.
       choices: {
-        monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly", counts.bankAccounts),
-        yearly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "yearly", counts.bankAccounts),
+        monthly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "monthly", counts.bankAccounts, counts.texting),
+        yearly: planPrice(counts.users, counts.locations, SUBSCRIPTION_PRICES, "yearly", counts.bankAccounts, counts.texting),
       },
       // Accountants on the team, who join free (shown on Your plan).
       freeAccountants: (await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM memberships WHERE business_id = $1 AND role = 'accountant'", [m.businessId])).rows[0]!.n,
@@ -140,7 +141,7 @@ export async function registerSubscriptions(app: FastifyInstance, { db, crypto, 
     for (const r of rows) {
       const plan = await planOf(db, r.id);
       const counts = await planCounts(db, r.id);
-      const price = currentPrice(plan, counts.users, counts.locations, counts.bankAccounts);
+      const price = currentPrice(plan, counts.users, counts.locations, counts.bankAccounts, counts.texting);
       businesses.push({ id: r.id, name: r.name, platform: r.is_platform as boolean, createdAt: new Date(r.created_at).toISOString(), users: counts.users, monthlyCents: price.monthlyCents, planName: price.plan, ...plan });
     }
     await recordAudit(db, { action: "platform.admin_view", outcome: "success", actorUserId: auth.userId, ip: req.ip });

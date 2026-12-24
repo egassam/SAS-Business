@@ -98,6 +98,7 @@ import { Branding } from "./pages/Branding";
 import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
 import { EmailSettings } from "./pages/EmailSettings";
+import { Texting } from "./pages/Texting";
 import { ClientDetail } from "./pages/ClientDetail";
 import { Clients } from "./pages/Clients";
 import { GiftCertificate } from "./pages/GiftCertificate";
@@ -435,6 +436,7 @@ export function App() {
         <Route path="/surcharge/sign" element={<SurchargeSign />} />
         <Route path="/gift-certificates/:giftId" element={<GiftCertificate />} />
         <Route path="/email" element={<EmailSettings />} />
+        <Route path="/texting" element={<Texting />} />
         <Route path="/online-booking" element={<BookingSettings />} />
         <Route path="/accounting" element={<Accounting />} />
         <Route path="/accounting/expenses" element={<Expenses />} />

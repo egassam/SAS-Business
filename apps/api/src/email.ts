@@ -2,7 +2,7 @@ import { greeting, parentNameSql } from "./family.js";
 import { visitWhere } from "./addresses.js";
 import { businessAddress, calendarNote, emailCalendarFile, visitUid } from "./visit-calendar.js";
 import nodemailer from "nodemailer";
-import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, type Recurrence, phoneVerb } from "@sas/core";
+import { formatCents, fromDay, occurrenceDays, redactPhi, reminderText, toDay, usPhoneE164, utcToZoned, zonedToUtc, formatMinute, textParts, type Recurrence, phoneVerb } from "@sas/core";
 import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { emailFormsLink } from "./intake-links.js";
@@ -12,6 +12,7 @@ import { mayOccurOnOrAfter } from "./appointment-range.js";
 import { noteService } from "./service-health.js";
 import { recordAudit } from "./audit.js";
 import { OptedOutError, textErrorText, type SmsSender } from "./sms.js";
+import { textingNow } from "./texting.js";
 import { portalHtml, portalText, portalUrl } from "./portal-link.js";
 
 /**
@@ -318,7 +319,9 @@ export async function sendDueReminders(
   for (const b of businesses) {
     // One business's unreadable settings never stop the others' reminders.
     const settings = b.email_on ? await mailSettings(db, crypto, b.id).catch(() => null) : null;
-    const textOn = !!sms && b.text_on;
+    const texting = sms && b.text_on ? await textingNow(db, b.id, b.timezone, now) : null;
+    const textOn = !!sms && !!texting?.on;
+    let textsLeft = texting?.left ?? null;
     if (!settings && !textOn) continue;
     const policy = settings ? await cancelPolicyFor(db, b.id) : [];
     const portalLink = settings ? await portalUrl(db, b.id, opts.publicUrl).catch(() => null) : null;
@@ -446,9 +449,17 @@ export async function sendDueReminders(
             texts.failed++;
             continue;
           }
+          const body = reminderText({ business: b.display_name || b.name, date, minute: a.start_minute, changeLink, phone: b.contact_phone, phoneVia: b.phone_contact });
+          const parts = textParts(body);
+          if (textsLeft !== null && parts > textsLeft) {
+            // The month's texts are used up and the business chose to stop there; the email still goes.
+            await db.query("UPDATE text_log SET status = 'over_limit', error = $2 WHERE id = $1", [textRow.id, "This month's texts are used up."]);
+            continue;
+          }
           try {
-            await sms.send(to, reminderText({ business: b.display_name || b.name, date, minute: a.start_minute, changeLink, phone: b.contact_phone, phoneVia: b.phone_contact }), b.text_number_id!);
-            await db.query("UPDATE text_log SET status = 'sent', sent_at = now(), error = NULL WHERE id = $1", [textRow.id]);
+            await sms.send(to, body, b.text_number_id!);
+            await db.query("UPDATE text_log SET status = 'sent', sent_at = to_timestamp($2), parts = $3, error = NULL WHERE id = $1", [textRow.id, now / 1000, parts]);
+            if (textsLeft !== null) textsLeft -= parts;
             texts.sent++;
           } catch (err) {
             if (err instanceof OptedOutError) {

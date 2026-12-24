@@ -164,10 +164,12 @@ describe("No SAS Business subscriptions", () => {
       ["sas_extra_location_yearly", SUBSCRIPTION_PRICES.extraLocationCents * 10, "year"],
       ["sas_bank_link_extra_monthly", SUBSCRIPTION_PRICES.bankLinkExtraCents, "month"],
       ["sas_bank_link_extra_yearly", SUBSCRIPTION_PRICES.bankLinkExtraCents * 10, "year"],
+      ["sas_texting_monthly", 1500, "month"],
+      ["sas_texting_yearly", 15000, "year"],
     ]);
     // Connecting again makes no new prices.
     await owner.req("PUT", "/api/platform/stripe", { publishableKey: "pk_test_abc", secretKey: "sk_test_platform" });
-    expect(prices).toHaveLength(10);
+    expect(prices).toHaveLength(12);
 
     const view = (await owner.req("GET", "/api/platform/admin")).json();
     expect(view.stripe).toEqual({ connected: true, publishableKey: "pk_test_abc", live: false });

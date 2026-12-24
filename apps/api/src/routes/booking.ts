@@ -22,7 +22,8 @@ import {
   addressProblem,
   clientMayChange,
   occurrenceDays,
-  timesWithARoom, reachBy } from "@sas/core";
+  timesWithARoom, reachBy, type TextingStatus } from "@sas/core";
+import { OFFERS_TEXTS } from "../texting.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
@@ -174,7 +175,7 @@ export function registerBooking(
    * never the reason (the match may come from a phone number anyone can type).
    */
   async function matchClient(
-    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean; text_number_id?: string | null },
+    b: { id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean; text_number_id?: string | null; texting_status?: TextingStatus | null },
     chosen: string,
     who: { name: string; email: string; phone: string; textOk?: boolean },
     ip: string,
@@ -307,13 +308,13 @@ export function registerBooking(
   const SOONEST_COUNT = 5;
 
   /** Clients can agree to reminder texts: the owner turned them on and the business has its own number. */
-  const offersTexts = (b: { text_reminders?: boolean; text_number_id?: string | null }) => !!b.text_reminders && !!b.text_number_id;
+  const offersTexts = (b: { text_reminders?: boolean; text_number_id?: string | null; texting_status?: TextingStatus | null }) => !!b.text_reminders && !!b.text_number_id && !!b.texting_status && OFFERS_TEXTS.includes(b.texting_status);
 
   // ---- Public booking page ----------------------------------------------------------
   async function bookingBusiness(slug: string) {
     const b = (
       await db.query(
-        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders, text_number_id,
+        `SELECT id, name, display_name, brand_color, logo_mime, logo_version, timezone, booking_days_ahead, booking_notice_hours, booking_buffer_minutes, contact_phone, phone_contact, portal_enabled, portal_testing, text_reminders, text_number_id, (SELECT t.status FROM texting_addons t WHERE t.business_id = businesses.id) AS texting_status,
                 stripe_secret_enc, stripe_publishable_key, (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL) AS takes_cards,
                 (online_gifts_enabled AND stripe_secret_enc IS NOT NULL) AS gifts_online, waitlist_enabled,
                 (stripe_secret_enc IS NOT NULL AND stripe_publishable_key IS NOT NULL AND EXISTS (SELECT 1 FROM membership_plans mp WHERE mp.business_id = businesses.id AND mp.active AND mp.online)) AS join_online
@@ -429,7 +430,7 @@ export function registerBooking(
       /** The page offers "Text me reminders" (the client agrees by ticking it). */
       textReminders: offersTexts(b),
       /** Clients can agree now; texts start once the carriers approve the number. */
-      textsSoon: !textingAvailable,
+      textsSoon: !textingAvailable || b.texting_status !== "on",
       /** Shown before booking; the client agrees to it to book. */
       cancelPolicy: await cancelPolicyFor(db, b.id),
       /** The credit card surcharge notice (told in advance), or null when there is none. */

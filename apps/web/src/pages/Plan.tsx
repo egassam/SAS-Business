@@ -176,8 +176,8 @@ export function Plan() {
                 <dd className="total">{formatCents(shown!.totalCents)}</dd>
               </dl>
               <p style={{ margin: 0 }}>
-                Everything is included: texts, forms, notes, accounting, HR and the live bank connection. No add-ons, and no fees on your clients. Card payments your clients make go through Stripe at its
-                usual fee, with nothing added by us.
+                Included: forms, notes, accounting, HR, every other tool and the live bank connection. <Link to="/texting">Texting</Link> is the one add-on. No fees on your clients. Card payments your clients
+                make go through Stripe at its usual fee, with nothing added by us.
               </p>
               {p.salesTax && <p style={{ margin: 0 }}>Plus sales tax where your state requires it, shown on each bill.</p>}
               {p.taxAddressNeeded && (

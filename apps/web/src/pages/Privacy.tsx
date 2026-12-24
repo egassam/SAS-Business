@@ -74,6 +74,7 @@ export function Privacy() {
         <h3>For every business</h3>
         <ul>
           <li>Amazon Web Services: hosting, storage, emails the app itself sends (such as sign-in codes), text messages, and the in-app help assistant (questions are stripped of personal details first).</li>
+          <li>The phone carriers and the companies that check texting numbers for them: a text&apos;s phone number and words, to deliver it, and, for a business that asks for texting, its legal name, tax number if it has one, website, address and contact person, sent through Amazon Web Services.</li>
           <li>
             Stripe: card, bank and Cash App payments, and the business&apos;s own No SAS Business plan. Card and bank numbers go straight to Stripe; the app never sees or stores them, and no health information is sent.
           </li>

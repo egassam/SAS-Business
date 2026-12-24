@@ -98,6 +98,7 @@ import { registerOnlineGifts } from "./routes/online-gifts.js";
 import { agreementState } from "./hipaa-agreement.js";
 import { registerHipaaAgreement } from "./routes/hipaa-agreement.js";
 import { readOnlyGuard, registerSubscriptions } from "./routes/subscriptions.js";
+import { registerTexting } from "./routes/texting.js";
 import { registerPracticeView } from "./practice-view.js";
 import { practiceGuard, registerPractice } from "./practice.js";
 import { isPlatformAdmin, planOf, platformBusinessId, syncPlan } from "./platform-billing.js";
@@ -865,6 +866,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   await registerSoftware(app, { db, crypto, stripe });
   registerHipaaAgreement(app, { db, crypto, config });
   await registerSubscriptions(app, { db, crypto, config, stripe });
+  registerTexting(app, { db, crypto, config, stripe });
   await registerPractice(app, { db });
   registerPracticeView(app, { db, config });
   await registerAvailability(app, { db, crypto });

@@ -20,10 +20,11 @@ afterAll(async () => {
   await db.end();
 });
 
-/** The business's own texting number (one number, one business). */
-const giveNumber = async (businessId: string) => {
+/** The business's own texting number (one number, one business), approved unless said otherwise. */
+const giveNumber = async (businessId: string, status = "on") => {
   const id = `phone-${businessId}`;
   await db.query("UPDATE businesses SET text_number_id = $2 WHERE id = $1", [businessId, id]);
+  await db.query("INSERT INTO texting_addons (business_id, status, approved_at) VALUES ($1, $2, now()) ON CONFLICT (business_id) DO UPDATE SET status = $2", [businessId, status]);
   return id;
 };
 
@@ -129,6 +130,26 @@ describe("text reminders", () => {
       await off.app.close();
       await off.db.end();
     }
+  });
+
+  it("another business being live doesn't text from a number that isn't approved yet", async () => {
+    const t = await setup();
+    await giveNumber(t.businessId, "submitted");
+    const sms = new MockSmsSender();
+    await t.req("PUT", "/email/settings", { ...t.settings, textReminders: true });
+    // The server's texting is on, but not for this business.
+    expect((await t.req("GET", "/email/settings")).json()).toMatchObject({ hasTextNumber: true, textingAvailable: false });
+    const slug = `hh-wait-${Date.now() % 1000000}`;
+    await t.req("PUT", "/booking/settings", { enabled: true, slug, daysAhead: 30, noticeHours: 0, bufferMinutes: 0 });
+    expect((await app.inject({ method: "GET", url: `/api/book/${slug}` })).json()).toMatchObject({ textReminders: true, textsSoon: true });
+    const c = (await t.req("POST", "/clients", { name: "Jamie Rivera", phone: "785-555-0162" })).json().id;
+    await t.req("PUT", `/clients/${c}/texts`, { ok: true });
+    await t.req("POST", "/appointments", { staffUserId: t.ownerId, clientId: c, date: "2026-12-08", startMinute: 600, durationMinutes: 60, allowOutsideHours: true });
+    await sendDueReminders(db, crypto, NOW, { businessId: t.businessId, sms });
+    expect(sms.sent).toHaveLength(0);
+    // Turned off by the business: clients aren't asked any more.
+    await giveNumber(t.businessId, "canceled");
+    expect((await app.inject({ method: "GET", url: `/api/book/${slug}` })).json().textReminders).toBe(false);
   });
 
   it("sends nothing when the business hasn't turned texts on", async () => {

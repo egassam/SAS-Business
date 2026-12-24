@@ -455,14 +455,21 @@ After approval:
 1. **Permission:** the role policy `sas-texts` (in the template) lets the server send texts only.
 2. **Leave texting test mode** ($1 a month, verified numbers only): an AWS Support request for production and a higher limit.
 3. **HELP and STOP** keyword answers stay on; set the HELP reply to name the business and its contact.
-4. **Switch the server on** in Session Manager. This turns texting on for every business with a number, so check that each
-   number is approved first:
+4. **Admin page → Texting for businesses → BCS Wellness → Approved.** Only businesses marked approved are texted for.
+5. **Switch the server on** in Session Manager:
    ```
    sudo sed -i 's|^SMS_PROVIDER=off$|SMS_PROVIDER=aws|' /opt/sas-config/start.sh
    sudo /opt/sas-config/start.sh
    ```
    (On a server set up before 2026-12-10, `SMS_PROVIDER=off` isn't in the file yet: add `SMS_PROVIDER=aws` after
    `BEDROCK_MODEL_ID=...` instead.)
+**When another business asks for texting** (info@ gets an email; admin page → Texting for businesses has its application):
+1. With the owner's OK, request a toll-free number and create its registration from the application's details.
+2. Paste the number's id on the admin page (this puts the texting box on the business's booking page), then take the
+   screenshot of that booking page, finish the registration and submit it.
+3. When AWS answers: Approved, Ask them, or Turned down (refunds the $25). Nobody is told by AWS: check every few days.
+4. When the admin page says to, release the number on AWS, then tap "The number is given back".
+
 For a second business's number: give it its own opt-out list, so a STOP to one business doesn't stop another's texts.
 
 ## 16d. Workout videos (owner approved, 2026-12-23)

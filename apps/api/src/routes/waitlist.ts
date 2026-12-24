@@ -12,6 +12,7 @@ import {
   type HoursRange,
   addressProblem,
   type ServicePlace,
+  type TextingStatus,
 } from "@sas/core";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
@@ -46,7 +47,7 @@ import { visitStartsAt } from "../visit-links.js";
  */
 
 type Business = {
-  id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean; text_number_id?: string | null;
+  id: string; name: string; display_name: string | null; timezone: string; contact_phone: string | null; phone_contact: string; text_reminders?: boolean; text_number_id?: string | null; texting_status?: TextingStatus | null;
   booking_days_ahead: number; booking_notice_hours: number; booking_buffer_minutes: number;
 };
 
@@ -88,7 +89,7 @@ const times = z.array(z.enum(WAITLIST_TIME_IDS as [string, ...string[]])).max(3)
 /** The longest range of days one entry can ask for. */
 const MAX_DAYS = 60;
 
-const BUSINESS_COLS = `b.id, b.name, b.display_name, b.timezone, b.contact_phone, b.phone_contact, b.text_reminders, b.text_number_id, b.booking_days_ahead, b.booking_notice_hours,
+const BUSINESS_COLS = `b.id, b.name, b.display_name, b.timezone, b.contact_phone, b.phone_contact, b.text_reminders, b.text_number_id, (SELECT t.status FROM texting_addons t WHERE t.business_id = b.id) AS texting_status, b.booking_days_ahead, b.booking_notice_hours,
   b.booking_buffer_minutes, b.waitlist_enabled, b.waitlist_cutoff_hours, b.booking_enabled, b.booking_slug, b.brand_color, b.logo_mime, b.logo_version`;
 
 export function registerWaitlist(app: FastifyInstance, deps: WaitlistDeps): NotifyOpening {

@@ -15,11 +15,12 @@ export function Fees() {
   const [people, setPeople] = useState("1");
   const [locations, setLocations] = useState("1");
   const [banks, setBanks] = useState("0");
+  const [texts, setTexts] = useState(false);
   const u = count(people, 500);
   const l = count(locations, 100);
   const b = Math.min(200, Math.max(0, Math.floor(Number(banks)) || 0));
-  const month = planPrice(u, l, P, "monthly", b);
-  const year = planPrice(u, l, P, "yearly", b);
+  const month = planPrice(u, l, P, "monthly", b, texts);
+  const year = planPrice(u, l, P, "yearly", b, texts);
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
       <PageTitle sub="Everything No SAS Business charges, and everything it doesn't.">Prices and fees</PageTitle>
@@ -31,6 +32,10 @@ export function Fees() {
           <Field label="Locations" type="number" inputMode="numeric" min={1} max={100} value={locations} onChange={(e) => setLocations(e.target.value)} />
           <Field label="Connected bank accounts" type="number" inputMode="numeric" min={0} max={200} value={banks} onChange={(e) => setBanks(e.target.value)} />
         </div>
+        <label className="choice">
+          <input type="checkbox" checked={texts} onChange={(e) => setTexts(e.target.checked)} />
+          <span>Texting (add-on)</span>
+        </label>
         <ul style={{ margin: 0 }}>
           {month.lines.map((x) => (
             <li key={x.kind}>
@@ -39,7 +44,7 @@ export function Fees() {
           ))}
         </ul>
         <p role="status" style={{ margin: 0 }}>
-          <strong>{$(month.totalCents)} a month</strong>, or <strong>{$(year.totalCents)} for a year paid up front</strong> (12 months for the price of {P.yearPaidMonths}). Plus any sales tax that applies.
+          <strong>{$(month.totalCents)} a month</strong>, or <strong>{$(year.totalCents)} for a year paid up front</strong> (12 months for the price of {P.yearPaidMonths}). Plus any sales tax that applies.{texts && ` Texting also has a ${$(P.textingSetupCents)} setup charge, once.`}
         </p>
         <p className="hint" style={{ margin: 0 }}>
           The first {P.trialDays} days are free, with no card needed. Cancel any time. Accountants on your team are free.
@@ -56,18 +61,18 @@ export function Fees() {
           <li>
             Bank accounts connected to the books: {P.bankLinkAccounts} included, then {$(P.bankLinkExtraCents)} a month each. Uploading a bank statement is free. (Connecting a bank isn&apos;t available to businesses HIPAA applies to; they upload statements.)
           </li>
+          <li>
+            Texting, only if you ask for it: {$(P.textingSetupCents)} once to register your own number with the phone carriers (refunded if they won&apos;t approve it), then {$(P.textingCents)} a month with {P.textingIncluded} texts from the
+            day it&apos;s approved. Past {P.textingIncluded}, you choose: {P.textingExtraCents} cents a text, or stop until next month.
+          </li>
         </ul>
       </section>
 
       <section className="stack" aria-labelledby="f-included">
         <h2 id="f-included">Included in every plan</h2>
         <p>
-          Every tool in the app, with nothing sold as an add-on: online booking, reminders by email, intake forms and visit notes, checkout, packages and gift certificates, memberships and classes, invoices, email campaigns and the
+          Every tool in the app except texting: online booking, reminders by email, intake forms and visit notes, checkout, packages and gift certificates, memberships and classes, invoices, email campaigns and the
           design studio, the books and reports, and the AI helper.
-        </p>
-        <p>
-          Texting is included too, once it&apos;s available: no limit on appointment reminders and confirmations, and up to {P.marketingTextsSolo.toLocaleString()} texts a month on Solo or {P.marketingTextsTeam.toLocaleString()} on Team
-          for messages to many clients at once.
         </p>
       </section>
 
@@ -76,7 +81,7 @@ export function Fees() {
         <ul>
           <li>New clients or bookings. There&apos;s no fee for a client who finds you, and none for one you bring.</li>
           <li>Your card payments. We add nothing on top of Stripe&apos;s fee.</li>
-          <li>Setting up, or bringing your data in from another app.</li>
+          <li>Setting up your business, or bringing your data in from another app.</li>
           <li>Downloading your data, cancelling or leaving.</li>
         </ul>
       </section>

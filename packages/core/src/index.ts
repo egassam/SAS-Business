@@ -76,3 +76,4 @@ export * from "./beauty.js";
 export * from "./addresses.js";
 export * from "./estimates.js";
 export * from "./hipaa-agreement.js";
+export * from "./texting.js";

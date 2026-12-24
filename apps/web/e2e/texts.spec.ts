@@ -33,6 +33,7 @@ test("text reminders: the owner turns them on, ticks a client's OK, and clients 
   const db = new pg.Client({ connectionString: Object.assign(new URL(process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres@localhost:5432/postgres"), { pathname: "/sas_business_e2e" }).toString() });
   await db.connect();
   await db.query("UPDATE businesses SET text_number_id = $2 WHERE id = $1", [me.businesses[0].id, `phone-${me.businesses[0].id}`]);
+  await db.query("INSERT INTO texting_addons (business_id, status, approved_at) VALUES ($1, 'on', now())", [me.businesses[0].id]);
   await db.end();
   await page.goto("/");
 
@@ -122,7 +123,7 @@ test("text reminders: the texting terms and privacy policy are public and readab
   await expect(page.getByRole("heading", { level: 1, name: "No SAS Business privacy policy" })).toBeVisible();
   // Every company that receives information is listed (owner, 2026-12-24).
   const who = page.getByRole("region", { name: "5. Who else sees it" });
-  for (const name of ["Amazon Web Services", "Stripe", "Google", "Yahoo", "Apple", "Microsoft", "Meta", "Plaid", "Kisi", "Venmo"]) await expect(who).toContainText(name);
+  for (const name of ["Amazon Web Services", "Stripe", "Google", "Yahoo", "Apple", "Microsoft", "Meta", "Plaid", "Kisi", "Venmo", "phone carriers"]) await expect(who).toContainText(name);
   await expect(page.getByRole("main")).toContainText("No mobile information is shared with third parties or affiliates for marketing or promotional purposes.");
   await expectAccessible(page, "privacy policy");
   await noHorizontalScroll(page);

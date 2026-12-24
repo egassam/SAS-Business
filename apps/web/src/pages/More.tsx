@@ -75,6 +75,9 @@ const SOFTWARE = { to: "/software", label: "Software subscriptions", hint: "Subs
 /** For owners and admins: the No SAS Business subscription. */
 const PLAN = { to: "/plan", label: "Your plan", hint: "Your No SAS Business subscription: free trial, price, card and invoices." };
 
+/** For owners and admins: the texting add-on (owner, 2026-12-24). */
+const TEXTING = { to: "/texting", label: "Texting", hint: "Reminders by text from your business's own number: the price, asking for it, and this month's texts." };
+
 /** For the No SAS Business admin only. */
 const ADMIN = { to: "/admin", label: "No SAS Business admin", hint: "No SAS Business's own Stripe account, prices, and every business's plan." };
 
@@ -112,7 +115,7 @@ const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who j
  * Every screen not listed here goes in "Your business".
  */
 const GROUPS: Array<{ title: string; items: string[] }> = [
-  { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/schedule/waitlist", "/availability"] },
+  { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/texting", "/schedule/waitlist", "/availability"] },
   { title: "Clients", items: ["/bring-back", "/retention"] },
   { title: "Gyms and studios", items: ["/check-in", "/classes", "/levels", "/memberships", "/workouts"] },
   { title: "Health care", items: ["/emergency-access", "/insurance", "/intake-settings", "/statement-settings"] },
@@ -195,7 +198,7 @@ export function More() {
     ...(perms.includes("software:read") ? [SOFTWARE] : []),
     // Only in No SAS Business's own business (owner, 2026-12-18).
     ...(early && owner && platformHome ? [EARLY_LIST] : []),
-    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), HIPAA, ...(business?.agreement ? [HIPAA_AGREEMENT] : []), YOUR_DATA, ...(plan === "practice" || business?.platform ? [] : [GETTING_STARTED])] : []),
+    ...(owner ? [...(plan !== "comped" && plan !== "practice" ? [PLAN] : []), ...(plan === "practice" ? [] : [TEXTING]), HIPAA, ...(business?.agreement ? [HIPAA_AGREEMENT] : []), YOUR_DATA, ...(plan === "practice" || business?.platform ? [] : [GETTING_STARTED])] : []),
     ...(mayUseEmergency(business?.role, perms) ? [EMERGENCY] : []),
     ...(me?.platformAdmin && platformHome ? [ADMIN, PROBLEMS, TODOS] : []),
   ].filter((i) => {

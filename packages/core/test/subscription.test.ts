@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUBSCRIPTION_PRICES, marketingTexts, planAccess, planName, planPrice, planPriceText, planStatusFromStripe, planTerm, userTiers } from "../src/subscription.js";
+import { SUBSCRIPTION_PRICES, planAccess, planName, planPrice, planPriceText, planStatusFromStripe, planTerm, userTiers } from "../src/subscription.js";
 
 const P = SUBSCRIPTION_PRICES;
 const DAY = 86_400_000;
@@ -26,9 +26,11 @@ describe("subscription prices", () => {
     expect(p.monthlyCents).toBe(15900);
     expect(planPrice(1, 1, P).lines[0]!.label).toBe("Solo (1 person, 1 location)");
     expect(planPriceText(P)).toBe(
-      "Solo: $49.00 a month for 1 person. Team: $99.00 a month for up to 5 people; each 5 more people add $20.00 a month. Each more location is $20.00 a month. Everything is included, with no add-ons: texts, forms, notes, accounting, HR and the live bank connection for up to 5 accounts ($2.00 a month for each one after). Accountants join free. Pay month to month and cancel any time, or pay for the year up front and get 12 months for the price of 10.",
+      "Solo: $49.00 a month for 1 person. Team: $99.00 a month for up to 5 people; each 5 more people add $20.00 a month. Each more location is $20.00 a month. Included: forms, notes, accounting, HR, every other tool and the live bank connection for up to 5 accounts ($2.00 a month for each one after). Texting is the one add-on: $25.00 once, then $15.00 a month with 500 texts. Accountants join free. Pay month to month and cancel any time, or pay for the year up front and get 12 months for the price of 10.",
     );
-    expect([1, 2].map((u) => marketingTexts(u, P))).toEqual([500, 2000]);
+    const withTexts = (term: "monthly" | "yearly") => planPrice(1, 1, P, term, 0, true);
+    expect(withTexts("monthly").lines[1]).toEqual({ kind: "texting", label: "Texting (500 texts a month)", quantity: 1, unitCents: 1500, cents: 1500 });
+    expect([withTexts("monthly").totalCents, withTexts("yearly").totalCents]).toEqual([6400, 64000]);
   });
 
   it("the year paid up front is 10 months' price for every part; the old first-year price reads as month to month", () => {

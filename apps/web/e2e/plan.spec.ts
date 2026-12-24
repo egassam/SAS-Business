@@ -29,7 +29,7 @@ test("plan: free trial and price, the trial's last days, read-only after it, and
   await expect(page.getByRole("region", { name: "Where it stands" })).toContainText(/Free trial: (19|20) days left/);
   const price = page.getByRole("region", { name: "Your price" });
   await expect(price).toContainText("Solo: 1 person and 1 location.");
-  await expect(price).toContainText("Everything is included");
+  await expect(price).toContainText("Texting is the one add-on");
   // Two ways to pay: month to month (chosen first) or the year up front.
   const ways = price.getByRole("group", { name: "How to pay" });
   await expect(ways.getByRole("radio", { name: /^\$49\.00 a month/ })).toBeChecked();
@@ -167,6 +167,10 @@ test("plan: the fees page is public and works out what a business would pay, mat
   await expect(page.getByRole("heading", { level: 1, name: "Prices and fees" })).toBeVisible();
   const total = page.getByRole("region", { name: "What your business would pay" }).getByRole("status");
   await expect(total).toContainText("$49.00 a month, or $490.00 for a year paid up front");
+  await page.getByRole("checkbox", { name: "Texting (add-on)" }).check();
+  await expect(total).toContainText("$64.00 a month, or $640.00 for a year paid up front");
+  await expect(total).toContainText("$25.00 setup charge, once");
+  await page.getByRole("checkbox", { name: "Texting (add-on)" }).uncheck();
   // 7 people, 2 locations, 6 bank accounts: 99 + 20 + 20 + 2.
   await page.getByLabel("People on your team").fill("7");
   await page.getByLabel("Locations").fill("2");

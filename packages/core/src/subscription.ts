@@ -3,16 +3,14 @@
  * and locations). Change them here, in one place, and the app, the price preview and the Stripe prices
  * (made from these) all follow.
  *
- * Plans (owner, 2026-12-20: "I like your suggestion", Solo $49 and Team $99): one price with everything in it,
- * no add-ons for the basics. Solo is one person; Team covers up to 5 people, and each 5 more people
+ * Plans (owner, 2026-12-20: "I like your suggestion", Solo $49 and Team $99): one price with everything in it
+ * except texting, which is an add-on (owner, 2026-12-24; texting.ts), because each business needs its own number. Solo is one person; Team covers up to 5 people, and each 5 more people
  * (6 to 10, 11 to 15, ...) add the same amount. Each location after the first adds the same amount too.
  * The plan follows the team: adding a second person moves Solo to Team.
  *
  * Who counts: everyone on the team except accountants (they only look, and join free).
  * The live bank connection is included for up to bankLinkAccounts connected accounts; each one after
- * that costs a little each month. Texts (once the toll-free number is approved) are included: reminders,
- * confirmations and review requests with no limit; texts sent to many clients at once (marketing) up to a
- * monthly cap per plan.
+ * that costs a little each month.
  *
  * Two ways to pay (owner, 2026-12-20): month to month, cancel any time; or the year paid up front for
  * yearPaidMonths months' price (about 2 months free), ending at the end of the paid year. No commitments.
@@ -39,9 +37,12 @@ export const SUBSCRIPTION_PRICES = {
   bankLinkExtraCents: 200,
   /** Paying for the year up front costs this many months (12 months for the price of 10). */
   yearPaidMonths: 10,
-  /** Texts to many clients at once (marketing) included each month; reminders and confirmations have no limit. */
-  marketingTextsSolo: 500,
-  marketingTextsTeam: 2000,
+  /** Texting (an add-on): once to set up, then each month once the business's number is approved. */
+  textingSetupCents: 2500,
+  textingCents: 1500,
+  /** Texts in each month of it, and each one past them for a business that chose to pay for more. */
+  textingIncluded: 500,
+  textingExtraCents: 3,
   /** Free days for a new business. */
   trialDays: 30,
   /** Days a failed card keeps everything working before the business becomes read-only. */
@@ -51,7 +52,7 @@ export const SUBSCRIPTION_PRICES = {
 } as const;
 
 export interface PlanLine {
-  kind: "solo" | "team" | "user_tiers" | "extra_locations" | "bank_link_extra";
+  kind: "solo" | "team" | "user_tiers" | "extra_locations" | "bank_link_extra" | "texting";
   label: string;
   quantity: number;
   /** Per month, or per year when paying for the year. */
@@ -88,16 +89,11 @@ export function tierMaxUsers(tiers: number, p: SubscriptionPrices = SUBSCRIPTION
   return p.teamUsers + Math.max(0, tiers) * p.tierUsers;
 }
 
-/** Texts to many clients at once included each month on this plan. */
-export function marketingTexts(users: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES): number {
-  return planName(users, p) === "solo" ? p.marketingTextsSolo : p.marketingTextsTeam;
-}
-
 /**
  * What a business pays each period (a month, or a year when paying for the year) for this many people and
- * locations (at least one of each) and connected bank accounts. `monthlyCents` is the same, a month.
+ * locations (at least one of each), connected bank accounts, and texting when it's on. `monthlyCents` is the same, a month.
  */
-export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES, term: PlanTerm = "monthly", bankAccounts = 0): { lines: PlanLine[]; totalCents: number; monthlyCents: number; plan: PlanName } {
+export function planPrice(users: number, locations: number, p: SubscriptionPrices = SUBSCRIPTION_PRICES, term: PlanTerm = "monthly", bankAccounts = 0, texting = false): { lines: PlanLine[]; totalCents: number; monthlyCents: number; plan: PlanName } {
   const k = term === "yearly" ? p.yearPaidMonths : 1;
   const l = Math.max(1, Math.floor(locations));
   const plan = planName(users, p);
@@ -114,6 +110,7 @@ export function planPrice(users: number, locations: number, p: SubscriptionPrice
     const extra = b - p.bankLinkAccounts;
     lines.push({ kind: "bank_link_extra", label: `${extra} more connected bank ${extra === 1 ? "account" : "accounts"}`, quantity: extra, unitCents: p.bankLinkExtraCents * k, cents: extra * p.bankLinkExtraCents * k });
   }
+  if (texting) lines.push({ kind: "texting", label: `Texting (${p.textingIncluded} texts a month)`, quantity: 1, unitCents: p.textingCents * k, cents: p.textingCents * k });
   const totalCents = lines.reduce((t2, x) => t2 + x.cents, 0);
   return { lines, totalCents, monthlyCents: Math.round(totalCents / k), plan };
 }
@@ -123,7 +120,8 @@ export function planPriceText(p: SubscriptionPrices = SUBSCRIPTION_PRICES): stri
   const money = (c: number) => `$${(c / 100).toFixed(2)}`;
   return (
     `Solo: ${money(p.soloCents)} a month for 1 person. Team: ${money(p.teamCents)} a month for up to ${p.teamUsers} people; each ${p.tierUsers} more people add ${money(p.userTierCents)} a month. ` +
-    `Each more location is ${money(p.extraLocationCents)} a month. Everything is included, with no add-ons: texts, forms, notes, accounting, HR and the live bank connection for up to ${p.bankLinkAccounts} accounts (${money(p.bankLinkExtraCents)} a month for each one after). ` +
+    `Each more location is ${money(p.extraLocationCents)} a month. Included: forms, notes, accounting, HR, every other tool and the live bank connection for up to ${p.bankLinkAccounts} accounts (${money(p.bankLinkExtraCents)} a month for each one after). ` +
+    `Texting is the one add-on: ${money(p.textingSetupCents)} once, then ${money(p.textingCents)} a month with ${p.textingIncluded} texts. ` +
     `Accountants join free. Pay month to month and cancel any time, or pay for the year up front and get 12 months for the price of ${p.yearPaidMonths}.`
   );
 }

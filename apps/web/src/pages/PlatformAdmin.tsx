@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
+import { TextingAdmin } from "../components/TextingAdmin";
 import { HipaaAgreementAdmin } from "../components/HipaaAgreementAdmin";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
@@ -82,6 +83,8 @@ export function PlatformAdmin() {
 
           <HipaaAgreementAdmin contact={v.contact} />
 
+          <TextingAdmin />
+
           <section className="card stack" aria-labelledby="platform-tax">
             <h2 id="platform-tax">Sales tax on subscriptions</h2>
             {v.salesTax ? (
@@ -106,7 +109,7 @@ export function PlatformAdmin() {
 
           <section className="card stack" aria-labelledby="platform-prices">
             <h2 id="platform-prices">Prices</h2>
-            <p className="hint" style={{ margin: 0 }}>Each month, everything included, 1 location:</p>
+            <p className="hint" style={{ margin: 0 }}>Each month, 1 location:</p>
             <dl className="totals">
               <dt>Solo (1 person)</dt>
               <dd>{formatCents(v.prices.soloCents)}</dd>
@@ -125,10 +128,12 @@ export function PlatformAdmin() {
             <dl className="totals">
               <dt>Paying for the year up front</dt>
               <dd>{v.prices.yearPaidMonths} months' price</dd>
-              <dt>Texts to many clients at once, each month</dt>
-              <dd>
-                Solo {v.prices.marketingTextsSolo.toLocaleString()}, Team {v.prices.marketingTextsTeam.toLocaleString()}
-              </dd>
+              <dt>Texting, once to set up</dt>
+              <dd>{formatCents(v.prices.textingSetupCents)}</dd>
+              <dt>Texting, each month with {v.prices.textingIncluded} texts</dt>
+              <dd>+{formatCents(v.prices.textingCents)}</dd>
+              <dt>Each text past {v.prices.textingIncluded}, if the business chose it</dt>
+              <dd>{v.prices.textingExtraCents} cents</dd>
               <dt>Accountants</dt>
               <dd>Free</dd>
             </dl>

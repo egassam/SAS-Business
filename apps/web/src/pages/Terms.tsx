@@ -28,7 +28,7 @@ export function Terms() {
 
       <section className="stack" aria-labelledby="t-prices">
         <h2 id="t-prices">2. Prices</h2>
-        <p>Everything in the app is included in one price, for 1 location:</p>
+        <p>Everything in the app except texting is included in one price, for 1 location:</p>
         <ul>
           <li>
             <strong>Solo: {$(P.soloCents)} a month</strong> for 1 person.
@@ -43,9 +43,14 @@ export function Terms() {
           location is {$(P.extraLocationCents)} a month.
         </p>
         <p>
-          Included at no extra cost: text messages (appointment reminders and confirmations with no limit; texts to many clients at once up to {P.marketingTextsSolo.toLocaleString()} a month on Solo and{" "}
-          {P.marketingTextsTeam.toLocaleString()} on Team, once texting is available), and the live bank connection for up to {P.bankLinkAccounts} connected accounts ({$(P.bankLinkExtraCents)} a month for each one
+          Included at no extra cost: the live bank connection for up to {P.bankLinkAccounts} connected accounts ({$(P.bankLinkExtraCents)} a month for each one
           after that). We don't charge fees on your clients or on bookings. Card payments your clients make go through Stripe at Stripe's own fee, with nothing added by us.
+        </p>
+        <p>
+          <strong>Texting is an add-on,</strong> only if you ask for it: {$(P.textingSetupCents)} once to register your own number with the phone carriers, then {$(P.textingCents)} a month with{" "}
+          {P.textingIncluded} texts, starting the day they approve it ({$(P.textingCents * P.yearPaidMonths)} a year if you pay for the year). Past {P.textingIncluded} texts in a calendar month, you choose: pay{" "}
+          {P.textingExtraCents} cents for each one, billed after the month ends, or stop texting until the next month. A text longer than 160 characters, or with unusual characters, counts as more than one. Your number
+          is approved by the phone carriers, not by us. If you turn texting off, we may give the number up, and starting again means a new setup charge.
         </p>
         <p>Prices are in US dollars, plus any sales tax that applies. <Link to="/fees">Every price and fee, with what your business would pay</Link>.</p>
       </section>
@@ -81,6 +86,10 @@ export function Terms() {
       <section className="stack" aria-labelledby="t-refunds">
         <h2 id="t-refunds">5. Refunds</h2>
         <p>Payments aren't refunded, including for partial months or partial years. A cancel takes effect at the end of the period you've paid for.</p>
+        <p>
+          Texting is different: if the phone carriers won't approve your number, or you cancel before your application is sent to them, the {$(P.textingSetupCents)} setup charge is refunded. If you turn texting off
+          later, the part you've paid for and not used comes off your next bill.
+        </p>
       </section>
 
       <section className="stack" aria-labelledby="t-changes">

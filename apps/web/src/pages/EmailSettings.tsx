@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { PHONE_VIA, PHONE_VIA_LABELS, type PhoneVia } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -305,18 +306,18 @@ export function EmailSettings() {
             <strong>Send reminder texts</strong>
             <span className="hint" id="texts-hint">
               To clients who agreed to texts: they tick "Text me reminders" when booking online, or you tick it on their client page after they say yes. Texts come from
-              your business's own texting number and start with your business name. Included in your plan.
+              your business's own texting number and start with your business name.
             </span>
           </span>
         </label>
         {!s.hasTextNumber && (
           <p className="hint">
-            Not available for your business yet: phone carriers want each business to have its own approved texting number. To ask for one, email info@bcswellnessmhk.com.
+            Not available for your business yet: phone carriers want each business to have its own approved texting number. <Link to="/texting">See the price and ask for texting</Link>.
           </p>
         )}
         {s.hasTextNumber && s.textReminders && !s.textingAvailable && (
           <p className="hint" role="status">
-            The phone carriers are still approving your texting number. Clients can already agree to texts when they book, and texts start once it's approved.
+            The phone carriers are still approving your texting number. Clients can already agree to texts when they book, and texts start once it's approved. <Link to="/texting">See where it stands</Link>.
           </p>
         )}
         <Alert kind="info">
@@ -346,7 +347,9 @@ export function EmailSettings() {
                       ? "Sent"
                       : r.status === "opted_out"
                         ? "Not sent: they replied STOP, so texts are off for them"
-                        : r.status === "failed"
+                        : r.status === "over_limit"
+                          ? "Not sent: this month's texts are used up"
+                          : r.status === "failed"
                           ? `Not sent: ${r.error ?? "unknown problem"}`
                           : "Sending"}{" "}
                     · {new Date(r.createdAt).toLocaleString()}
