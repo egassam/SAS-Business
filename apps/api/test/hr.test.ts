@@ -55,15 +55,15 @@ const employeeSubmit = (token: string, docIds: string[], o: object = {}) => ({
 });
 
 describe("HR onboarding packets", () => {
-  it("is for the owner only, and starts with the app's four documents to change", async () => {
+  it("is for the owner only, and starts with the app's five documents to change", async () => {
     const t = await setup();
     expect((await t.adminReq("GET", "/hr")).statusCode).toBe(403);
     expect((await t.adminReq("GET", "/hr/documents")).statusCode).toBe(403);
     const docs = (await t.req("GET", "/hr/documents")).json().documents;
-    expect(docs.map((d: { kind: string }) => d.kind)).toEqual(["offer_letter", "contractor_agreement", "confidentiality", "handbook"]);
+    expect(docs.map((d: { kind: string }) => d.kind)).toEqual(["offer_letter", "contractor_agreement", "confidentiality", "confidentiality_contractor", "handbook"]);
     expect(docs[2].body).toContain("Fake Wellness");
     // Opening again doesn't add them twice.
-    expect((await t.req("GET", "/hr/documents")).json().documents).toHaveLength(4);
+    expect((await t.req("GET", "/hr/documents")).json().documents).toHaveLength(5);
     const offer = docs[0];
     expect((await t.req("PUT", `/hr/documents/${offer.id}`, { title: "Offer letter", appliesTo: "employee", body: "Welcome {{name}}, {{pay}}." })).statusCode).toBe(200);
     expect((await t.req("GET", "/hr/documents")).json().documents[0].changed).toBe(true);
@@ -76,7 +76,30 @@ describe("HR onboarding packets", () => {
     const row = (await db.query("SELECT title_enc, body_enc FROM hr_documents WHERE id = $1", [offer.id])).rows[0];
     expect(row.title_enc).not.toContain("Offer");
     expect((await t.req("POST", `/hr/documents/${up.json().id}/archive`)).statusCode).toBe(200);
-    expect((await t.req("GET", "/hr/documents")).json().documents).toHaveLength(4);
+    expect((await t.req("GET", "/hr/documents")).json().documents).toHaveLength(5);
+  });
+
+  it("gives contractors their own confidentiality agreement, once, where the old one for everyone wasn't changed", async () => {
+    const list = async (t: Awaited<ReturnType<typeof setup>>) => (await t.req("GET", "/hr/documents")).json().documents.map((d: { kind: string; appliesTo: string }) => `${d.kind}:${d.appliesTo}`);
+    // As a business set up before this has it.
+    const before = async (t: Awaited<ReturnType<typeof setup>>) => {
+      await list(t);
+      await db.query("DELETE FROM hr_documents WHERE business_id = $1 AND kind = 'confidentiality_contractor'", [t.businessId]);
+      await db.query("UPDATE hr_documents SET applies_to = 'both' WHERE business_id = $1 AND kind = 'confidentiality'", [t.businessId]);
+    };
+    const t = await setup();
+    await before(t);
+    const now = await list(t);
+    expect(now).toContain("confidentiality:employee");
+    expect(now).toContain("confidentiality_contractor:contractor");
+    expect(await list(t)).toHaveLength(5);
+
+    const own = await setup();
+    await before(own);
+    const doc = (await db.query("SELECT id FROM hr_documents WHERE business_id = $1 AND kind = 'confidentiality'", [own.businessId])).rows[0].id;
+    await db.query("UPDATE hr_documents SET body_enc = $2 WHERE id = $1", [doc, crypto.encrypt("Our own words.")]);
+    expect(await list(own)).toContain("confidentiality:both");
+    expect(await list(own)).toHaveLength(4);
   });
 
   it("takes an employee from the link to payroll, encrypted and logged by id", async () => {

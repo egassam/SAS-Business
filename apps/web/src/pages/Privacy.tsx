@@ -11,7 +11,7 @@ import { PLATFORM_CONTACT } from "./SmsTerms";
 export function Privacy() {
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
-      <PageTitle sub="Last updated December 17, 2026">No SAS Business privacy policy</PageTitle>
+      <PageTitle sub="Last updated December 24, 2026">No SAS Business privacy policy</PageTitle>
       <p>
         No SAS Business (&quot;the app&quot;) is scheduling, client records and checkout software for small wellness businesses, such as massage therapists. This policy explains what information the app keeps, why, and who
         can see it. Questions: <a href={`mailto:${PLATFORM_CONTACT}`}>{PLATFORM_CONTACT}</a>.
@@ -76,7 +76,7 @@ export function Privacy() {
           <li>Stripe: card payments. Card numbers go straight to Stripe; the app never sees or stores them, and no health information is sent.</li>
           <li>The business&apos;s own email account, for emails the business sends you.</li>
         </ul>
-        <p>Information may also be shared when the law requires it.</p>
+        <p>Information may also be shared when required by federal or state statute or regulation, or in response to a valid subpoena.</p>
       </section>
 
       <section className="stack" aria-labelledby="p-facebook">

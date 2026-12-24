@@ -32,7 +32,7 @@ export const NEW_HIRE_REPORT_DAYS = 20;
 
 // ---- Documents to sign ---------------------------------------------------------------------
 
-export const HR_DOC_KINDS = ["offer_letter", "contractor_agreement", "confidentiality", "handbook", "custom"] as const;
+export const HR_DOC_KINDS = ["offer_letter", "contractor_agreement", "confidentiality", "confidentiality_contractor", "handbook", "custom"] as const;
 export type HrDocKind = (typeof HR_DOC_KINDS)[number];
 export type HrAppliesTo = HrKind | "both";
 
@@ -80,7 +80,8 @@ export function hrDocTemplates(business: string): HrDocTemplate[] {
         "By signing, both sides agree to the above.",
       ].join("\n\n"),
     },
-    { kind: "confidentiality", title: "Confidentiality agreement", appliesTo: "both", body: defaultStaffAgreement(business) },
+    { kind: "confidentiality", title: "Confidentiality agreement", appliesTo: "employee", body: defaultStaffAgreement(business) },
+    { kind: "confidentiality_contractor", title: "Confidentiality agreement (contractor)", appliesTo: "contractor", body: contractorConfidentiality() },
     {
       kind: "handbook",
       title: "Employee handbook acknowledgment",
@@ -92,6 +93,26 @@ export function hrDocTemplates(business: string): HrDocTemplate[] {
       ].join("\n\n"),
     },
   ];
+}
+
+/**
+ * The confidentiality agreement worded for a 1099 contractor: the employees' one (`defaultStaffAgreement`) with "Contractor"
+ * in place of "I", and nothing that treats them as an employee (the owner's attorney, 2026-12-24).
+ */
+function contractorConfidentiality(): string {
+  return [
+    `This agreement is between {{business}} ("the business") and {{name}} ("Contractor"), an independent contractor. Contractor will have access to confidential information while providing services for the business, and agrees to the following.`,
+    `1. What is confidential. Confidential information includes anything about a client: their name, address, phone number, email, date of birth, appointments, payments, insurance, health history, treatment and notes, in any form (on screen, on paper, spoken or remembered). It also includes the business's records, passwords and security information. Client health information is protected by federal law (HIPAA) and by state law.`,
+    `2. Minimum necessary. Contractor will look at, use and share only the information needed to provide services for the business. Contractor will not look up information about anyone out of curiosity, including family, friends, coworkers or public figures.`,
+    `3. Clinical information. Contractor will not try to see SOAP notes, health history answers or other clinical details of clients Contractor does not serve. If Contractor sees them by accident, Contractor will not use or repeat them, and will tell the owner.`,
+    `4. Sharing. Contractor will not share confidential information with anyone unless the services require it and the business's privacy rules allow it. This includes conversations, texts, phone photos, email and social media. Contractor will not discuss clients where others can overhear.`,
+    `5. Security. Contractor will keep their sign-in, password, PIN and two-step code private and never let anyone else use their account. Contractor will lock or sign out when stepping away, keep devices with client information secure, and not copy client information to personal devices, personal email or outside apps.`,
+    `6. Reporting. Contractor will tell the owner of {{business}} right away if Contractor sees, sends, loses or discloses client information by mistake, thinks someone else has, or thinks a device or password may have been lost or stolen.`,
+    `7. Monitoring. Contractor understands that what they do in No SAS Business is recorded and may be reviewed at any time, and that they have no expectation of privacy in that use.`,
+    `8. Consequences. Contractor understands that breaking this agreement can lead to the business ending its agreement with Contractor, and may lead to civil and criminal penalties under HIPAA and state law.`,
+    `9. Afterward. Contractor's duty to keep information confidential continues after their work with {{business}} ends. Contractor will then return or destroy any client information they have and will no longer access the business's systems.`,
+    `By signing, Contractor confirms that they have read and understood this agreement, have had the chance to ask questions, and agree to follow it.`,
+  ].join("\n\n");
 }
 
 export interface HrVars {

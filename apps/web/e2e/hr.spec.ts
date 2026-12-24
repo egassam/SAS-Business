@@ -33,6 +33,7 @@ test("HR: a new employee fills in their packet from a link, and the owner finish
   await page.getByRole("link", { name: "Documents to sign" }).click();
   await expect(page.getByRole("heading", { name: "Offer letter" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Independent contractor agreement" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Confidentiality agreement (contractor)" })).toBeVisible();
   await check(page, "hr documents");
   await page.getByRole("link", { name: "← HR" }).click();
 
@@ -170,6 +171,8 @@ test("HR: a 1099 contractor's packet asks for a W-9 and insurance, and works at 
   await page.getByLabel("State they work in").selectOption("KS");
   await page.getByLabel("Per service ($)").fill("30");
   await expect(page.getByRole("checkbox", { name: /Independent contractor agreement/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Confidentiality agreement/ })).toHaveCount(1);
+  await expect(page.getByRole("checkbox", { name: /Confidentiality agreement \(contractor\)/ })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: /Offer letter/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Get the link" }).click();
   const link = await page.getByLabel(/Link for Pat Fake/).inputValue();

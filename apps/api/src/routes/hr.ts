@@ -259,8 +259,17 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
 
   /** The first time HR is opened, the app's ready-made documents are added for the owner to change. */
   async function seedDocuments(businessId: string, userId: string) {
-    if ((await db.query("SELECT 1 FROM hr_documents WHERE business_id = $1 LIMIT 1", [businessId])).rowCount) return;
-    for (const t of hrDocTemplates(await businessName(businessId))) {
+    let add = hrDocTemplates(await businessName(businessId));
+    const have = (await db.query<{ id: string; kind: string; applies_to: string; body_enc: string | null }>("SELECT id, kind, applies_to, body_enc FROM hr_documents WHERE business_id = $1", [businessId])).rows;
+    if (have.length) {
+      // Set up before contractors had their own confidentiality agreement (2026-12-24): it's added, and the one for everyone
+      // becomes the employees'. One the owner reworded or already gave to someone else is left as it is.
+      const old = have.find((d) => d.kind === "confidentiality");
+      if (have.some((d) => d.kind === "confidentiality_contractor") || old?.applies_to !== "both" || !old.body_enc || dec(old.body_enc) !== add.find((t) => t.kind === "confidentiality")!.body) return;
+      if (!(await db.query("UPDATE hr_documents SET applies_to = 'employee' WHERE id = $1 AND applies_to = 'both'", [old.id])).rowCount) return;
+      add = add.filter((t) => t.kind === "confidentiality_contractor");
+    }
+    for (const t of add) {
       await db.query("INSERT INTO hr_documents (business_id, kind, applies_to, title_enc, body_enc, created_by) VALUES ($1,$2,$3,$4,$5,$6)", [businessId, t.kind, t.appliesTo, crypto.encrypt(t.title), crypto.encrypt(t.body), userId]);
     }
   }

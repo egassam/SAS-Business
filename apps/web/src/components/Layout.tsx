@@ -7,7 +7,8 @@ import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
 import { HelpButton, HelpProvider } from "./HelpButton";
 import { IdleWarning } from "./IdleWarning";
-import { HipaaAgreementBanner } from "./HipaaAgreementGate";
+import { HipaaAgreementPage } from "../pages/HipaaAgreement";
+import { HipaaAgreementBanner, mustSignNow } from "./HipaaAgreementBanner";
 import { PlanBanner } from "./PlanBanner";
 import { PracticeBanner } from "./PracticeBanner";
 import { ServiceNotice } from "./ServiceNotice";
@@ -22,9 +23,13 @@ const NAV: Array<{ to: string; label: string; icon: string; module?: ModuleId }>
   { to: "/more", label: "More", icon: "☰" },
 ];
 
-export function Layout({ children, showNav = true }: { children: ReactNode; showNav?: boolean }) {
+export function Layout({ children, showNav: nav = true }: { children: ReactNode; showNav?: boolean }) {
   const { me, signOut, lock } = useSession();
   const { business } = useCurrentBusiness();
+  const location = useLocation();
+  // Decided here, not around the layout: one that stays in place doesn't take the focus from the lock screen.
+  const signFirst = !!me && nav && mustSignNow(business, location.pathname);
+  const showNav = nav && !signFirst;
   const brand = me ? business?.branding : undefined;
   const name = brand ? (
     <span className="business-brand">
@@ -35,7 +40,6 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
     <SasLogo />
   );
   const main = useRef<HTMLElement>(null);
-  const location = useLocation();
   const first = useRef(true);
 
   // Move focus to the new page's content on navigation, so screen readers and
@@ -102,7 +106,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
         <PlanBanner />
         {me && showNav && <HipaaAgreementBanner />}
         {me && showNav && <ServiceNotice />}
-        {children}
+        {signFirst ? <HipaaAgreementPage asked /> : children}
       </main>
       <IdleWarning />
     </div>
