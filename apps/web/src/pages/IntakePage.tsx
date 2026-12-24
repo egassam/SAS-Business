@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CONDITIONS,
   EMPTY_HEALTH_HISTORY,
@@ -54,6 +54,7 @@ export function IntakePage() {
   const [ins, setIns] = useState<InsuranceIntake>(EMPTY_INSURANCE_INTAKE);
   const [cards, setCards] = useState<CardPhoto[]>([]);
   const [agreed, setAgreed] = useState(false);
+  const [agreedTraining, setAgreedTraining] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [sharePractice, setSharePractice] = useState(false);
   const [sig, setSig] = useState<Signature>({ name: "", signer: "client", relationship: "", method: "typed" });
@@ -95,6 +96,11 @@ export function IntakePage() {
   // So are the emergency contact and medicines, for someone who fills in both forms.
   const trained: TrainingIntake = both ? { ...tr, dateOfBirth: hh.dateOfBirth, emergencyName: hh.emergencyName, emergencyPhone: hh.emergencyPhone, medications: hh.medications } : tr;
 
+  const consents = [
+    { kind: "consent" as const, key: "consent" as const, title: "Consent to treatment", text: info?.consentText ?? "", agreed, set: setAgreed },
+    { kind: "training_consent" as const, key: "trainingConsent" as const, title: "Personal training consent", text: info?.trainingConsentText ?? "", agreed: agreedTraining, set: setAgreedTraining },
+  ].filter((c) => info?.kinds.includes(c.kind));
+
   function check(): Record<string, string> {
     if (!info) return {};
     return {
@@ -102,8 +108,8 @@ export function IntakePage() {
       ...(info.kinds.includes("health_history") ? prefix("healthHistory.custom", customAnswerProblems(info.questions ?? [], answers)) : {}),
       ...(forTraining ? Object.fromEntries(Object.entries(prefix("training", trainingIntakeProblems(trained, info.today))).filter(([k]) => !both || !["training.dateOfBirth", "training.emergencyName", "training.emergencyPhone", "training.medications"].includes(k))) : {}),
       ...(info.kinds.includes("insurance") ? Object.fromEntries(Object.entries(prefix("insurance", insuranceIntakeProblems(insured, info.today))).filter(([k]) => !dobAsked || k !== "insurance.person.dob")) : {}),
-      ...(info.kinds.includes("consent") ? prefix("consent", consentProblems({ text: info.consentText, agreed, privacyNoticeReceived: privacy })) : {}),
-      ...(info.kinds.includes("consent") && info.privacyNotice && !privacy ? { "consent.privacyNoticeReceived": "Check the box to confirm you received the Notice of Privacy Practices." } : {}),
+      ...Object.assign({}, ...consents.map((c) => (Object.keys(consentProblems({ text: c.text, agreed: c.agreed, privacyNoticeReceived: privacy })).length ? { [`${c.key}.agreed`]: consents.length > 1 ? `Check the box to agree to the ${c.title.toLowerCase()}.` : "Check the box to agree before signing." } : {}))),
+      ...(consents.length && info.privacyNotice && !privacy ? { "consent.privacyNoticeReceived": "Check the box to confirm you received the Notice of Privacy Practices." } : {}),
       ...prefix("signature", signatureProblems(sig)),
     };
   }
@@ -125,7 +131,7 @@ export function IntakePage() {
         ...(info.kinds.includes("health_history") ? { healthHistory: hh } : {}),
         ...(forTraining ? { training: trained } : {}),
         ...(info.kinds.includes("insurance") ? { insurance: { using: insured.using, person: insured.person, policies: insured.policies, accident: insured.accident, permissionAgreed: insured.permission.agreed, cards } } : {}),
-        ...(info.kinds.includes("consent") ? { consent: { agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) } } : {}),
+        ...Object.fromEntries(consents.map((c) => [c.key, { agreed: c.agreed, privacyNoticeReceived: privacy, ...(info.askSharing ? { shareWithPractice: sharePractice } : {}) }])),
         signature: sig.method === "drawn" ? sig : { name: sig.name, signer: sig.signer, relationship: sig.relationship },
         ...(info.kinds.includes("health_history") && info.questions?.length ? { customAnswers: answers } : {}),
       });
@@ -322,51 +328,56 @@ export function IntakePage() {
             />
           )}
 
-          {info.kinds.includes("consent") && (
-            <>
-              <h2>Consent to treatment</h2>
-              <section className="card stack" aria-label="Consent wording">
+          {consents.map((c) => (
+            <Fragment key={c.kind}>
+              <h2>{c.title}</h2>
+              <section className="card stack" aria-label={`${c.title} wording`}>
                 <div className="consent-text">
-                  {info.consentText.split(/\n{2,}/).map((p, i) => (
+                  {c.text.split(/\n{2,}/).map((p, i) => (
                     <p key={i}>{p}</p>
                   ))}
                 </div>
-                <div id={fid("consent.agreed")} tabIndex={-1}>
+                <div id={fid(`${c.key}.agreed`)} tabIndex={-1}>
                   <label className="choice">
-                    <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-describedby={err("consent.agreed") ? "agree-error" : undefined} />
-                    <span>I have read and agree to the above.</span>
+                    <input type="checkbox" checked={c.agreed} onChange={(e) => c.set(e.target.checked)} aria-describedby={err(`${c.key}.agreed`) ? `${c.key}-agree-error` : undefined} />
+                    <span>I have read and agree to the {consents.length > 1 ? c.title.toLowerCase() : "above"}.</span>
                   </label>
-                  {err("consent.agreed") && (
-                    <span id="agree-error" className="error-text">
-                      {err("consent.agreed")}
+                  {err(`${c.key}.agreed`) && (
+                    <span id={`${c.key}-agree-error`} className="error-text">
+                      {err(`${c.key}.agreed`)}
                     </span>
                   )}
                 </div>
-                {info.askSharing && (
-                  <label className="choice">
-                    <input type="checkbox" checked={sharePractice} onChange={(e) => setSharePractice(e.target.checked)} />
-                    <span>
-                      <strong>Optional:</strong> I'm OK with all the providers at {info.business} seeing my information (forms, notes and visits), so they can work
-                      together on my care.
-                      <span className="hint">Leave this unchecked to keep it with my own provider only. I can change my mind at any time.</span>
-                    </span>
-                  </label>
-                )}
-                {info.privacyNotice && (
-                  <div id={fid("consent.privacyNoticeReceived")} tabIndex={-1}>
-                    <label className="choice">
-                      <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} aria-describedby={err("consent.privacyNoticeReceived") ? "privacy-error" : undefined} />
-                      <span>I received {info.business}'s Notice of Privacy Practices.</span>
-                    </label>
-                    {err("consent.privacyNoticeReceived") && (
-                      <span id="privacy-error" className="error-text">
-                        {err("consent.privacyNoticeReceived")}
-                      </span>
-                    )}
-                  </div>
-                )}
               </section>
-            </>
+            </Fragment>
+          ))}
+          {/* Asked once, whichever consents are signed. */}
+          {consents.length > 0 && (info.askSharing || info.privacyNotice) && (
+            <section className="card stack" aria-label="Your privacy">
+              {info.askSharing && (
+                <label className="choice">
+                  <input type="checkbox" checked={sharePractice} onChange={(e) => setSharePractice(e.target.checked)} />
+                  <span>
+                    <strong>Optional:</strong> I'm OK with all the providers at {info.business} seeing my information (forms, notes and visits), so they can work
+                    together on my care.
+                    <span className="hint">Leave this unchecked to keep it with my own provider only. I can change my mind at any time.</span>
+                  </span>
+                </label>
+              )}
+              {info.privacyNotice && (
+                <div id={fid("consent.privacyNoticeReceived")} tabIndex={-1}>
+                  <label className="choice">
+                    <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} aria-describedby={err("consent.privacyNoticeReceived") ? "privacy-error" : undefined} />
+                    <span>I received {info.business}'s Notice of Privacy Practices.</span>
+                  </label>
+                  {err("consent.privacyNoticeReceived") && (
+                    <span id="privacy-error" className="error-text">
+                      {err("consent.privacyNoticeReceived")}
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
           )}
 
           <fieldset className="card stack">

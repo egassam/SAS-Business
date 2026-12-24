@@ -214,9 +214,11 @@ its additions are encrypted; a database trigger refuses changes to a finished fo
 see it (the client's own providers; never the front desk), and `training_visit.create`, `.view`, `.update`, `.finish`,
 `.addition` and `.delete_draft` are audited with ids and counts only. The client's own view (portal and Workouts,
 `portal.training_view`) has the exercises, the plan for next time and homework, never ratings, pain, measurements or
-notes. Measurements are refused for anyone under 18. **For the practice to decide:** a client who comes only for
-personal training isn't asked for the consent form, so the Notice of Privacy Practices box isn't on what they sign;
-tick Consent on their page to send it too.
+notes. Measurements are refused for anyone under 18. Personal
+training clients also sign their own consent (`training_consent`, 2026-12-24), worded for training, with the Notice of
+Privacy Practices box when it's on; the business's wording is kept in `businesses.intake_training_consent_text` (not
+client information) and copied into each signed form. It asks about sharing with every provider only if the client
+never answered that, so signing it can't undo an earlier answer.
 
 Intake extras (2026-12-14). The owner's own questions are stored plainly on the business
 (`businesses.intake_questions`): they are the business's wording, not client information. A client's

@@ -181,7 +181,7 @@ function TrainingBox({ checked, onChange }: { checked: boolean; onChange: (v: bo
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
         This is personal training
-        <span className="hint">Its visits get the personal training intake form and the trainer's visit form, instead of the health history, consent and SOAP note.</span>
+        <span className="hint">Its visits get the personal training intake form, a consent worded for training and the trainer's visit form, instead of the health history, massage consent and SOAP note.</span>
       </span>
     </label>
   );

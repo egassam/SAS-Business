@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { EMPTY_HEALTH_HISTORY, EMPTY_TRAINING_INTAKE, EMPTY_TRAINING_VISIT, SCREENING, type TrainingVisit } from "@sas/core";
+import { DEFAULT_TRAINING_CONSENT_TEXT, EMPTY_HEALTH_HISTORY, EMPTY_TRAINING_INTAKE, EMPTY_TRAINING_VISIT, SCREENING, type TrainingVisit } from "@sas/core";
 import { deleteBusiness } from "../src/closing.js";
 import type { Db } from "../src/db.js";
 import { notesToFinish } from "../src/notes-to-finish.js";
@@ -100,9 +100,9 @@ describe("the training intake form", () => {
     await t.visit(b, t.massage, dayAt(3));
     await t.visit(both, t.training, dayAt(3));
     await t.visit(both, t.massage, dayAt(5));
-    expect(await needed(a)).toEqual(["training"]);
+    expect(await needed(a)).toEqual(["training", "training_consent"]);
     expect(await needed(b)).toEqual(["health_history", "consent"]);
-    expect(await needed(both)).toEqual(["health_history", "training", "consent"]);
+    expect(await needed(both)).toEqual(["health_history", "training", "consent", "training_consent"]);
     expect(await needed(none)).toEqual(["health_history", "consent"]);
     // Only a past visit: the latest one decides.
     const past = await t.client("Eli");
@@ -130,7 +130,7 @@ describe("the training intake form", () => {
     const ok = await publicPost("/api/intake/submit", { token, training: { ...intake, screening: { ...no, heart: true }, screeningDetails: "ZZHEART", painMarks: [{ region: "shoulder_l", kind: "injury" }] }, signature });
     expect(ok.statusCode, ok.body).toBe(200);
     const s = (await t.req("GET", `/clients/${c}/intake`)).json();
-    expect(s).toMatchObject({ needed: [], cautions: ["Heart condition or high blood pressure"], trainingOnly: true, training: { date: today(), due: false } });
+    expect(s).toMatchObject({ needed: ["training_consent"], cautions: ["Heart condition or high blood pressure"], trainingOnly: true, training: { date: today(), due: false } });
     const form = (await t.req("GET", `/intake/forms/${s.training.id}`)).json();
     expect(form).toMatchObject({ kind: "training", content: { goals: ["stronger", "sport"], painMarks: [{ kind: "injury" }] } });
     const row = (await db.query("SELECT content_enc FROM intake_forms WHERE client_id = $1", [c])).rows[0];
@@ -151,6 +151,64 @@ describe("the training intake form", () => {
     });
     expect(ok.statusCode, ok.body).toBe(200);
     expect((await db.query("SELECT kind FROM intake_forms WHERE client_id = $1 ORDER BY kind", [c])).rows.map((x) => x.kind)).toEqual(["consent", "health_history", "training"]);
+  });
+});
+
+describe("the personal training consent", () => {
+  const send = async (t: Awaited<ReturnType<typeof setup>>, c: string, kinds: string[], body: object) => {
+    const r = await t.req("POST", `/clients/${c}/intake/requests`, { kinds, mode: "link" });
+    expect(r.statusCode, r.body).toBe(201);
+    const token = (r.json().token ?? r.json().path?.split("#")[1]) as string;
+    return { opened: (await publicPost("/api/intake/open", { token })).json(), sent: await publicPost("/api/intake/submit", { token, signature, ...body }) };
+  };
+  const yes = { agreed: true, privacyNoticeReceived: true };
+
+  it("has its own wording, is signed once with the privacy notice, and a massage consent doesn't stand in for it", async () => {
+    const t = await setup();
+    const c = await t.client();
+    await t.visit(c, t.training, dayAt(3));
+    const settings = (await t.req("GET", "/intake/settings")).json();
+    expect(settings.trainingConsentText).toBe(DEFAULT_TRAINING_CONSENT_TEXT);
+    const base = { consentText: settings.consentText, privacyNotice: true, linkDays: 7 };
+    expect((await t.req("PUT", "/intake/settings", { ...base, trainingConsentText: "Our own words about training here." })).statusCode).toBe(200);
+    expect((await t.req("PUT", "/intake/settings", base)).statusCode).toBe(200); // left out: unchanged
+    expect((await t.req("GET", "/intake/settings")).json().trainingConsentText).toBe("Our own words about training here.");
+
+    expect((await send(t, c, ["consent"], { consent: yes })).sent.statusCode).toBe(200);
+    const needed = async () => (await t.req("GET", `/clients/${c}/intake`)).json().needed;
+    expect(await needed()).toEqual(["training", "training_consent"]);
+    expect((await send(t, c, ["training_consent"], { consent: yes })).sent.statusCode).toBe(400);
+    const no = await send(t, c, ["training_consent"], { trainingConsent: { agreed: false, privacyNoticeReceived: false } });
+    expect(Object.keys(no.sent.json().problems)).toEqual(["trainingConsent.agreed", "consent.privacyNoticeReceived"]);
+    const ok = await send(t, c, ["training", "training_consent"], { training: intake, trainingConsent: yes });
+    expect(ok.opened.trainingConsentText).toBe("Our own words about training here.");
+    expect(ok.sent.statusCode, ok.sent.body).toBe(200);
+    const s = (await t.req("GET", `/clients/${c}/intake`)).json();
+    expect(s.needed).toEqual([]);
+    expect((await t.req("GET", `/intake/forms/${s.trainingConsent.id}`)).json()).toMatchObject({ kind: "training_consent", content: { text: "Our own words about training here.", agreed: true, privacyNoticeReceived: true } });
+    const v = (await t.req("GET", `/appointments?from=${today()}&to=${dayAt(7)}`)).json().visits.find((x: { clientId: string }) => x.clientId === c);
+    expect(v.formsNeeded).toBe(false);
+  });
+
+  it("asks about sharing with the other providers only if that was never answered", async () => {
+    const t = await setup();
+    await t.member("staff");
+    const [c, d] = [await t.client("Ana"), await t.client("Bo")];
+    const share = async (id: string) => (await db.query("SELECT share_all FROM clients WHERE id = $1", [id])).rows[0].share_all;
+    const first = await send(t, c, ["training_consent"], { trainingConsent: { ...yes, shareWithPractice: true } });
+    expect(first.opened.askSharing).toBe(true);
+    expect(first.sent.statusCode, first.sent.body).toBe(200);
+    expect(await share(c)).toBe(true);
+    // Signed again: not asked, and the earlier yes stays.
+    const again = await send(t, c, ["training_consent"], { trainingConsent: yes });
+    expect(again.opened.askSharing).toBe(false);
+    expect(again.sent.statusCode).toBe(200);
+    expect(await share(c)).toBe(true);
+    // Both consents on one link: asked once, both kept.
+    const both = await send(t, d, ["consent", "training_consent"], { consent: { ...yes, shareWithPractice: true }, trainingConsent: { ...yes, shareWithPractice: true } });
+    expect(both.sent.statusCode, both.sent.body).toBe(200);
+    expect(await share(d)).toBe(true);
+    expect((await db.query("SELECT kind, share_with_practice AS s FROM intake_forms WHERE client_id = $1 ORDER BY kind", [d])).rows).toEqual([{ kind: "consent", s: true }, { kind: "training_consent", s: null }]);
   });
 });
 

@@ -13,6 +13,7 @@ export function IntakeSettingsPage() {
   const { business } = useCurrentBusiness();
   const [loaded, setLoaded] = useState<IntakeSettings | null>(null);
   const [text, setText] = useState("");
+  const [training, setTraining] = useState("");
   const [privacy, setPrivacy] = useState(false);
   const [insurance, setInsurance] = useState("");
   const [days, setDays] = useState("7");
@@ -33,6 +34,7 @@ export function IntakeSettingsPage() {
         setLoaded(s);
         setText(s.consentText);
         setInsurance(s.insuranceText ?? "");
+        setTraining(s.trainingConsentText ?? "");
         setPrivacy(s.privacyNotice);
         setDays(String(s.linkDays));
         setInEmails(s.linkInEmails);
@@ -53,7 +55,7 @@ export function IntakeSettingsPage() {
     const problem = customQuestionsProblem(qs);
     if (problem) return setError(problem);
     try {
-      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days), linkInEmails: inEmails, questions: qs, ...(loaded?.insuranceText != null ? { insuranceText: insurance } : {}) });
+      await intake.saveSettings(business.id, { consentText: text, privacyNotice: privacy, linkDays: Number(days), linkInEmails: inEmails, questions: qs, ...(loaded?.insuranceText != null ? { insuranceText: insurance } : {}), ...(loaded?.trainingConsentText != null ? { trainingConsentText: training } : {}) });
       setNotice("Saved. Forms signed from now on use this wording; forms already signed keep theirs.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save.");
@@ -101,6 +103,21 @@ export function IntakeSettingsPage() {
           ))}
         <Field label="Links work for (days)" type="number" min={1} max={60} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} style={{ maxWidth: "8rem" }} />
       </section>
+      {loaded.trainingConsentText !== null && (
+        <section className="card stack" aria-labelledby="training-title">
+          <h2 id="training-title" style={{ margin: 0 }}>Personal training</h2>
+          <TextArea
+            label="Personal training consent wording"
+            hint="Clients who come for personal training read this and agree before signing. Someone who also comes for other services signs both. Leave a blank line between paragraphs. Have a lawyer check it."
+            rows={12}
+            value={training}
+            onChange={(e) => setTraining(e.target.value)}
+          />
+          <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setTraining(loaded.defaultTrainingConsentText)}>
+            Use the built-in training wording
+          </button>
+        </section>
+      )}
       {loaded.insuranceText !== null && (
         <section className="card stack" aria-labelledby="insurance-title">
           <h2 id="insurance-title" style={{ margin: 0 }}>Insurance</h2>

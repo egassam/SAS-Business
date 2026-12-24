@@ -43,7 +43,7 @@ export function IntakeFormView() {
         <HealthHistoryView h={form.content as HealthHistory} />
       ) : form.kind === "training" ? (
         <TrainingView t={form.content as TrainingIntake} />
-      ) : form.kind === "consent" ? (
+      ) : form.kind === "consent" || form.kind === "training_consent" ? (
         <ConsentView c={form.content as Consent} />
       ) : (
         <InsuranceView v={form.content as InsuranceIntake} businessId={business!.id} cards={form.cards} />

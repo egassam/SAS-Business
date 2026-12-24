@@ -45,10 +45,20 @@ test("the client fills in the personal training form, and a yes warns the traine
   const me = (await (await page.request.get("/api/auth/me")).json()).user.id as string;
   await ok(page, "post", `${base}/appointments`, { staffUserId: me, clientId, serviceId: service.id, date: today(), startMinute: 1380, durationMinutes: 30, recurrence: null, allowOutsideHours: true });
 
-  // The client page asks for that form only.
+  // The owner's settings have the wording training clients agree to; the notice box is on.
+  await page.goto("/intake-settings");
+  await expect(page.getByLabel("Personal training consent wording")).toHaveValue(/exercise has risks/);
+  await page.getByRole("checkbox", { name: /Notice of Privacy Practices/ }).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/^Saved\./)).toBeVisible();
+  await check(page, "intake settings with training");
+
+  // The client page asks for the training forms only.
   await page.goto(`/clients/${clientId}`);
   const section = page.getByRole("region", { name: "Intake forms" });
   await expect(section.getByRole("checkbox", { name: "Personal training form" })).toBeChecked();
+  await expect(section.getByRole("checkbox", { name: "Personal training consent" })).toBeChecked();
+  await expect(section.getByRole("checkbox", { name: "Consent to treatment" })).not.toBeChecked();
   await expect(section.getByRole("checkbox", { name: "Health history" })).not.toBeChecked();
   await expect(section.getByRole("listitem").filter({ hasText: "Personal training form" }).first()).toContainText("Needed");
   await section.getByRole("button", { name: "Get a link" }).click();
@@ -56,7 +66,7 @@ test("the client fills in the personal training form, and a yes warns the traine
 
   const m = await phone(browser, info);
   await m.goto(new URL(link).pathname + new URL(link).hash);
-  await expect(m.getByRole("heading", { name: "Personal training" })).toBeVisible();
+  await expect(m.getByRole("heading", { name: "Personal training", exact: true })).toBeVisible();
   await expect(m.getByRole("heading", { name: "Health history" })).toHaveCount(0);
   await m.getByRole("button", { name: "Sign and send" }).click();
   await expect(m.getByRole("alert").filter({ hasText: "Please check these" })).toBeFocused();
@@ -76,6 +86,10 @@ test("the client fills in the personal training form, and a yes warns the traine
   await m.getByRole("combobox", { name: "Kind" }).selectOption({ label: "Past injury" });
   await m.getByRole("button", { name: "Add mark" }).click();
   await expect(m.getByRole("button", { name: "Remove Past injury, left knee" })).toBeVisible();
+  await expect(m.getByText(/massage therap/)).toHaveCount(0);
+  await expect(m.getByText(/exercise has risks/)).toBeVisible();
+  await m.getByRole("checkbox", { name: "I have read and agree to the above." }).check();
+  await m.getByRole("checkbox", { name: /I received .* Notice of Privacy Practices/ }).check();
   await m.getByLabel(/^Your full name/).fill("Jamie Rivera");
   await check(m, "training intake filled in");
   await shot(m, info, "training-intake");
@@ -87,6 +101,11 @@ test("the client fills in the personal training form, and a yes warns the traine
   await expect(section.getByText("Check before training:")).toBeVisible();
   await expect(section.getByText("Chest pain")).toBeVisible();
   await check(page, "client page with the training form");
+  await section.getByRole("link", { name: /Personal training consent ·/ }).click();
+  await expect(page.getByText("Agreed to the above.")).toBeVisible();
+  await expect(page.getByText("Confirmed receiving the Notice of Privacy Practices.")).toBeVisible();
+  await check(page, "signed training consent");
+  await page.goto(`/clients/${clientId}`);
   await section.getByRole("link", { name: "Read the personal training form" }).click();
   await expect(page.getByRole("heading", { name: "Personal training form" })).toBeVisible();
   await expect(page.getByText("Chest pain")).toBeVisible();

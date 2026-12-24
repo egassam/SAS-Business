@@ -5,6 +5,7 @@ import {
   CONDITIONS,
   CUSTOM_QUESTION_KINDS,
   DEFAULT_CONSENT_TEXT,
+  DEFAULT_TRAINING_CONSENT_TEXT,
   cleanCustomQuestions,
   customAnswerProblems,
   customAnswerRecords,
@@ -40,7 +41,7 @@ import { billsInsurance } from "../claim-start.js";
 import { jpegSize } from "../social.js";
 import { inTransaction } from "./scheduling.js";
 
-const kindSchema = z.enum(["health_history", "training", "consent", "insurance"]);
+const kindSchema = z.enum(["health_history", "training", "consent", "training_consent", "insurance"]);
 const healthHistorySchema = z.object({
   dateOfBirth: z.string().max(10),
   emergencyName: z.string().max(200),
@@ -109,6 +110,7 @@ const submitSchema = z.object({
   healthHistory: healthHistorySchema.optional(),
   training: trainingSchema.optional(),
   consent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
+  trainingConsent: z.object({ agreed: z.boolean(), privacyNoticeReceived: z.boolean(), shareWithPractice: z.boolean().optional() }).optional(),
   insurance: insuranceSchema.optional(),
   signature: signatureSchema,
   /** Answers to the owner's own questions, by question id. */
@@ -138,6 +140,8 @@ export async function registerIntake(
     return utcToZoned(Date.now(), tz).date;
   };
   const consentText = (b: { intake_consent_text: string | null }) => b.intake_consent_text ?? DEFAULT_CONSENT_TEXT;
+  const trainingConsentText = (b: { intake_training_consent_text: string | null }) => b.intake_training_consent_text ?? DEFAULT_TRAINING_CONSENT_TEXT;
+  const doesTraining = async (businessId: string) => !!(await db.query("SELECT 1 FROM services WHERE business_id = $1 AND training AND active LIMIT 1", [businessId])).rowCount;
 
   /** Staff who can ask for or take forms: they see client details and book visits. */
   const canTakeForms = async (req: FastifyRequest, businessId: string) => {
@@ -250,11 +254,14 @@ export async function registerIntake(
   // ---- Settings (owner) ---------------------------------------------------------
   app.get<{ Params: { id: string } }>("/api/businesses/:id/intake/settings", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
-    const b = (await db.query("SELECT intake_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails, intake_questions, intake_insurance_text FROM businesses WHERE id = $1", [m.businessId])).rows[0];
+    const b = (await db.query("SELECT intake_consent_text, intake_training_consent_text, intake_privacy_notice, intake_link_days, intake_link_in_emails, intake_questions, intake_insurance_text FROM businesses WHERE id = $1", [m.businessId])).rows[0];
     return {
       consentText: consentText(b),
       usingDefault: b.intake_consent_text === null,
       defaultConsentText: DEFAULT_CONSENT_TEXT,
+      /** What personal training clients agree to (null: no personal training services). */
+      trainingConsentText: b.intake_training_consent_text !== null || (await doesTraining(m.businessId)) ? trainingConsentText(b) : null,
+      defaultTrainingConsentText: DEFAULT_TRAINING_CONSENT_TEXT,
       privacyNotice: b.intake_privacy_notice,
       linkDays: b.intake_link_days,
       linkInEmails: b.intake_link_in_emails,
@@ -272,6 +279,7 @@ export async function registerIntake(
     const b = z
       .object({
         consentText: z.string().trim().min(20, "Write the consent wording (at least a sentence).").max(10_000),
+        trainingConsentText: z.string().trim().min(20, "Write the personal training consent wording (at least a sentence).").max(10_000).optional(),
         privacyNotice: z.boolean(),
         linkDays: z.number().int().min(1).max(60),
         linkInEmails: z.boolean().optional(),
@@ -285,12 +293,12 @@ export async function registerIntake(
     if (qProblem) throw new HttpError(400, "invalid_input", qProblem);
     const custom = b.consentText === DEFAULT_CONSENT_TEXT ? null : b.consentText;
     await db.query(
-      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails), intake_questions = COALESCE($6::jsonb, intake_questions), intake_insurance_text = CASE WHEN $7::text IS NULL THEN intake_insurance_text ELSE NULLIF($7, $8) END WHERE id = $1",
-      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null, questions ? JSON.stringify(questions) : null, b.insuranceText ?? null, DEFAULT_INSURANCE_PERMISSION],
+      "UPDATE businesses SET intake_consent_text = $2, intake_privacy_notice = $3, intake_link_days = $4, intake_link_in_emails = COALESCE($5, intake_link_in_emails), intake_questions = COALESCE($6::jsonb, intake_questions), intake_insurance_text = CASE WHEN $7::text IS NULL THEN intake_insurance_text ELSE NULLIF($7, $8) END, intake_training_consent_text = CASE WHEN $9::text IS NULL THEN intake_training_consent_text ELSE NULLIF($9, $10) END WHERE id = $1",
+      [m.businessId, custom, b.privacyNotice, b.linkDays, b.linkInEmails ?? null, questions ? JSON.stringify(questions) : null, b.insuranceText ?? null, DEFAULT_INSURANCE_PERMISSION, b.trainingConsentText ?? null, DEFAULT_TRAINING_CONSENT_TEXT],
     );
     await recordAudit(db, {
       action: "intake.settings_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip,
-      metadata: { customConsent: custom !== null, privacyNotice: b.privacyNotice, linkDays: b.linkDays, linkInEmails: b.linkInEmails ?? null, ...(questions ? { questions: questions.length } : {}) },
+      metadata: { customConsent: custom !== null, ...(b.trainingConsentText ? { customTrainingConsent: b.trainingConsentText !== DEFAULT_TRAINING_CONSENT_TEXT } : {}), privacyNotice: b.privacyNotice, linkDays: b.linkDays, linkInEmails: b.linkInEmails ?? null, ...(questions ? { questions: questions.length } : {}) },
     });
     return { ok: true };
   });
@@ -311,6 +319,7 @@ export async function registerIntake(
     const insuranceOn = await billsInsurance(db, businessId);
     const insuranceDue = insuranceOn && healthHistoryDue(insurance?.signed_date ?? null, today);
     const training = latest("training");
+    const trainingConsent = latest("training_consent");
     const cautions = [
       ...new Set([
         ...(hh ? cautionConditions(JSON.parse(crypto.decrypt(hh.content_enc)) as HealthHistory).map((c) => c.label) : []),
@@ -329,10 +338,12 @@ export async function registerIntake(
       /** Only for clients who come for personal training (or signed the form once). */
       training: kinds.training || training ? { id: training?.id ?? null, date: training?.signed_date ?? null, due: kinds.training && healthHistoryDue(training?.signed_date ?? null, today) } : null,
       /** Whether this business does personal training, so the form can be chosen. */
-      trainingOn: training !== null || !!(await db.query("SELECT 1 FROM services WHERE business_id = $1 AND training AND active LIMIT 1", [businessId])).rowCount,
+      trainingOn: training !== null || (await doesTraining(businessId)),
       /** They come only for personal training: the massage forms aren't asked for. */
       trainingOnly: kinds.training && !kinds.other,
       consent: consent ? { id: consent.id, date: consent.signed_date } : null,
+      /** Like `training`: only for clients who come for personal training, or signed it once. */
+      trainingConsent: kinds.training || trainingConsent ? { id: trainingConsent?.id ?? null, date: trainingConsent?.signed_date ?? null } : null,
       /** Only where insurance is billed (or a form was signed while it was). */
       insurance: insuranceOn || insurance ? { id: insurance?.id ?? null, date: insurance?.signed_date ?? null, due: insuranceDue } : null,
       insuranceOn,
@@ -475,8 +486,9 @@ export async function registerIntake(
     const r = (
       await db.query(
         `SELECT r.id, r.business_id, r.client_id, r.kinds, r.mode, b.name, b.display_name, b.brand_color, b.logo, b.logo_mime, b.timezone,
-                b.intake_consent_text, b.intake_privacy_notice, b.intake_questions, b.intake_insurance_text, b.contact_phone, b.phone_contact,
-                (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','accountant','front_desk')) > 1 AS several_providers
+                b.intake_consent_text, b.intake_training_consent_text, b.intake_privacy_notice, b.intake_questions, b.intake_insurance_text, b.contact_phone, b.phone_contact,
+                (SELECT count(*) FROM memberships ms WHERE ms.business_id = b.id AND ms.role NOT IN ('bookkeeper','accountant','front_desk')) > 1 AS several_providers,
+                (SELECT c.share_all_at IS NOT NULL FROM clients c WHERE c.id = r.client_id) AS sharing_answered
            FROM intake_requests r JOIN businesses b ON b.id = r.business_id
           WHERE r.token_hash = $1 AND r.completed_at IS NULL AND r.expires_at > now() AND b.closed_at IS NULL`,
         [sha256(token)],
@@ -485,6 +497,9 @@ export async function registerIntake(
     if (!r) throw new HttpError(404, "link_not_valid", "This link has expired or was already used. Please ask the business for a new one.");
     return r;
   }
+  /** Whether these forms ask about sharing. The training consent asks only if it was never answered, so signing it can't undo an earlier yes. */
+  const asksSharing = (r: { kinds: string[]; several_providers: boolean; sharing_answered: boolean }) =>
+    r.several_providers && (r.kinds.includes("consent") || (r.kinds.includes("training_consent") && !r.sharing_answered));
 
   app.post("/api/intake/open", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req) => {
     const { token } = z.object({ token: z.string().min(20).max(100) }).parse(req.body);
@@ -498,11 +513,12 @@ export async function registerIntake(
       phoneVia: r.phone_contact,
       kinds: r.kinds as IntakeKind[],
       consentText: consentText(r),
+      trainingConsentText: trainingConsentText(r),
       privacyNotice: r.intake_privacy_notice,
       /** The owner's own questions, at the end of the health history. */
       questions: (r.kinds as IntakeKind[]).includes("health_history") ? (r.intake_questions as CustomQuestion[]) : [],
       /** With more than one provider here, the consent form asks whether they may all see the client's information. */
-      askSharing: r.several_providers && (r.kinds as IntakeKind[]).includes("consent"),
+      askSharing: asksSharing(r),
       insuranceText: (r.kinds as IntakeKind[]).includes("insurance") ? insuranceText(r) : null,
       /** Some of the insurance part is on file: the client can fill it in after typing their date of birth. */
       insuranceOnFile: (r.kinds as IntakeKind[]).includes("insurance") && (await insuranceOnFile(r.client_id)).dobs.length > 0,
@@ -547,12 +563,15 @@ export async function registerIntake(
       if (!training) throw new HttpError(400, "invalid_input", "The personal training form is missing.");
       Object.assign(problems, prefix("training", trainingIntakeProblems(training, today)));
     }
-    let consent: Consent | null = null;
-    if (kinds.includes("consent")) {
-      if (!body.consent) throw new HttpError(400, "invalid_input", "The consent form is missing.");
-      consent = { text: consentText(r), agreed: body.consent.agreed, privacyNoticeReceived: r.intake_privacy_notice ? body.consent.privacyNoticeReceived : false };
-      Object.assign(problems, prefix("consent", consentProblems(consent)));
-      if (r.intake_privacy_notice && !body.consent.privacyNoticeReceived) problems["consent.privacyNoticeReceived"] = "Check the box to confirm you received the Notice of Privacy Practices.";
+    const consents: { consent?: Consent; training_consent?: Consent } = {};
+    for (const [kind, sent, text, key] of [["consent", body.consent, consentText(r), "consent"], ["training_consent", body.trainingConsent, trainingConsentText(r), "trainingConsent"]] as const) {
+      if (!kinds.includes(kind)) continue;
+      if (!sent) throw new HttpError(400, "invalid_input", "The consent form is missing.");
+      const signed: Consent = { text, agreed: sent.agreed, privacyNoticeReceived: r.intake_privacy_notice ? sent.privacyNoticeReceived : false };
+      consents[kind] = signed;
+      Object.assign(problems, prefix(key, consentProblems(signed)));
+      // The notice is asked about once, whichever consents are signed.
+      if (r.intake_privacy_notice && !sent.privacyNoticeReceived) problems["consent.privacyNoticeReceived"] = "Check the box to confirm you received the Notice of Privacy Practices.";
     }
     let insurance: InsuranceIntake | null = null;
     let cards: Array<{ policy: number; side: string; bytes: Buffer }> = [];
@@ -588,7 +607,9 @@ export async function registerIntake(
       const claimed = await client.query("UPDATE intake_requests SET completed_at = now() WHERE id = $1 AND completed_at IS NULL RETURNING id", [r.id]);
       if (!claimed.rowCount) throw new HttpError(409, "already_submitted", "These forms were already sent. Thank you.");
       const sig = crypto.encrypt(JSON.stringify(signature));
-      const share = body.consent?.shareWithPractice === true;
+      const share = (body.consent ?? body.trainingConsent)?.shareWithPractice === true;
+      const sharingAsked = asksSharing(r);
+      const sharingOn = kinds.includes("consent") ? "consent" : "training_consent";
       for (const kind of kinds) {
         const qs = r.intake_questions as CustomQuestion[];
         const content =
@@ -596,12 +617,12 @@ export async function registerIntake(
             ? { ...cleanHealthHistory(hh!), ...(qs.length ? { custom: customAnswerRecords(qs, (body.customAnswers ?? {}) as Record<string, CustomAnswer>) } : {}) }
             : kind === "training"
               ? cleanTrainingIntake(training!)
-              : kind === "consent"
-                ? consent!
+              : kind === "consent" || kind === "training_consent"
+                ? consents[kind]!
                 : insurance!;
         const row = await client.query<{ id: string }>(
           "INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, request_id, mode, share_with_practice) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
-          [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === "consent" && r.several_providers ? share : null],
+          [r.business_id, r.client_id, kind, crypto.encrypt(JSON.stringify(content)), sig, today, r.id, r.mode, kind === sharingOn && sharingAsked ? share : null],
         );
         ids.push(row.rows[0]!.id);
         if (kind === "insurance") {
@@ -617,7 +638,7 @@ export async function registerIntake(
       const dob = hh?.dateOfBirth || training?.dateOfBirth || insurance?.person.dob;
       if (dob) birthdaySet = await birthdayFromForm(client, crypto, r.client_id, dob);
       // The client's own signed answer decides whether every provider here may see their information.
-      if (kinds.includes("consent") && r.several_providers) {
+      if (sharingAsked) {
         await client.query("UPDATE clients SET share_all = $2, share_all_source = 'consent_form', share_all_at = now(), share_all_by = NULL WHERE id = $1", [r.client_id, share]);
       }
       await client.query("COMMIT");

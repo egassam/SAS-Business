@@ -8,7 +8,7 @@ import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
 import { Alert } from "./Alert";
 
 /** The forms this business uses. */
-const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" ? s.trainingOn : true));
+const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" || k === "training_consent" ? s.trainingOn : true));
 /** "Needed", "Out of date" or when it was signed. */
 function Status({ date, due, ask }: { date: string | null; due: boolean; ask: string }) {
   if (!date) return <span className="badge badge-warn">Needed</span>;
@@ -32,7 +32,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" ? s.training : !s.trainingOnly)));
+        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" || k === "training_consent" ? s.training : !s.trainingOnly)));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
@@ -94,6 +94,12 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           <li>
             <strong>{INTAKE_LABELS.training}: </strong>
             <Status date={summary.training.date} due={summary.training.due} ask="ask for an update" />
+          </li>
+        )}
+        {summary.trainingConsent && (
+          <li>
+            <strong>{INTAKE_LABELS.training_consent}: </strong>
+            <Status date={summary.trainingConsent.date} due={false} ask="" />
           </li>
         )}
         {/* Someone who comes only for personal training isn't asked for these; signed ones still show. */}

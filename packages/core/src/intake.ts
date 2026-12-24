@@ -7,12 +7,13 @@
  */
 import { bodyMapProblem, CLIENT_MARK_KINDS, type BodyMark } from "./soap.js";
 
-export type IntakeKind = "health_history" | "training" | "consent" | "insurance";
-export const INTAKE_KINDS: readonly IntakeKind[] = ["health_history", "training", "insurance", "consent"];
+export type IntakeKind = "health_history" | "training" | "consent" | "training_consent" | "insurance";
+export const INTAKE_KINDS: readonly IntakeKind[] = ["health_history", "training", "insurance", "consent", "training_consent"];
 export const INTAKE_LABELS: Record<IntakeKind, string> = {
   health_history: "Health history",
   training: "Personal training form",
   consent: "Consent to treatment",
+  training_consent: "Personal training consent",
   insurance: "Insurance",
 };
 
@@ -97,6 +98,15 @@ export const DEFAULT_CONSENT_TEXT = [
   "I will tell the massage therapist right away if I feel any discomfort or pain, so the pressure or technique can be changed. I can ask to stop the session at any time.",
   "I understand that I will be properly draped during the session and that only the area being worked on will be uncovered.",
   "I understand that the therapist may refuse or stop treatment if a health condition makes massage unsafe.",
+].join("\n\n");
+
+/** What personal training clients agree to (owner chose this wording, 2026-12-24). Owners can change it. */
+export const DEFAULT_TRAINING_CONSENT_TEXT = [
+  "I understand that exercise has risks, such as sore muscles, strains, falls and, rarely, heart problems. Personal training is not medical care, and my trainer does not diagnose or treat illness.",
+  "I have answered the health questions truthfully and completely, and I will tell my trainer about any change in my health.",
+  "I will stop and tell my trainer right away if I feel pain, dizziness, chest pain or trouble breathing. I can stop or skip any exercise at any time.",
+  "I understand that my trainer may use light touch to correct my form, and I can say no to that at any time.",
+  "I understand that my trainer may change or stop a session, or ask for a doctor's OK, if training may not be safe for me.",
 ].join("\n\n");
 
 export const EMPTY_HEALTH_HISTORY: HealthHistory = {

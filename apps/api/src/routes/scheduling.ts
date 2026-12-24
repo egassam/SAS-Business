@@ -715,7 +715,7 @@ export async function registerScheduling(
         ).rows) monthly.set(r.id, r.since);
       }
     }
-    // Intake forms: upcoming visits for clients without a consent form, or whose health history
+    // Intake forms: upcoming visits for clients without the consent form for that kind of visit, or whose health history
     // is missing or out of date by the visit (dates only; nothing is decrypted).
     const clientIds = [...new Set(visits.filter((v) => !v.busy).map((v) => v.clientId))];
     const latestForms = new Map<string, string>();
@@ -734,7 +734,7 @@ export async function registerScheduling(
       v.formsNeeded =
         v.date >= today &&
         (v.training
-          ? healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
+          ? !latestForms.has(`${v.clientId}:training_consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
           : !latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date)));
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       const ns = noShows.get(`${v.appointmentId}:${v.date}`);

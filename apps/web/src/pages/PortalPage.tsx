@@ -57,7 +57,7 @@ interface Me {
   owed: Owed;
 }
 
-const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent", training: "Personal training form" };
+const FORM_NAMES: Record<string, string> = { insurance: "Insurance", health_history: "Health history", consent: "Consent", training_consent: "Personal training consent", training: "Personal training form" };
 
 /** Where the visit and forms pages offer a way back to. */
 export const PORTAL_RETURN_KEY = "sas-portal-return";

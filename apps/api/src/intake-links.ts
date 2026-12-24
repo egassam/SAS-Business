@@ -12,7 +12,7 @@ import { visitKinds } from "./training.js";
  */
 
 /**
- * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months. Any other
+ * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months, and its consent once. Any other
  * visit: consent once; health history, and insurance where it's billed, every 12 months. A client who comes for both gets
  * both (owner, 2026-12-23), whichever visit is being asked about, because only one emailed link works at a time.
  */
@@ -27,8 +27,9 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
   const today = (await db.query<{ d: string }>("SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM businesses WHERE id = $1", [businessId])).rows[0]!.d;
   const kinds = await visitKinds(db, businessId, clientId, today < visitDate ? today : visitDate);
   const training = kinds.training && healthHistoryDue(latest("training"), visitDate) ? ["training" as const] : [];
-  if (!kinds.other) return training;
-  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...(latest("consent") ? [] : ["consent" as const]), ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
+  const trainingConsent = kinds.training && !latest("training_consent") ? ["training_consent" as const] : [];
+  if (!kinds.other) return [...training, ...trainingConsent];
+  return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...(latest("consent") ? [] : ["consent" as const]), ...trainingConsent, ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
 }
 
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
