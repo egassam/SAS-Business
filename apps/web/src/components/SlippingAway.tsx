@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
+import { smsLink } from "../lib/sms-link";
 import { shortDate } from "../lib/dates";
 import { ApiError } from "../lib/api";
 import type { Slipping } from "../lib/workouts";
@@ -52,7 +53,7 @@ function Person({ p, dayOf, send }: { p: Slipping; dayOf: (at: string) => string
           {p.cantEmail && <span>{p.cantEmail}</span>}
           <div className="row">
             {!p.cantEmail && <button className="btn" type="button" disabled={busy || !text.trim()} onClick={() => void email()}>Email it<span className="visually-hidden"> to {p.name}</span></button>}
-            {phone && <a className="btn btn-secondary" href={`sms:${phone}?&body=${encodeURIComponent(text)}`}>Text it<span className="visually-hidden"> to {p.name}</span></a>}
+            {phone && <a className="btn btn-secondary" href={smsLink(phone, text)}>Text it<span className="visually-hidden"> to {p.name}</span></a>}
             {phone && <a className="btn btn-secondary" href={`tel:${phone}`}>Call<span className="visually-hidden"> {p.name}</span></a>}
           </div>
         </div>

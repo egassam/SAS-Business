@@ -5,6 +5,7 @@ import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
 import { api, ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
+import { smsLink } from "../lib/sms-link";
 import { addDays, longDate, timeIn, todayIn } from "../lib/dates";
 
 interface Person {
@@ -19,6 +20,7 @@ export function HandTexts() {
   const [params, setParams] = useSearchParams();
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const today = todayIn(business?.timezone);
   const asked = params.get("date") ?? "";
   const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked >= today ? asked : addDays(today, 1);
@@ -49,6 +51,14 @@ export function HandTexts() {
       setError(e instanceof ApiError ? e.message : "Could not save. Please try again.");
     }
     load();
+  }
+  async function copy(p: Person) {
+    try {
+      await navigator.clipboard.writeText(p.text);
+      setCopied(p.clientId);
+    } catch {
+      setError("Could not copy. Open Read the text and copy it there.");
+    }
   }
   const mark = (p: Person, sent: boolean) => void change("/hand-texts", { clientId: p.clientId, date, sent });
   const shown = day?.date === date ? day : null;
@@ -113,11 +123,14 @@ export function HandTexts() {
                 </details>
                 <div className="row">
                   {!shown?.practice && (
-                    <a className={`btn${p.autoSent || (p.sentAt && !p.changed) ? " btn-secondary" : ""}`} href={`sms:${p.to}?&body=${encodeURIComponent(p.text)}`} onClick={() => mark(p, true)}>
+                    <a className={`btn${p.autoSent || (p.sentAt && !p.changed) ? " btn-secondary" : ""}`} href={smsLink(p.to!, p.text)} onClick={() => mark(p, true)}>
                       {p.sentAt || p.autoSent ? "Text again" : "Text it"}
                       <span className="visually-hidden"> to {p.name}</span>
                     </a>
                   )}
+                  <button className="btn btn-secondary" type="button" onClick={() => void copy(p)}>
+                    Copy message<span className="visually-hidden"> to {p.name}</span>
+                  </button>
                   {p.sentAt && (
                     <button className="btn btn-secondary" type="button" onClick={() => mark(p, false)}>
                       Not sent<span className="visually-hidden"> to {p.name}</span>
@@ -129,6 +142,9 @@ export function HandTexts() {
                     </button>
                   )}
                 </div>
+                <p role="status" style={{ margin: 0 }}>
+                  {copied === p.clientId ? "Copied. Paste it into your text." : ""}
+                </p>
               </>
             )}
           </li>

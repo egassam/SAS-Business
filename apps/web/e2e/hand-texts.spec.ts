@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { expectAccessible, massagePractice, plusDays } from "./helpers";
 
-test("text reminders by hand: tomorrow's clients, tap to open the text, mark and change day", async ({ page }) => {
+test("text reminders by hand: tomorrow's clients, tap to open the text, mark and change day", async ({ page }, info) => {
   test.setTimeout(90_000);
   await massagePractice(page);
   const me = await (await page.request.get("/api/auth/me")).json();
@@ -33,8 +33,15 @@ test("text reminders by hand: tomorrow's clients, tap to open the text, mark and
   await expect(jamie).not.toContainText("Hasn't said yes");
   const link = jamie.getByRole("link", { name: "Text it to Jamie Rivera" });
   const href = decodeURIComponent((await link.getAttribute("href"))!);
-  expect(href).toMatch(/^sms:\+17855550142\?&body=Healing Hands Massage: Reminder of your appointment \w{3}, \w{3} \d+ at 10:00 AM\. To change it, reply to this text/);
+  // Android opens an empty text with the iPhone's form of the link (owner, 2026-12-24).
+  const android = /android/i.test(info.project.use.userAgent ?? "");
+  expect(href.startsWith(android ? "sms:+17855550142?body=Healing" : "sms:+17855550142?&body=Healing")).toBe(true);
+  expect(href).toMatch(/body=Healing Hands Massage: Reminder of your appointment \w{3}, \w{3} \d+ at 10:00 AM\. To change it, reply to this text/);
   expect(href).not.toContain("Jamie");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void ((window as unknown as { copied: string }).copied = t) } }));
+  await jamie.getByRole("button", { name: "Copy message to Jamie Rivera" }).click();
+  await expect(jamie.getByRole("status")).toHaveText("Copied. Paste it into your text.");
+  expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(href.split("body=")[1]);
   // The test browser has no texting app: only the tap itself is checked.
   await page.evaluate(() => document.addEventListener("click", (e) => (e.target as Element).closest('a[href^="sms:"]') && e.preventDefault()));
   await link.click();
