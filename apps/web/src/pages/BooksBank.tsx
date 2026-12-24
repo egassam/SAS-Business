@@ -189,10 +189,13 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
   const [owners, setOwners] = useState<Owner[]>([]);
   const liability = account.type === "liability";
 
+  // Only the newest answer counts: a slow one from before a tap on All lines can't replace it.
+  const asked = useRef(0);
   const load = useCallback(() => {
+    const mine = ++asked.current;
     bank
       .lines(businessId, account.id, show)
-      .then((r) => setLines(r.lines))
+      .then((r) => mine === asked.current && setLines(r.lines))
       .catch((e) => setMsg({ kind: "error", text: errText(e, "Could not load the lines.") }));
   }, [businessId, account.id, show, stamp]);
   useEffect(load, [load]);
