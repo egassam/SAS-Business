@@ -88,6 +88,9 @@ test("text reminders: the texting terms and privacy policy are public and readab
   await noHorizontalScroll(page);
   await page.getByRole("link", { name: "privacy policy" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "No SAS Business privacy policy" })).toBeVisible();
+  // Every company that receives information is listed (owner, 2026-12-24).
+  const who = page.getByRole("region", { name: "5. Who else sees it" });
+  for (const name of ["Amazon Web Services", "Stripe", "Google", "Yahoo", "Apple", "Microsoft", "Meta", "Plaid", "Kisi", "Venmo"]) await expect(who).toContainText(name);
   await expect(page.getByRole("main")).toContainText("No mobile information is shared with third parties or affiliates for marketing or promotional purposes.");
   await expectAccessible(page, "privacy policy");
   await noHorizontalScroll(page);

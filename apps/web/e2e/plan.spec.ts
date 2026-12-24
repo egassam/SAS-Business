@@ -151,6 +151,7 @@ test("plan: someone who isn't the No SAS Business admin can't open the admin pag
 test("plan: the subscription terms page is public and readable", async ({ page }) => {
   await page.goto("/terms");
   await expect(page.getByRole("heading", { level: 1, name: "No SAS Business subscription terms" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "7. Kansas law and limits" })).toContainText("limited to the total amount you have paid");
   await expect(page.getByRole("heading", { level: 2, name: "3. Two ways to pay" })).toBeVisible();
   await expect(page.getByRole("main")).toContainText("Solo: $49.00 a month for 1 person.");
   await expect(page.getByRole("main")).toContainText("Team: $99.00 a month for up to 5 people");

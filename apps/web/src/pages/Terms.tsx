@@ -14,7 +14,7 @@ export function Terms() {
   const $ = formatCents;
   return (
     <div className="stack" style={{ maxWidth: "44rem" }}>
-      <PageTitle sub="Last updated December 20, 2026">No SAS Business subscription terms</PageTitle>
+      <PageTitle sub="Last updated December 24, 2026">No SAS Business subscription terms</PageTitle>
       <p>
         These terms cover paying for No SAS Business (&quot;the app&quot;). &quot;You&quot; means the business that subscribes, and the owner who signs up for it. Questions:{" "}
         <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
@@ -88,8 +88,14 @@ export function Terms() {
         <p>We may change our prices. A new price applies to you only after we've emailed the owner at least 30 days before. If you paid for the year, your price doesn't change until that year ends.</p>
       </section>
 
+      <section className="stack" aria-labelledby="t-law">
+        <h2 id="t-law">7. Kansas law and limits</h2>
+        <p>Kansas law governs the interpretation and enforcement of these terms. Any action based on them may be filed only in the District Court of Riley County, Kansas.</p>
+        <p>Damages for violation of these terms are limited to the total amount you have paid for your subscription.</p>
+      </section>
+
       <section className="stack" aria-labelledby="t-contact">
-        <h2 id="t-contact">7. Contact</h2>
+        <h2 id="t-contact">8. Contact</h2>
         <p>
           Email <a href={`mailto:${CONTACT}`}>{CONTACT}</a> with any questions about your plan or these terms.
         </p>

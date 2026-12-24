@@ -19,6 +19,10 @@ Read `docs/ROADMAP.md` (current state and next step) and `docs/HIPAA.md` before 
   emails the client by default (in the app an "Email the client" box, checked; `emailClientAboutVisit` in
   `apps/api/src/visit-emails.ts`), and the screen says whether it went and why not. Any new way to book, move or
   cancel needs it, with an API test and a browser test that the email arrives. Never turn it off by default.
+- **Every company that receives information is listed (owner, 2026-12-24: "Whatever business receives information from
+  another business using the app must be listed as a company that receives it").** Any new outside service, link or
+  connection goes into section 5 of `apps/web/src/pages/Privacy.tsx`, by name and with what it gets, in the same change
+  that adds it, with the page's date brought up to date.
 - **Phone first.** Design for a phone, then widen for desktop.
 - **Fake data only** in development and tests.
 

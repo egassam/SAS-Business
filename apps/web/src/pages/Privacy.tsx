@@ -70,12 +70,29 @@ export function Privacy() {
 
       <section className="stack" aria-labelledby="p-share">
         <h2 id="p-share">5. Who else sees it</h2>
-        <p>The app doesn&apos;t sell information or use it for advertising. It&apos;s shared only with the services that run the app, and only what each needs:</p>
+        <p>The app doesn&apos;t sell information or use it for advertising. These are the companies that receive information from it, and what each one gets.</p>
+        <h3>For every business</h3>
         <ul>
-          <li>Amazon Web Services: hosting, storage, text messages and the in-app help assistant (questions are stripped of personal details first).</li>
-          <li>Stripe: card payments. Card numbers go straight to Stripe; the app never sees or stores them, and no health information is sent.</li>
-          <li>The business&apos;s own email account, for emails the business sends you.</li>
+          <li>Amazon Web Services: hosting, storage, emails the app itself sends (such as sign-in codes), text messages, and the in-app help assistant (questions are stripped of personal details first).</li>
+          <li>
+            Stripe: card, bank and Cash App payments, and the business&apos;s own No SAS Business plan. Card and bank numbers go straight to Stripe; the app never sees or stores them, and no health information is sent.
+          </li>
         </ul>
+        <h3>Only if the business turns it on or connects it</h3>
+        <ul>
+          <li>The business&apos;s own email company, such as Google, Yahoo, Apple, Microsoft or Amazon: the emails the business sends you, with your name and email address.</li>
+          <li>Google, Apple or Microsoft calendars: appointment times, shown only as &quot;Appointment&quot;. Clients&apos; names or initials are included only if the business confirms its calendar company has signed a HIPAA agreement.</li>
+          <li>Meta (Facebook and Instagram): the business&apos;s own marketing posts, never client information. See section 6.</li>
+          <li>Plaid or Stripe: if a business connects its bank account, the information needed to bring in that account&apos;s transactions. Businesses covered by HIPAA can&apos;t connect a bank.</li>
+          <li>Kisi: which door to unlock, for a gym that opens its door from the app. It isn&apos;t told who opened it.</li>
+        </ul>
+        <h3>Only when you tap a link</h3>
+        <ul>
+          <li>Your map app, or Google Maps: the address you want directions to, never whose it is.</li>
+          <li>Google, Apple or Microsoft calendars: the time and place of a visit you add to your own calendar.</li>
+          <li>Venmo: the amount and the business&apos;s Venmo name, when you choose to pay that way.</li>
+        </ul>
+        <p>If another company is added, it&apos;s put on this list before it receives anything.</p>
         <p>Information may also be shared when required by federal or state statute or regulation, or in response to a valid subpoena.</p>
       </section>
 
