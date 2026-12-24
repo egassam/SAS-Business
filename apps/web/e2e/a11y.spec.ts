@@ -58,6 +58,7 @@ test("registration shows errors that screen readers can find", async ({ page }) 
 });
 
 test("a healthcare owner signs up, sets up the business, turns on two-step sign-in and uses the coach", async ({ page }, info) => {
+  test.setTimeout(90_000); // about 22 seconds on its own, more when the machine is busy
   const email = `dana${uid()}@example.com`;
   await page.goto("/register");
   await page.getByLabel("Your name").fill("Dana Owner");
