@@ -430,6 +430,11 @@ export function Schedule() {
             New appointment
           </Link>
         )}
+        {canWrite && (
+          <Link className="btn btn-secondary" to={view === "day" && date > today ? `/schedule/text-reminders?date=${date}` : "/schedule/text-reminders"}>
+            Text reminders
+          </Link>
+        )}
         {canPostOpenings && view === "day" && (date === today || date === addDays(today, 1)) && (
           <Link className="btn btn-secondary" to={`/openings?date=${date}`}>
             Post openings

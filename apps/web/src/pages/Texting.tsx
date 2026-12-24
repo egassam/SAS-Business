@@ -154,6 +154,12 @@ export function Texting() {
         </section>
       )}
 
+      {!v.free && v.status !== "on" && v.status !== "submitted" && (
+        <p style={{ margin: 0 }}>
+          Free instead: <Link to="/schedule/text-reminders">text reminders by hand</Link> from your own phone, one tap for each client.
+        </p>
+      )}
+
       {blocked === "plan" && (
         <Alert kind="info">
           Texting is added to your plan, so <Link to="/plan">subscribe to a plan</Link> first.

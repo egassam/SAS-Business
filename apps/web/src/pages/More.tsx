@@ -40,6 +40,7 @@ const ITEMS: Item[] = [
   { to: "/intake-settings", label: "Intake forms", hint: "Health history, consent and training forms: your wording and how links work." },
   { to: "/statement-settings", label: "Statements for insurance", hint: "Tax ID, NPI and license numbers on the statements clients make in the portal." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
+  { to: "/schedule/text-reminders", label: "Text reminders by hand", hint: "Tomorrow's clients, each with a reminder ready to send from your own phone. Free." },
   { to: "/schedule/waitlist", label: "Waitlist", hint: "Who's waiting for a time. Cancelled times are emailed to them, and the first to book gets it." },
   { to: "/rooms", label: "Rooms", hint: "Your treatment rooms, so two visits never share a room." },
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
@@ -115,7 +116,7 @@ const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who j
  * Every screen not listed here goes in "Your business".
  */
 const GROUPS: Array<{ title: string; items: string[] }> = [
-  { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/texting", "/schedule/waitlist", "/availability"] },
+  { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/texting", "/schedule/text-reminders", "/schedule/waitlist", "/availability"] },
   { title: "Clients", items: ["/bring-back", "/retention"] },
   { title: "Gyms and studios", items: ["/check-in", "/classes", "/levels", "/memberships", "/workouts"] },
   { title: "Health care", items: ["/emergency-access", "/insurance", "/intake-settings", "/statement-settings"] },
@@ -136,6 +137,7 @@ const NEEDS_MODULE: Record<string, ModuleId> = {
   "/online-booking": "scheduling",
   "/rooms": "scheduling",
   "/schedule/waitlist": "scheduling",
+  "/schedule/text-reminders": "scheduling",
   "/availability": "scheduling",
   "/marketing": "marketing",
   "/retention": "retention",

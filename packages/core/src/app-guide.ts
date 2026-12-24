@@ -40,6 +40,13 @@ export const APP_GUIDE: GuideSection[] = [
     text: `More, Working hours and time off: set each person's weekly hours, and add time off with a first and last day (and a note). Online booking only offers times inside working hours and outside time off. More, Rooms: add your treatment rooms and choose which services use a room; two visits never share a room at once. If online booking shows no times, check working hours, time off, busy times from a synced calendar, rooms, and Online booking's minimum notice and days ahead.`,
   },
   {
+    id: "hand-texts",
+    title: "Text reminders by hand",
+    paths: ["/schedule/text-reminders"],
+    keywords: ["text", "texts", "reminder", "remind", "by hand", "tomorrow", "send a text", "my own phone", "sms"],
+    text: `Schedule, Text reminders (also under More) lists tomorrow's clients with a phone number; the buttons change the day. Tap Text it and your phone's texting app opens with the reminder written: tap Send there. The app marks it Texted; if you didn't send it, tap Not sent. It's free and needs no approval, and replies come to your own phone. A client who hasn't said yes to texts is marked: ask first, then tap They said yes. Someone who replied STOP has no Text button. Providers see their own visits; the owner and front desk see everyone's, except that another provider's private clients show only to that provider and the front desk. Texts that go out by themselves are the texting add-on (More, Texting).`,
+  },
+  {
     id: "waitlist",
     title: "Waitlist (filling cancellations)",
     paths: ["/schedule/waitlist"],

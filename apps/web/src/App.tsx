@@ -99,6 +99,7 @@ import { Checkout } from "./pages/Checkout";
 import { Dashboard } from "./pages/Dashboard";
 import { EmailSettings } from "./pages/EmailSettings";
 import { Texting } from "./pages/Texting";
+import { HandTexts } from "./pages/HandTexts";
 import { ClientDetail } from "./pages/ClientDetail";
 import { Clients } from "./pages/Clients";
 import { GiftCertificate } from "./pages/GiftCertificate";
@@ -396,6 +397,7 @@ export function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/schedule" element={<Schedule />} />
         <Route path="/schedule/new" element={<NewAppointment />} />
+        <Route path="/schedule/text-reminders" element={<HandTexts />} />
         <Route path="/clients" element={<Clients />} />
         <Route path="/clients/:clientId" element={<ClientDetail />} />
         <Route path="/notes/to-finish" element={<NotesToFinishPage />} />
