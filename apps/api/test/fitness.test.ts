@@ -145,7 +145,8 @@ describe("workouts: a member's phone", () => {
     expect((await t.pub("DELETE", `/people/${c.id}/sets/${s.id}`, undefined, p.cookie)).statusCode).toBe(200);
     const audit = JSON.stringify((await db.query("SELECT action, metadata FROM audit_events WHERE business_id = $1 AND action LIKE 'fitness.%'", [t.id])).rows);
     expect(audit).toContain("fitness.sets_add");
-    expect(audit).not.toMatch(/135|Jamie|Leg press/);
+    // Random ids can hold any digits, so they're left out of the look for the weight.
+    expect(audit.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "")).not.toMatch(/135|Jamie|Leg press/);
   });
 
   it("looks but doesn't add once the membership is over, unless a trainer has them", async () => {
