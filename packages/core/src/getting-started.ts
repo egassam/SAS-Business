@@ -26,7 +26,5 @@ export const SETUP_STEPS: SetupStep[] = [
   { id: "team", title: "Invite your team", hint: "Each person gets their own sign-in. Working alone? You don't need this one.", to: "/team" },
 ];
 
-export const isSetupStepId = (v: string): v is SetupStepId => (SETUP_STEP_IDS as readonly string[]).includes(v);
-
 /** The steps for a business with these tools on. */
 export const setupStepsFor = (modules: readonly string[]): SetupStep[] => SETUP_STEPS.filter((s) => !s.modules || s.modules.some((m) => modules.includes(m)));

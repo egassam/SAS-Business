@@ -33,7 +33,7 @@ const ITEMS: Item[] = [
   { to: "/surcharge", label: "Credit card surcharge", hint: "Add up to 3% to credit card payments from a start date, with the notices and a sign to print." },
   { to: "/packages", label: "Packages report", hint: "Sessions clients have left, and the prepaid balance you owe." },
   { to: "/online-booking", label: "Online booking", hint: "A page where clients book open times themselves." },
-  { to: "/intake-settings", label: "Intake forms", hint: "Health history and consent: your consent wording and how links work." },
+  { to: "/intake-settings", label: "Intake forms", hint: "Health history, consent and training forms: your wording and how links work." },
   { to: "/statement-settings", label: "Statements for insurance", hint: "Tax ID, NPI and license numbers on the statements clients make in the portal." },
   { to: "/email", label: "Email and reminders", hint: "Send appointment reminders from your own email." },
   { to: "/schedule/waitlist", label: "Waitlist", hint: "Who's waiting for a time. Cancelled times are emailed to them, and the first to book gets it." },
@@ -41,7 +41,7 @@ const ITEMS: Item[] = [
   { to: "/availability", label: "Working hours and time off", hint: "When each person can be booked." },
   { to: "/calendar-sync", label: "Calendar sync", hint: "See appointments in Google, Apple or Outlook calendar, and block times from your own calendar." },
   { to: "/import", label: "Import", hint: "Bring over clients, appointments, services, gift certificates and more from your old program. Just choose the files." },
-  { to: "/modules", label: "Modules", hint: "Turn tools on or off." },
+  { to: "/modules", label: "Modules", hint: "Turn tools on or off, sorted by kind of business." },
   { to: "/branding", label: "Branding", hint: "Your logo, name, color and state." },
   { to: "/activity", label: "Activity log", hint: "Who did what, and when." },
   { to: "/appearance", label: "Light or dark", hint: "Light, dark, or match your phone. Each person chooses on their own phone." },
@@ -101,15 +101,18 @@ const EARLY_LIST = { to: "/early-list", label: "Early list", hint: "People who j
 /**
  * The More menu in groups, each in ABC order, groups in ABC order too (owner, 2026-12-18: "organize the
  * menu better ... things together that belong together", "make sure the menu is in ABC order").
+ * What only one kind of business uses sits under its own heading, named as on More, Modules (owner, 2026-12-24).
  * Every screen not listed here goes in "Your business".
  */
 const GROUPS: Array<{ title: string; items: string[] }> = [
   { title: "Booking and schedule", items: ["/calendar-sync", "/email", "/online-booking", "/rooms", "/services", "/schedule/waitlist", "/availability"] },
-  { title: "Clients", items: ["/bring-back", "/retention", "/emergency-access", "/intake-settings", "/statement-settings"] },
+  { title: "Clients", items: ["/bring-back", "/retention"] },
+  { title: "Gym and fitness", items: ["/check-in", "/classes", "/memberships", "/workouts"] },
+  { title: "Health care", items: ["/emergency-access", "/insurance", "/intake-settings", "/statement-settings"] },
   { title: "Marketing", items: ["/early-list", "/marketing"] },
-  { title: "Memberships and classes", items: ["/check-in", "/classes", "/memberships", "/workouts"] },
-  { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables", "/software", "/insurance"] },
+  { title: "Money and reports", items: ["/accounting", "/payroll", "/payroll/tax-tables"] },
   { title: "Selling", items: ["/surcharge", "/gift-certificates", "/invoices", "/packages", "/payments", "/online-gifts"] },
+  { title: "Software company", items: ["/software"] },
   { title: "Team and HR", items: ["/hr", "/team", "/time-clock"] },
   { title: "You", items: ["/account", "/install", "/appearance", "/report-problem"] },
 ];
@@ -189,10 +192,14 @@ export function More() {
   ].filter((i) => {
     const needs = NEEDS_MODULE[i.to];
     if (needs && !modules.includes(needs)) return false;
+    // A gym where HIPAA doesn't apply still has the wording its training clients agree to.
+    if (i.to === "/intake-settings" && business && !business.menuOff.includes("training")) return true;
     // Parts turned off in Modules (ideas list, 2026-12-18).
     if (hiddenByMenuOff(i.to, business?.menuOff ?? MENU_EXTRA_IDS)) return false;
     // Health-only screens are left out where HIPAA doesn't apply (owner, 2026-12-18).
-    return business?.hipaa !== false || !HEALTH_ONLY.has(i.to);
+    if (business?.hipaa !== false || !HEALTH_ONLY.has(i.to)) return true;
+    // A salon or gym that turned these on itself (they start off outside health care) still needs their settings.
+    return business.healthcare === false && (i.to === "/intake-settings" || i.to === "/statement-settings");
   });
   const words = fold(search).split(/\s+/).filter(Boolean);
   const shown = words.length ? all.filter((i) => words.every((w) => fold(`${i.label} ${i.hint}`).includes(w))) : all;

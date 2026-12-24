@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { MENU_EXTRAS, MENU_EXTRA_IDS, OWNER_TODOS, SETUP_STEPS, SETUP_STEP_IDS, TEMPLATES, defaultMenuOff, hiddenByMenuOff, setupStepsFor } from "../src/index.js";
+import { MENU_EXTRAS, MODULE_IDS, MODULE_KIND, PART_KINDS, MENU_EXTRA_IDS, OWNER_TODOS, SETUP_STEPS, SETUP_STEP_IDS, TEMPLATES, defaultMenuOff, hiddenByMenuOff, setupStepsFor } from "../src/index.js";
 
 describe("menu parts", () => {
   it("covers every part once and starts off by business type", () => {
     expect(MENU_EXTRAS.map((e) => e.id)).toEqual([...MENU_EXTRA_IDS]);
     const off = Object.fromEntries(TEMPLATES.map((t) => [t.id, defaultMenuOff(t)]));
-    // Insurance billing starts off for everyone.
+    // Insurance billing starts off for everyone; the other health parts only outside health care, the gym parts outside gyms.
+    const health = ["intake", "soap", "statements"];
+    const gym = ["memberships", "classes", "check_in", "workouts", "training"];
     expect(off.wellness).toEqual(["insurance"]);
-    expect(off.other).toEqual(["insurance"]);
-    expect(off.massage).toEqual(["memberships", "classes", "check_in", "workouts", "insurance"]);
-    expect(off.retail).toContain("intake");
+    expect(off.massage).toEqual([...gym, "insurance"]);
+    expect(off.medical).toEqual([...gym, "insurance"]);
+    expect(off.other).toEqual([...health, "insurance"]);
+    for (const id of ["salon", "restaurant", "retail", "services", "software"]) expect(off[id], id).toEqual([...gym, ...health, "insurance"]);
+    // Every tool and part has a kind of business, and every kind has something.
+    expect(Object.keys(MODULE_KIND).sort()).toEqual([...MODULE_IDS].sort());
+    const kinds = new Set([...Object.values(MODULE_KIND), ...MENU_EXTRAS.map((e) => e.kind)]);
+    expect([...kinds].sort()).toEqual(PART_KINDS.map((k) => k.id).sort());
+    // The software tool starts on only for a software company.
+    expect(TEMPLATES.filter((t) => t.defaultModules.includes("software")).map((t) => t.id)).toEqual(["software"]);
     // Email is where confirmations and reminders are set up: never off to begin with.
     for (const list of Object.values(off)) expect(list).not.toContain("email");
     expect(hiddenByMenuOff("/memberships", ["memberships"])).toBe(true);

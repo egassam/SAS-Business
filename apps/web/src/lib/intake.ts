@@ -13,6 +13,8 @@ export interface IntakeSummary {
   training: { id: string | null; date: string | null; due: boolean } | null;
   trainingOn: boolean;
   trainingOnly: boolean;
+  /** Clients here are asked for the health history and consent (More, Modules, Intake forms). */
+  healthForms: boolean;
   needed: IntakeKind[];
   cautions: string[];
   forms: Array<{ id: string; kind: IntakeKind; date: string; mode: "link" | "in_person"; signedBy: string }>;

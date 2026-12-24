@@ -41,6 +41,8 @@ export function Services() {
 
   if (!business) return <p role="status">Loading…</p>;
   const canManage = business.permissions.includes("business:manage");
+  // Personal training forms (More, Modules): off, the box shows only for a service that is, or sounds like, training.
+  const trainingOn = !business.menuOff.includes("training");
 
   function choose(value: string) {
     setPick(value);
@@ -115,7 +117,7 @@ export function Services() {
             </div>
             {canManage && (
               <div className="row">
-                <ServicePrice businessId={business.id} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
+                <ServicePrice businessId={business.id} trainingOn={trainingOn} service={s} teamSpecialties={teamSpecialties} onSaved={(text) => { setMessage({ kind: "success", text }); load(); }} />
                 <RemoveService
                   businessId={business.id}
                   service={s}
@@ -165,7 +167,7 @@ export function Services() {
               ))}
             </select>
           </div>
-          <TrainingBox checked={isTraining} onChange={setTrainingPick} />
+          {(trainingOn || isTraining || trainingPick !== null) && <TrainingBox checked={isTraining} onChange={setTrainingPick} />}
           <button className="btn" type="submit">
             Add service
           </button>
@@ -187,7 +189,7 @@ function TrainingBox({ checked, onChange }: { checked: boolean; onChange: (v: bo
   );
 }
 
-function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { businessId: string; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
+function ServicePrice({ businessId, trainingOn, service, teamSpecialties, onSaved }: { businessId: string; trainingOn: boolean; service: Service; teamSpecialties: string[]; onSaved: (text: string) => void }) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState((service.priceCents / 100).toFixed(2));
   const [taxable, setTaxable] = useState(service.taxable);
@@ -223,7 +225,7 @@ function ServicePrice({ businessId, service, teamSpecialties, onSaved }: { busin
         <input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} />
         <span>Charge sales tax on this service</span>
       </label>
-      <TrainingBox checked={training} onChange={setTraining} />
+      {(trainingOn || service.training || training || looksLikeTraining(service.name, specialty)) && <TrainingBox checked={training} onChange={setTraining} />}
       <div className="field">
         <label htmlFor={`who-${service.id}`}>Who does it</label>
         <span id={`who-${service.id}-hint`} className="hint">

@@ -698,6 +698,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
   const navigate = useNavigate();
   const { business: currentBusiness } = useCurrentBusiness();
   const canWriteNotes = currentBusiness?.permissions.includes("notes:write") ?? false;
+  const soapOn = !currentBusiness?.menuOff.includes("soap");
   const canSeeClient = currentBusiness?.permissions.includes("phi:read") ?? false;
   const [late, setLate] = useState(false);
   const [chargeFee, setChargeFee] = useState(true);
@@ -920,7 +921,8 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
         ) : (
           !visit.training &&
           !visit.visitForm &&
-          canWriteNotes && (
+          canWriteNotes &&
+          soapOn && (
             <button className="btn btn-secondary" onClick={startNote}>
               Write SOAP note
             </button>

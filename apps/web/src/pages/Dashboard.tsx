@@ -43,7 +43,7 @@ export function Dashboard() {
       {!business.mfaRequired && business.permissions.includes("business:manage") && !business.platform && business.plan?.status !== "practice" && <GettingStartedCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("notes:write") && business.permissions.includes("phi:read") && <NotesToFinish businessId={business.id} card />}
       {!business.mfaRequired && business.permissions.includes("sales:write") && <CardsToChargeCard businessId={business.id} />}
-      {!business.mfaRequired && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
+      {!business.mfaRequired && business.modules.includes("retention") && business.permissions.includes("schedule:write") && <BringBackCard businessId={business.id} />}
       {!business.mfaRequired && business.permissions.includes("schedule:read") && !business.menuOff.includes("workouts") && <WorkoutsCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("finance:write") && <BillsDueCard businessId={business.id} />}
       {!business.mfaRequired && business.modules.includes("accounting") && business.permissions.includes("business:manage") && <EstTaxDueCard businessId={business.id} />}

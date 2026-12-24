@@ -339,6 +339,8 @@ export async function registerIntake(
       training: kinds.training || training ? { id: training?.id ?? null, date: training?.signed_date ?? null, due: kinds.training && healthHistoryDue(training?.signed_date ?? null, today) } : null,
       /** Whether this business does personal training, so the form can be chosen. */
       trainingOn: training !== null || (await doesTraining(businessId)),
+      /** Whether clients here are asked for the health history and consent (More, Modules, Intake forms). */
+      healthForms: !(await db.query("SELECT 1 FROM businesses WHERE id = $1 AND 'intake' = ANY(menu_off)", [businessId])).rowCount,
       /** They come only for personal training: the massage forms aren't asked for. */
       trainingOnly: kinds.training && !kinds.other,
       consent: consent ? { id: consent.id, date: consent.signed_date } : null,

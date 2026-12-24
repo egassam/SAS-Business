@@ -727,7 +727,7 @@ export async function registerScheduling(
         )
       ).rows) latestForms.set(`${r.client_id}:${r.kind}`, r.signed_date);
     }
-    const tz = (await db.query<{ timezone: string }>("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0]!.timezone;
+    const { timezone: tz, health } = (await db.query<{ timezone: string; health: boolean }>("SELECT timezone, NOT 'intake' = ANY(menu_off) AS health FROM businesses WHERE id = $1", [m.businessId])).rows[0]!;
     const today = utcToZoned(Date.now(), tz).date;
     const insured = clientIds.length > 0 && (await billsInsurance(db, m.businessId));
     for (const v of visits as Array<(typeof visits)[number] & { duringTimeOff?: boolean; saleId?: string | null; note?: { id: string; signed: boolean } | null; visitForm?: { id: string; finished: boolean } | null; noShow?: boolean; noShowFee?: { id: string; feeCents: number; feeStatus: string } | null; formsNeeded?: boolean; billing?: { status: "monthly" | "invoiced" | "paid"; invoiceId: string | null } | null; deposit?: { cents: number; status: string } | null }>) {
@@ -735,7 +735,8 @@ export async function registerScheduling(
         v.date >= today &&
         (v.training
           ? !latestForms.has(`${v.clientId}:training_consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:training`) ?? null, v.date)
-          : !latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date)));
+          : health &&
+            (!latestForms.has(`${v.clientId}:consent`) || healthHistoryDue(latestForms.get(`${v.clientId}:health_history`) ?? null, v.date) || (insured && healthHistoryDue(latestForms.get(`${v.clientId}:insurance`) ?? null, v.date))));
       v.noShow = noShows.has(`${v.appointmentId}:${v.date}`);
       const ns = noShows.get(`${v.appointmentId}:${v.date}`);
       v.noShowFee = ns && ns.feeStatus !== "none" ? ns : null;

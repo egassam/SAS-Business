@@ -1,41 +1,63 @@
+import type { ModuleId } from "./modules.js";
 import type { BusinessTemplate } from "./templates.js";
 
 /**
- * Parts of the More menu a business can turn off when it doesn't use them (the ideas list, 2026-12-18: "Hide what a
- * business doesn't use"). They sit beside the tools (modules) on More, Modules. Off only hides the menu items: saved
- * data, emails already set up and links clients already have keep working. Kept as what's OFF, so a part added later
- * shows for everyone.
+ * The kinds of business the app's parts belong to (owner, 2026-12-24: "organize everything into the correct business
+ * type module"). More, Modules lists every tool and part under one of these, and the More menu uses the same names.
  */
-export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "intake", "email", "insurance"] as const;
+export type PartKind = "every" | "health" | "fitness" | "software";
+export const PART_KINDS: ReadonlyArray<{ id: PartKind; name: string; hint: string }> = [
+  { id: "every", name: "Every business", hint: "Booking, selling, marketing and the books." },
+  { id: "health", name: "Health care", hint: "Massage, chiropractic, physical therapy, acupuncture, medical and dental." },
+  { id: "fitness", name: "Gym and fitness", hint: "Gyms, studios and personal trainers." },
+  { id: "software", name: "Software company", hint: "Apps sold by subscription." },
+];
+
+/** Which kind of business each tool belongs to. */
+export const MODULE_KIND: Record<ModuleId, PartKind> = { scheduling: "every", marketing: "every", pos: "every", retention: "every", accounting: "every", software: "software" };
+
+/**
+ * Parts a business can turn off when it doesn't use them (the ideas list, 2026-12-18: "Hide what a business doesn't
+ * use"). They sit beside the tools (modules) on More, Modules. Off hides the screens and stops asking clients for the
+ * health forms; saved data, signed forms, notes and links clients already have keep working. Kept as what's OFF, so a
+ * part added later shows for everyone.
+ */
+export const MENU_EXTRA_IDS = ["memberships", "classes", "check_in", "workouts", "training", "intake", "soap", "statements", "insurance", "email"] as const;
 export type MenuExtraId = (typeof MENU_EXTRA_IDS)[number];
 
 export interface MenuExtra {
   id: MenuExtraId;
+  kind: PartKind;
   name: string;
   summary: string;
   icon: string;
-  /** The screen it shows in the More menu. */
-  path: string;
+  /** The screen it shows in the More menu (none: it's on the client, visit and service screens). */
+  path?: string;
 }
 
 export const MENU_EXTRAS: MenuExtra[] = [
-  { id: "memberships", name: "Memberships", summary: "Gym and studio memberships with dues, freezing and member cards.", icon: "🎟️", path: "/memberships" },
-  { id: "classes", name: "Group classes", summary: "A weekly class schedule with booking, waitlists and class packs.", icon: "🧘", path: "/classes" },
-  { id: "check_in", name: "Check in members", summary: "Scan a member's card at the front desk and count the visit.", icon: "✅", path: "/check-in" },
-  { id: "workouts", name: "Workouts", summary: "QR codes on your machines, members logging sets on their phones, and trainers' clients.", icon: "🏋️", path: "/workouts" },
-  { id: "intake", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Only shows where HIPAA applies.", icon: "📋", path: "/intake-settings" },
-  { id: "email", name: "Email and reminders", summary: "Your own email for confirmations and reminders. Turning this off hides the settings; emails already set up keep going.", icon: "✉️", path: "/email" },
-  { id: "insurance", name: "Insurance billing", summary: "Bill health, auto and workers' comp insurance on paper CMS-1500 claims, and follow what they pay. Only shows where HIPAA applies.", icon: "🧾", path: "/insurance" },
+  { id: "memberships", kind: "fitness", name: "Memberships", summary: "Gym and studio memberships with dues, freezing and member cards.", icon: "🎟️", path: "/memberships" },
+  { id: "classes", kind: "fitness", name: "Group classes", summary: "A weekly class schedule with booking, waitlists and class packs.", icon: "🧘", path: "/classes" },
+  { id: "check_in", kind: "fitness", name: "Check in members", summary: "Scan a member's card at the front desk and count the visit.", icon: "✅", path: "/check-in" },
+  { id: "workouts", kind: "fitness", name: "Workouts", summary: "QR codes on your machines, members logging sets on their phones, and trainers' clients.", icon: "🏋️", path: "/workouts" },
+  { id: "training", kind: "fitness", name: "Personal training forms", summary: "Mark a service as personal training: the client's training form and consent, and the trainer's form after each visit. Services already marked keep them.", icon: "💪" },
+  { id: "intake", kind: "health", name: "Intake forms", summary: "Health history and consent forms clients fill in before a visit. Off: clients aren't asked for them. Forms already signed are kept.", icon: "📋", path: "/intake-settings" },
+  { id: "soap", kind: "health", name: "SOAP notes", summary: "The provider's note after each visit, and Notes to finish. Notes already written always show.", icon: "📝" },
+  { id: "statements", kind: "health", name: "Statements for insurance", summary: "Statements clients make in the client portal to send to their own insurance.", icon: "🗒️", path: "/statement-settings" },
+  { id: "insurance", kind: "health", name: "Insurance billing", summary: "Bill health, auto and workers' comp insurance on paper CMS-1500 claims, and follow what they pay. Only shows where HIPAA applies.", icon: "🩺", path: "/insurance" },
+  { id: "email", kind: "every", name: "Email and reminders", summary: "Your own email for confirmations and reminders. Turning this off hides the settings; emails already set up keep going.", icon: "✉️", path: "/email" },
 ];
 
-export const isMenuExtraId = (v: string): v is MenuExtraId => (MENU_EXTRA_IDS as readonly string[]).includes(v);
+/** The health parts someone starts with when a health provider joins, or when HIPAA is set to Yes. */
+export const HEALTH_PARTS: readonly MenuExtraId[] = ["intake", "soap", "statements"];
+const FITNESS_PARTS: readonly MenuExtraId[] = MENU_EXTRAS.filter((e) => e.kind === "fitness").map((e) => e.id);
 
 /** Business types that often sell memberships or hold classes, so those start on. */
 const FITNESS = new Set(["wellness", "other"]);
 
 /** What starts off for a new business of this type. */
 export function defaultMenuOff(template: Pick<BusinessTemplate, "id" | "healthcare">): MenuExtraId[] {
-  return [...(FITNESS.has(template.id) ? [] : (["memberships", "classes", "check_in", "workouts"] as const)), ...(template.healthcare || template.id === "other" ? [] : (["intake"] as const)), "insurance"];
+  return [...(FITNESS.has(template.id) ? [] : FITNESS_PARTS), ...(template.healthcare ? [] : HEALTH_PARTS), "insurance"];
 }
 
 /** Whether a screen is hidden from the menu because its part is off. */

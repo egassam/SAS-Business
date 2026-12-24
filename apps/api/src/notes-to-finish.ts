@@ -33,10 +33,10 @@ export interface NoteToFinish {
   training: boolean;
 }
 
-/** Whether this person writes SOAP notes here: a health business, or they've written one before. */
+/** Whether this person writes SOAP notes here: a health business, or they've written one before; and SOAP notes are on (More, Modules). */
 async function writesNotes(db: Q, businessId: string, userId: string): Promise<boolean> {
   const r = await db.query(
-    "SELECT 1 FROM businesses b WHERE b.id = $1 AND (b.hipaa OR EXISTS (SELECT 1 FROM soap_notes n WHERE n.business_id = b.id AND n.author_user_id = $2))",
+    "SELECT 1 FROM businesses b WHERE b.id = $1 AND NOT 'soap' = ANY(b.menu_off) AND (b.hipaa OR EXISTS (SELECT 1 FROM soap_notes n WHERE n.business_id = b.id AND n.author_user_id = $2))",
     [businessId, userId],
   );
   return (r.rowCount ?? 0) > 0;
@@ -91,7 +91,7 @@ export async function notesToFinish(db: Q, businessId: string, userId: string, n
       const form = forms.get(key);
       const note = form ?? notes.get(key);
       const training = form !== undefined || (r.training && !note);
-      if (note?.locked || (!training && !soap)) continue;
+      if (note?.locked || (!training && !soap && !note)) continue;
       out.push({ appointmentId: r.id, date, startMinute: r.start_minute, clientId: r.client_id, clientNameEnc: r.client_name_enc, serviceName: r.service_name, noteId: note?.id ?? null, training });
     }
   }

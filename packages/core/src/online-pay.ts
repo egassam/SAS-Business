@@ -24,6 +24,3 @@ export function onlineTypes(b: { achPayments: boolean; cashAppPayments: boolean 
 export function onlineTypeLabel(t: string | null | undefined): string {
   return isOnlineType(t) ? ONLINE_TYPE_LABELS[t] : "Card";
 }
-
-/** Shown while a bank payment clears. */
-export const BANK_PENDING_TEXT = "Bank payments take 3 to 5 business days to clear. It counts as paid once it clears; you'll get an email then.";

@@ -220,6 +220,8 @@ export function registerPortal(app: FastifyInstance, deps: { db: Db; crypto: Fie
     await recordAudit(db, { action: "portal.view", outcome: "success", businessId: b.id, resourceType: "client", resourceId: ids[0]!, ip: req.ip, metadata: { clients: ids.length } });
     return {
       owed,
+      /** Whether to offer statements to send to insurance (More, Modules). */
+      statements: !(await db.query("SELECT 1 FROM businesses WHERE id = $1 AND 'statements' = ANY(menu_off)", [b.id])).rowCount,
       business: b.name,
       phone: b.contact_phone ?? "",
       phoneVia: b.phone_contact,

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
-import { SUBSCRIPTION_PRICES, US_STATES, formatCents } from "@sas/core";
+import { MODULE_KIND, SUBSCRIPTION_PRICES, US_STATES, formatCents } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
@@ -112,9 +112,11 @@ export function Setup() {
         {step === 2 && (
           <fieldset>
             <legend className="legend">Which tools do you want to start with?</legend>
-            <p className="hint">We picked the usual ones for a {template?.name.toLowerCase()}. Turn any on or off.</p>
+            <p className="hint">
+              We picked the usual ones for this type: {template?.name}. Turn any on or off. The parts for one kind of business, like memberships or intake forms, are sorted for you too: see More, Modules later.
+            </p>
             <div className="choice-list">
-              {Object.values(MODULES).map((m) => (
+              {Object.values(MODULES).filter((m) => MODULE_KIND[m.id] === "every" || template?.defaultModules.includes(m.id)).map((m) => (
                 <label key={m.id} className="choice">
                   <input
                     type="checkbox"

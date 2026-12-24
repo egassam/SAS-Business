@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
-import { H, lastPortalCode, portalCodes, setupApp, signUp } from "./helpers.js";
+import { allPartsOn, H, lastPortalCode, portalCodes, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -21,6 +21,7 @@ let n = 0;
 async function setup() {
   const { cookie } = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
+  await allPartsOn(db, businessId);
   const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
   const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
     app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie } : { ...H, cookie }, ...(payload ? { payload } : {}) });

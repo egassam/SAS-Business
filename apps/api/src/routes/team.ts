@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { defaultStaffAgreement, SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
+import { HEALTH_PARTS, defaultStaffAgreement, SPECIALTY_IDS, brandPalette, getSpecialty, utcToZoned } from "@sas/core";
 import { mayOccurOnOrAfter } from "../appointment-range.js";
 import { recordAudit } from "../audit.js";
 import { HttpError, requireAuth, requireMembership } from "../auth.js";
@@ -20,6 +20,17 @@ const uuidParam = (v: string) => {
   if (!r.success) throw new HttpError(404, "not_found");
   return r.data;
 };
+
+/**
+ * Turns on what someone new needs: a health-care provider makes the business follow the health-care rules (two-step
+ * sign-in) and brings the health parts (intake forms, SOAP notes, statements); a personal trainer brings the training forms.
+ */
+async function turnOnParts(c: Pick<PoolClient, "query">, businessId: string, specialtyId: string): Promise<void> {
+  const health = getSpecialty(specialtyId)?.healthcare === true;
+  const parts = health ? HEALTH_PARTS : specialtyId === "personal_training" ? ["training"] : [];
+  if (!parts.length) return;
+  await c.query("UPDATE businesses SET healthcare = healthcare OR $2, menu_off = ARRAY(SELECT x FROM unnest(menu_off) x WHERE x <> ALL($3::text[])) WHERE id = $1", [businessId, health, parts]);
+}
 
 /**
  * Adds a specialty's usual services to a business, once (if it has none for that
@@ -186,7 +197,7 @@ export async function registerTeam(
     const m = await requireMembership(db, req, req.params.id, "members:manage");
     const userId = uuidParam(req.params.userId);
     const b = z.object({ role: z.enum(["owner", "admin", "manager", "staff", "bookkeeper", "accountant", "front_desk"]), specialty: specialtySchema.nullable() }).parse(req.body);
-    const cur = (await db.query<{ role: string }>("SELECT role FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId])).rows[0];
+    const cur = (await db.query<{ role: string; specialty: string | null }>("SELECT role, specialty FROM memberships WHERE business_id = $1 AND user_id = $2", [m.businessId, userId])).rows[0];
     if (!cur) throw new HttpError(404, "not_found");
     if ((cur.role === "owner") !== (b.role === "owner")) throw new HttpError(400, "invalid_input", "The owner stays the owner.");
     if (m.role !== "owner" && b.role === "admin" && cur.role !== "admin") throw new HttpError(403, "forbidden", "Only the owner can make someone an admin.");
@@ -201,7 +212,8 @@ export async function registerTeam(
         [m.businessId, userId, b.role, specialty],
       );
       if (specialty) servicesAdded = await addSpecialtyServices(client, m.businessId, specialty);
-      if (specialty && getSpecialty(specialty)?.healthcare) await client.query("UPDATE businesses SET healthcare = true WHERE id = $1", [m.businessId]);
+      // Only when what they do changed: saving a role again never undoes the owner's choice in Modules.
+      if (specialty && specialty !== cur.specialty) await turnOnParts(client, m.businessId, specialty);
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
@@ -330,8 +342,7 @@ export async function registerTeam(
       if (!joined.rowCount) throw new HttpError(409, "already_member", "You are already on this team.");
       if (r.specialty) {
         await addSpecialtyServices(client, r.business_id, r.specialty);
-        // A health-care provider makes the business follow the health-care rules (two-step sign-in, health forms).
-        if (getSpecialty(r.specialty)?.healthcare) await client.query("UPDATE businesses SET healthcare = true WHERE id = $1", [r.business_id]);
+        await turnOnParts(client, r.business_id, r.specialty);
       }
       await client.query("COMMIT");
     } catch (err) {

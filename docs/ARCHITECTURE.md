@@ -17,6 +17,11 @@ apps/web  ──HTTPS (same origin, /api)──▶  apps/api  ──▶  Postgre
 - **Modules** (`packages/core/src/modules.ts`) plug into the core. Each declares
   whether it can hold PHI. A module adds its own migrations, API routes (always
   behind `requireMembership`), screens and tests.
+- **Parts** (`packages/core/src/menu-extras.ts`) are the smaller pieces a business
+  can turn off (memberships, intake forms, SOAP notes…). Every module and part
+  has a kind of business (every, health, fitness, software); the Modules screen
+  and the More menu are grouped by it. A new screen for one kind of business
+  gets a part there.
 
 ## Security model
 

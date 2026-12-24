@@ -107,3 +107,6 @@ export async function shareClient(app: FastifyInstance, cookie: string, business
   });
   if (res.statusCode !== 200) throw new Error(`sharing failed: ${res.body}`);
 }
+
+/** Turns every part on (More, Modules), for a test business whose type starts without the health or gym parts. */
+export const allPartsOn = (db: Db, businessId: string) => db.query("UPDATE businesses SET menu_off = '{insurance}' WHERE id = $1", [businessId]);

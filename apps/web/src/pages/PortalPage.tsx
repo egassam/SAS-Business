@@ -52,6 +52,7 @@ interface Me {
   clients: PortalClient[];
   upcoming: Visit[];
   past: Visit[];
+  statements: boolean;
   forms: Array<{ clientId: string; clientName: string; kinds: string[] }>;
   receipts: Array<{ id: string; number: number; date: string; totalCents: number; refundedCents: number; items: string[]; clientName: string }>;
   owed: Owed;
@@ -419,7 +420,7 @@ function Signed(props: { slug: string; info: PortalInfo; me: Me; reload: () => P
         )}
       </section>
 
-      <StatementForm clients={me.clients.map((c) => ({ id: c.id, name: c.name }))} onShow={setStatement} />
+      {me.statements && <StatementForm clients={me.clients.map((c) => ({ id: c.id, name: c.name }))} onShow={setStatement} />}
     </div>
   );
 }

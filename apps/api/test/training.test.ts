@@ -6,7 +6,7 @@ import { deleteBusiness } from "../src/closing.js";
 import type { Db } from "../src/db.js";
 import { notesToFinish } from "../src/notes-to-finish.js";
 import { visitKinds } from "../src/training.js";
-import { H, lastPortalCode, setupApp, shareClient, signUp } from "./helpers.js";
+import { allPartsOn, H, lastPortalCode, setupApp, shareClient, signUp } from "./helpers.js";
 
 /** Personal training forms (owner, 2026-12-23): the client's intake, and the trainer's form after each visit. */
 let app: FastifyInstance;
@@ -26,6 +26,7 @@ const today = () => dayAt(0);
 async function setup() {
   const { cookie } = await signUp(app);
   const id = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Bright Gym", templateId: "salon", timezone: "UTC" } })).json().id as string;
+  await allPartsOn(db, id);
   await db.query("UPDATE businesses SET notes_due_from = DATE '2020-01-01' WHERE id = $1", [id]);
   const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id as string;
   const req = (method: M, url: string, payload?: object, c = cookie) => app.inject({ method, url: `/api/businesses/${id}${url}`, headers: { ...H, cookie: c }, ...(payload ? { payload } : {}) });

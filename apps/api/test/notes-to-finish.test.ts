@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
 import type { FieldCrypto } from "../src/crypto.js";
 import { notesToFinish } from "../src/notes-to-finish.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { allPartsOn, H, setupApp, signUp } from "./helpers.js";
 
 /** SOAP notes on a phone (owner, 2026-12-20): notes to finish (in the app only), quick phrases, saved as typed. */
 
@@ -46,6 +46,7 @@ const NOW = Date.UTC(2027, 2, 10, 15, 0);
 async function setup(hipaa = true) {
   const { cookie, email } = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
+  await allPartsOn(db, businessId);
   // Notes count from long ago here; the start date has its own test.
   await db.query("UPDATE businesses SET hipaa = $2, notes_due_from = DATE '2020-01-01' WHERE id = $1", [businessId, hipaa]);
   const base = `/api/businesses/${businessId}`;

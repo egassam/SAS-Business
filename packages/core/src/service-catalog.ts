@@ -175,9 +175,3 @@ export function teamSpecialtyChoices(teamSpecialties: readonly string[], alsoInc
   const ids = new Set([...teamSpecialties, ...alsoInclude].filter((x): x is string => !!x));
   return SPECIALTIES.filter((x) => ids.has(x.id));
 }
-
-/** The suggestion's "who does it", checked against the catalog (a specialty id or null). */
-export const serviceGroupSpecialty = (groupId: string): string | null => {
-  const g = SERVICE_GROUPS.find((x) => x.id === groupId);
-  return g?.specialty && getSpecialty(g.specialty) ? g.specialty : null;
-};

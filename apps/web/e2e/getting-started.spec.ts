@@ -79,10 +79,12 @@ test("Modules: parts a business doesn't use are off to begin with, and turning o
   for (const name of [/^Memberships/, /^Group classes/, /^Check in members/]) await expect(main.getByRole("link", { name })).toHaveCount(0);
 
   await main.getByRole("link", { name: /^Modules/ }).click();
-  const also = page.getByRole("group", { name: "Also in your menu" });
-  await expect(also.getByRole("checkbox", { name: /Memberships/ })).not.toBeChecked();
-  await also.getByRole("checkbox", { name: /Group classes/ }).check();
-  await also.getByRole("checkbox", { name: /Intake forms/ }).uncheck();
+  const gym = page.getByRole("group", { name: "Gym and fitness" });
+  const health = page.getByRole("group", { name: "Health care" });
+  await expect(gym.getByRole("checkbox", { name: /Memberships/ })).not.toBeChecked();
+  for (const name of [/Intake forms/, /SOAP notes/, /Statements for insurance/]) await expect(health.getByRole("checkbox", { name })).toBeChecked();
+  await gym.getByRole("checkbox", { name: /Group classes/ }).check();
+  await health.getByRole("checkbox", { name: /Intake forms/ }).uncheck();
   await check(page, "modules with menu parts");
   await page.getByRole("button", { name: "Save tools" }).click();
   await expect(page.getByText("Your tools were saved.")).toBeVisible();

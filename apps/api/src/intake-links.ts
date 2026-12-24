@@ -15,6 +15,7 @@ import { visitKinds } from "./training.js";
  * Forms a client still needs for a visit on `visitDate`. Personal training: the training form, every 12 months, and its consent once. Any other
  * visit: consent once; health history, and insurance where it's billed, every 12 months. A client who comes for both gets
  * both (owner, 2026-12-23), whichever visit is being asked about, because only one emailed link works at a time.
+ * With Intake forms off (More, Modules; off to begin with outside health care), only the training forms are asked for.
  */
 export async function formsNeeded(db: Pick<Db, "query">, businessId: string, clientId: string, visitDate: string): Promise<IntakeKind[]> {
   const rows = (
@@ -24,11 +25,11 @@ export async function formsNeeded(db: Pick<Db, "query">, businessId: string, cli
     )
   ).rows;
   const latest = (k: IntakeKind) => rows.find((r) => r.kind === k)?.signed_date ?? null;
-  const today = (await db.query<{ d: string }>("SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM businesses WHERE id = $1", [businessId])).rows[0]!.d;
+  const { d: today, health } = (await db.query<{ d: string; health: boolean }>("SELECT (now() AT TIME ZONE timezone)::date::text AS d, NOT 'intake' = ANY(menu_off) AS health FROM businesses WHERE id = $1", [businessId])).rows[0]!;
   const kinds = await visitKinds(db, businessId, clientId, today < visitDate ? today : visitDate);
   const training = kinds.training && healthHistoryDue(latest("training"), visitDate) ? ["training" as const] : [];
   const trainingConsent = kinds.training && !latest("training_consent") ? ["training_consent" as const] : [];
-  if (!kinds.other) return [...training, ...trainingConsent];
+  if (!kinds.other || !health) return [...training, ...trainingConsent];
   return [...(healthHistoryDue(latest("health_history"), visitDate) ? ["health_history" as const] : []), ...training, ...(latest("consent") ? [] : ["consent" as const]), ...trainingConsent, ...(healthHistoryDue(latest("insurance"), visitDate) && (await billsInsurance(db, businessId)) ? ["insurance" as const] : [])];
 }
 

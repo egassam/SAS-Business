@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, fromDay, getTemplate, looksLikeTraining, toDay, weekdayOf } from "@sas/core";
+import { HEALTH_PARTS, SUBSCRIPTION_PRICES, TEMPLATE_SPECIALTY, fromDay, getTemplate, looksLikeTraining, toDay, weekdayOf } from "@sas/core";
 import { recordAudit } from "./audit.js";
 import { HttpError, requireAuth, requireMembership } from "./auth.js";
 import { deleteBusiness } from "./closing.js";
@@ -66,9 +66,10 @@ async function createShell(db: Db, from: { template_id: string; modules: string[
     await client.query("BEGIN");
     const id = (
       await client.query<{ id: string }>(
-        `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at)
-         VALUES ($1,$2,$3,false,$4,$5,$6,'practice', now() + $7 * interval '1 day') RETURNING id`,
-        [PRACTICE_NAME, template.id, template.healthcare, from.modules, from.timezone, from.state, SUBSCRIPTION_PRICES.trialDays],
+        `INSERT INTO businesses (name, template_id, healthcare, hipaa, modules, timezone, state, plan_status, trial_ends_at, menu_off)
+         VALUES ($1,$2,$3,false,$4,$5,$6,'practice', now() + $7 * interval '1 day', $8) RETURNING id`,
+        // Everything on, to practice with; outside health care, not the health forms.
+        [PRACTICE_NAME, template.id, template.healthcare, from.modules, from.timezone, from.state, SUBSCRIPTION_PRICES.trialDays, template.healthcare ? [] : HEALTH_PARTS],
       )
     ).rows[0]!.id;
     for (const m of ownerIds) {

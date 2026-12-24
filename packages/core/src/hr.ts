@@ -235,8 +235,6 @@ export interface HrPayMethod {
   accountType: "checking" | "savings";
 }
 
-export const EMPTY_PAY_METHOD: HrPayMethod = { method: "direct_deposit", holder: "", accountType: "checking" };
-
 /** Everything the new hire fills in, apart from the secret numbers. Kept encrypted. */
 export interface HrAnswers {
   contact: HrContact;

@@ -277,8 +277,8 @@ export function ClientDetail() {
       {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
         <ClientMonthlyBilling businessId={business.id} clientId={client.id} clientName={client.name} canChange={business.permissions.includes("finance:write")} />
       )}
-      {canSeeMoney && <ClientPackages businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
-      {!client.limited && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
+      {canSeeMoney && <ClientPackages on={business.modules.includes("pos")} businessId={business.id} clientId={client.id} canManage={business.permissions.includes("business:manage")} canSell={business.permissions.includes("sales:write")} />}
+      {!client.limited && business.modules.includes("accounting") && business.permissions.includes("finance:read") && business.permissions.includes("phi:read") && (
         <section className="card stack" aria-labelledby="client-invoices-title">
           <h2 id="client-invoices-title">Invoices</h2>
           <p className="hint">Bill this client or organization and get paid later, by check, bank transfer, Zelle and more.</p>
@@ -331,10 +331,10 @@ export function ClientDetail() {
           )}
         </section>
       )}
-      {!client.limited && (client.comesFor.other || client.notes.length > 0) && (
+      {!client.limited && ((client.comesFor.other && !business.menuOff.includes("soap")) || client.notes.length > 0) && (
       <section className="stack" aria-labelledby="notes-title">
         <h2 id="notes-title">SOAP notes</h2>
-        {canWrite && (
+        {canWrite && !business.menuOff.includes("soap") && (
           <button className="btn btn-secondary" onClick={newNote} style={{ justifySelf: "start" }}>
             New note (not linked to a visit)
           </button>
@@ -373,7 +373,7 @@ export function ClientDetail() {
   );
 }
 
-function ClientPackages({ businessId, clientId, canManage, canSell }: { businessId: string; clientId: string; canManage: boolean; canSell: boolean }) {
+function ClientPackages({ on, businessId, clientId, canManage, canSell }: { /** Point of Sale is on; off, only packages the client already has show. */ on: boolean; businessId: string; clientId: string; canManage: boolean; canSell: boolean }) {
   const [list, setList] = useState<ClientPackage[]>([]);
   const [types, setTypes] = useState<PackageType[]>([]);
   const [adding, setAdding] = useState(false);
@@ -465,6 +465,7 @@ function ClientPackages({ businessId, clientId, canManage, canSell }: { business
   }
 
   const open = list.filter((p) => !p.closed);
+  if (!on && !list.length) return null;
   return (
     <section className="card stack" aria-labelledby="pk-title">
       <h2 id="pk-title">Packages</h2>

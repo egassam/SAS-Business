@@ -264,7 +264,6 @@ export function reportToCsv(doc: ReportDoc): string {
 // ---- Repeating expenses ------------------------------------------------------------------
 
 export type ExpenseFrequency = "weekly" | "monthly" | "yearly";
-export const EXPENSE_FREQUENCIES: readonly ExpenseFrequency[] = ["weekly", "monthly", "yearly"];
 
 /** A repeating expense: it falls on the start date's weekday, day of the month, or date of the year. */
 export interface ExpenseRepeat {

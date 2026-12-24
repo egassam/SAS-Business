@@ -6,7 +6,7 @@ import { EMPTY_HEALTH_HISTORY } from "@sas/core";
 import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
 import { sendDueReminders } from "../src/email.js";
-import { H, setupApp, signUp } from "./helpers.js";
+import { allPartsOn, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -53,6 +53,7 @@ const linkIn = (raw: string) => /(https?:\/\/[^\s"<]+\/intake#[A-Za-z0-9_-]+)/.e
 async function setup(target: FastifyInstance = app) {
   const { cookie } = await signUp(target);
   const businessId = (await target.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "UTC" } })).json().id;
+  await allPartsOn(db, businessId);
   const base = `/api/businesses/${businessId}`;
   const ownerId = (await target.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
   const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object, extra: Record<string, string> = {}) =>

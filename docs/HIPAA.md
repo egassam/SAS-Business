@@ -208,6 +208,11 @@ the address learned from signed-in staff's successful requests: never from a pub
 so nobody outside the business can make emails point somewhere else. Only one automatic link per client
 is live; staff-made links are not touched. The wording stays general ("please fill in your forms").
 
+Only where they belong (2026-12-24). Businesses outside health care start with Intake forms, SOAP notes and Statements
+for insurance off (More, Modules), so their clients aren't asked for a health history they don't need (minimum
+necessary). A health provider joining, or HIPAA set to Yes, turns them on. Off never deletes or hides what was already
+signed or written.
+
 Personal training forms (2026-12-23). The client's personal training form is one more `intake_forms` kind
 (`training`), encrypted, locked and audited like the rest. The trainer's visit form (`training_visits.content_enc`) and
 its additions are encrypted; a database trigger refuses changes to a finished form. The same people as SOAP notes can

@@ -4,7 +4,7 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
-import { ACCOUNTING_BASES, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
+import { ACCOUNTING_BASES, HEALTH_PARTS, MENU_EXTRA_IDS, defaultMenuOff, SUBSCRIPTION_PRICES, US_STATE_CODES, giftChoiceWarning, giftLaw, GIFT_IDEA_PROMPT_MAX, POST_IDEA_PROMPT_MAX, MODULES, MODULE_IDS, ROLE_PERMISSIONS, TEMPLATES, TEMPLATE_SPECIALTY, brandPalette, getTemplate, isHexColor, isModuleId, payrollState, redactPhi } from "@sas/core";
 import { requireAiLeft } from "./ai/limit.js";
 import { createAiProvider, type AiProvider } from "./ai/index.js";
 import { chainKeyFor, recordAudit } from "./audit.js";
@@ -704,7 +704,8 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   app.put<{ Params: { id: string } }>("/api/businesses/:id/hipaa", async (req) => {
     const m = await requireMembership(db, req, req.params.id, "business:manage");
     const { hipaa } = z.object({ hipaa: z.boolean() }).parse(req.body);
-    await db.query("UPDATE businesses SET hipaa = $2 WHERE id = $1", [m.businessId, hipaa]);
+    // Yes brings back the health parts (intake forms, SOAP notes, statements) if they were off.
+    await db.query("UPDATE businesses SET menu_off = CASE WHEN $2 AND NOT hipaa THEN ARRAY(SELECT x FROM unnest(menu_off) x WHERE x <> ALL($3::text[])) ELSE menu_off END, hipaa = $2 WHERE id = $1", [m.businessId, hipaa, HEALTH_PARTS]);
     await recordAudit(db, { action: "business.hipaa_update", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "business", resourceId: m.businessId, ip: ip(req), metadata: { hipaa } });
     return { hipaa };
   });

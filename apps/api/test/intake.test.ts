@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { DEFAULT_CONSENT_TEXT, EMPTY_HEALTH_HISTORY, EMPTY_SOAP } from "@sas/core";
 import type { Db } from "../src/db.js";
-import { shareClient, H, setupApp, signUp } from "./helpers.js";
+import { allPartsOn, shareClient, H, setupApp, signUp } from "./helpers.js";
 
 let app: FastifyInstance;
 let db: Db;
@@ -43,6 +43,7 @@ const chicagoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America
 async function setup() {
   const { cookie } = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie }, payload: { name: "Healing Hands", templateId: "salon", timezone: "America/Chicago" } })).json().id;
+  await allPartsOn(db, businessId);
   const base = `/api/businesses/${businessId}`;
   const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie } })).json().user.id;
   const req = (method: "GET" | "POST" | "PUT", url: string, payload?: object, c = cookie) =>

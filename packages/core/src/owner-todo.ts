@@ -75,5 +75,3 @@ export const OWNER_TODOS: OwnerTodo[] = [
     links: [{ label: "Google Business Profile", url: "https://business.google.com/" }],
   },
 ];
-
-export const isOwnerTodoId = (id: string): boolean => OWNER_TODOS.some((t) => t.id === id);

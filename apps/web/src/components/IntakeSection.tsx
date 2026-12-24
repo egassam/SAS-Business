@@ -8,7 +8,9 @@ import { intake, intakeLink, type IntakeSummary } from "../lib/intake";
 import { Alert } from "./Alert";
 
 /** The forms this business uses. */
-const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" || k === "training_consent" ? s.trainingOn : true));
+const offered = (s: IntakeSummary) => INTAKE_KINDS.filter((k) => (k === "insurance" ? s.insuranceOn : k === "training" || k === "training_consent" ? s.trainingOn : s.healthForms));
+/** Asked for the health history and consent: not where Intake forms is off, nor someone who comes only for personal training. */
+const asksHealth = (s: IntakeSummary) => s.healthForms && !s.trainingOnly;
 /** "Needed", "Out of date" or when it was signed. */
 function Status({ date, due, ask }: { date: string | null; due: boolean; ask: string }) {
   if (!date) return <span className="badge badge-warn">Needed</span>;
@@ -32,7 +34,7 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
       .summary(businessId, clientId)
       .then((s) => {
         setSummary(s);
-        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" || k === "training_consent" ? s.training : !s.trainingOnly)));
+        if (!picked.current) setKinds(s.needed.length ? s.needed : offered(s).filter((k) => (k === "training" || k === "training_consent" ? s.training : asksHealth(s))));
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load intake forms."));
   }, [businessId, clientId]);
@@ -85,6 +87,8 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
 
   if (!summary) return error ? <Alert kind="error">{error}</Alert> : <p role="status">Loading intake forms…</p>;
   const hh = summary.healthHistory;
+  // Nothing to do with forms here: no training services, Intake forms off, and nothing signed or sent.
+  if (!offered(summary).length && !summary.forms.length && !summary.openLinks.length) return null;
 
   return (
     <section className="stack" aria-labelledby="intake-title" id="intake">
@@ -103,22 +107,22 @@ export function IntakeSection({ businessId, clientId, hasEmail, canTake }: { bus
           </li>
         )}
         {/* Someone who comes only for personal training isn't asked for these; signed ones still show. */}
-        {(hh || !summary.trainingOnly) && (
+        {(hh || asksHealth(summary)) && (
           <li>
             <strong>Health history: </strong>
-            <Status date={hh?.date ?? null} due={!!hh?.due && !summary.trainingOnly} ask="ask for an update" />
+            <Status date={hh?.date ?? null} due={!!hh?.due && asksHealth(summary)} ask="ask for an update" />
           </li>
         )}
-        {(summary.consent || !summary.trainingOnly) && (
+        {(summary.consent || asksHealth(summary)) && (
           <li>
             <strong>Consent: </strong>
             <Status date={summary.consent?.date ?? null} due={false} ask="" />
           </li>
         )}
-        {summary.insurance && (summary.insurance.date || !summary.trainingOnly) && (
+        {summary.insurance && (summary.insurance.date || asksHealth(summary)) && (
           <li>
             <strong>Insurance: </strong>
-            <Status date={summary.insurance.date} due={summary.insurance.due && !summary.trainingOnly} ask="ask if anything changed" />
+            <Status date={summary.insurance.date} due={summary.insurance.due && asksHealth(summary)} ask="ask if anything changed" />
           </li>
         )}
       </ul>

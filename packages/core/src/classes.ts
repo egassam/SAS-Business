@@ -148,7 +148,6 @@ export const spotsLeft = (capacity: number, booked: number): number => Math.max(
 // ---- Member reports ---------------------------------------------------------------------
 
 /** A member counts as at risk after this many days without a visit (owner can choose 7 to 90). */
-export const AT_RISK_DEFAULT_DAYS = 14;
 export const AT_RISK_DAY_CHOICES = [7, 14, 21, 30, 45, 60, 90] as const;
 
 /** The first day of each of the last `n` calendar months, oldest first, ending with `today`'s month. */

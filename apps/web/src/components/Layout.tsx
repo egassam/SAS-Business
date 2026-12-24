@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { currentBusinessSummary, useCurrentBusiness } from "../lib/business";
+import type { ModuleId } from "../lib/meta";
 import { useSession } from "../lib/session";
 import { BrandTheme } from "./BrandTheme";
 import { BusinessSwitcher } from "./BusinessSwitcher";
@@ -11,11 +12,12 @@ import { PracticeBanner } from "./PracticeBanner";
 import { ServiceNotice } from "./ServiceNotice";
 import { PoweredBy, SasLogo } from "./SasLogo";
 
-const NAV = [
+/** The main menu; a tab whose tool is off in Modules is left out. */
+const NAV: Array<{ to: string; label: string; icon: string; module?: ModuleId }> = [
   { to: "/", label: "Home", icon: "🏠" },
-  { to: "/schedule", label: "Schedule", icon: "📅" },
+  { to: "/schedule", label: "Schedule", icon: "📅", module: "scheduling" },
   { to: "/clients", label: "Clients", icon: "👥" },
-  { to: "/sales", label: "Sales", icon: "💵" },
+  { to: "/sales", label: "Sales", icon: "💵", module: "pos" },
   { to: "/more", label: "More", icon: "☰" },
 ];
 
@@ -80,7 +82,7 @@ export function Layout({ children, showNav = true }: { children: ReactNode; show
       {me && showNav && (
         <nav className="nav" aria-label="Main">
           <ul>
-            {NAV.map((item) => (
+            {NAV.filter((i) => !i.module || !business || business.modules.includes(i.module)).map((item) => (
               <li key={item.to}>
                 <NavLink to={item.to} end={item.to === "/" || item.to === "/sales"}>
                   <span className="nav-icon" aria-hidden="true">{item.icon}</span>

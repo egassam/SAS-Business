@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../src/db.js";
@@ -25,7 +26,7 @@ async function make(templateId: string) {
 describe("menu parts on and off", () => {
   it("starts by business type, saves with the tools, and leaves them alone when not sent", async () => {
     const massage = await make("massage");
-    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in", "workouts", "insurance"]);
+    expect((await massage.req("GET", "")).json().menuOff).toEqual(["memberships", "classes", "check_in", "workouts", "training", "insurance"]);
     expect((await (await make("wellness")).req("GET", "")).json().menuOff).toEqual(["insurance"]);
     expect((await (await make("salon")).req("GET", "")).json().menuOff).toContain("intake");
 
@@ -34,6 +35,96 @@ describe("menu parts on and off", () => {
     expect((await massage.req("PUT", "/modules", { modules: ["scheduling", "pos"] })).statusCode).toBe(200);
     expect((await massage.req("GET", "")).json()).toMatchObject({ modules: ["scheduling", "pos"], menuOff: ["email"] });
     expect((await massage.req("PUT", "/modules", { modules: [], menuOff: ["nope"] })).statusCode).toBe(400);
+  });
+});
+
+describe("parts by kind of business (owner, 2026-12-24)", () => {
+  const off = async (t: Awaited<ReturnType<typeof make>>) => (await t.req("GET", "")).json().menuOff as string[];
+  const forms = async (t: Awaited<ReturnType<typeof make>>, clientId: string) => (await t.req("GET", `/clients/${clientId}/intake`)).json().needed as string[];
+  const book = async (t: Awaited<ReturnType<typeof make>>, clientId: string, service: object, date: string) => {
+    const ownerId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: t.cookie } })).json().user.id;
+    const serviceId = (await t.req("POST", "/services", { durationMinutes: 60, priceCents: 5000, ...service })).json().id;
+    const r = await t.req("POST", "/appointments", { staffUserId: ownerId, clientId, serviceId, date, startMinute: 0, durationMinutes: 60, recurrence: null, allowOutsideHours: true, allowOverlap: true });
+    expect(r.statusCode, r.body).toBe(201);
+  };
+  const dayAt = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+  const flags = async (t: Awaited<ReturnType<typeof make>>, date: string) => (await t.req("GET", `/appointments?from=${date}&to=${date}`)).json().visits.map((v: { formsNeeded: boolean }) => v.formsNeeded);
+
+  it("asks a salon's clients for no health forms or notes; training forms still come with a training visit", async () => {
+    const salon = await make("salon");
+    const c = (await salon.req("POST", "/clients", { name: "Fake Person" })).json().id as string;
+    await book(salon, c, { name: "Haircut" }, dayAt(2));
+    expect(await forms(salon, c)).toEqual([]);
+    expect(await flags(salon, dayAt(2))).toEqual([false]);
+    await book(salon, c, { name: "Personal training session" }, dayAt(3));
+    expect(await forms(salon, c)).toEqual(["training", "training_consent"]);
+    expect(await flags(salon, dayAt(3))).toEqual([true]);
+    // Turned on, the salon asks for them like a massage practice does.
+    await salon.req("PUT", "/modules", { modules: ["scheduling"], menuOff: [] });
+    expect(await forms(salon, c)).toEqual(["health_history", "training", "consent", "training_consent"]);
+    expect(await flags(salon, dayAt(2))).toEqual([true]);
+  });
+
+  it("brings the health parts back when HIPAA is set to Yes, once", async () => {
+    const salon = await make("salon");
+    expect(await off(salon)).toEqual(expect.arrayContaining(["intake", "soap", "statements"]));
+    expect((await salon.req("PUT", "/hipaa", { hipaa: true })).statusCode).toBe(200);
+    expect(await off(salon)).toEqual(["memberships", "classes", "check_in", "workouts", "training", "insurance"]);
+    await salon.req("PUT", "/modules", { modules: ["scheduling"], menuOff: ["soap"] });
+    await salon.req("PUT", "/hipaa", { hipaa: true });
+    expect(await off(salon)).toEqual(["soap"]);
+  });
+
+  it("a health provider joining turns the health parts on; saving their role again leaves the owner's choice alone", async () => {
+    const salon = await make("salon");
+    const u = await signUp(app);
+    const userId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: u.cookie } })).json().user.id as string;
+    await db.query("INSERT INTO memberships (business_id, user_id, role, specialty) VALUES ($1,$2,'staff','hair_stylist')", [salon.id, userId]);
+    const change = async (specialty: string) => {
+      expect((await salon.req("PUT", `/team/members/${userId}`, { role: "staff", specialty })).statusCode).toBe(200);
+      await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [salon.id]);
+    };
+    await change("personal_training");
+    expect(await off(salon)).not.toContain("training");
+    expect(await off(salon)).toContain("intake");
+    await change("massage");
+    for (const part of ["intake", "soap", "statements"]) expect(await off(salon)).not.toContain(part);
+    await salon.req("PUT", "/modules", { modules: ["scheduling"], menuOff: ["soap"] });
+    await change("massage");
+    expect(await off(salon)).toEqual(["soap"]);
+  });
+
+  it("migration 157 hides only what isn't used", async () => {
+    const sql = readFileSync(new URL("../migrations/157_parts_by_business_type.sql", import.meta.url), "utf8");
+    const [massage, shop, salonWithForms, gymless, gym] = [await make("massage"), await make("retail"), await make("salon"), await make("salon"), await make("wellness")];
+    // As they were before: only the old parts could be off.
+    const before = { memberships: ["memberships", "classes", "check_in", "workouts"], none: [] as string[] };
+    const set = (id: string, list: string[], health: boolean) => db.query("UPDATE businesses SET menu_off = $2, healthcare = $3, hipaa = $3 WHERE id = $1", [id, list, health]);
+    await set(massage.id, [...before.memberships, "intake", "insurance"], true);
+    await set(shop.id, [...before.memberships, "intake", "insurance"], false);
+    await set(salonWithForms.id, [...before.memberships, "intake"], false);
+    await set(gymless.id, before.memberships, false);
+    await set(gym.id, ["insurance"], true);
+    const c = (await salonWithForms.req("POST", "/clients", { name: "Fake Person" })).json().id as string;
+    await db.query("INSERT INTO intake_forms (business_id, client_id, kind, content_enc, signature_enc, signed_date, mode) VALUES ($1,$2,'consent','x','x',$3,'in_person')", [salonWithForms.id, c, dayAt(0)]);
+    await gymless.req("POST", "/services", { name: "Personal training session", durationMinutes: 60, priceCents: 5000 });
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(sql);
+      const get = async (id: string) => ((await client.query("SELECT menu_off FROM businesses WHERE id = $1", [id])).rows[0].menu_off as string[]).slice().sort();
+      const gymParts = ["memberships", "classes", "check_in", "workouts"];
+      expect(await get(massage.id)).toEqual([...gymParts, "insurance", "training"].sort());
+      expect(await get(shop.id)).toEqual([...gymParts, "insurance", "intake", "soap", "statements", "training"].sort());
+      // Signed forms: still asked for.
+      expect(await get(salonWithForms.id)).toEqual([...gymParts, "soap", "statements", "training"].sort());
+      // A training service: the box stays.
+      expect(await get(gymless.id)).toEqual([...gymParts, "intake", "soap", "statements"].sort());
+      expect(await get(gym.id)).toEqual(["insurance"]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 });
 
