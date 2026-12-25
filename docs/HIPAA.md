@@ -506,7 +506,7 @@ Better designs (2026-12-18):
 - Encrypted with FieldCrypto: name, email, job title, the offer's details, the letter as sent, questions, answers and reasons for declining (`hr_offer_messages`), the signature and the attached PDF (sealed file) with its name. Dates, statuses and pay rates are plain, as for packets.
 - The link: a 32-byte random token after "#", sent only in request bodies; only its SHA-256 is stored. Any change, answer or resend replaces it, and closing the offer ends it. It opens until 30 days after the answer, or 30 days after the answer-by date. Rate limited. An answer is saved only if the link is still the offer's current one.
 - Emails: the person's email has a link and the answer-by date, never the pay or job. The owners' email says that someone answered, with no name, job, pay or message.
-- Audited with ids only (`hr.offer_create`, `hr.offer_view`, `hr.offer_update`, `hr.offer_send`, `hr.offer_withdraw`, `hr.offer_link_open`, `hr.offer_accept`, `hr.offer_decline`, `hr.offer_ask` and the file views). No new outside company receives anything.
+- Audited with ids only (`hr.offer_create`, `hr.offer_view`, `hr.offer_update`, `hr.offer_send`, `hr.offer_withdraw`, `hr.offer_delete`, `hr.offer_link_open`, `hr.offer_accept`, `hr.offer_decline`, `hr.offer_ask` and the file views). No new outside company receives anything.
 - "Your data", closing the business and the data key change include both tables.
 
 ## Software subscriptions (software company module, 2026-12-12)

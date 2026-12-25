@@ -43,7 +43,7 @@ async function setup(mailbox = true) {
   const owner = await signUp(app);
   const businessId = (await app.inject({ method: "POST", url: "/api/businesses", headers: { ...H, cookie: owner.cookie }, payload: { name: "Fake Wellness", templateId: "massage", timezone: "UTC" } })).json().id as string;
   await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [businessId]);
-  const as = (c: string) => (method: "GET" | "POST" | "PUT", url: string, payload?: object) =>
+  const as = (c: string) => (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
     app.inject({ method, url: `/api/businesses/${businessId}${url}`, headers: method === "GET" ? { cookie: c } : { ...H, cookie: c }, ...(payload ? { payload } : {}) });
   const admin = await signUp(app);
   const adminId = (await app.inject({ method: "GET", url: "/api/auth/me", headers: { cookie: admin.cookie } })).json().user.id as string;
@@ -103,7 +103,8 @@ describe("job offers", () => {
     expect(t.ownerMail().at(-1)).toContain(`https://app.example.com/hr/offers/${id}`);
     expect(t.ownerMail().at(-1)).not.toMatch(/Jordan|Massage therapist/);
 
-    // What they signed can't be changed or sent again.
+    // What they signed can't be changed, sent again or deleted.
+    expect((await t.req("DELETE", `/hr/offers/${id}`)).statusCode).toBe(409);
     expect((await t.req("PUT", `/hr/offers/${id}`, offer())).statusCode).toBe(409);
     expect((await t.req("POST", `/hr/offers/${id}/send`, {})).statusCode).toBe(409);
 
@@ -146,7 +147,7 @@ describe("job offers", () => {
     const email = uniqueEmail();
     const changed = await t.req("PUT", `/hr/offers/${id}`, offer({ email, hourlyCents: 3000, message: "Yes, we can.", emailTo: { base } }));
     expect(changed.json()).toMatchObject({ emailed: true });
-    expect(inbox.find((m) => m.to === email)!.raw).toContain("an update");
+    expect(inbox.find((m) => m.to === email)!.raw).toContain("Your updated job offer from Fake Wellness");
     expect((await link("accept", { token: answered.token, ...sign })).statusCode).toBe(404);
     const now = (await link("open", { token: changed.json().token })).json();
     expect(now.rows).toContainEqual(["Pay", "$30.00 an hour"]);
@@ -180,6 +181,16 @@ describe("job offers", () => {
     expect(inbox.filter((m) => m.to === email).at(-1)!.raw).toContain("no longer open");
     expect((await link("accept", { token: more.token, ...sign })).statusCode).toBe(404);
     expect((await t.req("GET", `/hr/offers/${id}`)).json().state).toBe("withdrawn");
+
+    // Deleted for good, by the owner only, with its messages; its link stops too.
+    const other = (await t.req("POST", "/hr/offers", offer())).json();
+    await link("ask", { token: other.token, message: "Hello?" });
+    expect((await t.adminReq("DELETE", `/hr/offers/${other.id}`)).statusCode).toBe(403);
+    expect((await t.req("DELETE", `/hr/offers/${other.id}`)).statusCode).toBe(200);
+    expect((await link("open", { token: other.token })).statusCode).toBe(404);
+    expect((await t.req("DELETE", `/hr/offers/${other.id}`)).statusCode).toBe(404);
+    expect((await db.query("SELECT 1 FROM hr_offer_messages WHERE offer_id = $1", [other.id])).rowCount).toBe(0);
+    expect((await db.query("SELECT 1 FROM audit_events WHERE action = 'hr.offer_delete' AND resource_id = $1", [other.id])).rowCount).toBe(1);
   });
 
   it("keeps a contractor's offer free of employee terms, and checks what's typed", async () => {

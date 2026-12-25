@@ -140,6 +140,7 @@ test("job offer: emailed, asked about, changed, accepted, then the new-hire pack
   await page.goto("/hr");
   await page.getByRole("link", { name: /Jordan Lee.*Accepted/ }).click();
   await expect(page.getByRole("region", { name: "What they accepted" })).toContainText("Accepted and signed by");
+  await expect(page.getByRole("button", { name: "Delete the offer" })).toHaveCount(0);
   await check(page, "an accepted offer");
   await page.getByRole("link", { name: "Send the new-hire paperwork" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Jordan Lee");
@@ -194,4 +195,11 @@ test("contractor offer: no employee terms, declined with a reason, and an offer 
   await page.getByText("Past offers (1)").click();
   await expect(page.getByRole("link", { name: /Pat Fake/ })).toBeVisible();
   await check(page, "past offers");
+
+  // Deleting one takes it away for good.
+  await page.getByRole("link", { name: /Pat Fake/ }).click();
+  await page.getByRole("button", { name: "Delete the offer" }).click();
+  await expect(page.getByText("Pat Fake's offer was deleted.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Pat Fake/ })).toHaveCount(0);
+  await check(page, "hr home after deleting");
 });

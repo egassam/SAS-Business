@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { HR_KIND_LABELS, HR_OFFER_REPLY_DAYS, HR_OFFER_STATE_LABELS } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
@@ -17,6 +17,7 @@ type Msg = { kind: "success" | "error"; text: string } | null;
 /** One offer, for the owner: where it stands, their questions, sending it again, and starting the paperwork once accepted. */
 export function HrOffer() {
   const { offerId = "" } = useParams();
+  const navigate = useNavigate();
   const { business } = useCurrentBusiness();
   const businessId = business?.id;
   const [o, setO] = useState<HrOfferDetail | null>(null);
@@ -91,6 +92,20 @@ export function HrOffer() {
       return wanted && !r.emailed ? { kind: "error", text: `The offer is closed, but the email could not be sent. Tell ${first} yourself.` } : { kind: "success", text: r.emailed ? `The offer is closed, and ${first} was emailed.` : "The offer is closed." };
     }, "Could not close it.");
   };
+
+  async function remove() {
+    if (!window.confirm(`Delete ${o!.name}'s offer for good? Its messages go too, and the link stops working.`)) return;
+    setMsg(null);
+    setBusy(true);
+    try {
+      await hrOffers.remove(businessId!, o!.id);
+      navigate("/hr", { state: { deletedOffer: o!.name } });
+    } catch (e) {
+      setMsg({ kind: "error", text: e instanceof ApiError ? e.message : "Could not delete it." });
+      setBusy(false);
+      window.scrollTo(0, 0);
+    }
+  }
 
   return (
     <div className="stack" style={{ overflowWrap: "anywhere" }}>
@@ -192,6 +207,16 @@ export function HrOffer() {
           )}
           <button type="button" className="btn btn-secondary btn-block" disabled={busy} onClick={close}>
             Close the offer
+          </button>
+        </section>
+      )}
+
+      {!o.signature && (
+        <section className="card stack no-print" aria-labelledby="offer-delete">
+          <h2 id="offer-delete">Delete this offer</h2>
+          <p style={{ margin: 0 }}>It's gone for good, and {first} isn't told.</p>
+          <button type="button" className="btn btn-danger btn-block" disabled={busy} onClick={() => void remove()}>
+            Delete the offer
           </button>
         </section>
       )}

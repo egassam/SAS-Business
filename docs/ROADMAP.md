@@ -5,7 +5,7 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 ## Where we are now (updated 2026-12-25: job offers in HR)
 - **Stage:** test phase. The app runs online only; the laptop install was removed from the files on 2026-12-10 (owner: "The laptop install is gone"). **Online on AWS since 2026-12-07** (owner: "Time for the AWS online part"): https://app.nosasbusiness.com runs from the stack `sas-business` (template `infra/aws/sas-business.yaml`) in project account 003063005374, us-east-2, BAA accepted. The laptop's data was moved online 2026-12-07 (moving day); app email goes through Amazon SES; the owner's two-step sign-in is on (emailed codes, remember this device for 30 days).
 - **Built and tested:**
-  - **Job offers** (2026-12-25): More → HR → **Make an offer**, for an employee or a 1099 contractor. Emailed or sent as a private link; they accept with a signature, decline, or ask a question on their phone. The owner answers, changes it and sends it again, or closes it. Once accepted, **Send the new-hire paperwork** opens the packet already filled in.
+  - **Job offers** (2026-12-25): More → HR → **Make an offer**, for an employee or a 1099 contractor. Emailed or sent as a private link; they accept with a signature, decline, or ask a question on their phone. The owner answers, changes it and sends it again, closes it, or deletes it. Once accepted, **Send the new-hire paperwork** opens the packet already filled in.
   - Books, ready for January 1 (2026-12-25): opening balances replace what the app had before the start date and are changed by saving again; **Card machine deposit** when sorting bank lines; **In your other books** leaves individual sales and expenses that are also in QuickBooks out of the books and money reports, never sales with a package, gift certificate or account credit, and can put them back.
   - **Text reminders by hand** (2026-12-24): Schedule → Text reminders (also More). Tomorrow's clients (any day can be chosen), each with a reminder that opens in the person's own texting app; free, no approval.
   - **Texting as a paid add-on** (2026-12-24): $25 once, then $15 a month with 500 texts from the day the business's own number is approved; past 500 the business chose 3 cents a text or stopping until next month. More → Texting (price, application, where it stands, this month's texts, turn off); admin page → Texting for businesses (each step, emails to the owner, refund). BCS Wellness and No SAS Business aren't charged.
@@ -299,6 +299,13 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
    - **Before customers use it:** each clearinghouse's current file description, a test account, and test claims accepted with fake people. The lawyer should also confirm that avoiding X12's formats is enough.
 
 ## Session log
+
+### 2026-12-25: a shorter offer email, and Delete for offers
+- Owner, with a photo of the offer email: "This is to wordy. Clean it up. Delete the offer I did and I'll redo it", then "Make sure I can delete it myself for the future".
+- Built: the email is now one line, "Here is your job offer. Please answer by ...", then **Read my offer** and the business's name (an update says "updated"; the subject has the business's name). **Delete the offer** at the bottom of an offer's page: asks first, then it's gone for good with its messages, and its link stops; the person isn't told (Close can email them). A signed offer can't be deleted, only closed, because it's an employment record.
+- Done on the live site with the owner's words above: the one offer there (unsigned, no packet) was deleted, with `hr.offer_delete` in the activity log.
+- Tests: API and browser `hr-offers` cover deleting, who can, and that a signed one is refused. Full run: see Latest tests.
+- Next: the owner makes the offer again.
 
 ### 2026-12-25: job offers
 - Owner: "And the HR side of the app. I want to put in an ability to send prospective employees offers for employment".

@@ -80,6 +80,7 @@ export const hrOffers = {
   change: (id: string, offerId: string, body: OfferBody) => api<OfferSent>(`${b(id)}/${offerId}`, { method: "PUT", body }),
   send: (id: string, offerId: string, body: { message?: string; replyBy?: string; emailTo?: { base: string } }) => api<OfferSent>(`${b(id)}/${offerId}/send`, { body }),
   withdraw: (id: string, offerId: string, tell: boolean) => api<{ emailed: boolean }>(`${b(id)}/${offerId}/withdraw`, { body: { tell } }),
+  remove: (id: string, offerId: string) => api(`${b(id)}/${offerId}`, { method: "DELETE" }),
   fileUrl: (id: string, offerId: string) => `${b(id)}/${offerId}/file`,
 };
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { HR_FILE_LABELS, HR_KIND_LABELS, HR_OFFER_STATE_LABELS, HR_STATUS_LABELS, type HrOfferState } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { PageTitle } from "../components/PageTitle";
@@ -12,6 +12,7 @@ import { hrOffers, type HrOfferSummary } from "../lib/hrOffers";
 /** HR: job offers, new-hire packets for employees and 1099 contractors, and staff licenses and insurance about to expire. */
 export function Hr() {
   const { business } = useCurrentBusiness();
+  const deleted = (useLocation().state as { deletedOffer?: string } | null)?.deletedOffer;
   const [data, setData] = useState<{ packets: HrPacketSummary[]; expiring: HrExpiring[] } | null>(null);
   const [offers, setOffers] = useState<HrOfferSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +35,7 @@ export function Hr() {
   return (
     <div className="stack" style={{ overflowWrap: "anywhere" }}>
       <PageTitle sub="Offer someone the job. Once they accept, send a new-hire packet: they fill in and sign their forms from a link, and you add them to payroll in one step.">HR</PageTitle>
+      {deleted && <Alert kind="success">{`${deleted}'s offer was deleted.`}</Alert>}
       <div className="stack" style={{ gap: "0.5rem" }}>
         <Link className="btn btn-block" to="/hr/offers/new">
           Make an offer

@@ -110,17 +110,15 @@ const COLUMNS = `o.id, o.business_id, o.kind, o.name_enc, o.email_enc, o.job_tit
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const firstName = (name: string) => name.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
 
-/** The email with the link. Never the pay or the terms: those are behind the link. */
+/** The email with the link, kept short (owner, 2026-12-25: "to wordy"). Never the pay or the terms: those are behind the link. */
 export function offerEmail(v: { business: string; name: string; kind: HrKind; link: string; replyBy: string; again: boolean }) {
   const what = v.kind === "employee" ? "job offer" : "offer of work";
-  const subject = v.again ? `Your ${what} from ${v.business}: an update` : `Your ${what} from ${v.business}`;
-  const lead = v.again ? `${v.business} has sent you an update about your ${what}.` : `${v.business} has sent you ${v.kind === "employee" ? "a job offer" : "an offer of work"}.`;
-  const then = `You can read it, accept it, decline it or ask a question, all on your phone. Please answer by ${hrLetterDate(v.replyBy)}.`;
-  const old = v.again ? " Any earlier link no longer works." : "";
+  const subject = v.again ? `Your updated ${what} from ${v.business}` : `Your ${what} from ${v.business}`;
+  const line = `Here is your ${v.again ? "updated " : ""}${what}. Please answer by ${hrLetterDate(v.replyBy)}.`;
   return {
     subject,
-    text: `Hi ${firstName(v.name)},\n\n${lead} ${then}\n\n${v.link}\n\nThis link is private to you.${old}\n\n${v.business}`,
-    html: `<p>Hi ${esc(firstName(v.name))},</p><p>${esc(lead)} ${esc(then)}</p><p><a href="${esc(v.link)}">Read my offer</a></p><p>This link is private to you.${old}</p><p>${esc(v.business)}</p>`,
+    text: `Hi ${firstName(v.name)},\n\n${line}\n\n${v.link}\n\n${v.business}`,
+    html: `<p>Hi ${esc(firstName(v.name))},</p><p>${esc(line)}</p><p><a href="${esc(v.link)}">Read my offer</a></p><p>${esc(v.business)}</p>`,
   };
 }
 
@@ -358,6 +356,16 @@ export async function registerHrOffers(app: FastifyInstance, { db, crypto, publi
     const emailed = mail ? await send(m.businessId, mail, dec(o.email_enc), offerClosedEmail({ business: (await business(m.businessId)).name, name: dec(o.name_enc), kind: o.kind })) : false;
     await recordAudit(db, { action: "hr.offer_withdraw", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_offer", resourceId: o.id, ip: req.ip, metadata: { was: o.status, emailed } });
     return { emailed };
+  });
+
+  /** Deletes an offer and its messages for good. Not a signed one: that's an employment record, so it can only be closed. */
+  app.delete<{ Params: { id: string; offerId: string } }>("/api/businesses/:id/hr/offers/:offerId", async (req) => {
+    const m = await member(req, req.params.id);
+    const o = await offerOf(m.businessId, req.params.offerId);
+    const r = await db.query("DELETE FROM hr_offers WHERE id = $1 AND signature_enc IS NULL", [o.id]);
+    if (!r.rowCount) throw new HttpError(409, "signed", "They signed this offer, so it's kept. You can close it instead.");
+    await recordAudit(db, { action: "hr.offer_delete", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_offer", resourceId: o.id, ip: req.ip, metadata: { was: o.status } });
+    return { ok: true };
   });
 
   const PDF_HEADERS = { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="offer-attachment.pdf"', "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" };
