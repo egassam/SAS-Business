@@ -161,7 +161,7 @@ export function Sales() {
                         {s.refundedCents > 0 && ` (refunded ${formatCents(s.refundedCents)})`}
                       </strong>
                       <span className="hint">
-                        {[s.clientName, s.methods.map((m) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m).join(" + "), range !== "day" ? shortDate(s.saleDate) : null].filter(Boolean).join(" · ")}
+                        {[s.clientName, s.methods.map((m) => PAYMENT_METHOD_LABELS[m as PaymentMethod] ?? m).join(" + "), range !== "day" ? shortDate(s.saleDate) : null, s.leftOut ? "In your other books, not in these totals" : null].filter(Boolean).join(" · ")}
                       </span>
                     </Link>
                   </li>

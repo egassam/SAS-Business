@@ -271,7 +271,8 @@ export async function syncSource(db: Q, crypto: FieldCrypto | null, businessId: 
  */
 export async function syncSale(db: Q, crypto: FieldCrypto, businessId: string, saleId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
-  const s = (await db.query("SELECT sale_date, tax_cents, tip_cents, total_cents, order_discount_cents FROM sales WHERE id = $1 AND business_id = $2", [saleId, businessId])).rows[0];
+  const s = (await db.query("SELECT sale_date, tax_cents, tip_cents, total_cents, order_discount_cents FROM sales WHERE id = $1 AND business_id = $2 AND left_out_at IS NULL", [saleId, businessId])).rows[0];
+  // A sale left out (it's in the business's other books) has no entries here.
   const refundsNow = new Map<string, JournalEntry>();
   let saleEntry: JournalEntry | null = null;
   if (s) {

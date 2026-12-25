@@ -21,6 +21,7 @@ import { defaultPortalMailer, registerPortal, type PortalMailer } from "./routes
 import { registerPortalInvites } from "./routes/portal-invite.js";
 import { registerPortalRefunds } from "./routes/portal-refund.js";
 import { registerLedger } from "./routes/ledger.js";
+import { registerLeftOutSales } from "./routes/left-out-sales.js";
 import { registerBank } from "./routes/bank.js";
 import { registerBankLink } from "./routes/bank-link.js";
 import { registerBills } from "./routes/bills.js";
@@ -938,6 +939,7 @@ export async function buildApp({ config, db, ai = createAiProvider(config), code
   registerPortalRefunds(app, { db, crypto, stripe, publicUrl: config.PUBLIC_URL });
   registerStatementSettings(app, { db, crypto });
   registerLedger(app, { db, crypto });
+  registerLeftOutSales(app, { db, crypto });
   registerGettingStarted(app, { db });
   registerProblems(app, { db, crypto, config });
   registerTimeClock(app, { db, crypto });

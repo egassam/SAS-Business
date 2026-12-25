@@ -188,3 +188,44 @@ test("opening balances replace what the app had, are changed by saving again, an
   await page.getByRole("button", { name: "All lines" }).click();
   await expect(page.getByText(/Card machine deposit/).first()).toBeVisible();
 });
+
+test("sales also in QuickBooks are left out of the books, never ones with a gift certificate, and put back", async ({ page }) => {
+  test.setTimeout(120_000);
+  await massagePractice(page);
+  const id = (await (await page.request.get("/api/auth/me")).json()).businesses[0].id as string;
+  const sale = async (line: object, cents: number) => {
+    const r = await page.request.post(`/api/businesses/${id}/sales`, { headers: { "x-sas-request": "1" }, data: { lines: [{ unitCents: cents, quantity: 1, taxable: false, ...line }], payments: [{ method: "cash", amountCents: cents }] } });
+    expect(r.ok(), await r.text()).toBe(true);
+  };
+  await sale({ kind: "custom", name: "Fake massage" }, 9000);
+  await sale({ kind: "gift", name: "Gift certificate", gift: { recipientName: "Fake Friend", fromName: "Fake Sender", design: "classic", deliver: "print" } }, 5000);
+
+  await page.goto("/accounting/books/left-out");
+  await page.getByLabel("First day").fill(today);
+  await page.getByLabel("Last day").fill(today);
+  await page.getByRole("button", { name: "Show sales" }).click();
+  await expect(page.getByRole("region", { name: "Individual sales (1)" })).toContainText("$90.00");
+  await expect(page.getByRole("region", { name: "Staying in your books (1)" })).toContainText("Sold or used a gift certificate");
+  await page.getByRole("button", { name: "Leave out 1 sale" }).click();
+  await expect(page.getByText(/^Leave out 1 sale, \$90\.00, from /)).toBeVisible();
+  await expectAccessible(page, "leaving out sales");
+  await narrowAndZoomed(page);
+  await page.getByRole("button", { name: "Yes, leave them out" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "1 sale left out of your books and reports here." })).toBeVisible();
+  const out = page.getByRole("region", { name: "Left out (1)" });
+  await out.getByRole("link").click();
+  await expect(page.getByText("This sale is in your other books")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Refund/ })).toHaveCount(0);
+  await expectAccessible(page, "receipt of a sale left out");
+  await page.goto("/sales");
+  await expect(page.getByText("In your other books, not in these totals")).toBeVisible();
+  await expect(page.getByRole("region", { name: "End of day" })).toContainText("1 sale.");
+
+  await page.goto("/accounting/books/left-out");
+  await page.getByLabel("First day").fill(today);
+  await page.getByLabel("Last day").fill(today);
+  await page.getByRole("button", { name: "Show sales" }).click();
+  await out.getByRole("button", { name: "Put back 1 sale" }).click();
+  await page.getByRole("button", { name: "Yes, put them back" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "1 sale put back in your books and reports." })).toBeVisible();
+});

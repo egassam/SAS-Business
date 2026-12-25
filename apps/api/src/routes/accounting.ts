@@ -201,11 +201,11 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
   }
 
   async function facts(businessId: string, from: string, to: string) {
-    const sales = await salesWhere("s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3", [businessId, from, to]);
+    const sales = await salesWhere("s.business_id = $1 AND s.left_out_at IS NULL AND s.sale_date BETWEEN $2 AND $3", [businessId, from, to]);
     const refundRows = (
       await db.query(
         `SELECT r.sale_id, r.refund_date, r.method, r.amount_cents FROM sale_refunds r JOIN sales s ON s.id = r.sale_id
-          WHERE s.business_id = $1 AND r.refund_date BETWEEN $2 AND $3`,
+          WHERE s.business_id = $1 AND s.left_out_at IS NULL AND r.refund_date BETWEEN $2 AND $3`,
         [businessId, from, to],
       )
     ).rows;
@@ -680,10 +680,10 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         rows.set(key, r);
       };
       const q = async (sql: string) => (await db.query<{ method: string; c: string }>(sql, [m.businessId, from, to])).rows;
-      for (const r of await q(`SELECT p.method, SUM(p.amount_cents) AS c FROM sale_payments p JOIN sales s ON s.id = p.sale_id WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 GROUP BY p.method`)) {
+      for (const r of await q(`SELECT p.method, SUM(p.amount_cents) AS c FROM sale_payments p JOIN sales s ON s.id = p.sale_id WHERE s.business_id = $1 AND s.left_out_at IS NULL AND s.sale_date BETWEEN $2 AND $3 GROUP BY p.method`)) {
         if ((MONEY_IN_METHODS as readonly string[]).includes(r.method)) add(r.method, "in", Number(r.c));
       }
-      for (const r of await q(`SELECT r.method, SUM(r.amount_cents) AS c FROM sale_refunds r JOIN sales s ON s.id = r.sale_id WHERE s.business_id = $1 AND r.refund_date BETWEEN $2 AND $3 GROUP BY r.method`)) {
+      for (const r of await q(`SELECT r.method, SUM(r.amount_cents) AS c FROM sale_refunds r JOIN sales s ON s.id = r.sale_id WHERE s.business_id = $1 AND s.left_out_at IS NULL AND r.refund_date BETWEEN $2 AND $3 GROUP BY r.method`)) {
         if ((MONEY_IN_METHODS as readonly string[]).includes(r.method)) add(r.method, "refunded", Number(r.c));
       }
       for (const r of await q(`SELECT f.method, SUM(f.amount_cents) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3 GROUP BY f.method`)) add(r.method, "refunded", Number(r.c));
@@ -729,7 +729,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
         await db.query<{ d: string; n: string; c: string }>(
           `SELECT s.sale_date AS d, COUNT(DISTINCT s.id) AS n, COALESCE(SUM(p.amount_cents) FILTER (WHERE p.method = ANY($4)), 0) AS c
              FROM sales s LEFT JOIN sale_payments p ON p.sale_id = s.id
-            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 GROUP BY s.sale_date ORDER BY s.sale_date`,
+            WHERE s.business_id = $1 AND s.left_out_at IS NULL AND s.sale_date BETWEEN $2 AND $3 GROUP BY s.sale_date ORDER BY s.sale_date`,
           [m.businessId, from, to, [...MONEY_IN_METHODS]],
         )
       ).rows;
@@ -998,7 +998,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
                   SUM(s.total_cents - s.tip_cents)::int AS spent, MAX(s.sale_date) AS last,
                   COALESCE(SUM((SELECT SUM(amount_cents) FROM sale_refunds r WHERE r.sale_id = s.id)), 0)::int AS refunded
              FROM sales s JOIN clients c ON c.id = s.client_id
-            WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 AND s.client_id IS NOT NULL AND ${visibleSql("c", 4)}
+            WHERE s.business_id = $1 AND s.left_out_at IS NULL AND s.sale_date BETWEEN $2 AND $3 AND s.client_id IS NOT NULL AND ${visibleSql("c", 4)}
             GROUP BY s.client_id, c.name_enc`,
           [m.businessId, from, to, m.userId],
         )

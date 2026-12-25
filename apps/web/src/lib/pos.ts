@@ -72,6 +72,8 @@ export interface SaleRow {
   createdAt: string;
   totalCents: number;
   refundedCents: number;
+  /** Left out of the books here (it's in the business's other books), so not in the totals. */
+  leftOut: boolean;
   methods: string[];
   clientName: string | null;
 }
@@ -82,6 +84,8 @@ export interface Receipt {
   photos: PaymentPhoto[] | null;
   receiptNumber: number;
   saleDate: string;
+  /** Not in the books or reports here: it's in the business's other books. */
+  leftOut: boolean;
   createdAt: string;
   clientName: string | null;
   /** Set when you may see the client. */

@@ -171,6 +171,12 @@ export function Receipt() {
         <NextVisit businessId={business.id} clientId={r.clientId} clientName={r.clientName} />
       )}
 
+      {r.leftOut && (
+        <div className="no-print">
+          <Alert kind="info">This sale is in your other books, so it isn&rsquo;t counted in the books or reports here. To refund it here, put it back first: Accounting, Books, Sales in your other books.</Alert>
+        </div>
+      )}
+
       <article className="card receipt" aria-label={`Receipt number ${r.receiptNumber}`}>
         <header className="receipt-head">
           {business.branding.logoUrl && <img src={business.branding.logoUrl} alt="" className="business-logo" />}
@@ -314,7 +320,7 @@ export function Receipt() {
             They paid after all: put it back
           </button>
         )}
-        {canSell && left > 0 && !laterOpen && !writtenOff && !refunding && !online?.canRefund && !online?.refunded && (
+        {canSell && left > 0 && !r.leftOut && !laterOpen && !writtenOff && !refunding && !online?.canRefund && !online?.refunded && (
           <button className="btn btn-secondary" onClick={() => setRefunding(true)}>
             Refund
           </button>

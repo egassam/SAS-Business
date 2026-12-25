@@ -40,6 +40,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { returnCredit, useCredit } from "../credit.js";
 import { recordAudit } from "../audit.js";
 import { syncPackage, syncSale } from "../ledger.js";
+import { assertCounted } from "./left-out-sales.js";
 import { inTransaction } from "./scheduling.js";
 import { onlineOrderProblem } from "./online-gifts.js";
 import { cardSurchargeLines, useCardRequest } from "./card-requests.js";
@@ -660,6 +661,8 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
       photos: seesPhotos ? await salePhotos(db, s.id) : null,
       receiptNumber: s.receipt_number,
       saleDate: s.sale_date,
+      /** Not in the books or reports here: it's in the business's other books. */
+      leftOut: s.left_out_at !== null,
       createdAt: s.created_at,
       clientName: s.client_name_enc && showNames ? (seesClient ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
       /** Only for someone who may see the client (to book their next visit). */
@@ -705,6 +708,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const m = await member(req, req.params.id, "sell");
     const b = z.object({ method: method.refine((x) => x !== "later", "Choose how the money was given back."), amountCents: cents.refine((c) => c > 0, "Enter an amount."), reason: z.string().trim().max(200).optional() }).parse(req.body);
     const saleId = z.uuid().parse(req.params.saleId);
+    await assertCounted(db, saleId);
     if (await laterWrittenOff(db, saleId)) throw new HttpError(409, "later_written_off", "This sale's card was never paid and is written off, so there's nothing to refund. If it was paid after all, put it back first.");
     if (await hasOpenLaterCharge(db, saleId)) throw new HttpError(409, "later_open", "This sale's card is still to charge. Mark it paid first, then refund.");
     // A card paid by QR code goes back to the card through Stripe (owners and admins).
@@ -827,6 +831,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     const saleId = z.uuid().safeParse(req.params.saleId);
     const refundId = z.uuid().safeParse(req.params.refundId);
     if (!saleId.success || !refundId.success) throw new HttpError(404, "not_found");
+    await assertCounted(db, saleId.data);
     const client = await db.connect();
     let r: { method: string; amount_cents: number };
     try {
@@ -943,7 +948,7 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
     if (toDay(to) < toDay(from) || toDay(to) - toDay(from) > 366) throw new HttpError(400, "invalid_input", "Choose up to one year at a time.");
     const sales = (
       await db.query(
-        `SELECT s.id, s.receipt_number, s.sale_date, s.total_cents, s.tax_cents, s.tip_cents, s.created_at, s.client_id, c.name_enc AS client_name_enc,
+        `SELECT s.id, s.receipt_number, s.sale_date, s.total_cents, s.tax_cents, s.tip_cents, s.created_at, s.client_id, s.left_out_at IS NOT NULL AS left_out, c.name_enc AS client_name_enc,
                 (SELECT COALESCE(SUM(amount_cents), 0) FROM sale_refunds r WHERE r.sale_id = s.id) AS refunded,
                 (SELECT string_agg(DISTINCT p.method, ',') FROM sale_payments p WHERE p.sale_id = s.id) AS methods
            FROM sales s LEFT JOIN clients c ON c.id = s.client_id
@@ -952,16 +957,18 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         [m.businessId, from, to],
       )
     ).rows;
+    // Sales left out (they're in the business's other books) are listed, and not in the totals.
+    const counted = sales.filter((s) => !s.left_out);
     const byMethod = Object.fromEntries(PAYMENT_METHODS.map((k) => [k, 0])) as Record<PaymentMethod, number>;
     const payments = await db.query<{ method: PaymentMethod; amount: string }>(
       `SELECT p.method, SUM(p.amount_cents) AS amount FROM sale_payments p JOIN sales s ON s.id = p.sale_id
-        WHERE s.business_id = $1 AND s.sale_date BETWEEN $2 AND $3 GROUP BY p.method`,
+        WHERE s.business_id = $1 AND s.left_out_at IS NULL AND s.sale_date BETWEEN $2 AND $3 GROUP BY p.method`,
       [m.businessId, from, to],
     );
     for (const p of payments.rows) byMethod[p.method] += Number(p.amount);
     const refunds = await db.query<{ method: PaymentMethod; amount: string }>(
       `SELECT r.method, SUM(r.amount_cents) AS amount FROM sale_refunds r JOIN sales s ON s.id = r.sale_id
-        WHERE s.business_id = $1 AND r.refund_date BETWEEN $2 AND $3 GROUP BY r.method`,
+        WHERE s.business_id = $1 AND s.left_out_at IS NULL AND r.refund_date BETWEEN $2 AND $3 GROUP BY r.method`,
       [m.businessId, from, to],
     );
     let refundedCents = 0;
@@ -1021,14 +1028,15 @@ export async function registerPos(app: FastifyInstance, { db, crypto, stripe }: 
         createdAt: s.created_at,
         totalCents: s.total_cents,
         refundedCents: Number(s.refunded),
+        leftOut: s.left_out as boolean,
         methods: (s.methods ?? "").split(",").filter(Boolean),
         clientName: s.client_name_enc && showNames ? (visibleSales.has(s.client_id) ? crypto.decrypt(s.client_name_enc) : HIDDEN_CLIENT) : null,
       })),
       summary: {
-        count: sales.length,
-        totalCents: sales.reduce((t, s) => t + s.total_cents, 0),
-        taxCents: sales.reduce((t, s) => t + s.tax_cents, 0),
-        tipCents: sales.reduce((t, s) => t + s.tip_cents, 0),
+        count: counted.length,
+        totalCents: counted.reduce((t, s) => t + s.total_cents, 0),
+        taxCents: counted.reduce((t, s) => t + s.tax_cents, 0),
+        tipCents: counted.reduce((t, s) => t + s.tip_cents, 0),
         refundedCents,
         // Money actually taken in (package sessions are paid from money received earlier).
         netCents: MONEY_IN_METHODS.reduce((t, k) => t + byMethod[k], 0),

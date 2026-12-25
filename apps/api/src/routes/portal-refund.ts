@@ -1,3 +1,4 @@
+import { assertCounted } from "./left-out-sales.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -51,6 +52,7 @@ export function registerPortalRefunds(app: FastifyInstance, deps: { db: Db; cryp
     const m = await requireMembership(db, req, req.params.id, null);
     if (m.role !== "owner" && m.role !== "admin") throw new HttpError(403, "forbidden", "Only owners and admins can send money back to a card.");
     const saleId = z.uuid().parse(req.params.saleId);
+    await assertCounted(db, saleId);
     const body = z
       .object({ feeCents: z.number().int().positive("Enter the amount to refund."), reason: z.string().trim().max(200).optional() })
       .parse(req.body);
