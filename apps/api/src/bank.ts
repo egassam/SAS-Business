@@ -7,7 +7,7 @@ import type { FieldCrypto } from "./crypto.js";
 import type { Db } from "./db.js";
 import { addLoanPayment, removeLoanPayment } from "./assets.js";
 import { addBillPayment, removeBillPayment } from "./bills.js";
-import { assertOpen, ensureChart, ledgerSettings, syncExpense, syncOwnerMoney, syncSource } from "./ledger.js";
+import { assertOpen, ensureChart, ledgerSettings, syncExpense, syncOpenings, syncOwnerMoney, syncSource } from "./ledger.js";
 import { localDate } from "./software-sync.js";
 import { StripeError, type StripeApi } from "./stripe.js";
 
@@ -39,7 +39,7 @@ const CURRENT_ENTRY_SQL = `
       WHERE bp.id = bl.bill_payment_id AND bp.deleted_at IS NULL LIMIT 1)
     WHEN bl.sort_kind = 'loan' THEN (SELECT e.id FROM loan_payments lp JOIN journal_entries e ON e.business_id = bl.business_id AND e.source = 'loan' AND e.source_id = lp.loan_id::text || ':pay:' || lp.id::text AND e.reversed_by IS NULL
       WHERE lp.id = bl.loan_payment_id AND lp.deleted_at IS NULL LIMIT 1)
-    WHEN bl.sort_kind IN ('income', 'transfer') THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'bank_line' AND e.source_id = bl.id::text AND e.reversed_by IS NULL LIMIT 1)
+    WHEN bl.sort_kind IN ('income', 'transfer', 'card_deposit') THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'bank_line' AND e.source_id = bl.id::text AND e.reversed_by IS NULL LIMIT 1)
   END`;
 
 /**
@@ -53,12 +53,15 @@ export async function refreshLines(db: Q, accountId: string): Promise<void> {
       [accountId],
     )
   ).rows;
+  let moved = false;
   for (const r of rows) {
+    moved ||= r.status === "matched" && r.cur !== r.entry_id && (!!r.cur || !r.reconciliation_id);
     if (r.cur && r.status === "matched" && r.cur !== r.entry_id) await db.query("UPDATE bank_lines SET entry_id = $2 WHERE id = $1", [r.id, r.cur]);
     else if (!r.cur && !r.reconciliation_id) {
       await db.query("UPDATE bank_lines SET status = 'open', entry_id = NULL, sort_kind = NULL, expense_id = NULL, owner_money_id = NULL, bill_payment_id = NULL, loan_payment_id = NULL, rule_id = NULL, how = NULL WHERE id = $1", [r.id]);
     }
   }
+  if (moved) await syncOpenings(db, (await db.query("SELECT business_id FROM ledger_accounts WHERE id = $1", [accountId])).rows[0].business_id);
 }
 
 /** Entries on the account that no line points to yet: what a line can match. Cash-basis view (money moving). */
@@ -68,7 +71,7 @@ export async function bookCandidates(db: Q, businessId: string, accountId: strin
       `WITH linked AS (SELECT ${CURRENT_ENTRY_SQL} AS id FROM bank_lines bl WHERE bl.account_id = $2 AND bl.status IN ('matched', 'sorted'))
        SELECT e.id, e.entry_date, e.source, SUM(l.debit_cents - l.credit_cents)::bigint AS net
          FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id AND l.account_id = $2
-        WHERE e.business_id = $1 AND e.reversed_by IS NULL AND e.source NOT IN ('reversal', 'opening', 'year_close') AND e.basis IN ('both', 'cash')
+        WHERE e.business_id = $1 AND e.reversed_by IS NULL AND e.source NOT IN ('reversal', 'opening', 'opening_clear', 'qb_opening', 'year_close') AND e.basis IN ('both', 'cash')
           AND ($3::text IS NULL OR e.entry_date >= $3) AND ($4::text IS NULL OR e.entry_date <= $4)
           AND e.id NOT IN (SELECT id FROM linked WHERE id IS NOT NULL)
         GROUP BY e.id, e.entry_date, e.source
@@ -91,6 +94,7 @@ export async function matchOpenLines(db: Q, businessId: string, accountId: strin
   const books = (await bookCandidates(db, businessId, accountId, addDays(open[0]!.line_date, -15), addDays(open[open.length - 1]!.line_date, 15))).filter((b) => !entryId || b.entryId === entryId);
   const pairs = autoMatch(open.map((l) => ({ date: l.line_date, amountCents: Number(l.amount_cents) })), books);
   for (const [i, e] of pairs) await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2, how = $3 WHERE id = $1", [open[i]!.id, e, entryId ? "transfer" : "match"]);
+  if (pairs.size) await syncOpenings(db, businessId);
   return pairs.size;
 }
 
@@ -234,7 +238,7 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
   const l = await lineFor(db, businessId, lineId);
   if (l.status !== "open") throw new HttpError(409, "This line is already sorted or matched.");
   const amount = Number(l.amount_cents);
-  if (!actionFits(action, amount)) throw new HttpError(400, action.kind === "expense" ? "An expense is money out. Choose income or a transfer for money in." : "Income is money in. Choose an expense or a transfer for money out.");
+  if (!actionFits(action, amount)) throw new HttpError(400, action.kind === "card_deposit" ? "A card deposit is money in." : action.kind === "expense" ? "An expense is money out. Choose income or a transfer for money in." : "Income is money in. Choose an expense or a transfer for money out.");
   const acct = await bankAccount(db, businessId, l.account_id);
   if (action.kind !== "ignore") await assertOpen(db, businessId, l.line_date);
   const set = { expenseId: null as string | null, ownerMoneyId: null as string | null, billPaymentId: null as string | null, loanPaymentId: null as string | null };
@@ -261,6 +265,20 @@ export async function sortLine(db: Q, crypto: FieldCrypto, businessId: string, l
       lines: [
         { account: l.account_id, debit: Math.max(amount, 0), credit: Math.max(-amount, 0) },
         { account: other.id, debit: Math.max(-amount, 0), credit: Math.max(amount, 0) },
+      ],
+    };
+    await syncSource(db, crypto, businessId, "bank_line", l.id, e, userId);
+  } else if (action.kind === "card_deposit") {
+    // A card machine that isn't Stripe: the sales are in the books already, waiting in Card payments on the way.
+    if (acct.type !== "asset") throw new HttpError(400, "A card deposit goes into a bank account.");
+    if (ruleId && action.feeCents) throw new HttpError(400, "A rule can't take out card fees: they're different each time.");
+    const e: JournalEntry = {
+      date: l.line_date,
+      basis: "both",
+      lines: [
+        { account: l.account_id, debit: amount, credit: 0 },
+        ...(action.feeCents ? [{ account: "payment_fees", debit: action.feeCents, credit: 0 }] : []),
+        { account: "card_clearing", debit: 0, credit: amount + action.feeCents },
       ],
     };
     await syncSource(db, crypto, businessId, "bank_line", l.id, e, userId);
@@ -308,6 +326,7 @@ export async function matchLine(db: Q, businessId: string, lineId: string, entry
   if (!hit) throw new HttpError(400, "That entry is already matched, or isn't on this account.");
   if (hit.netCents !== Number(l.amount_cents)) throw new HttpError(400, "The amounts don't agree. Choose an entry with the same amount, or sort the line instead.");
   await db.query("UPDATE bank_lines SET status = 'matched', entry_id = $2, how = 'hand', auto_off = false WHERE id = $1", [l.id, entryId]);
+  await syncOpenings(db, businessId);
 }
 
 /** Back to open: what sorting made is taken away (the expense or owner money removed, the entry reversed). */
@@ -321,7 +340,7 @@ export async function undoLine(db: Q, crypto: FieldCrypto, businessId: string, l
   } else if (l.sort_kind === "owner" && l.owner_money_id) {
     await db.query("UPDATE owner_money SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", [l.owner_money_id]);
     await syncOwnerMoney(db, crypto, businessId, l.owner_money_id, userId);
-  } else if (l.sort_kind === "income" || l.sort_kind === "transfer") {
+  } else if (l.sort_kind === "income" || l.sort_kind === "transfer" || l.sort_kind === "card_deposit") {
     await syncSource(db, crypto, businessId, "bank_line", l.id, null, userId);
   } else if (l.sort_kind === "bill" && l.bill_payment_id) {
     await removeBillPayment(db, crypto, businessId, l.bill_payment_id, userId).catch((e) => {
@@ -337,6 +356,7 @@ export async function undoLine(db: Q, crypto: FieldCrypto, businessId: string, l
     // What the app did by itself isn't done again: it's only suggested from now on.
     l.how !== "hand",
   ]);
+  if (l.status === "matched") await syncOpenings(db, businessId);
 }
 
 // ---- Reconciling ------------------------------------------------------------------------------
@@ -362,26 +382,29 @@ export interface ReconcileView {
 export async function reconcileView(db: Q, crypto: FieldCrypto, businessId: string, accountId: string, date: string, endingCents: number): Promise<ReconcileView> {
   await refreshLines(db, accountId);
   const lastReconciled = await reconciledThrough(db, accountId);
+  // With a typed opening balance, bank lines and entries from before it are already in it.
+  const start: string =
+    (await db.query("SELECT s.opening_date AS d FROM opening_balances o JOIN ledger_settings s ON s.business_id = o.business_id WHERE o.account_id = $1 AND s.opening_date <= $2", [accountId, date])).rows[0]?.d ?? "";
   const counts = (
     await db.query(
-      "SELECT count(*) FILTER (WHERE status = 'open')::int AS open, count(*) FILTER (WHERE status <> 'open')::int AS done FROM bank_lines WHERE account_id = $1 AND line_date <= $2",
-      [accountId, date],
+      "SELECT count(*) FILTER (WHERE status = 'open')::int AS open, count(*) FILTER (WHERE status <> 'open')::int AS done FROM bank_lines WHERE account_id = $1 AND line_date <= $2 AND line_date >= $3",
+      [accountId, date, start],
     )
   ).rows[0];
   const linkedRows = (
-    await db.query<{ id: string }>(`SELECT DISTINCT cur AS id FROM (SELECT ${CURRENT_ENTRY_SQL} AS cur FROM bank_lines bl WHERE bl.account_id = $1 AND bl.line_date <= $2 AND bl.status IN ('matched', 'sorted')) x WHERE cur IS NOT NULL`, [accountId, date])
+    await db.query<{ id: string }>(`SELECT DISTINCT cur AS id FROM (SELECT ${CURRENT_ENTRY_SQL} AS cur FROM bank_lines bl WHERE bl.account_id = $1 AND bl.line_date <= $2 AND bl.line_date >= $3 AND bl.status IN ('matched', 'sorted')) x WHERE cur IS NOT NULL`, [accountId, date, start])
   ).rows.map((r) => r.id);
   const net = async (where: string, params: unknown[]) =>
     Number((await db.query(`SELECT COALESCE(SUM(l.debit_cents - l.credit_cents), 0)::bigint AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE l.account_id = $1 AND ${where}`, [accountId, ...params])).rows[0].n);
   const cleared =
     (linkedRows.length ? await net("e.id = ANY($2::uuid[])", [linkedRows]) : 0) +
-    (await net("e.source = 'opening' AND e.reversed_by IS NULL AND e.entry_date <= $2", [date]));
+    (await net("(e.source = 'opening' OR (e.source = 'qb_opening' AND $3 = '')) AND e.reversed_by IS NULL AND e.entry_date <= $2", [date, start]));
   const booksCents = await net("e.business_id = $2 AND e.basis IN ('both', 'cash') AND e.entry_date <= $3", [businessId, date]);
-  const uncleared = (await bookCandidates(db, businessId, accountId, undefined, date)).map((b) => ({ entryId: b.entryId, date: b.date, cents: b.netCents, source: b.source }));
+  const uncleared = (await bookCandidates(db, businessId, accountId, start || undefined, date)).map((b) => ({ entryId: b.entryId, date: b.date, cents: b.netCents, source: b.source }));
   let hints: ReconcileView["hints"] = [];
   if (!counts.open && endingCents !== cleared) {
     const lines = (
-      await db.query("SELECT id, line_date, amount_cents, description_enc, status FROM bank_lines WHERE account_id = $1 AND line_date <= $2 AND reconciliation_id IS NULL ORDER BY line_date DESC LIMIT 5000", [accountId, date])
+      await db.query("SELECT id, line_date, amount_cents, description_enc, status FROM bank_lines WHERE account_id = $1 AND line_date <= $2 AND line_date >= $3 AND reconciliation_id IS NULL ORDER BY line_date DESC LIMIT 5000", [accountId, date, start])
     ).rows.map((r) => ({ id: r.id as string, date: r.line_date as string, amountCents: Number(r.amount_cents), description: crypto.decrypt(r.description_enc), ignored: r.status === "ignored" }));
     const byId = new Map(lines.map((l) => [l.id, l.description]));
     hints = differenceHints({ endingCents, clearedCents: cleared, first: !lastReconciled, lines }).map((h) => ("lineId" in h ? { ...h, description: byId.get(h.lineId)! } : h));

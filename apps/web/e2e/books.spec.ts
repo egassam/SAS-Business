@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectAccessible, massagePractice } from "./helpers";
+import { expectAccessible, massagePractice, plusDays } from "./helpers";
 
 async function noHorizontalScroll(page: Page) {
   const overflow = await page.evaluate(() => {
@@ -131,4 +131,60 @@ test("books: chart of accounts, opening balances, a journal entry and undo, tria
   await expect(page.getByRole("status").filter({ hasText: "Nothing dated on or before" })).toBeVisible();
   await expectAccessible(page, "books settings");
   await narrowAndZoomed(page);
+});
+
+test("opening balances replace what the app had, are changed by saving again, and a card machine deposit is sorted with its fee", async ({ page }) => {
+  test.setTimeout(150_000);
+  await massagePractice(page);
+  const start = plusDays(today, -3);
+  const before = plusDays(today, -6);
+  // Before the books start, the app had $250 in checking.
+  await page.goto("/accounting/books/new-entry");
+  await page.getByLabel("Date", { exact: true }).fill(before);
+  await page.getByRole("group", { name: "Line 1" }).getByLabel("Account").selectOption({ label: "1000 Checking" });
+  await page.getByRole("group", { name: "Line 1" }).getByLabel("Debit").fill("250");
+  await page.getByRole("group", { name: "Line 2" }).getByLabel("Account").selectOption({ label: "4800 Other sales" });
+  await page.getByRole("group", { name: "Line 2" }).getByLabel("Credit").fill("250");
+  await page.getByRole("button", { name: "Save entry" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved: $250.00" })).toBeVisible();
+
+  // Checking is asked for by name, with what the app had; empty isn't zero.
+  await page.goto("/accounting/books/opening");
+  await expect(page.getByRole("group", { name: "Balance 1" }).getByLabel("Account")).toHaveValue(/.+/);
+  await page.getByLabel("Books start on").fill(start);
+  await expect(page.getByText("The app has $250.00 from before this date; your amount replaces it.")).toBeVisible();
+  await page.getByRole("button", { name: "Save opening balances" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "0 if there was nothing" })).toBeVisible();
+  await expectAccessible(page, "opening balances with money from before");
+  await narrowAndZoomed(page);
+  for (const amount of ["5100", "5000"]) {
+    await page.getByLabel("Amount in dollars").fill(amount);
+    await page.getByRole("button", { name: "Save opening balances" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Opening balances saved" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Amount in dollars")).toHaveValue(`${amount}.00`);
+  }
+  // Left out: it says what stays.
+  await page.getByRole("group", { name: "Balance 1" }).getByLabel("Account").selectOption({ label: "1010 Savings" });
+  await expect(page.getByText(/The app also has money from before this date in 1000 Checking \(\$250\.00\)/)).toBeVisible();
+  await expectAccessible(page, "opening balances, an account left out");
+  await page.goto("/accounting/books/trial-balance");
+  await expect(page.getByRole("row", { name: /1000 Checking/ })).toContainText("$5,000.00");
+
+  // A card machine that isn't Stripe pays $97.25 for $100 of sales.
+  const [y, m, d] = today.split("-");
+  await page.goto("/accounting/books/bank");
+  await expect(page.getByLabel("Account", { exact: true })).toHaveValue(/.+/);
+  await page.getByLabel("Statement file").setInputFiles({ name: "fake.csv", mimeType: "text/csv", buffer: Buffer.from(`Date,Description,Amount\n${m}/${d}/${y},FAKE CARD CO,97.25`) });
+  await page.getByRole("button", { name: "Bring in 1 line to Checking" }).click();
+  await page.getByRole("button", { name: "Sort FAKE CARD CO, Money in $97.25" }).click();
+  const form = page.getByRole("form", { name: "Sort FAKE CARD CO" });
+  await form.getByRole("radio", { name: /^Card machine deposit/ }).check();
+  await form.getByLabel("Card fees taken out (optional)").fill("2.75");
+  await expectAccessible(page, "sorting a card machine deposit");
+  await narrowAndZoomed(page);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "FAKE CARD CO: saved as a card machine deposit with $2.75 in fees." })).toBeVisible();
+  await page.getByRole("button", { name: "All lines" }).click();
+  await expect(page.getByText(/Card machine deposit/).first()).toBeVisible();
 });

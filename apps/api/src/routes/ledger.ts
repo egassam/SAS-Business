@@ -5,11 +5,14 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { assertOpen, balanceSheetOn, businessOwners, ensureChart, ledgerSettings, reverseEntry, saveEntry, syncOwnerMoney, syncYearClose, taxLinesFor, trialBalance } from "../ledger.js";
+import { assertOpen, balanceSheetOn, businessOwners, ensureChart, ledgerSettings, netsBefore, reverseEntry, saveEntry, syncOpenings, syncOwnerMoney, syncSource, syncYearClose, taxLinesFor, trialBalance } from "../ledger.js";
 import type { PoolClient } from "pg";
 import { booksCheck } from "./accounting.js";
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.");
+
+/** The one entry the Opening balances screen keeps. */
+const TYPED_OPENING = "typed";
 
 /** The books (Replace QuickBooks, part 1): chart of accounts, manual entries, opening balances, journal, general ledger, trial balance, the check. */
 export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): void {
@@ -48,6 +51,8 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
     const used = Number((await db.query("SELECT count(*) FROM journal_entries WHERE business_id = $1", [m.businessId])).rows[0].count);
     const before = await ledgerSettings(db, m.businessId);
     if (used > 0 && b.entityType !== before.entityType) throw new HttpError(409, "The business type can't change once the books have entries.");
+    const opened = (await db.query("SELECT opening_date FROM ledger_settings WHERE business_id = $1", [m.businessId])).rows[0]?.opening_date;
+    if (opened && b.booksStart !== before.booksStart) throw new HttpError(409, "Your opening balances are for the day the books start. Change the date under Opening balances instead.");
     await db.query("UPDATE ledger_settings SET entity_type = $2, books_start = $3, closed_through = $4, updated_at = now() WHERE business_id = $1", [m.businessId, b.entityType, b.booksStart, b.closedThrough]);
     if (b.entityType !== before.entityType) {
       // Swap the default equity accounts for the new type (no entries yet, so nothing uses them).
@@ -212,7 +217,7 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
   app.post<{ Params: { id: string; entryId: string } }>("/api/businesses/:id/ledger/entries/:entryId/reverse", async (req) => {
     const m = await member(req, req.params.id, "finance:write");
     const entryId = z.uuid().parse(req.params.entryId);
-    const e = (await db.query("SELECT source FROM journal_entries WHERE id = $1 AND business_id = $2", [entryId, m.businessId])).rows[0];
+    const e = (await db.query("SELECT source, source_id FROM journal_entries WHERE id = $1 AND business_id = $2", [entryId, m.businessId])).rows[0];
     if (!e) throw new HttpError(404, "not_found");
     if (e.source !== "manual" && e.source !== "opening") throw new HttpError(409, "The app made this entry. Change the sale, expense or other record instead.");
     const client = await db.connect();
@@ -220,6 +225,11 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
     try {
       await client.query("BEGIN");
       id = await reverseEntry(client, m.businessId, entryId, m.userId);
+      if (e.source === "opening" && e.source_id === TYPED_OPENING) {
+        await client.query("DELETE FROM opening_balances WHERE business_id = $1", [m.businessId]);
+        await client.query("UPDATE ledger_settings SET opening_date = NULL WHERE business_id = $1", [m.businessId]);
+        await syncOpenings(client, m.businessId);
+      }
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");
@@ -231,19 +241,43 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
     return { id };
   });
 
+  /** The opening balances typed so far, and what the app itself had in each account before the start date. */
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>("/api/businesses/:id/ledger/opening", async (req) => {
+    const m = await member(req, req.params.id, "finance:read");
+    const q = z.object({ date: day }).parse(req.query);
+    await ensureChart(db, m.businessId);
+    const accounts = (await db.query("SELECT id, key, contra, type, hidden FROM ledger_accounts WHERE business_id = $1 AND type IN ('asset', 'liability', 'equity') AND key IS DISTINCT FROM 'opening_equity' ORDER BY code", [m.businessId])).rows;
+    const nets = await netsBefore(db, m.businessId, q.date, "cash", accounts.map((a) => a.id));
+    const date = (await db.query("SELECT opening_date FROM ledger_settings WHERE business_id = $1", [m.businessId])).rows[0]?.opening_date ?? null;
+    const lines = (await db.query("SELECT o.account_id, o.cents FROM opening_balances o JOIN ledger_accounts a ON a.id = o.account_id WHERE o.business_id = $1 ORDER BY a.code", [m.businessId])).rows;
+    await recordAudit(db, { action: "ledger.opening_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { lines: lines.length } });
+    return {
+      saved: date ? { date, lines: lines.map((l) => ({ accountId: l.account_id, cents: Number(l.cents) })) } : null,
+      before: accounts
+        .filter((a) => nets.has(a.id))
+        .map((a) => ({
+          accountId: a.id,
+          cents: (a.type === "asset") !== a.contra ? nets.get(a.id)! : -nets.get(a.id)!,
+          // Money people can look up on a statement: asked for by name. The app keeps the rest (packages, gifts, invoices) itself.
+          ask: !a.hidden && !a.contra && a.type !== "equity" && (a.key === null || ["checking", "savings", "cash", "card_clearing", "credit_card"].includes(a.key)),
+        })),
+    };
+  });
+
   /**
    * Opening balances: what each account held on the books start (money in the bank, card balances, equipment,
-   * loans). One entry against Opening balance equity, which the owner then moves into their own equity.
+   * loans). One entry against Opening balance equity, which the owner then moves into their own equity. Saving
+   * replaces what was saved before, and what the app had in those accounts before that day (see syncOpenings).
    * Amounts are what's held: a positive number is a debit for assets and expenses, a credit for the rest.
    */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/ledger/opening", async (req) => {
     const m = await member(req, req.params.id, "finance:write");
     const b = z
-      .object({ date: day, lines: z.array(z.object({ accountId: z.uuid(), cents: z.number().int().min(-1e12).max(1e12) })).min(1).max(100) })
+      .object({ date: day, lines: z.array(z.object({ accountId: z.uuid(), cents: z.number().int().min(-1e12).max(1e12) })).min(1, "Enter at least one amount.").max(100) })
       .parse(req.body);
     await ensureChart(db, m.businessId);
     const accts = new Map(
-      (await db.query<{ id: string; type: string; contra: boolean; key: string | null }>("SELECT id, type, contra, key FROM ledger_accounts WHERE business_id = $1", [m.businessId])).rows.map((a) => [a.id, a]),
+      (await db.query<{ id: string; type: string; contra: boolean; key: string | null; name: string }>("SELECT id, type, contra, key, name FROM ledger_accounts WHERE business_id = $1", [m.businessId])).rows.map((a) => [a.id, a]),
     );
     const lines: JournalEntry["lines"] = [];
     let net = 0;
@@ -251,19 +285,39 @@ export function registerLedger(app: FastifyInstance, { db, crypto }: { db: Db; c
       const a = accts.get(l.accountId);
       if (!a) throw new HttpError(400, "Unknown account.");
       if (a.key === "opening_equity") throw new HttpError(400, "Opening balance equity is filled in for you.");
+      if (!["asset", "liability", "equity"].includes(a.type)) throw new HttpError(400, "Opening balances are for what the business owns and owes, not income or expenses.");
+      if (b.lines.filter((x) => x.accountId === l.accountId).length > 1) throw new HttpError(400, `${a.name} is here twice. Enter each account once.`);
       if (l.cents === 0) continue;
-      const debitSide = (a.type === "asset" || a.type === "expense" || a.type === "other_expense") !== a.contra;
+      const debitSide = (a.type === "asset") !== a.contra;
       const d = debitSide ? l.cents : -l.cents;
       lines.push({ account: l.accountId, debit: Math.max(d, 0), credit: Math.max(-d, 0) });
       net += d;
     }
-    if (!lines.length) throw new HttpError(400, "Enter at least one amount.");
     if (net !== 0) lines.push({ account: "opening_equity", debit: Math.max(-net, 0), credit: Math.max(net, 0) });
     const client = await db.connect();
     let id: string | null;
     try {
       await client.query("BEGIN");
-      id = await saveEntry(client, crypto, m.businessId, { date: b.date, basis: "both", lines }, { source: "opening", userId: m.userId });
+      const old = (await client.query("SELECT opening_date, books_start FROM ledger_settings WHERE business_id = $1 FOR UPDATE", [m.businessId])).rows[0];
+      const had = new Map((await client.query("SELECT account_id, cents FROM opening_balances WHERE business_id = $1", [m.businessId])).rows.map((r) => [r.account_id as string, Number(r.cents)]));
+      const now = new Map(b.lines.map((l) => [l.accountId, l.cents]));
+      const moved = [...new Set([...had.keys(), ...now.keys()])].filter((a) => old.opening_date !== b.date || had.get(a) !== now.get(a));
+      const locked = (await client.query("SELECT account_id FROM bank_reconciliations WHERE account_id = ANY($1::uuid[]) AND undone_at IS NULL AND statement_date >= $2 LIMIT 1", [moved, old.opening_date && old.opening_date < b.date ? old.opening_date : b.date])).rows[0];
+      if (locked) throw new HttpError(409, `${accts.get(locked.account_id)!.name} is already reconciled. Undo its reconciliation under Bank and cards to change its opening balance.`);
+      const qb = (
+        await client.query("SELECT l.account_id, e.entry_date FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id WHERE e.business_id = $1 AND e.source = 'qb_opening' AND e.reversed_by IS NULL", [m.businessId])
+      ).rows;
+      const twice = qb.find((r) => r.entry_date >= b.date && now.has(r.account_id));
+      if (twice) throw new HttpError(409, `${accts.get(twice.account_id)!.name} already has an opening balance from your QuickBooks import on that day or later. Choose a later date, or leave this account out.`);
+      // Saved before this screen replaced its own entry: undone too.
+      for (const e of (await client.query("SELECT id FROM journal_entries WHERE business_id = $1 AND source = 'opening' AND source_id IS NULL AND reversed_by IS NULL", [m.businessId])).rows) await reverseEntry(client, m.businessId, e.id, m.userId);
+      await client.query("DELETE FROM opening_balances WHERE business_id = $1", [m.businessId]);
+      for (const l of b.lines) await client.query("INSERT INTO opening_balances (business_id, account_id, cents) VALUES ($1, $2, $3)", [m.businessId, l.accountId, l.cents]);
+      // The books start with these, unless a QuickBooks import starts them later.
+      await client.query("UPDATE ledger_settings SET opening_date = $2, books_start = $3, updated_at = now() WHERE business_id = $1", [m.businessId, b.date, qb.some((r) => r.entry_date >= b.date) ? (old.books_start ?? b.date) : b.date]);
+      await syncSource(client, crypto, m.businessId, "opening", TYPED_OPENING, lines.length ? { date: b.date, basis: "both", lines } : null, m.userId);
+      await syncOpenings(client, m.businessId);
+      id = (await client.query("SELECT id FROM journal_entries WHERE business_id = $1 AND source = 'opening' AND source_id = $2 AND reversed_by IS NULL", [m.businessId, TYPED_OPENING])).rows[0]?.id ?? null;
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK");

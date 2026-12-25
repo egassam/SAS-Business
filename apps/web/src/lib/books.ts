@@ -117,14 +117,23 @@ export const books = {
     api<{ account: { id: string; code: string; name: string }; openingCents: number; rows: LedgerRow[] }>(`${b(id)}/entries?from=${from}&to=${to}&basis=${basis}&accountId=${accountId}`),
   addEntry: (id: string, body: { date: string; memo: string; lines: Array<{ accountId: string; debitCents: number; creditCents: number }> }) => api<{ id: string }>(`${b(id)}/entries`, { body }),
   reverse: (id: string, entryId: string) => api<{ id: string }>(`${b(id)}/entries/${entryId}/reverse`, { body: {} }),
-  opening: (id: string, body: { date: string; lines: Array<{ accountId: string; cents: number }> }) => api<{ id: string }>(`${b(id)}/opening`, { body }),
+  openingNow: (id: string, date: string) => api<OpeningNow>(`${b(id)}/opening?date=${date}`),
+  opening: (id: string, body: { date: string; lines: Array<{ accountId: string; cents: number }> }) => api<{ id: string | null }>(`${b(id)}/opening`, { body }),
   check: (id: string, from: string, to: string) => api<BooksCheck>(`${b(id)}/check?from=${from}&to=${to}`),
 };
+
+export interface OpeningNow {
+  saved: { date: string; lines: Array<{ accountId: string; cents: number }> } | null;
+  /** What the app had in each account before the date; `ask` when it's money people can look up on a statement. */
+  before: Array<{ accountId: string; cents: number; ask: boolean }>;
+}
 
 /** What made an entry, in plain words. */
 export const SOURCE_LABELS: Record<string, string> = {
   manual: "Typed entry",
   opening: "Opening balances",
+  qb_opening: "Opening balances from QuickBooks",
+  opening_clear: "Replaced by opening balances",
   reversal: "Undo of an entry",
   sale: "Sale",
   sale_refund: "Refund",

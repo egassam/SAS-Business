@@ -36,6 +36,7 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("owner"), owner: z.number().int().min(0).max(49) }),
   z.object({ kind: z.literal("bill"), billId: z.uuid() }),
   z.object({ kind: z.literal("loan"), loanId: z.uuid() }),
+  z.object({ kind: z.literal("card_deposit"), feeCents: z.number().int().min(0).max(1e9).default(0) }),
   z.object({ kind: z.literal("ignore") }),
 ]);
 

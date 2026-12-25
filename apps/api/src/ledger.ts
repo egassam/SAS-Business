@@ -75,7 +75,13 @@ export async function ensureChart(db: Q, businessId: string, owners: string[] = 
  * Saves one entry with its lines (inside the caller's transaction when given a client). An entry for the same
  * source, id and basis already saved is skipped (returns null). Dates on or before the closed date are refused.
  */
-export async function saveEntry(
+export async function saveEntry(...args: Parameters<typeof insertEntry>): Promise<string | null> {
+  const id = await insertEntry(...args);
+  if (id) await syncOpenings(args[0], args[2], args[3].date);
+  return id;
+}
+
+async function insertEntry(
   db: Q,
   crypto: FieldCrypto | null,
   businessId: string,
@@ -154,6 +160,12 @@ export async function trialBalance(db: Q, businessId: string, through: string, b
  * reversed. Refused when that date is closed.
  */
 export async function reverseEntry(db: Q, businessId: string, entryId: string, userId?: string | null): Promise<string> {
+  const r = await insertReversal(db, businessId, entryId, userId);
+  await syncOpenings(db, businessId, r.date);
+  return r.id;
+}
+
+async function insertReversal(db: Q, businessId: string, entryId: string, userId?: string | null): Promise<{ id: string; date: string }> {
   const e = (await db.query("SELECT entry_date, basis FROM journal_entries WHERE id = $1 AND business_id = $2 AND reversed_by IS NULL", [entryId, businessId])).rows[0];
   if (!e) throw new HttpError(404, "not_found");
   const { closedThrough } = await ledgerSettings(db, businessId);
@@ -163,7 +175,53 @@ export async function reverseEntry(db: Q, businessId: string, entryId: string, u
   ).rows[0]!.id;
   await db.query("INSERT INTO journal_lines (entry_id, account_id, debit_cents, credit_cents) SELECT $1, account_id, credit_cents, debit_cents FROM journal_lines WHERE entry_id = $2", [id, entryId]);
   await db.query("UPDATE journal_entries SET reversed_by = $2 WHERE id = $1", [entryId, id]);
-  return id;
+  return { id, date: e.entry_date };
+}
+
+/** The entry that takes out what the app had in the opening accounts before the books start. */
+export const OPENING_CLEAR = "opening_clear";
+
+/**
+ * Opening balances say what an account really held when the books start, so whatever the app had recorded in that
+ * account before then is taken out, on the start date (earlier days and profit stay as they were). An earlier entry
+ * the bank only shows on or after the start (a check cashed later) wasn't in the opening balance, so it still counts.
+ * Kept in step: called after anything dated `changed` is posted or undone, or (with no date) after a line is matched.
+ */
+export async function syncOpenings(db: Q, businessId: string, changed?: string): Promise<void> {
+  const s = (await db.query("SELECT opening_date, closed_through FROM ledger_settings WHERE business_id = $1", [businessId])).rows[0];
+  const date: string | null = s?.opening_date ?? null;
+  if (date && changed && changed >= date) return;
+  // Closed since then: left as it was closed (matching a bank line must still work).
+  if (date && s.closed_through && date <= s.closed_through) return;
+  const want = new Map<string, JournalEntry>();
+  if (date) {
+    const accounts = (await db.query<{ id: string }>("SELECT account_id AS id FROM opening_balances WHERE business_id = $1", [businessId])).rows.map((r) => r.id);
+    for (const basis of ["cash", "accrual"] as const) {
+      const nets = await netsBefore(db, businessId, date, basis, accounts);
+      const lines = [...nets].map(([account, net]) => ({ account, debit: Math.max(-net, 0), credit: Math.max(net, 0) }));
+      const total = [...nets.values()].reduce((t, n) => t + n, 0);
+      if (total) lines.push({ account: "opening_equity", debit: Math.max(total, 0), credit: Math.max(-total, 0) });
+      if (lines.length) want.set(basis, { date, basis, lines });
+    }
+  }
+  await syncSet(db, null, businessId, OPENING_CLEAR, "typed", want);
+}
+
+/** Debits less credits in each account before a day, leaving out entries the bank shows only on or after it, and accounts at zero. */
+export async function netsBefore(db: Q, businessId: string, date: string, basis: "cash" | "accrual", accounts: string[]): Promise<Map<string, number>> {
+  const rows = (
+    await db.query<{ id: string; n: string }>(
+      `SELECT l.account_id AS id, SUM(l.debit_cents - l.credit_cents)::bigint AS n
+         FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+         LEFT JOIN journal_entries o ON e.source = 'reversal' AND o.id::text = e.source_id
+        WHERE e.business_id = $1 AND e.entry_date < $2 AND e.basis IN ('both', $3) AND l.account_id = ANY($4::uuid[])
+          AND COALESCE(o.source, e.source) NOT IN ('opening', '${OPENING_CLEAR}')
+          AND NOT EXISTS (SELECT 1 FROM bank_lines bl WHERE bl.account_id = l.account_id AND bl.status = 'matched' AND bl.entry_id = e.id AND bl.line_date >= $2)
+        GROUP BY l.account_id ORDER BY l.account_id`,
+      [businessId, date, basis, accounts],
+    )
+  ).rows;
+  return new Map(rows.map((r) => [r.id, Number(r.n)] as const).filter(([, n]) => n !== 0));
 }
 
 /** Refuses a change to anything dated on or before the closed date. */
@@ -191,14 +249,19 @@ export async function syncExpense(db: Q, crypto: FieldCrypto | null, businessId:
  * alone, otherwise reverses the current one and posts the new one.
  */
 export async function syncSource(db: Q, crypto: FieldCrypto | null, businessId: string, source: string, sourceId: string, want: JournalEntry | null, userId?: string | null): Promise<void> {
+  const dates: string[] = [];
   const current = (
     await db.query<{ id: string }>("SELECT id FROM journal_entries WHERE business_id = $1 AND source = $2 AND source_id = $3 AND reversed_by IS NULL", [businessId, source, sourceId])
   ).rows[0];
   if (current) {
     if (want && (await sameEntry(db, current.id, want))) return;
-    await reverseEntry(db, businessId, current.id, userId);
+    dates.push((await insertReversal(db, businessId, current.id, userId)).date);
   }
-  if (want) await saveEntry(db, crypto, businessId, want, { source, sourceId, userId });
+  if (want) {
+    await insertEntry(db, crypto, businessId, want, { source, sourceId, userId });
+    dates.push(want.date);
+  }
+  if (dates.length && source !== OPENING_CLEAR) await syncOpenings(db, businessId, dates.sort()[0]);
 }
 
 /**
@@ -464,7 +527,10 @@ export async function booksTotals(db: Q, businessId: string, from: string, to: s
     await db.query<{ type: string; key: string | null; d: string; c: string }>(
       `SELECT a.type, a.key, COALESCE(SUM(l.debit_cents), 0)::bigint AS d, COALESCE(SUM(l.credit_cents), 0)::bigint AS c
          FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN ledger_accounts a ON a.id = l.account_id
+         LEFT JOIN journal_entries o ON e.source = 'reversal' AND o.id::text = e.source_id
         WHERE e.business_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND e.basis IN ('both', $4)
+          -- Opening balances (and what they replace) aren't money earned, spent or collected in the period.
+          AND COALESCE(o.source, e.source) NOT IN ('opening', 'qb_opening', '${OPENING_CLEAR}')
         GROUP BY a.type, a.key`,
       [businessId, from, to, basis],
     )

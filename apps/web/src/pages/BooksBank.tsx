@@ -233,6 +233,7 @@ function LinesSection({ stamp, businessId, account, accounts, bankAccounts, enti
     if (l.sortKind === "bill") return "Bill payment";
     if (l.sortKind === "loan") return "Loan payment";
     if (l.sortKind === "income") return "Income";
+    if (l.sortKind === "card_deposit") return "Card machine deposit";
     if (l.sortKind === "transfer") return l.otherAccount ? `Transfer ${l.amountCents > 0 ? "from" : "to"} ${l.otherAccount}` : "Transfer";
     if (l.sortKind === "owner") return "Owner money";
     return "To sort";
@@ -336,7 +337,7 @@ function why(l: BankLine): string | null {
   return null;
 }
 
-type Choice = "expense" | "bill" | "loan" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
+type Choice = "expense" | "bill" | "loan" | "deposit" | "income" | "transfer" | "card" | "owner" | "ignore" | "match";
 
 function SortForm({ businessId, line, account, accounts, bankAccounts, owners, entityType, onDone }: { businessId: string; line: BankLine; account: BankAccount; accounts: LedgerAccount[]; bankAccounts: BankAccount[]; owners: Owner[]; entityType: EntityType; onDone: (text: string) => void }) {
   const moneyIn = line.amountCents > 0;
@@ -344,6 +345,7 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
   const [category, setCategory] = useState("");
   const [other, setOther] = useState("");
   const [owner, setOwner] = useState("0");
+  const [fee, setFee] = useState("");
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [unpaid, setUnpaid] = useState<Bill[] | null>(null);
   const [billId, setBillId] = useState("");
@@ -364,7 +366,8 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
     ...(moneyIn ? [] : [{ id: "expense" as const, title: "Expense", hint: "Something the business bought or paid for." }]),
     ...(moneyIn ? [] : [{ id: "bill" as const, title: "Pays a bill", hint: "A bill you entered under Bills to pay." }]),
     ...(moneyIn ? [] : [{ id: "loan" as const, title: "Loan payment", hint: "Split into interest and principal for you." }]),
-    ...(moneyIn ? [{ id: "income" as const, title: "Income", hint: "Money earned that isn't already in the app, like interest." }] : []),
+    ...(moneyIn && account.type === "asset" && account.key !== "cash" ? [{ id: "deposit" as const, title: "Card machine deposit", hint: "Card sales you already rang up, paid to your bank by a card machine that isn’t Stripe." }] : []),
+    ...(moneyIn ? [{ id: "income" as const, title: "Income", hint: "Money earned that isn't already in the app, like interest. Not sales you rang up." }] : []),
     { id: "transfer", title: "Transfer between accounts", hint: "Money moved to or from your other bank account." },
     ...(cards.length || account.type === "liability" ? [{ id: "card" as const, title: account.type === "liability" ? "Card payment from the bank" : "Card payment", hint: "Paying off a business credit card." }] : []),
     { id: "owner", title: "Owner money", hint: moneyIn ? `Your own money put into the business.` : `Money you took for yourself. Not an expense.` },
@@ -456,6 +459,12 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
       if (!category) return setError("Choose a category.");
       action = { kind: "expense", category };
       done = `an expense (${categoryLabel(category)})`;
+    } else if (choice === "deposit") {
+      const feeCents = fee.trim() ? parseDollars(fee) : 0;
+      if (feeCents === null) return setError("Enter the fees in dollars, like 2.75, or leave it empty.");
+      if (feeCents && always) return setError("Fees are different each time, so a rule can't take them out. Untick “Always do this”, or leave the fees empty.");
+      action = { kind: "card_deposit", feeCents };
+      done = `a card machine deposit${feeCents ? ` with ${formatCents(feeCents)} in fees` : ""}`;
     } else if (choice === "income") {
       if (!other) return setError("Choose the income account.");
       action = { kind: "income", accountId: other };
@@ -519,6 +528,18 @@ function SortForm({ businessId, line, account, accounts, bankAccounts, owners, e
             ))}
           </select>
         </div>
+      )}
+      {choice === "deposit" && (
+        <Field
+          id={`fee-${id}`}
+          label="Card fees taken out (optional)"
+          hint="If the machine’s company kept its fee before paying you, enter it: it goes in as an expense. Leave it empty if they bill fees separately."
+          inputMode="decimal"
+          value={fee}
+          onChange={(e) => setFee(e.target.value)}
+          style={{ maxWidth: "10rem" }}
+          autoComplete="off"
+        />
       )}
       {(choice === "income" || choice === "transfer" || choice === "card") && (
         <div className="field">
@@ -969,6 +990,7 @@ function RulesSection({ stamp, businessId, accounts, canWrite }: { stamp: number
       return `${a.kind === "income" ? "Income" : "Transfer"}${acct ? `: ${acct.name}` : ""}`;
     }
     if (a.kind === "owner") return "Owner money";
+    if (a.kind === "card_deposit") return "Card machine deposit";
     return "Ignore";
   };
   async function remove(r: BankRuleRow) {
@@ -1028,7 +1050,7 @@ export function BankReport() {
   if (!r) return <p role="status">Loading…</p>;
   const liability = r.account.type === "liability";
   const show = (c: number) => formatCents(liability ? -c : c);
-  const how = (h: string | null) => (h === "matched" ? "Matched" : h === "expense" ? "Expense" : h === "income" ? "Income" : h === "transfer" ? "Transfer" : h === "owner" ? "Owner money" : h === "ignore" ? "Ignored" : "");
+  const how = (h: string | null) => (h === "matched" ? "Matched" : h === "expense" ? "Expense" : h === "income" ? "Income" : h === "transfer" ? "Transfer" : h === "card_deposit" ? "Card machine deposit" : h === "owner" ? "Owner money" : h === "ignore" ? "Ignored" : "");
   return (
     <div className="stack statement">
       <p className="no-print">

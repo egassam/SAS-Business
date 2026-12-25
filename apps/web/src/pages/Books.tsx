@@ -30,7 +30,7 @@ import { BankView } from "./BooksBank";
 import { AssetsView, LoansView } from "./BooksAssets";
 import { EstTaxView } from "./BooksEstTax";
 import { BillAgingView, BillsView, Vendor1099View, VendorsView } from "./BooksBills";
-import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
+import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type OpeningNow, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
 
 const TYPE_LABELS: Record<AccountType, string> = {
   asset: "What the business owns",
@@ -822,54 +822,111 @@ function NewEntry({ businessId, today, accounts }: ScreenProps) {
   );
 }
 
-function Opening({ businessId, today, accounts, settings }: ScreenProps) {
+/** Dollars that may be below zero (an overdrawn account). */
+const parseSigned = (text: string): number | null => {
+  const t = text.trim();
+  const n = parseDollars(t.replace(/^[-−]/, ""));
+  return n === null ? null : /^[-−]/.test(t) ? -n : n;
+};
+
+function Opening({ businessId, today, accounts, settings, reload }: ScreenProps) {
   const [date, setDate] = useState(settings.booksStart ?? today);
-  const [lines, setLines] = useState<Array<{ accountId: string; amount: string }>>([{ accountId: "", amount: "" }]);
+  const [lines, setLines] = useState<Array<{ accountId: string; amount: string }> | null>(null);
+  const [now, setNow] = useState<OpeningNow | null>(null);
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const usable = accounts.filter((a) => a.key !== "opening_equity" && ["asset", "liability", "equity"].includes(a.type));
-  const set = (i: number, patch: Partial<{ accountId: string; amount: string }>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const set = (i: number, patch: Partial<{ accountId: string; amount: string }>) => setLines((ls) => ls!.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+
+  useEffect(() => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    let gone = false;
+    books
+      .openingNow(businessId, date)
+      .then((r) => {
+        if (gone) return;
+        setNow(r);
+        // First time here: what was saved, or the accounts the app already has money in, to be answered.
+        setLines((ls) => {
+          if (ls) return ls;
+          if (r.saved) return r.saved.lines.map((l) => ({ accountId: l.accountId, amount: dollars(l.cents) }));
+          const ask = r.before.filter((b) => b.ask).map((b) => ({ accountId: b.accountId, amount: "" }));
+          return ask.length ? ask : [{ accountId: "", amount: "" }];
+        });
+      })
+      .catch(() => {
+        if (!gone) setMessage({ kind: "error", text: "Could not load your opening balances. Try again." });
+      });
+    return () => {
+      gone = true;
+    };
+  }, [businessId, date]);
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
-    const used = lines.filter((l) => l.accountId || l.amount.trim());
+    const used = (lines ?? []).filter((l) => l.accountId || l.amount.trim());
     if (!date) return setMessage({ kind: "error", text: "Choose the date your books start." });
     if (!used.length || used.some((l) => !l.accountId)) return setMessage({ kind: "error", text: "Choose an account and enter an amount on each line." });
-    const parsed = used.map((l) => ({ accountId: l.accountId, cents: parseDollars(l.amount) }));
-    if (parsed.some((l) => l.cents === null || l.cents === 0)) return setMessage({ kind: "error", text: "Enter amounts in dollars, like 2500 or 2500.75." });
+    const parsed = used.map((l) => ({ accountId: l.accountId, cents: parseSigned(l.amount) }));
+    if (parsed.some((l) => l.cents === null)) return setMessage({ kind: "error", text: "Enter an amount on each line, like 2500 or 2500.75 (0 if there was nothing), or remove the line." });
+    setBusy(true);
     try {
       await books.opening(businessId, { date, lines: parsed.map((l) => ({ accountId: l.accountId, cents: l.cents! })) });
-      setMessage({ kind: "success", text: `Opening balances saved on ${shortDate(date)}. The difference is in 3950 Opening balance equity; move it into your own equity with a journal entry.` });
-      setLines([{ accountId: "", amount: "" }]);
+      setMessage({ kind: "success", text: `Opening balances saved on ${shortDate(date)}. To change them, change the amounts here and save again.` });
+      setNow(await books.openingNow(businessId, date).catch(() => now));
+      reload();
     } catch (err) {
       setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not save." });
+    } finally {
+      setBusy(false);
     }
   }
 
+  if (!lines) return message ? <Alert kind={message.kind}>{message.text}</Alert> : <p role="status">Loading…</p>;
+  const had = (accountId: string) => now?.before.find((b) => b.accountId === accountId)?.cents;
+  const missing = (now?.before ?? []).filter((b) => b.ask && !lines.some((l) => l.accountId === b.accountId));
+  const name = (accountId: string) => accountLabel(accounts.find((a) => a.id === accountId)!);
   return (
     <form className="stack" onSubmit={save} noValidate aria-label="Opening balances">
       {message && <Alert kind={message.kind}>{message.text}</Alert>}
       <p className="hint" style={{ margin: 0 }}>
-        Enter what each account held: the bank balance, what's owed on the business card, equipment, loans. Use the balance from your statements on the day before your books start.
+        Enter what each account held at the end of the day before your books start: the bank balance, what&rsquo;s owed on the business card, loans. What you enter replaces what the app had in that account before then. Leave out packages, gift certificates and invoices made in the app; it already keeps those.
       </p>
       <Field label="Books start on" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ maxWidth: "12rem" }} />
-      {lines.map((l, i) => (
-        <fieldset key={i} className="card stack">
-          <legend>Balance {i + 1}</legend>
-          <AccountSelect id={`open-${i}-account`} label="Account" accounts={usable} value={l.accountId} onChange={(v) => set(i, { accountId: v })} />
-          <Field label="Amount in dollars" hint="What it held (or what you owe on it)." inputMode="decimal" value={l.amount} onChange={(e) => set(i, { amount: e.target.value })} style={{ maxWidth: "10rem" }} autoComplete="off" />
-          {lines.length > 1 && (
-            <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
-              Remove balance {i + 1}
-            </button>
-          )}
-        </fieldset>
-      ))}
-      <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setLines((ls) => [...ls, { accountId: "", amount: "" }])}>
+      {lines.map((l, i) => {
+        const before = l.accountId ? had(l.accountId) : undefined;
+        return (
+          <fieldset key={i} className="card stack">
+            <legend>Balance {i + 1}</legend>
+            <AccountSelect id={`open-${i}-account`} label="Account" accounts={usable} value={l.accountId} onChange={(v) => set(i, { accountId: v })} />
+            <Field
+              label="Amount in dollars"
+              hint={`What it held (or what you owe on it); 0 if nothing.${before !== undefined ? ` The app has ${formatCents(before)} from before this date; your amount replaces it.` : ""}`}
+              inputMode="text"
+              value={l.amount}
+              onChange={(e) => set(i, { amount: e.target.value })}
+              style={{ maxWidth: "10rem" }}
+              autoComplete="off"
+            />
+            {lines.length > 1 && (
+              <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setLines((ls) => ls!.filter((_, j) => j !== i))}>
+                Remove balance {i + 1}
+              </button>
+            )}
+          </fieldset>
+        );
+      })}
+      {missing.length > 0 && (
+        <Alert kind="info">
+          The app also has money from before this date in {missing.map((b) => `${name(b.accountId)} (${formatCents(b.cents)})`).join(", ")}. It stays in your books unless you add the account here with what it really held.
+        </Alert>
+      )}
+      <button type="button" className="btn btn-secondary" style={{ justifySelf: "start" }} onClick={() => setLines((ls) => [...ls!, { accountId: "", amount: "" }])}>
         Add another balance
       </button>
-      <button className="btn" type="submit" style={{ justifySelf: "start" }}>
-        Save opening balances
+      <button className="btn" type="submit" disabled={busy} style={{ justifySelf: "start" }}>
+        {busy ? "Saving…" : "Save opening balances"}
       </button>
     </form>
   );
