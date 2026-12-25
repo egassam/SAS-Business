@@ -143,8 +143,8 @@ test("Facebook and Instagram: admin keys, the owner connects their Page, posts n
   await page.getByLabel("Caption").fill("Open spots next week. Book online.");
   await page.getByRole("button", { name: "Save post" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Post saved." })).toBeVisible();
+  // Saving moves the planner to the post's month by itself; a reload goes back to this month.
   const otherMonth = !nextWeek.startsWith(new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }).slice(0, 7));
-  if (otherMonth) await page.getByRole("button", { name: "Next month" }).click();
   const later = page.getByRole("article", { name: /^Planned: Open spots next week/ });
   await later.getByRole("button", { name: /^Post or schedule/ }).click();
   const laterForm = later.getByRole("form", { name: "Post to Healing Hands Massage" });
