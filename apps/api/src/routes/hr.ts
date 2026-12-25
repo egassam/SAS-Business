@@ -13,6 +13,7 @@ import {
   expiryState,
   fillHrDoc,
   hrDocTemplates,
+  hrLetterDate,
   hrPayText,
   hrSubmitProblems,
   hrToDo,
@@ -56,6 +57,7 @@ const cents = z.number().int().min(0).max(100_000_000_00);
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_FILES = 12;
 const EXTENSION: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "application/pdf": "pdf" };
+const NO_MAILBOX = "Set up Email and reminders first, or copy the link and send it yourself.";
 const uuidParam = (v: string) => {
   const r = z.uuid().safeParse(v);
   if (!r.success) throw new HttpError(404, "not_found");
@@ -83,6 +85,8 @@ const packetBody = z.object({
   askLicense: z.boolean().default(false),
   askInsurance: z.boolean().default(false),
   documentIds: z.array(z.uuid()).max(20).default([]),
+  /** The accepted offer this packet starts from. */
+  offerId: z.uuid().optional(),
   emailTo: z.object({ base: z.url().max(300) }).optional(),
 });
 
@@ -262,6 +266,13 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     let add = hrDocTemplates(await businessName(businessId));
     const have = (await db.query<{ id: string; kind: string; applies_to: string; body_enc: string | null }>("SELECT id, kind, applies_to, body_enc FROM hr_documents WHERE business_id = $1", [businessId])).rows;
     if (have.length) {
+      // Set up before contractors had an offer letter (2026-12-25): it's added, once.
+      const offer = add.find((t) => t.kind === "contractor_offer")!;
+      if (!have.some((d) => d.kind === offer.kind))
+        await db.query(
+          "INSERT INTO hr_documents (business_id, kind, applies_to, title_enc, body_enc, created_by) SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS (SELECT 1 FROM hr_documents WHERE business_id = $1 AND kind = $2)",
+          [businessId, offer.kind, offer.appliesTo, crypto.encrypt(offer.title), crypto.encrypt(offer.body), userId],
+        );
       // Set up before contractors had their own confidentiality agreement (2026-12-24): it's added, and the one for everyone
       // becomes the employees'. One the owner reworded or already gave to someone else is left as it is.
       const old = have.find((d) => d.kind === "confidentiality");
@@ -428,7 +439,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     const u = new URL(base);
     if (!["http:", "https:"].includes(u.protocol)) throw new HttpError(400, "invalid_input", "Use the page's web address.");
     const mail = await mailSettings(db, crypto, businessId);
-    if (!mail) throw new HttpError(400, "no_mailbox", "Set up Email and reminders first, or copy the link and send it yourself.");
+    if (!mail) throw new HttpError(400, "no_mailbox", NO_MAILBOX);
     const msg = hrInviteEmail({ business: await businessName(businessId), name, link: `${u.origin}/hr-packet#${token}`, days: HR_LINK_DAYS });
     const log = (await db.query<{ id: string }>("INSERT INTO email_log (business_id, kind, status, attempts) VALUES ($1,'hr_packet','sending',1) RETURNING id", [businessId])).rows[0]!.id;
     try {
@@ -441,6 +452,14 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     }
   }
 
+  /** An accepted offer with no packet yet (or only a cancelled one). */
+  const OFFER_READY = "status = 'accepted' AND NOT EXISTS (SELECT 1 FROM hr_packets p WHERE p.id = hr_offers.packet_id AND p.status <> 'cancelled')";
+  async function openOffer(businessId: string, offerId: string) {
+    const o = (await db.query(`SELECT (${OFFER_READY}) AS ready FROM hr_offers WHERE id = $1 AND business_id = $2`, [offerId, businessId])).rows[0];
+    if (!o) throw new HttpError(404, "not_found");
+    if (!o.ready) throw new HttpError(409, "not_ready", "This offer isn't accepted, or already has its new-hire packet.");
+  }
+
   app.post<{ Params: { id: string } }>("/api/businesses/:id/hr/packets", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
     const m = await member(req, req.params.id);
     const b = packetBody.parse(req.body);
@@ -448,8 +467,10 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
       ? (await db.query("SELECT id, title_enc, body_enc, applies_to FROM hr_documents WHERE business_id = $1 AND id = ANY($2) AND archived_at IS NULL", [m.businessId, b.documentIds])).rows
       : [];
     if (docs.length !== new Set(b.documentIds).size) throw new HttpError(400, "invalid_input", "One of the documents is no longer there. Reload and choose again.");
+    if (b.emailTo && !(await mailSettings(db, crypto, m.businessId))) throw new HttpError(400, "no_mailbox", NO_MAILBOX);
+    if (b.offerId) await openOffer(m.businessId, b.offerId);
     const vars = {
-      name: b.name, business: await businessName(m.businessId), jobTitle: b.jobTitle, startDate: b.startDate,
+      name: b.name, business: await businessName(m.businessId), jobTitle: b.jobTitle, startDate: hrLetterDate(b.startDate),
       pay: hrPayText(b), state: payrollState(b.workState)?.name ?? b.workState,
     };
     // Each document as it reads now, with this person's details filled in (kept in the order chosen).
@@ -469,8 +490,16 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
         ],
       )
     ).rows[0]!.id;
+    if (b.offerId) {
+      // Claimed here, so one offer never has two packets open.
+      const linked = await db.query(`UPDATE hr_offers SET packet_id = $3 WHERE id = $1 AND business_id = $2 AND ${OFFER_READY}`, [b.offerId, m.businessId, id]);
+      if (!linked.rowCount) {
+        await db.query("DELETE FROM hr_packets WHERE id = $1", [id]);
+        throw new HttpError(409, "not_ready", "This offer already has its new-hire packet.");
+      }
+    }
     const emailed = b.emailTo ? await emailLink(m.businessId, b.email, b.name, token, b.emailTo.base) : false;
-    await recordAudit(db, { action: "hr.packet_create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_packet", resourceId: id, ip: req.ip, metadata: { kind: b.kind, documents: snapshot.length, emailed } });
+    await recordAudit(db, { action: "hr.packet_create", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_packet", resourceId: id, ip: req.ip, metadata: { kind: b.kind, documents: snapshot.length, emailed, fromOffer: !!b.offerId } });
     return reply.status(201).send({ id, token, emailed });
   });
 
@@ -480,6 +509,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     const t = await today(m.businessId);
     const answers = json<HrAnswers | null>(p.answers_enc, null);
     const settings = (await db.query("SELECT legal_name_enc, ein_enc, address_enc, tax_id_kind FROM payroll_settings WHERE business_id = $1", [m.businessId])).rows[0];
+    const offer = (await db.query<{ id: string }>("SELECT id FROM hr_offers WHERE packet_id = $1", [p.id])).rows[0];
     await recordAudit(db, { action: "hr.packet_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "hr_packet", resourceId: p.id, ip: req.ip });
     return {
       ...summary(p, t),
@@ -499,6 +529,7 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
       i9Section2At: p.i9_section2_at?.toISOString() ?? null,
       approvedAt: p.approved_at?.toISOString() ?? null,
       vendorId: p.vendor_id,
+      offerId: offer?.id ?? null,
       files: (await filesOf(p.id)).map((f) => ({ id: f.id, kind: f.kind, label: dec(f.label_enc), expiresOn: f.expires_on, state: expiryState(f.expires_on, t), mime: f.mime, sizeBytes: f.size_bytes, fromHire: f.from_hire, addedAt: f.created_at.toISOString() })),
       employer: settings ? { legalName: dec(settings.legal_name_enc), taxId: dec(settings.ein_enc), taxIdKind: settings.tax_id_kind, address: dec(settings.address_enc) } : null,
     };

@@ -32,7 +32,7 @@ export const NEW_HIRE_REPORT_DAYS = 20;
 
 // ---- Documents to sign ---------------------------------------------------------------------
 
-export const HR_DOC_KINDS = ["offer_letter", "contractor_agreement", "confidentiality", "confidentiality_contractor", "handbook", "custom"] as const;
+export const HR_DOC_KINDS = ["offer_letter", "contractor_offer", "contractor_agreement", "confidentiality", "confidentiality_contractor", "handbook", "custom"] as const;
 export type HrDocKind = (typeof HR_DOC_KINDS)[number];
 export type HrAppliesTo = HrKind | "both";
 
@@ -61,6 +61,20 @@ export function hrDocTemplates(business: string): HrDocTemplate[] {
         "Your first day: please bring the original documents that show who you are and that you may work in the United States (for Form I-9). You can see the list of acceptable documents at uscis.gov/i-9.",
         "Employment with {{business}} is at will where the law of {{state}} allows it: you or the business may end it at any time, with or without a reason or notice. Nothing in this letter promises employment for any length of time.",
         "This offer depends on your completing the new-hire paperwork, including Form I-9, and on any license your job requires being current.",
+        "By signing, you accept this offer.",
+      ].join("\n\n"),
+    },
+    {
+      // Sent on its own (HR, Make an offer), before the agreement. Nothing in it treats them as an employee.
+      kind: "contractor_offer",
+      title: "Offer letter (contractor)",
+      appliesTo: "contractor",
+      body: [
+        "Dear {{name}},",
+        "{{business}} would like to work with you as an independent contractor providing {{jobTitle}} services, starting on {{startDate}}.",
+        "Pay: {{pay}}. The business does not withhold taxes; you pay your own income and self-employment taxes.",
+        "You would be an independent contractor, not an employee. You decide how to do the work, and you may work for others.",
+        "This offer depends on your completing Form W-9, signing the business's independent contractor agreement, which has the full terms, and keeping any license and insurance your work needs current.",
         "By signing, you accept this offer.",
       ].join("\n\n"),
     },

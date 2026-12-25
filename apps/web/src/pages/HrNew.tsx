@@ -1,16 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router";
-import { HR_KIND_LABELS, PAYROLL_STATES, parseDollars, type HrKind } from "@sas/core";
+import { Link, useSearchParams } from "react-router";
+import { HR_KIND_LABELS, PAYROLL_STATES, isOfferDoc, parseDollars, type HrKind } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { Field } from "../components/Field";
 import { PageTitle } from "../components/PageTitle";
 import { ApiError } from "../lib/api";
 import { useCurrentBusiness } from "../lib/business";
 import { hr, hrLinkUrl, type HrDocument } from "../lib/hr";
+import { hrOffers } from "../lib/hrOffers";
 
-/** Start a new-hire packet: who, employee or contractor, the job, pay and which documents they sign. */
+/**
+ * Start a new-hire packet: who, employee or contractor, the job, pay and which documents they sign.
+ * After an accepted offer (?offer=), everything in the offer is filled in to check and send.
+ */
 export function HrNew() {
   const { business } = useCurrentBusiness();
+  const [search] = useSearchParams();
+  const offerId = search.get("offer");
+  const [offerReady, setOfferReady] = useState(false);
   const [kind, setKind] = useState<HrKind>("employee");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -41,8 +48,30 @@ export function HrNew() {
     if (business?.state && !workState) setWorkState(business.state);
   }, [business?.state, workState]);
 
+  useEffect(() => {
+    if (!businessId || !offerId) return;
+    const amount = (c: number) => (c ? (c / 100).toFixed(2) : "");
+    hrOffers
+      .get(businessId, offerId)
+      .then((o) => {
+        if (o.state !== "accepted") return setError("This offer isn't accepted, or its paperwork has already started.");
+        setKind(o.kind);
+        setName(o.name);
+        setEmail(o.email);
+        setJobTitle(o.jobTitle);
+        setStartDate(o.startDate);
+        setWorkState(o.workState);
+        setHourly(amount(o.pay.hourlyCents));
+        setSalary(amount(o.pay.salaryCents));
+        setPerService(amount(o.pay.perServiceCents));
+        setCommission(o.pay.commissionBps ? String(o.pay.commissionBps / 100) : "");
+        setOfferReady(true);
+      })
+      .catch(() => setError("Could not load the offer."));
+  }, [businessId, offerId]);
+
   // The documents that fit this kind of person are checked to start with.
-  const fits = docs.filter((d) => d.appliesTo === "both" || d.appliesTo === kind);
+  const fits = docs.filter((d) => (d.appliesTo === "both" || d.appliesTo === kind) && d.kind !== "contractor_offer" && !(offerId && isOfferDoc(d.kind)));
   const chosen = picked ?? fits.map((d) => d.id);
   const toggle = (id: string) => setPicked(chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]);
 
@@ -67,6 +96,7 @@ export function HrNew() {
         hourlyCents: money("the hourly rate", hourly), salaryCents: money("the yearly salary", salary), perServiceCents: money("the amount per service", perService), commissionBps: Math.round(pct * 100),
         askLicense, askInsurance: kind === "contractor" && askInsurance,
         documentIds: fits.filter((d) => chosen.includes(d.id)).map((d) => d.id),
+        ...(offerId ? { offerId } : {}),
         ...(sendEmail ? { emailTo: { base: window.location.origin } } : {}),
       };
     } catch (err) {
@@ -117,16 +147,26 @@ export function HrNew() {
       </div>
     );
 
+  if (offerId && !offerReady)
+    return (
+      <div className="stack" style={{ overflowWrap: "anywhere" }}>
+        <Link to="/hr">← HR</Link>
+        <PageTitle>Start a new-hire packet</PageTitle>
+        {error ? <Alert kind="error">{error}</Alert> : <p role="status">Loading the offer…</p>}
+      </div>
+    );
+
   return (
     <div className="stack" style={{ overflowWrap: "anywhere" }}>
       <Link to="/hr">← HR</Link>
       <PageTitle sub="They get a link to fill in and sign everything on their phone. You review it and add them to payroll.">Start a new-hire packet</PageTitle>
+      {offerId && <Alert kind="info">Filled in from the offer {name.split(" ")[0]} accepted. Check it, then send it. The offer letter is already signed, so it isn't asked for again.</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
       <form className="stack" onSubmit={(e) => submit(e, false)} noValidate>
         <fieldset className="card stack">
           <legend className="legend">Who</legend>
           <div className="choice-list compact-list">
-            {(["employee", "contractor"] as const).map((k) => (
+            {(["employee", "contractor"] as const).filter((k) => !offerId || k === kind).map((k) => (
               <label key={k} className="choice compact">
                 <input
                   type="radio"

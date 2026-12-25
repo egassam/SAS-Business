@@ -31,7 +31,7 @@ test("HR: a new employee fills in their packet from a link, and the owner finish
 
   // The app's documents are there to change.
   await page.getByRole("link", { name: "Documents to sign" }).click();
-  await expect(page.getByRole("heading", { name: "Offer letter" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Offer letter", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Independent contractor agreement" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Confidentiality agreement (contractor)" })).toBeVisible();
   await check(page, "hr documents");

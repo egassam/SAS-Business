@@ -34,7 +34,7 @@ describe("HR", () => {
     expect(pay).toBe("$25.00 an hour and 40% commission on the services they provide");
     expect(hrPayText({ hourlyCents: 0, salaryCents: 0, perServiceCents: 0, commissionBps: 0 })).toBe("as agreed");
     expect(fillHrDoc("Hi {{name}}, {{ jobTitle }} at {{business}}. {{other}}", { name: "Jo", business: "Fake Spa", jobTitle: "", startDate: "", pay, state: "Kansas" })).toBe("Hi Jo, — at Fake Spa. {{other}}");
-    expect(hrDocTemplates("Fake Spa").map((t) => t.appliesTo)).toEqual(["employee", "contractor", "employee", "contractor", "employee"]);
+    expect(hrDocTemplates("Fake Spa").map((t) => t.appliesTo)).toEqual(["employee", "contractor", "contractor", "employee", "contractor", "employee"]);
     const forContractor = hrDocTemplates("Fake Spa").find((t) => t.kind === "confidentiality_contractor")!.body;
     expect(forContractor).toMatch(/Contractor will/);
     expect(forContractor).not.toMatch(/\b(I|me|my|workforce|dismissal)\b/);

@@ -109,6 +109,11 @@ export function HrPacket() {
           p.status === "approved" && <p style={{ margin: 0 }}>Everything is done.</p>
         )}
         <p style={{ margin: 0 }}>Pay: {hrPayText(p.pay)}.</p>
+        {p.offerId && (
+          <p style={{ margin: 0 }}>
+            <Link to={`/hr/offers/${p.offerId}`}>Open the offer they accepted</Link>
+          </p>
+        )}
         {p.payrollPersonId && (
           <p style={{ margin: 0 }}>
             <Link to={`/payroll/people/${p.payrollPersonId}`}>Open them in payroll</Link>

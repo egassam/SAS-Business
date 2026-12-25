@@ -65,7 +65,7 @@ const PAYROLL_LINKS_FOR_ALL = false;
 const PAYROLL = { to: "/payroll", label: "Payroll", hint: "Pay employees and contractors, with federal taxes worked out and pay stubs." };
 
 /** HR, for the owner, in every business (owner, 2026-12-18): new-hire packets for employees and 1099 contractors. */
-const HR = { to: "/hr", label: "HR", hint: "Onboard a new employee or 1099 contractor: tax forms, I-9, direct deposit, licenses and signed documents, then into payroll." };
+const HR = { to: "/hr", label: "HR", hint: "Send job offers. Onboard a new employee or 1099 contractor: tax forms, I-9, direct deposit, licenses and signed documents, then into payroll." };
 
 /** For the accountant (bookkeeper), who approves tax tables but doesn't see payroll. */
 const TAX_TABLES = { to: "/payroll/tax-tables", label: "Payroll tax tables", hint: "Look over and approve the tax tables the business's payroll uses." };

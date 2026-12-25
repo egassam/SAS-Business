@@ -55,6 +55,9 @@ import { HrDocuments } from "./pages/HrDocuments";
 import { HrNew } from "./pages/HrNew";
 import { HrPacket } from "./pages/HrPacket";
 import { HrPacketPage } from "./pages/HrPacketPage";
+import { HrOffer } from "./pages/HrOffer";
+import { HrOfferEdit } from "./pages/HrOfferEdit";
+import { HrOfferPage } from "./pages/HrOfferPage";
 import { PayrollPerson } from "./pages/PayrollPerson";
 import { TaxTables } from "./pages/TaxTables";
 import { PayRun } from "./pages/PayRun";
@@ -186,6 +189,15 @@ export function App() {
     return (
       <Routes>
         <Route path="/hr-packet" element={<HrPacketPage />} />
+      </Routes>
+    );
+  }
+
+  // A job offer (HR): no sign-in (the private link is the key), no app menus.
+  if (location.pathname === "/offer") {
+    return (
+      <Routes>
+        <Route path="/offer" element={<HrOfferPage />} />
       </Routes>
     );
   }
@@ -415,6 +427,9 @@ export function App() {
         <Route path="/hr" element={<Hr />} />
         <Route path="/hr/new" element={<HrNew />} />
         <Route path="/hr/documents" element={<HrDocuments />} />
+        <Route path="/hr/offers/new" element={<HrOfferEdit />} />
+        <Route path="/hr/offers/:offerId" element={<HrOffer />} />
+        <Route path="/hr/offers/:offerId/edit" element={<HrOfferEdit key="edit" />} />
         <Route path="/hr/packets/:packetId" element={<HrPacket />} />
         <Route path="/payroll" element={<Payroll />} />
         <Route path="/payroll/tax-tables" element={<TaxTables />} />

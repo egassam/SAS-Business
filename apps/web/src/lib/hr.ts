@@ -1,4 +1,4 @@
-import type { HrAnswers, HrI9Section2, HrKind, HrStatus, HrFileKind, HrSignature } from "@sas/core";
+import type { HrAnswers, HrDocKind, HrI9Section2, HrKind, HrStatus, HrFileKind, HrSignature } from "@sas/core";
 import { api, ApiError, type BrandPalette } from "./api";
 
 export interface HrPacketSummary {
@@ -59,13 +59,15 @@ export interface HrPacketDetail extends HrPacketSummary {
   i9Section2At: string | null;
   approvedAt: string | null;
   vendorId: string | null;
+  /** The offer it started from. */
+  offerId: string | null;
   files: HrFile[];
   employer: { legalName: string; taxId: string; taxIdKind: "ein" | "ssn"; address: string } | null;
 }
 
 export interface HrDocument {
   id: string;
-  kind: "offer_letter" | "contractor_agreement" | "confidentiality" | "handbook" | "custom";
+  kind: HrDocKind;
   appliesTo: HrKind | "both";
   title: string;
   body: string | null;
@@ -89,6 +91,7 @@ export interface NewPacket {
   askLicense: boolean;
   askInsurance: boolean;
   documentIds: string[];
+  offerId?: string;
   emailTo?: { base: string };
 }
 
@@ -118,7 +121,7 @@ export interface HrLinkInfo {
 const b = (id: string) => `/api/businesses/${id}/hr`;
 
 /** Opens a file the app sends back (a PDF or photo) in a new tab, from a POST (the new hire's link). */
-async function openPosted(path: string, body: object) {
+export async function openPosted(path: string, body: object) {
   const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "x-sas-request": "1", "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new ApiError(res.status, "error", "That file could not be opened.");
   const url = URL.createObjectURL(await res.blob());
