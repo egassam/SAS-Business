@@ -76,4 +76,55 @@ describe("sales already in the business's other books", () => {
     expect((await b.audits("sale.leave_out")).length).toBe(2);
     expect((await b.audits("sale.put_back")).length).toBe(2);
   });
+
+  it("leaves out expenses too, and their bank lines stay done instead of being entered twice by a rule", async () => {
+    const b = await newBusiness(app, db, { name: "Two Books Spa", templateId: "massage" });
+    await db.query("UPDATE businesses SET require_mfa = false WHERE id = $1", [b.id]);
+    const ok = async (method: "GET" | "POST" | "PUT", url: string, body?: object) => {
+      const r = await b.req(method, url, body);
+      expect(r.statusCode, `${url} ${r.body}`).toBeLessThan(300);
+      return r.json();
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    const days = `from=${today}&to=${today}`;
+    const checking = (await ok("GET", "/ledger/accounts")).accounts.find((a: { key: string }) => a.key === "checking").id as string;
+    const typed = (await ok("POST", "/expenses", { date: today, category: "supplies", amountCents: 4000, method: "bank", vendor: "Fake Oils" })).id as string;
+    await ok("POST", "/sales", { lines: [{ kind: "custom", name: "Fake massage", unitCents: 9000, quantity: 1, taxable: false }], payments: [{ method: "venmo", amountCents: 9000 }] });
+    // One line matches the typed expense, one the sale, and one is sorted as an expense with a rule.
+    const line = (amountCents: number, description: string) => ({ date: today, amountCents, description, ref: null });
+    await ok("POST", "/bank/import", { accountId: checking, lines: [line(-4000, "FAKE OILS"), line(9000, "FAKE VENMO CASHOUT"), line(-7000, "FAKE LANDLORD")] });
+    const lines = async (show: string) => (await ok("GET", `/bank/lines?accountId=${checking}&show=${show}`)).lines as Array<{ id: string; description: string; status: string }>;
+    const rent = (await lines("open")).find((l) => l.description === "FAKE LANDLORD")!;
+    await ok("POST", `/bank/lines/${rent.id}/sort`, { action: { kind: "expense", category: "rent" }, rule: { text: "fake landlord", direction: "out" } });
+    expect(await lines("open")).toEqual([]);
+    const spent = async () => (await ok("GET", `/ledger/check?${days}`)) as { ok: boolean; rows: Array<{ label: string; reports: number }> };
+    const of = (c: { rows: Array<{ label: string; reports: number }> }) => c.rows.find((r) => r.label === "Expenses")!.reports;
+    const before = await spent();
+    expect([before.ok, of(before)]).toEqual([true, 11000]);
+
+    const list = await ok("GET", `/left-out-sales?${days}`);
+    expect(list.expenses).toHaveLength(2);
+    const ids = list.expenses.map((x: { id: string }) => x.id);
+    await ok("POST", "/left-out-sales", { kind: "expense", leaveOut: true, ids });
+    await ok("POST", "/left-out-sales", { leaveOut: true, ids: list.sales.map((x: { id: string }) => x.id) });
+    const after = await spent();
+    expect([after.ok, of(after)]).toEqual([true, 0]);
+    const shown = await ok("GET", `/expenses?${days}`);
+    expect([shown.expenses.length, shown.totalCents]).toEqual([2, 0]);
+    // Still done, so nothing is sorted a second time.
+    expect(await lines("open")).toEqual([]);
+    expect(await lines("all")).toHaveLength(3);
+    expect((await ok("GET", `/expenses?${days}`)).expenses).toHaveLength(2);
+    expect((await b.req("PUT", `/expenses/${typed}`, { date: today, category: "supplies", amountCents: 1, method: "bank" })).statusCode).toBe(409);
+
+    await ok("POST", "/left-out-sales", { kind: "expense", leaveOut: false, ids });
+    const back = await spent();
+    expect([back.ok, of(back)]).toEqual([true, 11000]);
+    expect(await lines("open")).toEqual([]);
+    // One on a reconciled statement stays.
+    await ok("POST", "/left-out-sales", { leaveOut: false, ids: list.sales.map((x: { id: string }) => x.id) });
+    await ok("POST", "/bank/reconcile", { accountId: checking, date: today, endingCents: -2000 });
+    expect((await ok("GET", `/left-out-sales?${days}`)).expenses.map((x: { keep: string }) => x.keep)).toEqual(["reconciled", "reconciled"]);
+    expect((await b.req("POST", "/left-out-sales", { kind: "expense", leaveOut: true, ids })).statusCode).toBe(409);
+  });
 });

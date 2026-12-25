@@ -30,7 +30,7 @@ import { BankView } from "./BooksBank";
 import { AssetsView, LoansView } from "./BooksAssets";
 import { EstTaxView } from "./BooksEstTax";
 import { BillAgingView, BillsView, Vendor1099View, VendorsView } from "./BooksBills";
-import { LeftOutSalesView } from "./BooksLeftOut";
+import { LeftOutView } from "./BooksLeftOut";
 import { books, sourceLabel, type Basis, type BooksSettings, type BooksStatus, type OpeningNow, type JournalRow, type LedgerAccount, type LedgerRow, type Owner, type OwnerMoney, type TaxLineReport, type TrialRow } from "../lib/books";
 
 const TYPE_LABELS: Record<AccountType, string> = {
@@ -70,7 +70,7 @@ const VIEWS = [
   { id: "accounts", title: "Chart of accounts", sub: "Add, rename, renumber or hide accounts." },
   { id: "new-entry", title: "New journal entry", sub: "Move money between accounts by hand.", write: true },
   { id: "opening", title: "Opening balances", sub: "What each account held when your books started.", write: true },
-  { id: "left-out", title: "Sales in your other books", sub: "Leave out sales you also have in QuickBooks, so they don't count twice.", write: true },
+  { id: "left-out", title: "In your other books", sub: "Leave out sales and expenses you also have in QuickBooks, so they don't count twice.", write: true },
   { id: "settings", title: "Books settings", sub: "Business type, owners and shares, start date and closing the books." },
 ] as const;
 type ViewId = (typeof VIEWS)[number]["id"];
@@ -177,7 +177,7 @@ export function Books() {
     accounts: <ChartOfAccounts {...props} />,
     "new-entry": <NewEntry {...props} />,
     opening: <Opening {...props} />,
-    "left-out": <LeftOutSalesView businessId={business.id} today={props.today} booksStart={data.settings.booksStart} />,
+    "left-out": <LeftOutView businessId={business.id} today={props.today} booksStart={data.settings.booksStart} />,
     settings: <Settings {...props} isOwner={business.role === "owner"} />,
   };
   return (

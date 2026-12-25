@@ -78,7 +78,8 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
     return utcToZoned(Date.now(), tz).date;
   }
 
-  async function loadExpenses(businessId: string, from: string, to: string): Promise<Expense[]> {
+  /** Expenses left out (they're in the business's other books) only come with `all`: reports never count them. */
+  async function loadExpenses(businessId: string, from: string, to: string, all = false): Promise<Array<Expense & { leftOut: boolean }>> {
     // Repeating expenses (rent, subscriptions) are added up to today first.
     await postDueRepeats(db, businessId, await businessToday(businessId));
     const receipts = new Map<string, Array<{ id: string; mime: string }>>();
@@ -90,9 +91,9 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       )
     ).rows) receipts.set(r.expense_id, [...(receipts.get(r.expense_id) ?? []), { id: r.id, mime: r.mime }]);
     const { rows } = await db.query(
-      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc, repeat_id, vendor_id FROM expenses
-        WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 ORDER BY expense_date DESC, created_at DESC`,
-      [businessId, from, to],
+      `SELECT id, expense_date, category, amount_cents, method, vendor_enc, note_enc, repeat_id, vendor_id, left_out_at IS NOT NULL AS left_out FROM expenses
+        WHERE business_id = $1 AND deleted_at IS NULL AND ($4 OR left_out_at IS NULL) AND expense_date BETWEEN $2 AND $3 ORDER BY expense_date DESC, created_at DESC`,
+      [businessId, from, to, all],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -104,6 +105,7 @@ export function accountingCore(db: Db, crypto: FieldCrypto) {
       note: r.note_enc ? crypto.decrypt(r.note_enc) : "",
       repeating: r.repeat_id !== null,
       vendorId: r.vendor_id ?? null,
+      leftOut: r.left_out,
       receipts: receipts.get(r.id) ?? [],
     }));
   }
@@ -481,9 +483,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string } }>("/api/businesses/:id/expenses", async (req) => {
     const m = await member(req, req.params.id, "read");
     const { from, to } = period(req.query);
-    const expenses = await loadExpenses(m.businessId, from, to);
+    const expenses = await loadExpenses(m.businessId, from, to, true);
     await recordAudit(db, { action: "expense.list", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "expense", ip: req.ip, metadata: { from, to, count: expenses.length } });
-    return { expenses, totalCents: expenses.reduce((t, e) => t + e.amountCents, 0) };
+    return { expenses, totalCents: expenses.filter((e) => !e.leftOut).reduce((t, e) => t + e.amountCents, 0) };
   });
 
   app.post<{ Params: { id: string } }>("/api/businesses/:id/expenses", async (req, reply) => {
@@ -509,8 +511,9 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
     const id = z.uuid().parse(req.params.expenseId);
     const b = expenseBody.parse(req.body);
     await inTx(async (c) => {
-      const was = (await c.query("SELECT expense_date FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
+      const was = (await c.query("SELECT expense_date, left_out_at FROM expenses WHERE id = $2 AND business_id = $1 AND deleted_at IS NULL", [m.businessId, id])).rows[0];
       if (!was) throw new HttpError(404, "not_found");
+      if (was.left_out_at) throw new HttpError(409, "left_out", "This expense is left out of the books here because it's in your other books. Put it back under Books, In your other books, then change it.");
       await assertOpen(c, m.businessId, was.expense_date, b.date);
       await checkVendor(c, m.businessId, b.vendorId);
       await c.query(
@@ -688,7 +691,7 @@ export async function registerAccounting(app: FastifyInstance, { db, crypto }: {
       }
       for (const r of await q(`SELECT f.method, SUM(f.amount_cents) AS c FROM package_refunds f JOIN client_packages cp ON cp.id = f.client_package_id WHERE cp.business_id = $1 AND f.refund_date BETWEEN $2 AND $3 GROUP BY f.method`)) add(r.method, "refunded", Number(r.c));
       for (const r of await q(`SELECT void_method AS method, SUM(void_refund_cents) AS c FROM gift_certificates WHERE business_id = $1 AND voided_date BETWEEN $2 AND $3 AND void_refund_cents > 0 GROUP BY void_method`)) add(r.method, "refunded", Number(r.c));
-      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM expenses WHERE business_id = $1 AND deleted_at IS NULL AND expense_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "out", Number(r.c));
+      for (const r of await q(`SELECT method, SUM(amount_cents) AS c FROM expenses WHERE business_id = $1 AND deleted_at IS NULL AND left_out_at IS NULL AND expense_date BETWEEN $2 AND $3 GROUP BY method`)) add(r.method, "out", Number(r.c));
       // Invoice payments come in on the day they are paid (payments removed as mistakes are left out).
       for (const r of await q(`SELECT method, SUM(amount_cents + fee_cents) AS c FROM invoice_payments WHERE business_id = $1 AND removed_at IS NULL AND paid_date BETWEEN $2 AND $3 AND method <> 'credit' GROUP BY method`)) add(r.method, "in", Number(r.c));
       // Account credit: money paid ahead comes in; credit paid back to a client goes out.

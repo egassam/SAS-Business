@@ -13,6 +13,8 @@ export interface Expense {
   note: string;
   /** Added by a repeating expense. */
   repeating: boolean;
+  /** Left out of the books here (it's in the business's other books), so not in the total. */
+  leftOut: boolean;
   receipts: Array<{ id: string; mime: string }>;
 }
 

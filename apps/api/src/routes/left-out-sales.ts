@@ -5,7 +5,9 @@ import { recordAudit } from "../audit.js";
 import { HttpError, requireMembership } from "../auth.js";
 import type { FieldCrypto } from "../crypto.js";
 import type { Db } from "../db.js";
-import { assertOpen, syncSale } from "../ledger.js";
+import { assertOpen, syncExpense, syncSale } from "../ledger.js";
+import { utcToZoned } from "@sas/core";
+import { postDueRepeats } from "./accounting-extras.js";
 
 type Q = Pick<Db, "query">;
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date.");
@@ -41,13 +43,17 @@ async function salesIn(q: Q, businessId: string, from: string, to: string): Prom
   ).rows;
 }
 
+/** An expense on a reconciled statement stays; any other can be left out. */
+const KEEP_EXPENSE_SQL = `CASE WHEN EXISTS (SELECT 1 FROM bank_lines bl LEFT JOIN journal_entries e ON e.id = bl.entry_id
+  WHERE bl.business_id = x.business_id AND bl.reconciliation_id IS NOT NULL AND (bl.expense_id = x.id OR (e.source = 'expense' AND e.source_id = x.id::text))) THEN 'reconciled' END`;
+
 /** A sale left out of the books: money given back on it here would be in the books alone, so it's put back first. */
 export async function assertCounted(q: Q, saleId: string): Promise<void> {
   if ((await q.query("SELECT 1 FROM sales WHERE id = $1 AND left_out_at IS NOT NULL", [saleId])).rowCount)
-    throw new HttpError(409, "left_out", "This sale is left out of the books here because it's in your other books. Put it back under Books, Sales in your other books, then try again.");
+    throw new HttpError(409, "left_out", "This sale is left out of the books here because it's in your other books. Put it back under Books, In your other books, then try again.");
 }
 
-/** Sales already in the business's other books (QuickBooks): list a period, leave its individual sales out, put them back. */
+/** Sales and expenses already in the business's other books (QuickBooks): list a period, leave its individual sales and expenses out, put them back. */
 export function registerLeftOutSales(app: FastifyInstance, { db, crypto }: { db: Db; crypto: FieldCrypto }): void {
   const member = async (req: Parameters<typeof requireMembership>[1], id: string) => {
     const m = await requireMembership(db, req, id, null);
@@ -59,8 +65,22 @@ export function registerLeftOutSales(app: FastifyInstance, { db, crypto }: { db:
     const m = await member(req, req.params.id);
     const p = period.parse(req.query);
     const rows = await salesIn(db, m.businessId, p.from, p.to);
-    await recordAudit(db, { action: "sale.left_out_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { ...p, sales: rows.length } });
+    // Repeating expenses due by today are added first, so none turns up after the others were left out.
+    const tz = (await db.query("SELECT timezone FROM businesses WHERE id = $1", [m.businessId])).rows[0].timezone;
+    await postDueRepeats(db, m.businessId, utcToZoned(Date.now(), tz).date);
+    const expenses = (
+      await db.query(
+        `SELECT x.id, x.expense_date, x.category, x.amount_cents, x.method, x.vendor_enc, x.left_out_at IS NOT NULL AS left_out, ${KEEP_EXPENSE_SQL} AS keep
+           FROM expenses x WHERE x.business_id = $1 AND x.deleted_at IS NULL AND x.expense_date BETWEEN $2 AND $3 ORDER BY x.expense_date, x.created_at`,
+        [m.businessId, p.from, p.to],
+      )
+    ).rows;
+    await recordAudit(db, { action: "sale.left_out_view", outcome: "success", actorUserId: m.userId, businessId: m.businessId, ip: req.ip, metadata: { ...p, sales: rows.length, expenses: expenses.length } });
     return {
+      expenses: expenses.map((r) => ({
+        id: r.id, date: r.expense_date, category: r.category, amountCents: r.amount_cents, method: r.method,
+        vendor: r.vendor_enc ? crypto.decrypt(r.vendor_enc) : "", keep: r.keep, leftOut: r.left_out,
+      })),
       sales: rows.map((r) => ({
         id: r.id, receiptNumber: r.receipt_number, date: r.sale_date, totalCents: r.total_cents, refundedCents: Number(r.refunded),
         methods: (r.methods ?? "").split(",").filter(Boolean), keep: r.keep, leftOut: r.left_out,
@@ -68,28 +88,31 @@ export function registerLeftOutSales(app: FastifyInstance, { db, crypto }: { db:
     };
   });
 
-  /** `ids` are the sales the person saw on the list: only those change, and only if they still can. */
+  /** `ids` are the sales (or expenses) the person saw on the list: only those change, and only if they still can. */
   app.post<{ Params: { id: string } }>("/api/businesses/:id/left-out-sales", async (req) => {
     const m = await member(req, req.params.id);
-    const b = z.object({ leaveOut: z.boolean(), ids: z.array(z.uuid()).min(1, "No sales to change.").max(5000) }).parse(req.body);
+    const b = z.object({ kind: z.enum(["sale", "expense"]).default("sale"), leaveOut: z.boolean(), ids: z.array(z.uuid()).min(1, "Nothing to change.").max(5000) }).parse(req.body);
     const ids = [...new Set(b.ids)];
     const c = await db.connect();
     try {
       await c.query("BEGIN");
       const rows = (
         await c.query(
-          `SELECT s.id, s.sale_date, s.left_out_at IS NOT NULL AS left_out, ${KEEP_SQL} AS keep,
+          b.kind === "expense"
+            ? `SELECT x.id, x.expense_date AS sale_date, x.left_out_at IS NOT NULL AS left_out, ${KEEP_EXPENSE_SQL} AS keep, ARRAY[]::text[] AS refund_dates
+                 FROM expenses x WHERE x.business_id = $1 AND x.id = ANY($2) AND x.deleted_at IS NULL ORDER BY x.id FOR UPDATE OF x`
+            : `SELECT s.id, s.sale_date, s.left_out_at IS NOT NULL AS left_out, ${KEEP_SQL} AS keep,
                   ARRAY(SELECT r.refund_date FROM sale_refunds r WHERE r.sale_id = s.id) AS refund_dates
              FROM sales s WHERE s.business_id = $1 AND s.id = ANY($2) ORDER BY s.id FOR UPDATE OF s`,
           [m.businessId, ids],
         )
       ).rows;
       if (rows.length !== ids.length || rows.some((r) => r.left_out === b.leaveOut || (b.leaveOut && r.keep))) {
-        throw new HttpError(409, "changed", "Some of these sales changed since you opened the list. Nothing was changed. Show the sales again and check them.");
+        throw new HttpError(409, "changed", `Some of these ${b.kind}s changed since you opened the list. Nothing was changed. Show the list again and check it.`);
       }
       await assertOpen(c, m.businessId, ...rows.flatMap((r) => [r.sale_date, ...r.refund_dates]));
-      await c.query("UPDATE sales SET left_out_at = CASE WHEN $2 THEN now() END, left_out_by = CASE WHEN $2 THEN $3::uuid END WHERE id = ANY($1)", [ids, b.leaveOut, m.userId]);
-      for (const id of ids) await syncSale(c, crypto, m.businessId, id, m.userId);
+      await c.query(`UPDATE ${b.kind === "expense" ? "expenses" : "sales"} SET left_out_at = CASE WHEN $2 THEN now() END, left_out_by = CASE WHEN $2 THEN $3::uuid END WHERE id = ANY($1)`, [ids, b.leaveOut, m.userId]);
+      for (const id of ids) await (b.kind === "expense" ? syncExpense : syncSale)(c, crypto, m.businessId, id, m.userId);
       await c.query("COMMIT");
     } catch (err) {
       await c.query("ROLLBACK");
@@ -97,7 +120,7 @@ export function registerLeftOutSales(app: FastifyInstance, { db, crypto }: { db:
     } finally {
       c.release();
     }
-    for (const id of ids) await recordAudit(db, { action: b.leaveOut ? "sale.leave_out" : "sale.put_back", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "sale", resourceId: id, ip: req.ip });
+    for (const id of ids) await recordAudit(db, { action: `${b.kind}.${b.leaveOut ? "leave_out" : "put_back"}`, outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: b.kind, resourceId: id, ip: req.ip });
     return { changed: ids.length };
   });
 }

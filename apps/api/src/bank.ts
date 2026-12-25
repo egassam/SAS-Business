@@ -42,19 +42,27 @@ const CURRENT_ENTRY_SQL = `
     WHEN bl.sort_kind IN ('income', 'transfer', 'card_deposit') THEN (SELECT e.id FROM journal_entries e WHERE e.business_id = bl.business_id AND e.source = 'bank_line' AND e.source_id = bl.id::text AND e.reversed_by IS NULL LIMIT 1)
   END`;
 
+/** The line's sale or expense was left out of the books here (it's in the business's other books). */
+const LEFT_OUT_SQL = `(
+  EXISTS (SELECT 1 FROM expenses x WHERE x.id = bl.expense_id AND x.left_out_at IS NOT NULL AND x.deleted_at IS NULL)
+  OR EXISTS (SELECT 1 FROM journal_entries e JOIN expenses x ON e.source = 'expense' AND x.id::text = e.source_id WHERE e.id = bl.entry_id AND x.left_out_at IS NOT NULL AND x.deleted_at IS NULL)
+  OR EXISTS (SELECT 1 FROM journal_entries e JOIN sales s ON e.source IN ('sale', 'sale_refund') AND s.id::text = split_part(e.source_id, ':', 1) WHERE e.id = bl.entry_id AND s.left_out_at IS NOT NULL))`;
+
 /**
  * Keeps lines in step with the books: a matched entry that was redone (a sale changed) follows the new one; a line
  * whose entry or expense is gone (deleted elsewhere) is open again, unless it's reconciled.
  */
 export async function refreshLines(db: Q, accountId: string): Promise<void> {
   const rows = (
-    await db.query<{ id: string; status: string; entry_id: string | null; cur: string | null; reconciliation_id: string | null }>(
-      `SELECT bl.id, bl.status, bl.entry_id, bl.reconciliation_id, ${CURRENT_ENTRY_SQL} AS cur FROM bank_lines bl WHERE bl.account_id = $1 AND bl.status IN ('matched', 'sorted')`,
+    await db.query<{ id: string; status: string; entry_id: string | null; cur: string | null; reconciliation_id: string | null; left_out: boolean }>(
+      `SELECT bl.id, bl.status, bl.entry_id, bl.reconciliation_id, ${LEFT_OUT_SQL} AS left_out, ${CURRENT_ENTRY_SQL} AS cur FROM bank_lines bl WHERE bl.account_id = $1 AND bl.status IN ('matched', 'sorted')`,
       [accountId],
     )
   ).rows;
   let moved = false;
   for (const r of rows) {
+    // Its sale or expense is in the business's other books: the line is done, and opening it again would let a rule enter it twice.
+    if (!r.cur && r.left_out) continue;
     moved ||= r.status === "matched" && r.cur !== r.entry_id && (!!r.cur || !r.reconciliation_id);
     if (r.cur && r.status === "matched" && r.cur !== r.entry_id) await db.query("UPDATE bank_lines SET entry_id = $2 WHERE id = $1", [r.id, r.cur]);
     else if (!r.cur && !r.reconciliation_id) {

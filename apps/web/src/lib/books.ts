@@ -1,4 +1,4 @@
-import type { AccountType, BalanceSheet, EntityType, TaxForm, TaxLine } from "@sas/core";
+import type { ExpenseCategory, ExpenseMethod, AccountType, BalanceSheet, EntityType, TaxForm, TaxLine } from "@sas/core";
 import { api } from "./api";
 
 export interface LedgerAccount {
@@ -117,8 +117,8 @@ export const books = {
     api<{ account: { id: string; code: string; name: string }; openingCents: number; rows: LedgerRow[] }>(`${b(id)}/entries?from=${from}&to=${to}&basis=${basis}&accountId=${accountId}`),
   addEntry: (id: string, body: { date: string; memo: string; lines: Array<{ accountId: string; debitCents: number; creditCents: number }> }) => api<{ id: string }>(`${b(id)}/entries`, { body }),
   reverse: (id: string, entryId: string) => api<{ id: string }>(`${b(id)}/entries/${entryId}/reverse`, { body: {} }),
-  leftOutSales: (id: string, from: string, to: string) => api<{ sales: LeftOutSale[] }>(`/api/businesses/${id}/left-out-sales?from=${from}&to=${to}`),
-  leaveOutSales: (id: string, leaveOut: boolean, ids: string[]) => api<{ changed: number }>(`/api/businesses/${id}/left-out-sales`, { body: { leaveOut, ids } }),
+  leftOutSales: (id: string, from: string, to: string) => api<{ sales: LeftOutSale[]; expenses: LeftOutExpense[] }>(`/api/businesses/${id}/left-out-sales?from=${from}&to=${to}`),
+  leaveOut: (id: string, kind: "sale" | "expense", leaveOut: boolean, ids: string[]) => api<{ changed: number }>(`/api/businesses/${id}/left-out-sales`, { body: { kind, leaveOut, ids } }),
   openingNow: (id: string, date: string) => api<OpeningNow>(`${b(id)}/opening?date=${date}`),
   opening: (id: string, body: { date: string; lines: Array<{ accountId: string; cents: number }> }) => api<{ id: string | null }>(`${b(id)}/opening`, { body }),
   check: (id: string, from: string, to: string) => api<BooksCheck>(`${b(id)}/check?from=${from}&to=${to}`),
@@ -133,6 +133,17 @@ export interface LeftOutSale {
   methods: string[];
   /** Why it stays in the books, or null when it can be left out. */
   keep: "package" | "gift" | "credit" | "deposit" | "later" | "reconciled" | null;
+  leftOut: boolean;
+}
+
+export interface LeftOutExpense {
+  id: string;
+  date: string;
+  category: ExpenseCategory;
+  amountCents: number;
+  method: ExpenseMethod;
+  vendor: string;
+  keep: "reconciled" | null;
   leftOut: boolean;
 }
 

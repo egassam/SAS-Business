@@ -350,6 +350,7 @@ export function Expenses() {
                   <span>
                     <strong>{formatCents(e.amountCents)}</strong> · {expenseCategoryLabel(e.category)}
                     {e.repeating && <span className="badge"> Repeating</span>}
+                    {e.leftOut && <span className="hint"> · In your other books, not in the total</span>}
                     <br />
                     <span className="hint">
                       {shortDate(e.date)} · {EXPENSE_METHOD_LABELS[e.method]}
@@ -359,9 +360,11 @@ export function Expenses() {
                   </span>
                   {canWrite && (
                     <span className="row">
-                      <button className="btn btn-secondary" onClick={() => startEdit(e)}>
-                        Change<span className="visually-hidden"> {formatCents(e.amountCents)} for {expenseCategoryLabel(e.category)} on {shortDate(e.date)}</span>
-                      </button>
+                      {!e.leftOut && (
+                        <button className="btn btn-secondary" onClick={() => startEdit(e)}>
+                          Change<span className="visually-hidden"> {formatCents(e.amountCents)} for {expenseCategoryLabel(e.category)} on {shortDate(e.date)}</span>
+                        </button>
+                      )}
                       <button className="btn btn-secondary" onClick={() => setConfirmDelete(confirmDelete === e.id ? null : e.id)} aria-expanded={confirmDelete === e.id}>
                         Remove<span className="visually-hidden"> {formatCents(e.amountCents)} for {expenseCategoryLabel(e.category)} on {shortDate(e.date)}</span>
                       </button>

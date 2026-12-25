@@ -236,9 +236,9 @@ export async function assertOpen(db: Q, businessId: string, ...dates: Array<stri
  */
 export async function syncExpense(db: Q, crypto: FieldCrypto | null, businessId: string, expenseId: string, userId?: string | null): Promise<void> {
   await ensureChart(db, businessId);
-  const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at, ledger_account_id FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
+  const x = (await db.query("SELECT expense_date, category, amount_cents, method, deleted_at, left_out_at, ledger_account_id FROM expenses WHERE id = $1 AND business_id = $2", [expenseId, businessId])).rows[0];
   const { entityType } = await ledgerSettings(db, businessId);
-  let want = x && !x.deleted_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
+  let want = x && !x.deleted_at && !x.left_out_at && Number(x.amount_cents) > 0 ? postExpense(x.expense_date, x.category as ExpenseCategory, Number(x.amount_cents), x.method as ExpenseMethod, entityType) : null;
   // Sorted from a bank or card line: paid from that account.
   if (want && x.ledger_account_id) want = { ...want, lines: want.lines.map((l) => (l.credit > 0 ? { ...l, account: x.ledger_account_id } : l)) };
   await syncSource(db, crypto, businessId, "expense", expenseId, want, userId);

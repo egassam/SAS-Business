@@ -173,7 +173,7 @@ export function Receipt() {
 
       {r.leftOut && (
         <div className="no-print">
-          <Alert kind="info">This sale is in your other books, so it isn&rsquo;t counted in the books or reports here. To refund it here, put it back first: Accounting, Books, Sales in your other books.</Alert>
+          <Alert kind="info">This sale is in your other books, so it isn&rsquo;t counted in the books or reports here. To refund it here, put it back first: Accounting, Books, In your other books.</Alert>
         </div>
       )}
 
