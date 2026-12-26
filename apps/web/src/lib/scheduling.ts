@@ -133,6 +133,9 @@ export interface StaffMember {
   specialty?: string | null;
 }
 
+/** The lengths to choose from, always including the visit's or service's own (50 minutes, for example). */
+export const lengthChoices = (...own: number[]) => [...new Set([15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240, ...own])].sort((a, b) => a - b);
+
 export interface ConflictInfo {
   date: string;
   time: string;

@@ -61,7 +61,7 @@ async function setup(withMail = true) {
   const service = (await req("POST", "/services", { name: "Deep tissue massage", durationMinutes: 60 })).json().id as string;
   const book = (date: string, extra: object = {}) =>
     req("POST", "/appointments", { staffUserId: ownerId, clientId: client, serviceId: service, date, startMinute: 600, durationMinutes: 60, allowOutsideHours: true, ...extra });
-  return { req, client, mine, book, businessId, ownerId };
+  return { req, client, mine, book, businessId, ownerId, service };
 }
 
 describe("emails to the client when the business changes a visit", () => {
@@ -121,6 +121,27 @@ describe("emails to the client when the business changes a visit", () => {
     const other = (await t.book(ahead(9), { emailClient: false })).json().id;
     expect((await t.req("POST", `/appointments/${other}/cancel`, { date: ahead(9), emailClient: false })).json().clientEmail).toEqual({ emailed: false, reason: "unchecked" });
     expect(t.mine()).toHaveLength(2);
+  });
+
+  it("a longer service: the email says the new length, never the service; the same length isn't mentioned", async () => {
+    const t = await setup();
+    const day = ahead(5);
+    const long = (await t.req("POST", "/services", { name: "Hot stone massage", durationMinutes: 90 })).json().id;
+    const id = (await t.book(day, { emailClient: false })).json().id;
+    const r = await t.req("POST", `/appointments/${id}/move`, { date: day, newDate: ahead(6), newStartMinute: 660, serviceId: long, durationMinutes: 90, allowOutsideHours: true });
+    expect(r.json().clientEmail).toEqual({ emailed: true, to: "client" });
+    const raw = t.mine().at(-1)!.raw;
+    expect(raw).toContain(`now on ${longDay(ahead(6))}`);
+    expect(raw).toContain("Your visit is now 90 minutes.");
+    expect(raw).not.toMatch(/hot stone|massage/i);
+    await t.req("POST", `/appointments/${r.json().id}/move`, { date: ahead(6), newDate: ahead(7), newStartMinute: 660, allowOutsideHours: true });
+    expect(t.mine()).toHaveLength(2);
+    expect(t.mine().at(-1)!.raw).not.toContain("Your visit is now");
+    // A series from a date on.
+    const start = ahead(9);
+    const series = (await t.book(start, { recurrence: { freq: "weekly", interval: 1, weekdays: [new Date(`${start}T00:00:00Z`).getUTCDay()], end: { type: "never" } }, emailClient: false })).json().id;
+    await t.req("POST", `/appointments/${series}/change-from`, { fromDate: ahead(16), startMinute: 600, durationMinutes: 90, serviceId: long, allowOutsideHours: true });
+    expect(t.mine().at(-1)!.raw).toContain("Your visit is now 90 minutes.");
   });
 
   it("a series changed from a date, or cancelled whole: the client is told of the next visit", async () => {

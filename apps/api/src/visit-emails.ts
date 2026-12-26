@@ -40,6 +40,8 @@ export async function emailClientAboutVisit(
     date: string;
     minute: number;
     durationMinutes: number;
+    /** The visit got longer or shorter: the email says how long it is now, never the service (owner, 2026-12-25). */
+    lengthChanged?: boolean;
     publicUrl?: string;
     send: boolean;
   },
@@ -76,6 +78,7 @@ export async function emailClientAboutVisit(
       business,
       date: v.date,
       minute: v.minute,
+      newLength: v.lengthChanged ? v.durationMinutes : null,
       phone: b.contact_phone,
       phoneVia: b.phone_contact,
       canReply: acceptsReplies(mail),

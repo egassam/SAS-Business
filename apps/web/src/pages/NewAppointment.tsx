@@ -13,7 +13,7 @@ import { useCurrentBusiness } from "../lib/business";
 import { DAY_NAMES, timeToMinute, todayIn, weekdayIndex } from "../lib/dates";
 import { estimates, type Estimate } from "../lib/estimates";
 import { family } from "../lib/lessons";
-import { scheduling, type Client, type ConflictInfo, type Service, type SkipPlan, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
+import { lengthChoices, scheduling, type Client, type ConflictInfo, type Service, type SkipPlan, type StaffMember, rooms as roomsApi, type Room } from "../lib/scheduling";
 import { useSession } from "../lib/session";
 
 type RepeatChoice = "none" | "weekly" | "monthlyDate" | "monthlyWeekday" | "daily";
@@ -426,7 +426,7 @@ export function NewAppointment() {
           <div className="field">
             <label htmlFor="duration">Length</label>
             <select id="duration" value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-              {[15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240].map((m) => (
+              {lengthChoices(duration).map((m) => (
                 <option key={m} value={m}>
                   {m < 60 ? `${m} minutes` : `${Math.floor(m / 60)} hour${m >= 120 ? "s" : ""}${m % 60 ? ` ${m % 60} minutes` : ""}`}
                 </option>

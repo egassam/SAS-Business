@@ -596,6 +596,16 @@ export async function registerScheduling(
     if (!r.service_ok) throw new HttpError(400, "invalid_input", "Choose a service from this business.");
   }
 
+  /** A visit is only booked with someone who may see the client. */
+  async function requireShared(businessId: string, staffUserId: string, clientId: string) {
+    if (await canSeeClient(db, businessId, staffUserId, clientId)) return;
+    throw new HttpError(
+      403,
+      "client_not_shared",
+      "This client has not agreed to share their information with that provider. Record the client's OK on the client page (Sharing) first, or book with their own provider.",
+    );
+  }
+
   /** An appointment whose client the person may see (otherwise "not found": another provider's visit). */
   async function loadAppointment(m: { businessId: string; userId: string }, appointmentId: string): Promise<AppointmentRow> {
     const row = await loadAppointmentRow(m.businessId, appointmentId);
@@ -863,13 +873,7 @@ export async function registerScheduling(
     if (source === "staff") {
       // An import by the owner or an admin books another provider's client without the importer seeing them.
       if (!opts.imported) await requireClient(db, m, b.clientId);
-      if (!(await canSeeClient(db, m.businessId, b.staffUserId, b.clientId))) {
-        throw new HttpError(
-          403,
-          "client_not_shared",
-          "This client has not agreed to share their information with that provider. Record the client's OK on the client page (Sharing) first, or book with their own provider.",
-        );
-      }
+      await requireShared(m.businessId, b.staffUserId, b.clientId);
     }
     // Where the job is: the one chosen, else the client's main address (none for a service at the business, or by phone or video).
     const place = await servicePlace(db, b.serviceId);
@@ -1139,40 +1143,92 @@ export async function registerScheduling(
     return { ok: true };
   });
 
-  /** Moves one visit to another date or time; the series keeps its rhythm. */
+  /** A change to who a visit is with or its service: both must be this business's, and the new person must be allowed to see the client. */
+  async function checkVisitChange(businessId: string, row: AppointmentRow, staffUserId: string, serviceId: string | null) {
+    if (staffUserId === row.staff_user_id && serviceId === row.service_id) return;
+    await assertBelongs(businessId, staffUserId, row.client_id, serviceId);
+    if (staffUserId !== row.staff_user_id) await requireShared(businessId, staffUserId, row.client_id);
+  }
+
+  /** The same service stays where it was booked; a different one goes where that service happens. */
+  async function placeAfterChange(businessId: string, row: AppointmentRow, serviceId: string | null) {
+    const place = serviceId === row.service_id ? row.place : await servicePlace(db, serviceId);
+    const addressId = place === row.place ? row.address_id : place === "client" && (await addressesOn(db, businessId)) ? await mainAddress(db, row.client_id) : null;
+    return { place, addressId };
+  }
+
+  /**
+   * Moves one visit to another date or time, and (owner, 2026-12-25) changes its service, length or who it's with
+   * in the same step; the series keeps its rhythm.
+   */
   app.post<{ Params: { id: string; appointmentId: string } }>("/api/businesses/:id/appointments/:appointmentId/move", async (req, reply) => {
     const m = await requireMembership(db, req, req.params.id, "schedule:write");
     const row = await loadAppointment(m, req.params.appointmentId);
-    const b = z.object({ date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional(), roomId: uuid.nullable().optional(), emailClient: z.boolean().optional() }).parse(req.body);
+    const b = z
+      .object({
+        date, newDate: date, newStartMinute: z.number().int(), allowOutsideHours: z.boolean().optional(), roomId: uuid.nullable().optional(), emailClient: z.boolean().optional(),
+        /** Left out: as they were. */
+        serviceId: uuid.nullable().optional(), durationMinutes: z.number().int().optional(), staffUserId: uuid.optional(),
+      })
+      .parse(req.body);
     const schedule = toSchedule(row);
     if (!occurrenceDays(schedule, toDay(b.date), toDay(b.date) + 1).length) throw new HttpError(400, "invalid_input", "There is no visit on that date.");
-    const moved: Schedule = { startDate: b.newDate, startMinute: b.newStartMinute, durationMinutes: row.duration_minutes, recurrence: null };
+    const staffUserId = b.staffUserId ?? row.staff_user_id;
+    const serviceId = b.serviceId === undefined ? row.service_id : b.serviceId;
+    const durationMinutes = b.durationMinutes ?? row.duration_minutes;
+    const moved: Schedule = { startDate: b.newDate, startMinute: b.newStartMinute, durationMinutes, recurrence: null };
     checkSchedule(moved);
+    await checkVisitChange(m.businessId, row, staffUserId, serviceId);
+    const { place, addressId } = await placeAfterChange(m.businessId, row, serviceId);
+    const sameDay = b.newDate === b.date;
     const id = await inTransaction(db, async (c) => {
       // Free the original slot first, so a small shift within the same visit is allowed.
       if (row.recurrence) await c.query("UPDATE appointments SET skip_dates = array_append(skip_dates, $2) WHERE id = $1", [row.id, b.date]);
       else await c.query("UPDATE appointments SET cancelled_at = now() WHERE id = $1", [row.id]);
-      const conflicts = await conflictsFor(c, m.businessId, row.staff_user_id, row.client_id, moved);
+      const conflicts = await conflictsFor(c, m.businessId, staffUserId, row.client_id, moved);
       if (conflicts.length) throw conflictError(conflicts);
       if (!b.allowOutsideHours) {
-        const problem = await availabilityProblem(c, m.businessId, row.staff_user_id, moved);
+        const problem = await availabilityProblem(c, m.businessId, staffUserId, moved);
         if (problem) throw problem;
       }
-      const roomId = await assignRoom(c, m.businessId, { serviceId: row.service_id, schedule: moved, want: b.roomId, prefer: row.room_id });
+      const roomId = await assignRoom(c, m.businessId, { serviceId, schedule: moved, want: b.roomId, prefer: row.room_id });
+      // A one-time visit that stays on its day is changed where it is, so its note, receipt, forms and invoice stay with it.
+      if (sameDay && !row.recurrence) {
+        await c.query(
+          `UPDATE appointments SET cancelled_at = NULL, staff_user_id = $2, service_id = $3, start_minute = $4, duration_minutes = $5, room_id = $6, address_id = $7, place = $8 WHERE id = $1`,
+          [row.id, staffUserId, serviceId, b.newStartMinute, durationMinutes, roomId, addressId, place],
+        );
+        // A reminder already sent gave the old time: let the new time have its own.
+        if (b.newStartMinute !== row.start_minute) {
+          for (const log of ["email_log", "text_log"]) await c.query(`UPDATE ${log} SET appointment_id = NULL WHERE appointment_id = $1 AND visit_date = $2 AND kind = 'reminder'`, [row.id, b.date]);
+        }
+        return row.id;
+      }
       const { rows } = await c.query<{ id: string }>(
         `INSERT INTO appointments (business_id, staff_user_id, client_id, service_id, start_date, start_minute, duration_minutes, created_by, room_id, address_id, place)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-        [m.businessId, row.staff_user_id, row.client_id, row.service_id, b.newDate, b.newStartMinute, row.duration_minutes, m.userId, roomId, row.address_id, row.place],
+        [m.businessId, staffUserId, row.client_id, serviceId, b.newDate, b.newStartMinute, durationMinutes, m.userId, roomId, addressId, place],
       );
-      await moveDeposit(c, { appointmentId: row.id, date: b.date }, { appointmentId: rows[0]!.id, date: b.newDate });
-      await moveMakeup(c, { appointmentId: row.id }, { appointmentId: rows[0]!.id, date: b.newDate });
-      return rows[0]!.id;
+      const newId = rows[0]!.id;
+      await moveDeposit(c, { appointmentId: row.id, date: b.date }, { appointmentId: newId, date: b.newDate });
+      await moveMakeup(c, { appointmentId: row.id }, { appointmentId: newId, date: b.newDate });
+      // One visit of a series, still on its day: what was already recorded for it goes along (signed notes and finished forms are locked, and stay).
+      if (sameDay) {
+        const to = [row.id, newId, b.date];
+        for (const t of ["sales", "booking_deposits", "invoice_lines", "visit_outcomes", "lesson_visits"]) await c.query(`UPDATE ${t} SET appointment_id = $2 WHERE appointment_id = $1 AND visit_date = $3`, to);
+        await c.query("UPDATE soap_notes SET appointment_id = $2 WHERE appointment_id = $1 AND visit_date = $3 AND signed_at IS NULL", to);
+        await c.query("UPDATE training_visits SET appointment_id = $2 WHERE appointment_id = $1 AND visit_date = $3 AND finished_at IS NULL", to);
+      }
+      return newId;
     });
-    await recordAudit(db, { action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip, metadata: { newAppointmentId: id } });
+    await recordAudit(db, {
+      action: "appointment.move_visit", outcome: "success", actorUserId: m.userId, businessId: m.businessId, resourceType: "appointment", resourceId: row.id, ip: req.ip,
+      metadata: { newAppointmentId: id, serviceChanged: serviceId !== row.service_id, lengthChanged: durationMinutes !== row.duration_minutes, staffChanged: staffUserId !== row.staff_user_id },
+    });
     await opened(m.businessId, row, b.date);
     const clientEmail = await emailClientAboutVisit(db, crypto, {
-      kind: "moved", businessId: m.businessId, appointmentId: id, clientId: row.client_id, staffUserId: row.staff_user_id,
-      date: b.newDate, minute: b.newStartMinute, durationMinutes: row.duration_minutes, publicUrl, send: b.emailClient !== false,
+      kind: "moved", businessId: m.businessId, appointmentId: id, clientId: row.client_id, staffUserId,
+      date: b.newDate, minute: b.newStartMinute, durationMinutes, lengthChanged: durationMinutes !== row.duration_minutes, publicUrl, send: b.emailClient !== false,
     });
     return reply.status(201).send({ id, clientEmail });
   });
@@ -1226,9 +1282,8 @@ export async function registerScheduling(
     };
     checkSchedule(next);
     await assertBelongs(m.businessId, staffUserId, row.client_id, serviceId);
-    // The same service stays where it was booked; a different one goes where that service happens.
-    const place = serviceId === row.service_id ? row.place : await servicePlace(db, serviceId);
-    const addressId = place === row.place ? row.address_id : place === "client" && (await addressesOn(db, m.businessId)) ? await mainAddress(db, row.client_id) : null;
+    await checkVisitChange(m.businessId, row, staffUserId, serviceId);
+    const { place, addressId } = await placeAfterChange(m.businessId, row, serviceId);
 
     const id = await inTransaction(db, async (c) => {
       if (fromN === startN) {
@@ -1259,7 +1314,7 @@ export async function registerScheduling(
     // The client hears of the first visit at the new time (owner, 2026-12-21).
     const clientEmail = await emailClientAboutVisit(db, crypto, {
       kind: "moved", businessId: m.businessId, appointmentId: id, clientId: row.client_id, staffUserId,
-      date: firstVisitDate(b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates), minute: b.startMinute, durationMinutes: b.durationMinutes, publicUrl, send: b.emailClient !== false,
+      date: firstVisitDate(b.fromDate, b.startMinute, b.durationMinutes, recurrence, next.skipDates), minute: b.startMinute, durationMinutes: b.durationMinutes, lengthChanged: b.durationMinutes !== row.duration_minutes, publicUrl, send: b.emailClient !== false,
     });
     return reply.status(201).send({ id, summary: describeSchedule(next), clientEmail });
   });

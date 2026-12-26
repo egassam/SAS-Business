@@ -160,7 +160,7 @@ export function acceptsReplies(s: Pick<MailSettings, "fromAddress" | "repliesRea
 /** The words of an appointment email. Deliberately general: no service or health details. */
 export function appointmentEmail(
   kind: "reminder" | "confirmation" | "moved" | "cancelled",
-  v: { clientName: string; /** The student, when the email goes to their parent. */ forName?: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Where the job is, when the business comes to the client. */ where?: string | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null; where?: string | null }> },
+  v: { clientName: string; /** The student, when the email goes to their parent. */ forName?: string; business: string; date: string; minute: number; phone?: string | null; phoneVia?: string | null; formsLink?: string | null; changeLink?: string | null; canReply?: boolean; policy?: string[]; surcharge?: string | null; portalLink?: string | null; /** Where the job is, when the business comes to the client. */ where?: string | null; /** Moved: the visit's new length in minutes, when that changed. */ newLength?: number | null; /** Reminder: the client's other visits that day, in the same email. */ also?: Array<{ minute: number; changeLink: string | null; where?: string | null }> },
 ) {
   const when = `${longDate(v.date)} at ${formatMinute(v.minute)}`;
   const first = v.clientName.split(/[\s,]+/).filter(Boolean)[0] ?? "there";
@@ -214,8 +214,9 @@ export function appointmentEmail(
   // The business's client portal (owner, 2026-12-13), when it is on.
   const portal = v.portalLink ? `\n\n${portalText(v.portalLink)}` : "";
   const portalPart = v.portalLink ? portalHtml(v.portalLink, esc) : "";
-  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.\n\n${whereText}${alsoText}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
-  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.</p>${whereHtml}${alsoHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
+  const length = kind === "moved" && v.newLength ? ` ${Whose} visit is now ${v.newLength} minutes.` : "";
+  const text = `Hi ${first},\n\n${lead} ${v.business} ${tail} ${when}.${length}\n\n${whereText}${alsoText}${forms}${contact}${policyText}${surchargeText}${portal}\n\n${v.business}`;
+  const html = `<p>Hi ${esc(first)},</p><p>${esc(lead)} <strong>${esc(v.business)}</strong> ${esc(tail)} <strong>${esc(when)}</strong>.${esc(length)}</p>${whereHtml}${alsoHtml}${formsHtml}${contactHtml}${policyHtml}${surchargeHtml}${portalPart}<p>${esc(v.business)}</p>`;
   return { subject, text, html };
 }
 

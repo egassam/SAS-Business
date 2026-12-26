@@ -62,16 +62,29 @@ test("booking, moving and cancelling in the app email the client, and say so", a
   await page.goto(`/schedule?date=${day}&view=day`);
   await page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Jamie Rivera/ }).click();
   let dialog = page.getByRole("dialog", { name: "Jamie Rivera" });
-  await dialog.getByRole("button", { name: "Move this visit" }).click();
+  await dialog.getByRole("button", { name: "Move or change this visit" }).click();
   await expect(dialog.getByRole("checkbox", { name: /Email the client/ })).toBeChecked();
   await expectAccessible(page, "move with the email box");
   await dialog.getByLabel("New start time").fill("11:00");
-  await dialog.getByRole("button", { name: "Move visit" }).click();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Visit moved. The client was emailed." })).toBeVisible();
   await expect.poll(() => mailTo(clientEmail).filter((m) => m.includes("Your appointment is now on")).length).toBe(1);
 
-  // Cancel it, unchecked: not emailed, and it says so.
+  // The same visit, later and a longer service, in one step (owner, 2026-12-25).
   await page.getByRole("button", { name: /11:00 AM – 12:00 PM\s*Jamie Rivera/ }).click();
+  dialog = page.getByRole("dialog", { name: "Jamie Rivera" });
+  await dialog.getByRole("button", { name: "Move or change this visit" }).click();
+  await dialog.getByLabel("New start time").fill("13:00");
+  await dialog.getByLabel("Service", { exact: true }).selectOption({ label: "90-minute massage" });
+  await expect(dialog.getByLabel("Length", { exact: true })).toHaveValue("90");
+  await expectAccessible(page, "move to a longer service");
+  if (process.env.SCREENSHOT_DIR) await dialog.getByLabel("Service", { exact: true }).scrollIntoViewIfNeeded().then(() => page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/${info.project.name}-change-service.png` }));
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Visit changed. The client was emailed." })).toBeVisible();
+  await expect.poll(() => mailTo(clientEmail).filter((m) => m.includes("Your visit is now 90 minutes.")).length).toBe(1);
+
+  // Cancel it, unchecked: not emailed, and it says so.
+  await page.getByRole("button", { name: /1:00 PM – 2:30 PM\s*Jamie Rivera/ }).click();
   dialog = page.getByRole("dialog", { name: "Jamie Rivera" });
   await dialog.getByRole("button", { name: "Cancel this visit" }).click();
   await dialog.getByRole("checkbox", { name: /Email the client/ }).uncheck();

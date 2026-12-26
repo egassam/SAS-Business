@@ -106,7 +106,7 @@ test("a lash artist's client fills in the beauty form, and a patch test that's m
   await expect(patch).toContainText("Counts until");
   await expect(patch).not.toContainText("Out of date");
   dialog = await openVisit();
-  await expect(dialog.getByRole("button", { name: "Move this visit" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Move or change this visit" })).toBeVisible();
   await expect(dialog).not.toContainText("patch test");
   await expect(dialog).not.toContainText("Forms needed");
 

@@ -300,6 +300,16 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ## Session log
 
+### 2026-12-25: change a visit's service, length and who it's with while moving it
+- Owner: "I just had a client that wanted to move their appointment and change it to a longer service. I need to be able to do that in scheduler". Answers (asked before building): service, length and who; for a repeating visit both just this one and this one on; the client's email adds the new length; clients can't change the service themselves online.
+- Built: **Move this visit** is now **Move or change this visit**: date, time, With (when there's more than one person), Service (its usual length fills in) and Length, saved in one step. **Change from this visit on** has the same fields. The new length is checked for double-booking, hours and rooms. A visit can only be given to someone the client agreed to share with (now checked for a series too; before, only new bookings checked it).
+- The email says "Your visit is now 90 minutes." when the length changed, and never names the service or who it's with (the calendar file has the person's first name, as before).
+- A one-time visit that stays on its day is changed in place, so its note, receipt, forms and invoice stay with it. One visit of a series takes its receipt, invoice line, attendance and unsigned note along.
+- Also: a service of an unusual length (50 minutes) now shows its real length when booking; the list showed "15 minutes" while booking 50.
+- **Loose end (vc1):** a signed note or finished training form on one visit of a *repeating* series stays with the series if that visit is changed afterwards (they're locked), and moving a visit to *another day* after it has a note or receipt leaves those on the old day. Both are still on the client's page.
+- Tests: API `visit-change.test.ts`, `visit-emails.test.ts`; browser `visit-emails.spec.ts`, `scheduling.spec.ts`. Full run: see Latest tests.
+- Next: as before.
+
 ### 2026-12-25: the offer letter's next step
 - Owner: "Can you change the first day wording to say if you accept this offer we will email you the employee packet to be filled out by you or similar to this".
 - Built: in the app's employee offer letter, the "Your first day: please bring the original documents..." paragraph is now "Next step: if you accept this offer, we will email you your employee packet to fill out and sign." A business's saved letter is updated the next time HR's documents or an offer form is opened, unless the owner changed its words. What to bring for the I-9 is still shown when they send their packet.

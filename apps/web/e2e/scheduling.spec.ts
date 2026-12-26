@@ -129,14 +129,15 @@ test("books an every-2-weeks appointment that repeats forever and blocks double-
   await page.getByRole("button", { name: /Jamie Rivera/ }).click();
   await page.getByRole("button", { name: "Change from this visit on" }).click();
   await page.getByLabel("New start time").fill("14:00");
+  await page.getByLabel("Service", { exact: true }).selectOption({ label: "90-minute massage" });
   await expectAccessible(page, "change series form");
   await page.getByRole("button", { name: /^Change from \w{3}, / }).click();
   await expect(page.getByRole("status").filter({ hasText: "Earlier visits are unchanged." })).toBeVisible();
-  await expect(page.getByRole("button", { name: /2:00 PM – 3:00 PM\s*Jamie Rivera/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /2:00 PM – 3:30 PM\s*Jamie Rivera/ })).toBeVisible();
   await page.getByLabel("Go to date").fill(FIRST);
   await expect(page.getByRole("button", { name: /10:00 AM – 11:00 AM\s*Jamie Rivera/ })).toBeVisible();
   await page.getByLabel("Go to date").fill(plusDays(FIRST, 14 * 100));
-  await expect(page.getByRole("button", { name: /2:00 PM – 3:00 PM\s*Jamie Rivera/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /2:00 PM – 3:30 PM\s*Jamie Rivera/ })).toBeVisible();
 
   // Clients and More screens.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true }).click();

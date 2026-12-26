@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { PATCH_TEST_WARNINGS, attendanceText, formatCents, formatMinute, visitEmailNote, zonedToUtc, type VisitEmailResult, type Weekday } from "@sas/core";
 import { Alert } from "../components/Alert";
 import { VisitAddress } from "../components/VisitAddress";
+import { VisitServiceFields, detailsOf } from "../components/VisitServiceFields";
 import { ConflictAlert } from "../components/ConflictAlert";
 import { Field } from "../components/Field";
 import { ClientVisitSearch } from "../components/ClientVisitSearch";
@@ -688,7 +689,9 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
   const [weeks, setWeeks] = useState(1);
   const weeklyRule = visit.recurrence?.freq === "weekly" ? visit.recurrence : null;
   const [changeTime, setChangeTime] = useState(minuteToTime(visit.startMinute));
-  const [changeLength, setChangeLength] = useState(visit.durationMinutes);
+  // Service, length and who it's with, shared by "Move or change this visit" and "Change from this visit on".
+  const [details, setDetails] = useState(() => detailsOf(visit));
+  const detailsChanged = details.staffUserId !== visit.staffUserId || details.serviceId !== visit.serviceId || details.durationMinutes !== visit.durationMinutes;
   const [changeWeeks, setChangeWeeks] = useState(weeklyRule?.interval ?? 1);
   const singleDay = weeklyRule?.weekdays?.length === 1 ? weeklyRule.weekdays[0]! : null;
   const [changeDay, setChangeDay] = useState<number>(singleDay ?? weekdayIndex(visit.date));
@@ -999,7 +1002,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
       {canWrite && (
         <div className="row">
           <button className="btn btn-secondary" aria-pressed={action === "move"} onClick={() => setAction("move")}>
-            Move this visit
+            Move or change this visit
           </button>
           <button className="btn btn-secondary" aria-pressed={action === "cancel"} onClick={() => setAction("cancel")}>
             Cancel this visit
@@ -1121,16 +1124,18 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
       )}
 
       {action === "move" && (
-        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime), allowOutsideHours: anyway, emailClient } }), "Visit moved.")}>
+        <form className="stack" onSubmit={(e) => run(e, () => api(`${base}/move`, { body: { date: visit.date, newDate, newStartMinute: timeToMinute(newTime), ...details, allowOutsideHours: anyway, emailClient } }), detailsChanged ? "Visit changed." : "Visit moved.")}>
+          {visit.repeating && <p style={{ margin: 0 }}>Only this visit changes. The rest of the series stays as it is.</p>}
           <Field label="New date" type="date" value={newDate} onChange={(e) => setNewDate(e.target.value)} />
           <Field label="New start time" type="time" step={300} value={newTime} onChange={(e) => setNewTime(e.target.value)} />
+          <VisitServiceFields businessId={businessId} visit={visit} value={details} onChange={setDetails} />
           <label className="choice">
             <input type="checkbox" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
             <span>Allow outside working hours, time off or busy times</span>
           </label>
           {emailBox}
           <button className="btn" type="submit">
-            Move visit
+            Save changes
           </button>
         </form>
       )}
@@ -1147,7 +1152,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
               e,
               () =>
                 api(`${base}/change-from`, {
-                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), durationMinutes: changeLength, allowOutsideHours: anyway, emailClient, ...(recurrence ? { recurrence } : {}) },
+                  body: { fromDate: visit.date, startMinute: timeToMinute(changeTime), ...details, allowOutsideHours: anyway, emailClient, ...(recurrence ? { recurrence } : {}) },
                 }),
               `Visits from ${shortDate(visit.date)} on were changed. Earlier visits are unchanged.`,
             );
@@ -1155,16 +1160,7 @@ function VisitActions({ businessId, practice, visit, today, canWrite, onDone }: 
         >
           <Alert kind="info">Changes this visit and every later one. Earlier visits stay as they are. Every future date is checked for double-booking.</Alert>
           <Field label="New start time" type="time" step={300} value={changeTime} onChange={(e) => setChangeTime(e.target.value)} />
-          <div className="field">
-            <label htmlFor={`len-${visit.appointmentId}`}>Length</label>
-            <select id={`len-${visit.appointmentId}`} value={changeLength} onChange={(e) => setChangeLength(Number(e.target.value))}>
-              {[15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240].map((m) => (
-                <option key={m} value={m}>
-                  {m} minutes
-                </option>
-              ))}
-            </select>
-          </div>
+          <VisitServiceFields businessId={businessId} visit={visit} value={details} onChange={setDetails} />
           {weeklyRule && (
             <div className="field">
               <label htmlFor={`often-${visit.appointmentId}`}>How often</label>
