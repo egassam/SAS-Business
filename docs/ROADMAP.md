@@ -300,6 +300,12 @@ New to the project? Start with [`docs/ONBOARDING.md`](ONBOARDING.md).
 
 ## Session log
 
+### 2026-12-25: the offer letter's next step
+- Owner: "Can you change the first day wording to say if you accept this offer we will email you the employee packet to be filled out by you or similar to this".
+- Built: in the app's employee offer letter, the "Your first day: please bring the original documents..." paragraph is now "Next step: if you accept this offer, we will email you your employee packet to fill out and sign." A business's saved letter is updated the next time HR's documents or an offer form is opened, unless the owner changed its words. What to bring for the I-9 is still shown when they send their packet.
+- Offers already sent keep their words; changing one and sending it again uses the new ones.
+- Tests: API `hr-offers.test.ts` (an old letter is updated, a changed one is left alone). Full run: see Latest tests.
+
 ### 2026-12-25: a shorter offer email, and Delete for offers
 - Owner, with a photo of the offer email: "This is to wordy. Clean it up. Delete the offer I did and I'll redo it", then "Make sure I can delete it myself for the future".
 - Built: the email is now one line, "Here is your job offer. Please answer by ...", then **Read my offer** and the business's name (an update says "updated"; the subject has the business's name). **Delete the offer** at the bottom of an offer's page: asks first, then it's gone for good with its messages, and its link stops; the person isn't told (Close can email them). A signed offer can't be deleted, only closed, because it's an employment record.

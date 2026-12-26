@@ -1,6 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { SMTPServer } from "smtp-server";
 import type { FastifyInstance } from "fastify";
+import { hrDocTemplates, oldOfferLetter } from "@sas/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FieldCrypto } from "../src/crypto.js";
 import type { Db } from "../src/db.js";
@@ -223,9 +224,20 @@ describe("job offers", () => {
     expect((await docs()).filter((d) => d.kind === "contractor_offer")).toHaveLength(1);
     expect((await docs()).filter((d) => d.kind === "contractor_offer")).toHaveLength(1);
     const letter = (await docs()).find((d) => d.kind === "offer_letter")!;
+    // A letter still in the app's earlier words gets the new next step.
+    const before = oldOfferLetter(hrDocTemplates("Fake Wellness").find((d) => d.kind === "offer_letter")!.body);
+    expect(before).toContain("bring the original documents");
+    await db.query("UPDATE hr_documents SET body_enc = $2 WHERE id = $1", [letter.id, crypto.encrypt(before)]);
+    await docs();
+    const next = (await t.req("POST", "/hr/offers", offer())).json();
+    const read = (await link("open", { token: next.token })).json().letter;
+    expect(read).toContain("if you accept this offer, we will email you your employee packet");
+    expect(read).not.toContain("bring the original documents");
     await t.req("PUT", `/hr/documents/${letter.id}`, { title: "Offer letter", appliesTo: "employee", body: "Join us, {{name}}!" });
     const { token } = (await t.req("POST", "/hr/offers", offer())).json();
     expect((await link("open", { token })).json().letter).toBe("Join us, Jordan Lee!");
+    await docs();
+    expect(crypto.decrypt((await db.query("SELECT body_enc FROM hr_documents WHERE id = $1", [letter.id])).rows[0].body_enc)).toBe("Join us, {{name}}!");
   });
 
   it("emails a new hire their packet link", async () => {

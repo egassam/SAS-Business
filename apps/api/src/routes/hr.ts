@@ -20,6 +20,7 @@ import {
   i9Section2Due,
   i9Section2Problems,
   maskLast4,
+  oldOfferLetter,
   newHireReportDue,
   normalizeEin,
   normalizeSsn,
@@ -266,6 +267,10 @@ export async function registerHr(app: FastifyInstance, { db, crypto }: { db: Db;
     let add = hrDocTemplates(await businessName(businessId));
     const have = (await db.query<{ id: string; kind: string; applies_to: string; body_enc: string | null }>("SELECT id, kind, applies_to, body_enc FROM hr_documents WHERE business_id = $1", [businessId])).rows;
     if (have.length) {
+      // The offer letter's next step was reworded (owner, 2026-12-25). One the owner changed is left as it is.
+      const letter = have.find((d) => d.kind === "offer_letter");
+      const words = add.find((t) => t.kind === "offer_letter")!.body;
+      if (letter?.body_enc && dec(letter.body_enc) === oldOfferLetter(words)) await db.query("UPDATE hr_documents SET body_enc = $2, updated_at = now() WHERE id = $1 AND body_enc = $3", [letter.id, crypto.encrypt(words), letter.body_enc]);
       // Set up before contractors had an offer letter (2026-12-25): it's added, once.
       const offer = add.find((t) => t.kind === "contractor_offer")!;
       if (!have.some((d) => d.kind === offer.kind))

@@ -47,6 +47,14 @@ export interface HrDocTemplate {
 /** The words that are filled in for each person. */
 export const HR_PLACEHOLDERS = ["name", "business", "jobTitle", "startDate", "pay", "state"] as const;
 
+/** The offer letter's next step (owner, 2026-12-25). What to bring for the I-9 is shown when they send their packet. */
+const OFFER_NEXT_STEP = "Next step: if you accept this offer, we will email you your employee packet to fill out and sign.";
+/** The paragraph it replaced, so letters nobody changed can be brought up to date. */
+const OLD_OFFER_FIRST_DAY =
+  "Your first day: please bring the original documents that show who you are and that you may work in the United States (for Form I-9). You can see the list of acceptable documents at uscis.gov/i-9.";
+/** The app's offer letter as it read before that, from the one it has now. */
+export const oldOfferLetter = (body: string) => body.replace(OFFER_NEXT_STEP, OLD_OFFER_FIRST_DAY);
+
 /** The app's ready-made documents. The owner can change the words (or upload their own). Have an attorney look them over. */
 export function hrDocTemplates(business: string): HrDocTemplate[] {
   return [
@@ -58,7 +66,7 @@ export function hrDocTemplates(business: string): HrDocTemplate[] {
         "Dear {{name}},",
         "{{business}} is pleased to offer you the position of {{jobTitle}}, starting on {{startDate}}.",
         "Pay: {{pay}}, paid on the business's regular payday, less the taxes and other amounts the law requires to be withheld. Hourly employees are paid overtime as the law requires.",
-        "Your first day: please bring the original documents that show who you are and that you may work in the United States (for Form I-9). You can see the list of acceptable documents at uscis.gov/i-9.",
+        OFFER_NEXT_STEP,
         "Employment with {{business}} is at will where the law of {{state}} allows it: you or the business may end it at any time, with or without a reason or notice. Nothing in this letter promises employment for any length of time.",
         "This offer depends on your completing the new-hire paperwork, including Form I-9, and on any license your job requires being current.",
         "By signing, you accept this offer.",
